@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.2.0] - 07.12.2026
 
-Bundles mail plugin 0.1.0 and whiteboard plugin 0.1.0.
+Bundles mail plugin 0.1.0, whiteboard plugin 0.1.0 and docling plugin 0.1.0.
 
 ### Added
 
@@ -44,7 +44,7 @@ Bundles mail plugin 0.1.0 and whiteboard plugin 0.1.0.
 - Agent tools: `create_task` can attach files from the caller's artifacts and accepts `project_id` as an alias of `target_project`; `ask_project_agent` can hand over files and, with `conversation_id`, steer a follow-up into the running ask or queue it as the next one; Antigravity agents can use `memorize`, `notify_user` and `propose_changes`
 - Mail plugin (optional): "Send to project" in the Mail tab hands an open mail with its attachments to a new chat of another project's agent, and mails can be starred
 - Optional document converter hook: a plugin can convert documents for knowledge uploads, WhatsApp and Direct-LLM attachments
-- Docling plugin (optional, [separate repository](https://github.com/carapa-ai/carapa-docling-plugin), not in the published image): converts PDF, Word, PowerPoint, Excel, HTML and image attachments and knowledge documents to Markdown through a docling-serve sidecar, and gives agents the `convert_document` tool. Turn it on with `ENABLE_DOCLING=true` and the Compose overlay `docker-compose.docling.yml`
+- Docling plugin (optional, [separate repository](https://github.com/carapa-ai/carapa-docling-plugin), bundled in the published image): converts PDF, Word, PowerPoint, Excel, HTML and image attachments and knowledge documents to Markdown through a docling-serve sidecar, and gives agents the `convert_document` tool. Turn it on with `ENABLE_DOCLING=true` and the Compose overlay `docker-compose.docling.yml`
 - Chat composer keeps your runtime pick, new-chat settings and attachments across navigation, suggests `/compact`, sends text typed after `/compact` as the next message once compaction finishes, and renders `file:///` links as working project-file links
 - Chat list and sidebar: last-activity times and an accent bar on the active conversation, a project-sharing filter popover, a wider and resizable desktop sidebar, Ctrl/Cmd+B to toggle the sidebar and Ctrl/Cmd+K to focus project search, activity of child projects rolled up on collapsed parents, and project menu actions for the sandbox
 - Task detail dialog: two panes with a properties sidebar, a stage switcher and live phase in the header, Stop/Queue, re-run, copy link and previous/next task shortcuts, properties saved as soon as they change, and a pinned error banner
