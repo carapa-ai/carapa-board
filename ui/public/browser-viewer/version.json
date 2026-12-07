@@ -1,7 +1,7 @@
 {
   "playwrightVersion": "1.66.0-next",
   "sourceRepo": "https://github.com/carapa-ai/playwright",
-  "sourceCommit": "58ef715f6",
+  "sourceCommit": "ffc06fb2b",
   "sha256": {
     "assets/codeMirrorModule--QdMvsKi.css": "20be824a82832b62cc04642d31da3c609fd280b23f1cdcb1e622c4f40aac5ab8",
     "assets/codeMirrorModule-CRu8knpb.js": "c5493d03af4dbd2e641d92bc3f53e29d019dbc275785efde84524b972839bc54",

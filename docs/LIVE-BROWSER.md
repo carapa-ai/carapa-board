@@ -170,9 +170,9 @@ The publisher reads the Playwright version from
 interactive mode by default, and preserves the Board-owned bridge and embed
 CSS. Upstream files are excluded from formatting.
 
-The fork branch is rebased onto upstream commit `95e5dca31`, the commit npm
-records for `playwright-core 1.66.0-alpha-1794252756000`. The CarapaBot runtime
-pins `@playwright/cli@0.1.24`, which uses that `playwright-core`, so the viewer
+The fork branch is rebased onto upstream commit `8124fc392`, the commit npm
+records for `playwright-core 1.66.0-alpha-2026-11-18`. The CarapaBot runtime
+pins `@playwright/cli@0.1.25`, which uses that `playwright-core`, so the viewer
 frontend and the runtime backend come from the same upstream source. The helper
 rejects a mismatched runtime explicitly.
 Any runtime version update must update the stack pin and repeat live checks.
