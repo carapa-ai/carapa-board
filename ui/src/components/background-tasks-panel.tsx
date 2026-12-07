@@ -1,15 +1,24 @@
 import { memo, useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
+import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { Button } from '@/components/ui/button';
 import type { BackgroundTask } from '@/types';
 
-function formatTaskAge(startedAt: number | undefined, now: number): string {
+function formatTaskAge(
+  t: TFunction,
+  startedAt: number | undefined,
+  now: number,
+): string {
   if (!startedAt) return '';
   const minutes = Math.floor(Math.max(0, now - startedAt) / 60_000);
-  if (minutes < 1) return 'under 1 min';
-  if (minutes < 60) return `${minutes} min`;
-  return `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+  if (minutes < 1) return t('backgroundTasks.underMinute');
+  if (minutes < 60) return t('backgroundTasks.minutes', { minutes });
+  return t('backgroundTasks.hoursMinutes', {
+    hours: Math.floor(minutes / 60),
+    minutes: minutes % 60,
+  });
 }
 
 /**
@@ -24,13 +33,14 @@ export const BackgroundTasksPanel = memo(function BackgroundTasksPanel({
   tasks: BackgroundTask[] | undefined;
   onStop: (taskId: string) => Promise<boolean>;
 }) {
+  const { t } = useTranslation('misc');
   const [now, setNow] = useState(() => Date.now());
   const [stopping, setStopping] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     if (!tasks?.length) return;
-    const t = setInterval(() => setNow(Date.now()), 15_000);
-    return () => clearInterval(t);
+    const timer = setInterval(() => setNow(Date.now()), 15_000);
+    return () => clearInterval(timer);
   }, [tasks?.length]);
 
   if (!tasks?.length) return null;
@@ -38,10 +48,12 @@ export const BackgroundTasksPanel = memo(function BackgroundTasksPanel({
   const stop = async (taskId: string) => {
     setStopping((current) => ({ ...current, [taskId]: true }));
     try {
-      if (!(await onStop(taskId))) toast.error('Could not stop that task');
+      if (!(await onStop(taskId))) {
+        toast.error(t('backgroundTasks.stopFailed'));
+      }
     } catch (err) {
       console.warn('[background] stop failed', err);
-      toast.error('Could not stop that task');
+      toast.error(t('backgroundTasks.stopFailed'));
     } finally {
       setStopping((current) => ({ ...current, [taskId]: false }));
     }
@@ -57,8 +69,7 @@ export const BackgroundTasksPanel = memo(function BackgroundTasksPanel({
           <Loader2 className="size-3.5 mt-0.5 shrink-0 animate-spin text-muted-foreground" />
           <div className="min-w-0 flex-1">
             <p className="text-xs font-medium">
-              Waiting for {tasks.length} background{' '}
-              {tasks.length === 1 ? 'task' : 'tasks'}
+              {t('backgroundTasks.waiting', { count: tasks.length })}
             </p>
             <ul className="mt-1 space-y-1">
               {tasks.map((task) => (
@@ -71,7 +82,7 @@ export const BackgroundTasksPanel = memo(function BackgroundTasksPanel({
                     {task.description}
                   </span>
                   <span className="shrink-0 opacity-50">
-                    {formatTaskAge(task.startedAt, now)}
+                    {formatTaskAge(t, task.startedAt, now)}
                   </span>
                   <Button
                     size="sm"
@@ -80,7 +91,7 @@ export const BackgroundTasksPanel = memo(function BackgroundTasksPanel({
                     disabled={stopping[task.id]}
                     onClick={() => void stop(task.id)}
                   >
-                    Stop
+                    {t('backgroundTasks.stop')}
                   </Button>
                 </li>
               ))}

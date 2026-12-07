@@ -23,6 +23,7 @@ mock.module('./api-config', () => ({
   getServerConfig: () => ({}),
   getServerConfigEpoch: () => 0,
   isServerConfigured: () => true,
+  isPublishedAndroidApp: () => false,
 }));
 mock.module('./push-bridge', () => ({
   CarapaBridge: {

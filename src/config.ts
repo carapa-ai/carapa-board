@@ -50,11 +50,17 @@ export const ASSISTANT_NAME = process.env.ASSISTANT_NAME || 'Capa';
 export const POLL_INTERVAL = 2000;
 export const SCHEDULER_POLL_INTERVAL = 60000;
 export const STUCK_CONVERSATION_SWEEP_INTERVAL = 60000;
-export const ISSUE_IMPORT_POLL_INTERVAL_MS = (() => {
-  const value = process.env.ISSUE_IMPORT_POLL_INTERVAL_MS?.trim();
+function pollIntervalFromEnv(name: string): number {
+  const value = process.env[name]?.trim();
   const parsed = value && /^\d+$/.test(value) ? Number(value) : NaN;
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 600_000;
-})();
+}
+export const ISSUE_IMPORT_POLL_INTERVAL_MS = pollIntervalFromEnv(
+  'ISSUE_IMPORT_POLL_INTERVAL_MS',
+);
+export const MERGE_REQUEST_POLL_INTERVAL_MS = pollIntervalFromEnv(
+  'MERGE_REQUEST_POLL_INTERVAL_MS',
+);
 function parseMaxHandoffLength(value: string | undefined): number {
   const configuredValue = value?.trim();
   const configuredLength =
@@ -120,6 +126,12 @@ export const KNOWLEDGE_DIR = path.resolve(DATA_ROOT, 'knowledge');
 // When not set (host mode), GROUPS_DIR is already a host path.
 export const HOST_GROUPS_DIR = process.env.CARAPA_GROUPS_HOST_DIR || GROUPS_DIR;
 export const PROMPTS_DIR = path.resolve(PROJECT_ROOT, 'prompts');
+// External modules ("plugins"): one directory per plugin, compiled into the
+// image at build time. See docs/MODULES.md.
+export const PLUGINS_DIR = path.resolve(
+  PROJECT_ROOT,
+  process.env.PLUGINS_DIR || 'plugins',
+);
 export const DEFAULT_SYSTEM_PROMPT_PATH = path.resolve(
   PROJECT_ROOT,
   'prompts',
@@ -359,11 +371,6 @@ export const CARAPA_WA_LINK_TOKEN = readSecret(
   'carapa_wa_link_token',
 );
 
-// carapa-mail MCP endpoint (direct-LLM connects here with the project's carapaMailToken).
-// Container-name convention as with MCP_WHATSAPP_URL; override for any topology.
-export const CARAPA_MAIL_MCP_URL =
-  process.env.CARAPA_MAIL_MCP_URL || 'http://carapa-mail-carapamail-1:3477/mcp';
-
 // Web Tools configuration
 export const SEARXNG_URL = process.env.SEARXNG_URL || 'http://searxng:8080';
 // Google-grounded Gemini fallback for web_search (api-relay, no API key).
@@ -461,6 +468,12 @@ export const SERVICE_WATCHER_FAILURE_THRESHOLD = parseInt(
 // '*' allows every origin and logs a warning at startup.
 export const CORS_ORIGIN = process.env.CORS_ORIGIN || '';
 
+// Comma-separated plugin names that are loaded but kept disabled.
+export const DISABLED_PLUGINS = (process.env.DISABLED_PLUGINS ?? '')
+  .split(',')
+  .map((name) => name.trim())
+  .filter(Boolean);
+
 // Objectives/SMART goals feature flag. Disabled by default; set to "true" or "1" to enable.
 export const ENABLE_OBJECTIVES = parseBooleanEnv(process.env.ENABLE_OBJECTIVES);
 
@@ -469,11 +482,11 @@ export const ENABLE_WHATSAPP = parseBooleanEnv(process.env.ENABLE_WHATSAPP);
 
 // Automatic transcript memory: the tool reflector runs after chats and tasks
 // through defaults.reflector. Also gates DirectLLM's manual /reflect command.
-// Disabled by default because it needs a configured model; set to "true" or
-// "1" to enable.
+// Enabled by default; set to "false" or "0" to turn it off. Without a
+// defaults.reflector runtime the automatic reflector is skipped (logged once).
 export const ENABLE_MEMORY_REFLECTOR = parseBooleanEnv(
   process.env.ENABLE_MEMORY_REFLECTOR,
-  false,
+  true,
 );
 
 // Persist each run's exact system prompt as session-transcripts/<runId>.system.txt.
@@ -489,10 +502,31 @@ export const ENABLE_RUN_SYSTEM_PROMPT_TRANSCRIPTS = parseBooleanEnv(
 export const REFLECTOR_CHUNK_TIMEOUT_MS =
   parseInt(process.env.REFLECTOR_CHUNK_TIMEOUT_MS || '', 10) || 300_000;
 
-/** Interval of the pending live reflector row sweep; 0 disables it. */
+/**
+ * Interval of the pending live reflector row sweep; 0 disables it.
+ * setInterval overflows above 2^31-1 ms (Bun then fires every 1 ms), so a
+ * larger value falls back to the default and is reported through
+ * REFLECTOR_PENDING_SWEEP_INTERVAL_ADJUSTED for one startup warning.
+ */
+const REFLECTOR_PENDING_SWEEP_INTERVAL_DEFAULT_MS = 120_000;
+const REFLECTOR_PENDING_SWEEP_INTERVAL_MAX_MS = 2_147_483_647;
+export const REFLECTOR_PENDING_SWEEP_INTERVAL_RAW =
+  process.env.REFLECTOR_PENDING_SWEEP_INTERVAL_MS?.trim();
+export const REFLECTOR_PENDING_SWEEP_INTERVAL_ADJUSTED = (() => {
+  const raw = REFLECTOR_PENDING_SWEEP_INTERVAL_RAW;
+  return (
+    raw !== undefined &&
+    /^\d+$/.test(raw) &&
+    Number(raw) > REFLECTOR_PENDING_SWEEP_INTERVAL_MAX_MS
+  );
+})();
 export const REFLECTOR_PENDING_SWEEP_INTERVAL_MS = (() => {
-  const value = process.env.REFLECTOR_PENDING_SWEEP_INTERVAL_MS?.trim();
-  return value && /^\d+$/.test(value) ? Number(value) : 120_000;
+  const value = REFLECTOR_PENDING_SWEEP_INTERVAL_RAW;
+  return value &&
+    /^\d+$/.test(value) &&
+    Number(value) <= REFLECTOR_PENDING_SWEEP_INTERVAL_MAX_MS
+    ? Number(value)
+    : REFLECTOR_PENDING_SWEEP_INTERVAL_DEFAULT_MS;
 })();
 
 // Video frame extraction settings
@@ -504,14 +538,7 @@ export const VIDEO_MAX_DURATION = parseInt(
   10,
 );
 
-// Path to the GitNexus repository registry (mounted from the gitnexus project)
-export const GITNEXUS_REGISTRY_PATH =
-  process.env.GITNEXUS_REGISTRY_PATH ||
-  path.resolve(DATA_DIR, 'gitnexus', 'registry.json');
-
 // Toolset feature flags (global defaults)
-// GitNexus needs a separately deployed hub, so it is opt-in (docker-compose.gitnexus.yml).
-export const ENABLE_GITNEXUS = process.env.ENABLE_GITNEXUS === 'true';
 export const ENABLE_KANBAN = process.env.ENABLE_KANBAN !== 'false';
 export const ENABLE_CHAT = process.env.ENABLE_CHAT !== 'false';
 export const ENABLE_MEMORY = process.env.ENABLE_MEMORY !== 'false';
@@ -638,6 +665,14 @@ export const MODEL_ROUTING_ENGINE: ModelRoutingEngine =
   process.env.MODEL_ROUTING_ENGINE === 'jev' ? 'jev' : 'off';
 
 /**
+ * Offer only runtimes whose provider account is connected (see
+ * `src/lib/runtime-availability.ts`). Set `false` when the relay serves its
+ * routes from environment keys instead of provider accounts.
+ */
+export const PROVIDER_ACCOUNT_GATING =
+  process.env.PROVIDER_ACCOUNT_GATING !== 'false';
+
+/**
  * URL prefixes (scheme + host + port + path) of runtimes that keep content on
  * this host. Anything not declared `locality` in board_agents and not matching
  * a prefix is treated as remote.
@@ -693,6 +728,18 @@ export const FCM_PROJECT_ID = process.env.FCM_PROJECT_ID || '';
 export const FCM_SERVICE_ACCOUNT_PATH =
   process.env.FCM_SERVICE_ACCOUNT_PATH || '';
 export const PUSH_ENABLED = !!(FCM_PROJECT_ID && FCM_SERVICE_ACCOUNT_PATH);
+
+// Web Push (RFC 8030/8292): the contact every push service requires from a
+// sender, `mailto:` + an address, or an https:// URL. Only a valid value
+// enables Web Push; an invalid one is reported once at boot (see index.ts).
+const webPushSubjectRaw = (process.env.WEB_PUSH_SUBJECT ?? '').trim();
+const webPushSubjectValid =
+  /^mailto:\S*@\S*$/.test(webPushSubjectRaw) ||
+  /^https:\/\/\S+$/.test(webPushSubjectRaw);
+export const WEB_PUSH_SUBJECT = webPushSubjectValid ? webPushSubjectRaw : '';
+export const WEB_PUSH_SUBJECT_INVALID =
+  webPushSubjectRaw !== '' && !webPushSubjectValid;
+export const WEB_PUSH_ENABLED = webPushSubjectValid;
 
 // Meeting recording languages for the Whisper language picker (see meeting-languages.ts).
 export const MEETING_LANGUAGES = parseMeetingLanguages(

@@ -8,13 +8,22 @@ import {
   ipcRoot,
   openIpcDirOrNullSync,
   readIpcTextSync,
+  writeIpcFileSync,
 } from '../../lib/ipc-fs.js';
 import { isPathInside } from '../../lib/path-containment.js';
+import { resolveMcpToolTarget } from '../../lib/mcp-app-view.js';
 import { isRecord } from '../../lib/type-guards.js';
 import { logger } from '../../logger.js';
 import type { ChunkData } from '../../stream/parsers.js';
-import { formatToolResult, formatToolUse } from '../../stream/agent-display.js';
-import { ingestTranscriptSpoolSync } from './transcript-append-service.js';
+import {
+  formatToolResult,
+  formatToolUse,
+  isOutputlessToolResult,
+} from '../../stream/agent-display.js';
+import {
+  ingestTranscriptSpoolSync,
+  readTranscriptSpoolIdentitySync,
+} from './transcript-append-service.js';
 
 const TERMINAL_RUN_STATUSES = ['completed', 'interrupted', 'failed'] as const;
 
@@ -216,6 +225,11 @@ export interface CarapaRunV1Summary {
   hasAssistantText: boolean;
   agentSuccess?: boolean;
   agentTerminalFailure?: boolean;
+  /**
+   * Question form of a run that completed while an interaction request stayed
+   * unanswered (never `answered` or `cancelled`): it waits for the user.
+   */
+  pendingQuestion?: string;
   session_id?: string;
   uuid?: string;
   total_tokens?: number;
@@ -239,10 +253,20 @@ export interface CarapaRunV1StreamState {
   terminal: boolean;
   sessionEmitted: boolean;
   toolNames: Map<string, string>;
+  /** Provider tool ids whose `started` event (the request) was emitted. */
+  startedToolIds: Set<string>;
+  /** Input of each started call, for resolving its completion to an MCP service. */
+  toolInputs: Map<string, Record<string, unknown>>;
+  /**
+   * Connected OAuth MCP services of the run's sandbox instance, when the list
+   * is cached. Completed calls that resolve against it get `mcp-app="1"`.
+   */
+  mcpAppServices?: () => Set<string> | undefined;
 }
 
 export function createCarapaRunV1StreamState(
   identityPrefix = '',
+  mcpAppServices?: () => Set<string> | undefined,
 ): CarapaRunV1StreamState {
   return {
     accumulatedMessages: new Map(),
@@ -250,6 +274,9 @@ export function createCarapaRunV1StreamState(
     terminal: false,
     sessionEmitted: false,
     toolNames: new Map(),
+    startedToolIds: new Set(),
+    toolInputs: new Map(),
+    mcpAppServices,
   };
 }
 
@@ -460,7 +487,7 @@ export function readCarapaRunV1Pair(
  * Build a document for {@link summarizeCarapaRunV1} from event lines fed one at
  * a time, so a spool of any size is validated with bounded memory. The
  * document keeps only what the summary reads: stream deltas, tool
- * input/output, plans, question text and every assistant message but the last
+ * input/output, plans, answers and every assistant message but the last
  * are dropped. It must not be used to project or replay the transcript.
  * `finish` throws on a malformed or non-terminal pair, like `parsePair`.
  */
@@ -505,11 +532,13 @@ export function createCarapaRunV1SummaryCollector(
       } else if (event.type === 'tool_call') {
         events.push({ type: 'tool_call', id: event.id, status: event.status });
       } else if (event.type === 'interaction') {
-        events.push({
-          type: 'interaction',
-          id: event.id,
-          status: event.status,
-        });
+        // A request keeps its questions: the summary shows them when the run
+        // ends while the request is still unanswered.
+        events.push(
+          event.status === 'requested'
+            ? event
+            : { type: 'interaction', id: event.id, status: event.status },
+        );
       } else if (event.type !== 'message_delta' && event.type !== 'plan') {
         events.push(event);
       }
@@ -563,6 +592,51 @@ function parsePair(
 }
 
 /**
+ * Repair an events spool whose last line has no trailing newline: an
+ * unparseable one is a write cut off mid-line and is dropped, a parseable one
+ * only gets its missing newline so appended events stay line-aligned. A
+ * corrupt line that is not the final one is left for parsePair to reject.
+ * In an IPC run dir the file is read and rewritten through the pinned dir.
+ */
+function dropTruncatedV1TailLine(
+  eventsFile: string,
+  dir: PinnedDir | null,
+): void {
+  const name = path.basename(eventsFile);
+  const text = dir
+    ? readIpcTextSync(dir, name, MAX_CONTAINED_BYTES, { rejectHardLinks: true })
+    : fs.existsSync(eventsFile)
+      ? fs.readFileSync(eventsFile, 'utf8')
+      : null;
+  if (!text || text.endsWith('\n')) return;
+  const lastNewline = text.lastIndexOf('\n');
+  let kept = text;
+  try {
+    parseCarapaRunV1Event(text.slice(lastNewline + 1));
+    kept = `${text}\n`;
+  } catch {
+    kept = text.slice(0, lastNewline + 1);
+  }
+  if (dir) {
+    writeIpcFileSync(dir, name, kept);
+    return;
+  }
+  const fd = fs.openSync(
+    eventsFile,
+    fs.constants.O_WRONLY |
+      fs.constants.O_CREAT |
+      fs.constants.O_TRUNC |
+      fs.constants.O_NOFOLLOW |
+      fs.constants.O_NONBLOCK,
+  );
+  try {
+    fs.writeFileSync(fd, kept);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/**
  * A sandbox stop can terminate the provider after it has written assistant
  * deltas but before it writes its terminal run event. Make that partial run
  * replayable instead of discarding the already-streamed response.
@@ -598,6 +672,11 @@ export function ensureCarapaRunV1Terminal(
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
       }
     }
+    // A runtime killed mid-write (or a replica pull that ended mid-line)
+    // leaves a truncated final line with no trailing newline. Drop it so the
+    // pair still parses; a corrupt line that is not the last one still fails
+    // in parsePair below.
+    dropTruncatedV1TailLine(eventsFile, dir);
     const document = dir
       ? readPinnedPair(dir, paths, { requireTerminal: false })
       : readCarapaRunV1Pair(paths, { requireTerminal: false });
@@ -683,25 +762,52 @@ function eventDisplayText(
   event: CarapaRunV1Event,
   toolNames: Map<string, string>,
   identityPrefix = '',
+  mcpApp?: {
+    services: Set<string>;
+    toolInputs: Map<string, Record<string, unknown>>;
+  },
 ): string {
   if (event.type === 'tool_call') {
-    if (event.name) toolNames.set(event.id, event.name);
+    // Holds only started tools, so a terminal event can tell it had no request.
+    const started = toolNames.has(event.id);
+    if (event.status === 'started' || (started && event.name)) {
+      toolNames.set(event.id, event.name ?? toolNames.get(event.id) ?? 'tool');
+    }
     const name = event.name ?? toolNames.get(event.id) ?? 'tool';
     const toolId = displayToolId(identityPrefix, event.id);
-    if (event.status === 'started') {
-      return formatToolUse(
+    const header = () =>
+      formatToolUse(
         name,
         asToolInput(event.input),
         undefined,
         undefined,
         toolId,
+        event.category,
       );
-    }
+    if (event.status === 'started') return header();
     if (event.status === 'completed' || event.status === 'failed') {
-      return formatToolResult(
-        displayToolOutput(event.output ?? event.error?.message),
-        event.status === 'failed',
-        toolId,
+      // Same resolution as the transcript projection, so a live and a reloaded
+      // answer carry the same `mcp-app="1"` markers.
+      const isMcpApp =
+        event.status === 'completed' &&
+        mcpApp !== undefined &&
+        resolveMcpToolTarget(
+          name,
+          mcpApp.services,
+          isRecord(event.input)
+            ? event.input
+            : (mcpApp.toolInputs.get(event.id) ?? {}),
+        ) !== null;
+      // Some harnesses (OpenCode `run --format json`) report a tool only once
+      // it finished; that event carries the request, so show its header too.
+      return (
+        (!started && event.name ? header() : '') +
+        formatToolResult(
+          displayToolOutput(event.output ?? event.error?.message),
+          event.status === 'failed',
+          toolId,
+          isMcpApp,
+        )
       );
     }
   }
@@ -806,14 +912,46 @@ export function emitCarapaRunV1Lines(
       const name = event.name ?? 'tool';
       onToolUse?.(name, asToolInput(event.input), event.id);
     }
+    if (event.type === 'tool_call' && event.status === 'started') {
+      state.startedToolIds.add(event.id);
+      // Only kept while a service list can resolve it; a call's input may be large.
+      if (state.mcpAppServices)
+        state.toolInputs.set(event.id, asToolInput(event.input));
+    }
+    // A harness resuming a session may finish a tool from an earlier run
+    // without a request in this one. Its outputless result has nothing to
+    // update, so keep it out of the message (the chat stays on "Thinking...").
+    if (
+      event.type === 'tool_call' &&
+      (event.status === 'completed' || event.status === 'failed') &&
+      !state.startedToolIds.has(event.id) &&
+      isOutputlessToolResult(
+        displayToolOutput(event.output ?? event.error?.message),
+      )
+    ) {
+      continue;
+    }
     if (event.type === 'interaction' && event.status === 'requested') {
       onInteractionRequest?.(event);
     }
+    const mcpAppServices =
+      event.type === 'tool_call' && event.status === 'completed'
+        ? state.mcpAppServices?.()
+        : undefined;
     const display = eventDisplayText(
       event,
       state.toolNames,
       state.identityPrefix,
+      mcpAppServices && {
+        services: mcpAppServices,
+        toolInputs: state.toolInputs,
+      },
     );
+    if (
+      event.type === 'tool_call' &&
+      (event.status === 'completed' || event.status === 'failed')
+    )
+      state.toolInputs.delete(event.id);
     if (display)
       onChunk({
         type: 'text',
@@ -836,6 +974,30 @@ export function emitCarapaRunV1Lines(
   }
 }
 
+/**
+ * ACP journal recovery between e154b2f8a and cae9a63c3 wrote Antigravity shell
+ * calls with the command as the tool name, `input.CommandLine` and no category.
+ * Project those legacy records as `other` so they render as Bash cards; every
+ * other runtime keeps its label (Claude, Cursor and Codex callers pass no
+ * category for tools that merely take a `CommandLine` argument).
+ */
+function legacyAcpShellCategory(
+  harness: string,
+  event: Extract<CarapaRunV1Event, { type: 'tool_call' }>,
+): { category: 'other' } | undefined {
+  if (
+    event.category !== undefined ||
+    (harness !== 'antigravity-acp' && harness !== 'agy-sdk')
+  ) {
+    return undefined;
+  }
+  const commandLine = asToolInput(event.input).CommandLine;
+  if (typeof commandLine === 'string' && event.name === commandLine) {
+    return { category: 'other' };
+  }
+  return undefined;
+}
+
 export function projectCarapaRunV1Entries(
   document: CarapaRunV1Document,
   metadata: Record<string, unknown> = {},
@@ -850,6 +1012,7 @@ export function projectCarapaRunV1Entries(
       rows.push({
         ...event,
         id: toolId,
+        ...legacyAcpShellCategory(document.manifest.harness, event),
         ...metadata,
       });
       continue;
@@ -883,6 +1046,40 @@ export function projectCarapaRunV1Entries(
   return rows;
 }
 
+/**
+ * The `tool_call` rows of a run still in progress, shaped like the rows
+ * `projectCarapaRunV1Entries` archives (display tool id, so the ids match what
+ * the live stream showed). Only complete lines count: the agent may be writing
+ * the last one. Empty when the run directory has no readable event stream.
+ */
+export function readLiveCarapaRunV1ToolCalls(
+  runDir: string,
+): Record<string, unknown>[] {
+  const paths = carapaRunV1Paths(runDir);
+  const dir = openIpcDirOrNullSync(runDir);
+  if (!dir) return [];
+  try {
+    const text = readIpcTextSync(
+      dir,
+      path.basename(paths.events),
+      MAX_CONTAINED_BYTES,
+      { rejectHardLinks: true },
+    );
+    const identityPrefix = text
+      ? readTranscriptSpoolIdentitySync(paths.events)
+      : null;
+    if (!text || !identityPrefix) return [];
+    return parseCarapaRunV1EventText(text.slice(0, text.lastIndexOf('\n') + 1))
+      .filter((event) => event.type === 'tool_call')
+      .map((event) => ({
+        ...event,
+        id: displayToolId(identityPrefix, event.id),
+      }));
+  } finally {
+    dir.closeSync();
+  }
+}
+
 export function summarizeCarapaRunV1(
   document: CarapaRunV1Document,
 ): CarapaRunV1Summary {
@@ -891,6 +1088,8 @@ export function summarizeCarapaRunV1(
   let terminalStatus: 'completed' | 'interrupted' | 'failed' | undefined;
   let lastAssistant: Extract<CarapaRunV1Event, { type: 'message' }> | undefined;
   let lastError: string | undefined;
+  let fatalError = false;
+  const openInteractions = new Map<string, CarapaRunV1Event>();
   let totals = {
     inputTokens: 0,
     outputTokens: 0,
@@ -911,7 +1110,14 @@ export function summarizeCarapaRunV1(
     }
     if (event.type === 'message' && event.role === 'assistant')
       lastAssistant = event;
-    if (event.type === 'error') lastError = event.message;
+    if (event.type === 'error') {
+      lastError = event.message;
+      fatalError ||= event.fatal;
+    }
+    if (event.type === 'interaction') {
+      if (event.status === 'requested') openInteractions.set(event.id, event);
+      else openInteractions.delete(event.id);
+    }
     if (event.type === 'tool_call') tools.add(event.id);
     if (event.type === 'usage') {
       cacheTtlSeconds = event.cacheTtlSeconds ?? cacheTtlSeconds;
@@ -946,6 +1152,12 @@ export function summarizeCarapaRunV1(
     }
   }
   const hasUsage = lastUsage !== undefined;
+  const pendingQuestion =
+    terminalStatus === 'completed'
+      ? [...openInteractions.values()]
+          .map((event) => eventDisplayText(event, new Map()))
+          .join('')
+      : '';
   return {
     // A failed provider can produce no assistant message at all. Preserve its
     // canonical error as the result so chat persistence has something durable
@@ -953,7 +1165,9 @@ export function summarizeCarapaRunV1(
     result: lastAssistant?.content ?? lastError ?? null,
     hasAssistantText: !!lastAssistant?.content.trim(),
     agentSuccess: terminalStatus === 'completed',
-    agentTerminalFailure: terminalStatus === 'failed',
+    // A fatal error fails the run whatever its terminal event says.
+    agentTerminalFailure: terminalStatus === 'failed' || fatalError,
+    ...(pendingQuestion && !fatalError ? { pendingQuestion } : {}),
     session_id: sessionId,
     uuid: lastAssistant?.id,
     model_name: model,

@@ -11,7 +11,8 @@ import { Task, StageDefinition, StageEntryEventRef } from '../types.js';
 import { getTask, updateTask, appendTaskReviewFeedback } from '../../../db.js';
 import { updateActiveRunReviewScore } from '../../../db/active-runs.js';
 import { appendTaskMessage } from '../../transcripts/transcript-store.js';
-import { broadcast } from '../../objectives/ws-events.js';
+import { broadcast } from '../../../ws-events.js';
+import { writeBackImportedIssue } from '../issue-write-back.js';
 import { logger } from '../../../logger.js';
 import { MAX_REVIEW_REJECTIONS_CAP } from '../../../config.js';
 import {
@@ -111,14 +112,16 @@ export interface ReviewContext {
   stageEntryEventRef?: StageEntryEventRef;
   beforeTransition?: (
     changes?: Parameters<typeof updateTask>[1],
+    options?: Parameters<typeof updateTask>[2],
   ) => Promise<boolean>;
   runTransition?: (operation: () => Promise<void>) => Promise<boolean>;
 }
 async function applyReviewTransition(
   ctx: ReviewContext,
   changes: Parameters<typeof updateTask>[1],
+  options?: Parameters<typeof updateTask>[2],
 ): Promise<boolean> {
-  if (ctx.beforeTransition) return ctx.beforeTransition(changes);
+  if (ctx.beforeTransition) return ctx.beforeTransition(changes, options);
   const extra = changes?.status
     ? ctx.transitionValues?.(changes.status)
     : undefined;
@@ -130,9 +133,10 @@ async function applyReviewTransition(
         {
           ...(changes?.custom_values ? {} : { mergeCustomValues: true }),
           ...(ctx.recoveryRunId ? { recoveryRunId: ctx.recoveryRunId } : {}),
+          ...options,
         },
       )
-    : await updateTask(ctx.task.id, changes);
+    : await updateTask(ctx.task.id, changes, options);
   if (ctx.stageEntryEventRef) {
     ctx.stageEntryEventRef.id = stageEntryEvent?.id;
   }
@@ -500,11 +504,24 @@ async function handleApproval(
     if (mergeResult.failureKind !== 'conflict') {
       const retryStageId = getInitialStage(stages)?.id ?? targetStatus;
       if (
-        !(await applyReviewTransition(ctx, {
-          status: retryStageId,
-          custom_values: newValues,
-          session_id: newSessionId,
-        }))
+        !(await applyReviewTransition(
+          ctx,
+          {
+            status: retryStageId,
+            custom_values: newValues,
+            session_id: newSessionId,
+            // Parked for a merge retry: the card gets the merge-pending marker
+            // unless it waits on the host (merge request) or a person
+            // (approval) instead of a local merge.
+            ...(mergeResult.failureKind === 'merge_request' ||
+            mergeResult.failureKind === 'approval_required'
+              ? {}
+              : { merge_pending_at: new Date().toISOString() }),
+          },
+          mergeResult.failureKind === 'merge_request'
+            ? { suppressStageEntryEvent: true }
+            : undefined,
+        ))
       )
         return;
       const mergeRetryContent =
@@ -513,8 +530,10 @@ async function handleApproval(
               parkedStageId: retryStageId,
               resume: true,
             })
-          : `**Review approved, merge pending** — the approved branch could not be merged because of an environment/operation error. ` +
-            `The task was paused in \`${retryStageId}\` so another reviewer is not started. Retry after correcting the merge environment.\n\n${mergeOutput}`;
+          : mergeResult.failureKind === 'merge_request'
+            ? mergeOutput
+            : `**Review approved, merge pending** — the approved branch could not be merged because of an environment/operation error. ` +
+              `The task was paused in \`${retryStageId}\` so another reviewer is not started. Retry after correcting the merge environment.\n\n${mergeOutput}`;
       const mergeRetryMsg = dependencies.appendTaskMessage(task.project_id, {
         task_id: task.id,
         role: 'system',
@@ -727,6 +746,7 @@ export async function completeApprovedMerge(
       type: 'task_completed',
       payload: { task_id: task.id, project_id: task.project_id },
     });
+    void writeBackImportedIssue(task.id);
     dependencies.publishEvent(
       dependencies.resolveBrainUrl(dependencies.resolveBrainContainer(group)),
       {
@@ -850,12 +870,17 @@ async function handleRejection(
     // it runs on entry), then explicit Backlog, then the first queue stage.
     const questionStageId = getTestingBlockedStage(stages)?.id ?? rejectStageId;
     if (
-      !(await applyReviewTransition(ctx, {
-        status: questionStageId,
-        custom_values: newValues,
-        session_id: task.session_id || '',
-        last_agent_name: task.last_agent_name || '',
-      }))
+      !(await applyReviewTransition(
+        ctx,
+        {
+          status: questionStageId,
+          custom_values: newValues,
+          session_id: task.session_id || '',
+          last_agent_name: task.last_agent_name || '',
+        },
+        // publishReviewQuestionAndNotify publishes the brain event next.
+        { awaitObjectiveEvent: true },
+      ))
     )
       return;
 

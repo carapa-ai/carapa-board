@@ -1225,6 +1225,34 @@ describe('POST /api/projects/:pid/tasks', () => {
       0,
     );
   });
+
+  test('refuses a fractional, out-of-range or non-numeric priority on POST and PATCH', async () => {
+    const task = await createTask(
+      taskFixture({ project_id: PROJ, priority: 7 }),
+    );
+    const error =
+      'priority must be an integer between -2147483648 and 2147483647';
+
+    for (const priority of [3.5, 2147483648, '3']) {
+      const created = await apiPost(`/projects/${PROJ}/tasks`, {
+        title: 'Bad priority task',
+        priority,
+      });
+      expect(created.status).toBe(400);
+      expect(await created.json()).toEqual({ error });
+
+      const patched = await apiPatch(`/projects/${PROJ}/tasks/${task.id}`, {
+        priority,
+      });
+      expect(patched.status).toBe(400);
+      expect(await patched.json()).toEqual({ error });
+    }
+
+    expect((await getTasksByProject(PROJ)).map((t) => t.title)).not.toContain(
+      'Bad priority task',
+    );
+    expect((await getTask(task.id))?.priority).toBe(7);
+  });
 });
 
 describe('task objective_id ownership over HTTP', () => {
@@ -3847,6 +3875,79 @@ describe('PATCH /api/projects/:pid/tasks/bulk', () => {
       expect(drains).toEqual([PROJ]);
     } finally {
       _testOnlySetTaskQueueDrainRunner(null);
+    }
+  });
+
+  test('a conflicted bulk completion sends the card to the first executable stage with one rework prompt', async () => {
+    const originalSettings = getGroupByFolder(PROJ)?.settings;
+    await updateGroup(PROJ_JID, {
+      settings: {
+        ...originalSettings,
+        taskCheckoutMode: 'worktree',
+        repositoryLocation: '/host/repo',
+      },
+    });
+    const task = await createTask(
+      taskFixture({
+        project_id: PROJ,
+        status: 'backlog',
+        branch_name: 'task/conflict-completion',
+        worktree_path: '/host/repo/.worktrees/task/conflict-completion',
+      }),
+    );
+    const conflictOutput =
+      'CONFLICT (content): Merge conflict in a.ts\nAutomatic merge failed; fix conflicts and then commit the result.';
+    sandboxBranchHandler = async (action) => ({
+      stdout:
+        action === 'merge'
+          ? conflictOutput
+          : JSON.stringify({ repositories: [] }),
+      isError: action === 'merge',
+    });
+    const drains: string[] = [];
+    _testOnlySetTaskQueueDrainRunner(async (projectId) => {
+      drains.push(projectId);
+    });
+    try {
+      const res = await apiPatch(`/projects/${PROJ}/tasks/bulk`, {
+        ids: [task.id],
+        status: 'completed',
+      });
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as {
+        ok: boolean;
+        mergeFailures: Array<{ task_id: string; error: string }>;
+      };
+      expect(body.ok).toBe(false);
+      expect(body.mergeFailures).toHaveLength(1);
+      expect(body.mergeFailures[0]!.task_id).toBe(task.id);
+      expect(body.mergeFailures[0]!.error).toContain('in_progress');
+
+      const updated = await getTask(task.id);
+      expect(updated?.status).toBe('in_progress');
+      expect(updated?.completed_at).toBeNull();
+      expect(updated?.merge_pending_at).toBeNull();
+      expect(updated?.lastTriggeredAt).toBeString();
+      expect(drains).toEqual([PROJ]);
+
+      const messages = readTaskMessages(PROJ, task.id);
+      const prompts = messages.filter(
+        (message) => message.entry_type === 'stage_prompt',
+      );
+      expect(prompts).toHaveLength(1);
+      expect(prompts[0]!.target_stage).toBe('in_progress');
+      expect(
+        prompts[0]!.content.startsWith('## Merge conflict to resolve'),
+      ).toBe(true);
+      expect(prompts[0]!.content).toContain('CONFLICT (content)');
+      expect(
+        messages.some((message) =>
+          message.content.includes('**Manual completion merge failed**'),
+        ),
+      ).toBe(false);
+    } finally {
+      _testOnlySetTaskQueueDrainRunner(null);
+      await updateGroup(PROJ_JID, { settings: originalSettings });
     }
   });
 

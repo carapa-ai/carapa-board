@@ -19,7 +19,7 @@ test('objective and project turns share admission, stopping, and canonical histo
     const transcripts = await import(root + '/src/group-dir.ts');
     const store = await import(root + '/src/modules/transcripts/transcript-store.ts');
     const { default: chatRouter } = await import(root + '/src/routes/conversations.ts');
-    const ws = await import(root + '/src/modules/objectives/ws-events.ts');
+    const ws = await import(root + '/src/ws-events.ts');
     await db.initDatabase(':memory:');
     const { drizzleDbRef } = await import(root + '/src/db/drizzle-client.ts');
     const handle = drizzleDbRef.current;

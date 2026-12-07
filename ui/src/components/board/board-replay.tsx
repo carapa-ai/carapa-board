@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import { History, Pause, Play, RotateCcw, X } from 'lucide-react';
 import { Select, SelectItem } from '@/components/ui/select';
 import { fetchBoardReplay } from '@/lib/api';
@@ -11,6 +12,7 @@ import {
   replayDurationMs,
   replayRunsAt,
 } from './board-replay-state';
+import { uiLocale } from '@/lib/i18n';
 
 const SPEEDS = [0.5, 1, 2, 4, 8] as const;
 
@@ -53,6 +55,7 @@ export function BoardReplayPlayer({
   onExit,
   onFrame,
 }: BoardReplayPlayerProps) {
+  const { t } = useTranslation('board-automations');
   const fromMs = new Date(range.from).getTime();
   const toMs = new Date(range.to).getTime();
   const validRange =
@@ -126,22 +129,22 @@ export function BoardReplayPlayer({
 
   const presets = useMemo(
     () => [
-      { label: '1h', hours: 1 },
-      { label: '6h', hours: 6 },
-      { label: '24h', hours: 24 },
-      { label: '7d', hours: 24 * 7 },
+      { label: t('replay.preset1h'), hours: 1 },
+      { label: t('replay.preset6h'), hours: 6 },
+      { label: t('replay.preset24h'), hours: 24 },
+      { label: t('replay.preset7d'), hours: 24 * 7 },
     ],
-    [],
+    [t],
   );
 
   return (
     <div className="mx-4 mt-3 rounded-lg border border-primary/30 bg-card px-3 py-2 shadow-sm flex-shrink-0">
       <div className="flex items-center gap-2 flex-wrap">
         <History className="size-4 text-primary" />
-        <span className="text-sm font-medium">Board replay</span>
+        <span className="text-sm font-medium">{t('replay.title')}</span>
         {presets.map((preset) => (
           <Button
-            key={preset.label}
+            key={preset.hours}
             size="sm"
             variant="ghost"
             className="px-2 text-xs"
@@ -152,7 +155,7 @@ export function BoardReplayPlayer({
         ))}
         <Input
           type="datetime-local"
-          aria-label="Replay start"
+          aria-label={t('replay.start')}
           value={localInputValue(range.from)}
           onChange={(event) => {
             const from = inputIso(event.target.value);
@@ -161,10 +164,10 @@ export function BoardReplayPlayer({
           compact
           className="w-auto"
         />
-        <span className="text-xs text-muted-foreground">to</span>
+        <span className="text-xs text-muted-foreground">{t('replay.to')}</span>
         <Input
           type="datetime-local"
-          aria-label="Replay end"
+          aria-label={t('replay.end')}
           value={localInputValue(range.to)}
           onChange={(event) => {
             const to = inputIso(event.target.value);
@@ -179,7 +182,7 @@ export function BoardReplayPlayer({
           className="ml-auto h-8 gap-1"
           onClick={onExit}
         >
-          <X className="size-3.5" /> Exit
+          <X className="size-3.5" /> {t('replay.exit')}
         </Button>
       </div>
 
@@ -189,7 +192,7 @@ export function BoardReplayPlayer({
           variant="outline"
           className="size-8"
           disabled={isLoading || !!error || !validRange}
-          aria-label={playing ? 'Pause replay' : 'Play replay'}
+          aria-label={playing ? t('replay.pause') : t('replay.play')}
           onClick={() => {
             if (at >= toMs) setAt(fromMs);
             lastTick.current = null;
@@ -206,7 +209,7 @@ export function BoardReplayPlayer({
           size="icon"
           variant="ghost"
           className="size-8"
-          aria-label="Reset replay"
+          aria-label={t('replay.reset')}
           onClick={() => {
             setPlaying(false);
             setAt(fromMs);
@@ -228,11 +231,11 @@ export function BoardReplayPlayer({
           className="min-w-[180px] flex-1 accent-primary"
         />
         <span className="min-w-[165px] text-right text-xs tabular-nums text-muted-foreground">
-          {new Date(at).toLocaleString()}
+          {new Date(at).toLocaleString(uiLocale())}
         </span>
         <Select
           compact
-          aria-label="Replay speed"
+          aria-label={t('replay.speed')}
           value={String(speed)}
           onValueChange={(nextValue) => setSpeed(Number(nextValue))}
         >
@@ -250,23 +253,22 @@ export function BoardReplayPlayer({
         runsLimited ||
         (data && data.events.length === 0 && data.runs.length === 0)) && (
         <div className="mt-1.5 text-xs text-muted-foreground">
-          {isLoading && 'Loading replay…'}
+          {isLoading && t('replay.loading')}
           {error &&
-            `Could not load replay: ${error instanceof Error ? error.message : String(error)}`}
+            t('replay.loadError', {
+              message: error instanceof Error ? error.message : String(error),
+            })}
           {!isLoading &&
             !error &&
             exactLimited &&
-            ' Exact board changes are available only from the recorded-history boundary.'}
-          {!isLoading &&
-            !error &&
-            runsLimited &&
-            ' Recorded run history for this project starts inside the selected period.'}
+            ` ${t('replay.exactLimited')}`}
+          {!isLoading && !error && runsLimited && ` ${t('replay.runsLimited')}`}
           {!isLoading &&
             !error &&
             data &&
             data.events.length === 0 &&
             data.runs.length === 0 &&
-            ' No recorded activity in this period.'}
+            ` ${t('replay.empty')}`}
         </div>
       )}
     </div>

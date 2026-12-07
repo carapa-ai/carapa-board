@@ -1,0 +1,442 @@
+{
+  "stageNote": {
+    "updated": "Nota etapei a fost actualizată.",
+    "cleared": "Nota etapei a fost ștearsă.",
+    "updateError": "Nota etapei nu a putut fi actualizată.",
+    "updatedAgo": "Actualizat {{time}}",
+    "editLabel": "Editează nota persistentă a etapei {{stage}}",
+    "clear": "Șterge nota",
+    "saved": "Nota etapei a fost salvată.",
+    "saveError": "Nota etapei nu a putut fi salvată.",
+    "stageForNew": "Etapa pentru nota persistentă nouă",
+    "label": "Notă persistentă de etapă",
+    "placeholder": "Adaugă o notă persistentă pentru această etapă…",
+    "save": "Salvează nota"
+  },
+  "stageId": "ID etapă: {{id}}",
+  "runDivider": {
+    "run": "Rulare {{number}}",
+    "cacheHitActive": "{{pct}}% cache hit (Anthropic cache_control activ)",
+    "cacheHitUnderlying": "{{pct}}% cache hit la o rulare {{path}} — din API-ul subiacent, nu de la panou",
+    "runId": "ID rulare (director pe disc: {{dir}})"
+  },
+  "lazyBubble": {
+    "large": "Mesaj istoric mare ({{size}} KB) — apasă pentru afișare"
+  },
+  "streamingOutput": {
+    "loadErrorDetail": "Ieșirea anterioară nu a putut fi încărcată: {{message}}",
+    "loadError": "Ieșirea anterioară nu a putut fi încărcată",
+    "loading": "Se încarcă ieșirea anterioară…",
+    "load": "Încarcă ieșirea anterioară"
+  },
+  "changes": {
+    "loadError": "Modificările nu au putut fi încărcate"
+  },
+  "defaultBranch": {
+    "title": "Branch implicit",
+    "titleWithName": "Branch implicit: {{branch}}",
+    "refresh": "Reîmprospătează",
+    "loading": "Se încarcă starea branch-ului implicit…",
+    "statusErrorDetail": "Starea nu este disponibilă: {{message}}",
+    "statusError": "Starea nu este disponibilă.",
+    "unresolved": "Un merge/rebase nerezolvat trebuie rezolvat înainte de a face din nou merge.",
+    "upToDate": "La zi.",
+    "behind_one": "Lipsește {{count}} commit din {{branch}} în această sarcină.",
+    "behind_other": "Lipsesc {{count}} de commituri din {{branch}} în această sarcină.",
+    "behind_few": "Lipsesc {{count}} commituri din {{branch}} în această sarcină.",
+    "dirty": "Fă commit sau mută din worktree modificările urmărite, în staging și neurmărite înainte de merge.",
+    "merging": "Se face merge…",
+    "merge": "Merge {{branch}} în sarcină",
+    "mergingNotifying": "Se face merge și se notifică agentul…",
+    "result": {
+      "merged": "Merge efectuat în sarcină.",
+      "conflicted": "Conflictele de merge trebuie rezolvate.",
+      "uncommitted": "Merge-ul trebuie verificat și finalizat cu un commit de merge.",
+      "interrupted": "Merge întrerupt; verifică worktree-ul sarcinii înainte de a reîncerca.",
+      "upToDate": "Deja la zi; nu s-a trimis nicio notificare.",
+      "failed": "Merge-ul Git a eșuat."
+    },
+    "delivery": {
+      "steered": "Agentul a fost notificat prin steering.",
+      "queued": "Instrucțiunea pentru agent a fost pusă în coadă pentru următoarea execuție."
+    }
+  },
+  "recordings": {
+    "stopLabel": "Oprește înregistrarea {{filename}}",
+    "playLabel": "Redă înregistrarea {{filename}}",
+    "deleteLabel": "Șterge înregistrarea {{filename}}",
+    "delete": "Șterge înregistrarea",
+    "deleted_one": "{{count}} înregistrare ștearsă, {{freed}} eliberați.",
+    "deleted_other": "{{count}} de înregistrări șterse, {{freed}} eliberați.",
+    "deleted_few": "{{count}} înregistrări șterse, {{freed}} eliberați.",
+    "deleteError": "Înregistrările sarcinii nu au putut fi șterse.",
+    "title": "Înregistrări",
+    "description": "Înregistrări ale browserului făcute în timpul rulării acestei sarcini.",
+    "deleteAll": "Șterge tot",
+    "loading": "Se încarcă înregistrările…",
+    "loadError": "Înregistrările nu au putut fi încărcate",
+    "empty": "Încă nu există înregistrări pentru această sarcină.",
+    "deleteAllTitle": "Ștergi toate înregistrările?",
+    "deleteTitle": "Ștergi înregistrarea?",
+    "deleteAllMessage_one": "Se va șterge definitiv {{count}} înregistrare a acestei sarcini.",
+    "deleteAllMessage_other": "Se vor șterge definitiv toate cele {{count}} de înregistrări ale acestei sarcini.",
+    "deleteAllMessage_few": "Se vor șterge definitiv toate cele {{count}} înregistrări ale acestei sarcini.",
+    "deleteMessage": "Se va șterge definitiv {{name}}.",
+    "thisRecording": "această înregistrare",
+    "deleteAllConfirm": "Șterge toate înregistrările"
+  },
+  "description": {
+    "title": "Descriere",
+    "cancelEdit": "Anulează editarea descrierii",
+    "edit": "Editează descrierea",
+    "editShort": "Editează",
+    "aiTitle": "Generează o ciornă AI pentru această descriere",
+    "aiEdit": "Editare AI",
+    "placeholder": "Descrie sarcina…",
+    "save": "Salvează descrierea",
+    "empty": "Nu există descriere.",
+    "editEmpty": "Adaugă o descriere"
+  },
+  "externalIssue": {
+    "syncedWithComments_one": "Problema {{host}} și {{count}} comentariu nou au fost sincronizate.",
+    "syncedWithComments_other": "Problema {{host}} și {{count}} de comentarii noi au fost sincronizate.",
+    "syncedWithComments_few": "Problema {{host}} și {{count}} comentarii noi au fost sincronizate.",
+    "upToDate": "Problema {{host}} este la zi.",
+    "syncError": "Problema {{host}} nu a putut fi sincronizată.",
+    "sync": "Sincronizează {{host}}"
+  },
+  "sourceRun": {
+    "noLink": "Rularea sursă nu are o sarcină sau conversație asociată.",
+    "openError": "Rularea sursă nu a putut fi deschisă."
+  },
+  "chatAboutTask": {
+    "error": "Nu s-a putut începe o conversație nouă pentru această sarcină.",
+    "aboutTask": "Discută despre sarcină"
+  },
+  "sendMessage": {
+    "errorDetail": "Mesajul nu a putut fi trimis: {{message}}",
+    "error": "Mesajul nu a putut fi trimis."
+  },
+  "deleteTask": {
+    "message": "Această acțiune nu poate fi anulată.",
+    "title": "Ștergi această sarcină?"
+  },
+  "stoppedByUser": "Oprit de utilizator",
+  "steering": {
+    "steered": "Mesajul a fost direcționat în rularea curentă.",
+    "queued": "Mesajul a fost pus în coadă pentru continuare."
+  },
+  "notFound": {
+    "title": "Sarcina nu a fost găsită",
+    "description": "Această sarcină poate fi ștearsă, arhivată sau să aparțină altui proiect."
+  },
+  "dialog": {
+    "waitForDescription": "Așteaptă finalizarea actualizării descrierii",
+    "copyTaskId": "Copiază ID-ul sarcinii",
+    "copyLink": "Copiază linkul",
+    "linkCopied": "Link copiat în clipboard",
+    "linkCopyError": "Linkul nu a putut fi copiat",
+    "description": "Detaliile sarcinii, descrierea, etapa și transcrierea rulării.",
+    "sourceConversation": "Conversația sursă",
+    "sourceRun": "Rularea sursă"
+  },
+  "header": {
+    "stage": {
+      "label": "Etapă",
+      "merging": "Așteaptă finalizarea merge-ului înainte de a muta această sarcină.",
+      "forkedParent": "Această sarcină-părinte A/B nu poate fi mutată; variantele ei rulează separat."
+    },
+    "phase": {
+      "running": "Rulează",
+      "preparing": "Se pregătește",
+      "queued": "În coadă",
+      "stalled": "Blocată",
+      "stalledHint": "Oprită din cauza timeout-ului de inactivitate (fără ieșire de la agent)",
+      "error": "Ultima rulare a eșuat"
+    },
+    "stop": "Oprește",
+    "queueHint": "Pune în coadă → {{stage}}",
+    "moreActions": "Acțiuni sarcină"
+  },
+  "navigation": {
+    "openPrevious": "Deschide sarcina anterioară: {{title}}",
+    "previous": "Anterioară: {{title}} (Alt+← sau [)",
+    "noPrevious": "Nicio sarcină anterioară în această etapă (Alt+← sau [)",
+    "openNext": "Deschide sarcina următoare: {{title}}",
+    "next": "Următoarea: {{title}} (Alt+→ sau ])",
+    "noNext": "Nicio sarcină următoare în această etapă (Alt+→ sau ])"
+  },
+  "fields": {
+    "taskTitle": "Titlul sarcinii",
+    "title": "Titlu",
+    "priority": "Prioritate",
+    "priorityNext": "Următoarea la rând",
+    "priorityTop": "Prioritate maximă",
+    "executeInStage": "Execută în etapă"
+  },
+  "properties": {
+    "label": "Proprietățile sarcinii",
+    "toggleShow": "Afișează panoul de proprietăți",
+    "toggleHide": "Ascunde panoul de proprietăți",
+    "execution": "Execuție",
+    "dependencies": "Dependențe",
+    "pipelineOverrides": "Suprascrieri de pipeline",
+    "info": "Info și utilizare"
+  },
+  "dependencies": {
+    "count": "Depinde de {{number}}",
+    "placeholder": "Depinde de…",
+    "projectTasks": "Sarcinile proiectului",
+    "showingCurrent": "Se afișează doar sarcinile curente",
+    "showingAll": "Se afișează toate sarcinile",
+    "search": "Caută sarcini...",
+    "clearSelection": "Șterge selecția",
+    "noMatches": "Nu s-au găsit sarcini pentru „{{query}}”",
+    "tryDisablingFilter": "Încearcă să dezactivezi filtrul „Doar curente”",
+    "label": "Depinde de:",
+    "blocks": "Blochează:",
+    "remove": "Elimină dependența {{title}}",
+    "open": "Deschide sarcina: {{title}}",
+    "openStage": "Deschide sarcina: {{title}} ({{stage}})"
+  },
+  "skipStages": {
+    "count": "Omite {{number}}",
+    "placeholder": "Omite etape…",
+    "title": "Omite la avansarea automată",
+    "clearAll": "Șterge tot",
+    "hint": "Aceste etape vor fi omise la avansarea automată. Mutările manuale și schimbările de etapă făcute de agent prin update_task funcționează în continuare normal.",
+    "label": "Omite la avansarea automată:",
+    "remove": "Elimină din lista de omitere",
+    "removeNamed": "Elimină {{title}} din lista de omitere"
+  },
+  "usage": {
+    "outputTitle": "ieșire: {{tokens}}",
+    "out": "{{tokens}} ieșire",
+    "cacheWrite": "scriere în cache: {{tokens}}",
+    "cacheRead": "citire din cache: {{tokens}}",
+    "cacheActiveTitle": "Cache de prompt Anthropic — marcajele cache_control ale panoului sunt active pentru această rulare",
+    "cacheUnderlyingTitle": "Statistici cache din apelul API subiacent. La rulările CLI nu sunt controlate de marcajele cache_control ale panoului.",
+    "cacheHitBoardTitle": "{{pct}}% din intrarea care poate fi pusă în cache a venit din cache-ul Anthropic în această rulare (controlat de panou)",
+    "cacheHitUnderlyingTitle": "{{pct}}% cache hit la o rulare {{path}} — aceste statistici provin din apelul API subiacent, nu din marcajele cache_control ale panoului",
+    "cachePct": "{{pct}}% cache",
+    "approxTokens_one": "~{{tokens}} token",
+    "approxTokens_few": "~{{tokens}} tokeni",
+    "approxTokens_other": "~{{tokens}} de tokeni",
+    "calls_one": "{{count}} apel",
+    "calls_other": "{{count}} de apeluri",
+    "calls_few": "{{count}} apeluri",
+    "total": "{{cost}} total",
+    "estimatedTitle": "Total estimat de tokeni din toate mesajele",
+    "inputTitle": "intrare: {{tokens}}",
+    "runCacheHitBoardTitle": "{{pct}}% cache hit (controlat de panou — Anthropic cache_control activ)",
+    "runCacheHitUnderlyingTitle": "{{pct}}% cache hit la o rulare {{path}} — statisticile provin din apelul API subiacent, nu din marcajele cache_control ale panoului",
+    "contextSnapshot_one": "Instantaneu al ferestrei de context: {{tokens}} token",
+    "contextSnapshot_few": "Instantaneu al ferestrei de context: {{tokens}} tokeni",
+    "contextSnapshot_other": "Instantaneu al ferestrei de context: {{tokens}} de tokeni",
+    "olderEstimateTitle": "Estimare mai veche — detalierea nu este disponibilă",
+    "toolCallsTitle": "Apeluri de instrumente efectuate",
+    "details": "Detalii de utilizare",
+    "detailsTitle": "Utilizarea rulării",
+    "labels": {
+      "output": "Tokeni de ieșire",
+      "cumulativeInput": "Tokeni de intrare (cumulat)",
+      "cacheWrite": "Scriere în cache ↑",
+      "cacheRead": "Citire din cache ↓",
+      "cacheHit": "Cache hit",
+      "context": "Context activ",
+      "toolCalls": "Apeluri de instrumente",
+      "totalCost": "Cost total",
+      "estimate": "Tokeni estimați"
+    }
+  },
+  "archiveTask": {
+    "message": "Worktree-ul și orice modificări necomise din el vor fi eliminate.",
+    "title": "Arhivezi această sarcină?",
+    "confirm": "Arhivează",
+    "restore": "Restaurează"
+  },
+  "moveTask": {
+    "button": "Mută în proiect",
+    "dialogTitle": "Mută sarcina în alt proiect",
+    "description": "Doar sarcinile aflate într-o etapă de backlog/coadă pot fi mutate. Istoricul conversației sarcinii va începe gol aici — transcrierea originală rămâne în spațiul de stocare al proiectului sursă. Dependențele care nu există în proiectul țintă vor fi eliminate.",
+    "pickerLabel": "Mută sarcina în proiect"
+  },
+  "abVariant": "Varianta {{label}}",
+  "meta": {
+    "branch": "Branch:",
+    "copyBranch": "Copiază numele branch-ului",
+    "owner": "Proprietar",
+    "ownerName": "Proprietar: {{name}}",
+    "ownerUnavailable": "Proprietar indisponibil",
+    "unknown": "Necunoscut",
+    "triggeredBy": "Declanșat de",
+    "triggeredByName": "Declanșat de: {{name}}",
+    "automation": "Automatizare",
+    "created": "Creat {{time}}",
+    "lastRun": "Ultima rulare {{time}}",
+    "executionDuration": "Durata execuției"
+  },
+  "tabs": {
+    "label": "Secțiunile sarcinii",
+    "details": "Detalii",
+    "chat": "Chat",
+    "history": "Istoric",
+    "runHistory": "Istoric rulări",
+    "changes": "Modificări",
+    "recordings": "Înregistrări",
+    "live": "Sarcina rulează"
+  },
+  "chat": {
+    "loadOlder": "Derulează în sus pentru mesajele mai vechi",
+    "preparingWorktree": "Se pregătește worktree-ul… Agentul pornește imediat ce este gata.",
+    "waitingInQueue": "Se așteaptă în coadă…",
+    "agentRunning": "Agentul rulează…",
+    "loadingMessages": "Se încarcă mesajele…",
+    "empty": "Încă nu există mesaje. Scrie un prompt mai jos pentru a pune această sarcină în coadă."
+  },
+  "history": {
+    "loadError": "Istoricul rulărilor nu a putut fi încărcat",
+    "unknownError": "Eroare necunoscută",
+    "loading": "Se încarcă istoricul rulărilor…",
+    "stageNotes": "Note persistente de etapă",
+    "addNote": "Adaugă notă",
+    "noStageNotes": "Încă nu există note persistente de etapă.",
+    "noLogs": "Încă nu există jurnale de execuție pentru această sarcină.",
+    "pastExecutions": "Execuții anterioare",
+    "stageNotRecorded": "Etapa nu a fost înregistrată pentru această rulare",
+    "runId": "ID rulare: {{id}}",
+    "session": "Sesiune: {{id}}"
+  },
+  "fork": {
+    "forking": "Se creează o ramificație a conversației de aici:",
+    "placeholder": "Ce ar trebui să facă diferit fork-ul?",
+    "label": "Fork"
+  },
+  "composer": {
+    "followUp": "Mesaj de continuare…",
+    "describeTask": "Descrie sarcina… (lipește capturi de ecran cu Ctrl+V)",
+    "extraInstructions": "Instrucțiuni suplimentare opționale… (lasă gol pentru a rula descrierea)",
+    "attachFiles": "Atașează fișiere",
+    "hintQueue": "Coadă → {{queue}}. Backlog → {{backlog}}. ↵ pentru a executa · ⇧↵ pentru linie nouă",
+    "hintSend": "Trimite adaugă un mesaj. ↵ pentru a executa · ⇧↵ pentru linie nouă",
+    "stageBacklog": "backlog",
+    "stageActive": "activă",
+    "backlog": "Backlog",
+    "queue": "Coadă",
+    "rerun": "Rerulează",
+    "continue": "Continuă",
+    "continueHint": "Păstrează istoricul conversației, adaugă o rulare nouă",
+    "freshSession": "Continuă într-o sesiune nouă",
+    "freshSessionHint": "Păstrează worktree-ul, retrimite tot contextul sarcinii",
+    "startOver": "Reia de la zero",
+    "startOverHint": "Șterge istoricul, resetează worktree-ul și pune în coadă",
+    "stop": "Oprește",
+    "send": "Trimite"
+  },
+  "actionCannotBeUndone": "Această acțiune nu poate fi anulată.",
+  "aiDescription": {
+    "title": "Editează descrierea cu AI",
+    "openInChat": "Deschide în chat",
+    "openInChatTitle": "Deschide un chat nou cu această sarcină drept context",
+    "closeTitleSaving": "Se salvează ciorna",
+    "closeTitleDiscard": "Renunță și închide",
+    "closeLabel": "Închide editarea cu AI",
+    "generating": "Se generează ciorna…",
+    "generateFailed": "Nu s-a putut genera o ciornă",
+    "saveFailed": "Nu s-a putut salva ciorna",
+    "retry": "Reîncearcă",
+    "retryGenerateTitle": "Reîncearcă cu aceeași instrucțiune",
+    "retrySaveTitle": "Reîncearcă salvarea acestei ciorne",
+    "proposedHeading": "Descriere propusă (încă nesalvată)",
+    "currentHeading": "Descrierea curentă",
+    "noDescription": "Nicio descriere încă.",
+    "discard": "Renunță",
+    "applyTitle": {
+      "running": "Actualizarea descrierii este blocată cât timp o rulare este activă",
+      "updatePending": "Așteaptă să se termine cealaltă actualizare a sarcinii",
+      "ready": "Salvează această ciornă ca descriere a sarcinii"
+    },
+    "apply": "Aplică",
+    "applying": "Se salvează…",
+    "placeholder": {
+      "idle": "ex. adaugă criterii de acceptare, restrânge domeniul",
+      "refine": "Rafinează ciorna, ex. fă-o mai scurtă"
+    },
+    "instructionLabel": "Instrucțiune",
+    "refineInstructionLabel": "Instrucțiune de rafinare",
+    "sendTitle": {
+      "saving": "Se salvează ciorna curentă",
+      "refine": "Rafinează ciorna",
+      "generate": "Generează ciorna"
+    },
+    "send": "Trimite",
+    "refine": "Rafinează"
+  },
+  "runHistoryEntry": {
+    "status": {
+      "success": "reușită",
+      "error": "eroare",
+      "stopped": "oprită",
+      "running": "rulează",
+      "finalizing": "se finalizează",
+      "completed": "finalizată",
+      "timeout": "timp expirat",
+      "stalled": "blocată",
+      "passed": "trecut",
+      "failed": "eșuat",
+      "blocked": "blocat"
+    },
+    "model": "Model:",
+    "tokens_one": "~{{tokens}} token",
+    "tokens_few": "~{{tokens}} tokeni",
+    "tokens_other": "~{{tokens}} de tokeni",
+    "runIdTitle": "ID rulare: {{id}}",
+    "costTitle": "Costul măsurat pentru această rulare",
+    "jumpTitle": "Sari la această rulare în chat",
+    "reviewScoreTitle": "Scor de revizuire"
+  },
+  "stageDuration": {
+    "heading": "Timp pe etapă",
+    "empty": "Încă nu există timp de rulare măsurabil.",
+    "unknownLabel": "Necunoscută",
+    "unknownStageTitle": "Etapă necunoscută"
+  },
+  "reviewTesting": {
+    "heading": "Revizuire și testare",
+    "openInChat": "Deschide în chat",
+    "verdict": {
+      "review": {
+        "approved": "Revizuire aprobată",
+        "rejected": "Revizuire respinsă",
+        "passed": "Revizuire trecută",
+        "failed": "Revizuire eșuată",
+        "blocked": "Revizuire blocată"
+      },
+      "testing": {
+        "approved": "Testare aprobată",
+        "rejected": "Testare respinsă",
+        "passed": "Testare trecută",
+        "failed": "Testare eșuată",
+        "blocked": "Testare blocată"
+      }
+    },
+    "rejectionRound": "respingerea {{round}}",
+    "moreIssues_one": "+{{count}} în plus în chat",
+    "moreIssues_few": "+{{count}} în plus în chat",
+    "moreIssues_other": "+{{count}} în plus în chat",
+    "showFewer": "Arată mai puține",
+    "showEarlier_one": "Arată {{count}} anterior",
+    "showEarlier_few": "Arată {{count}} anterioare",
+    "showEarlier_other": "Arată {{count}} de anterioare",
+    "scoreTitle": "Scor de revizuire",
+    "rejections_one": "respingere",
+    "rejections_few": "respingeri",
+    "rejections_other": "de respingeri"
+  },
+  "runtimeScope": {
+    "label": "Aplică înlocuirea pentru",
+    "allStages": "Toate etapele",
+    "missingStage": "{{stage}} (etapa nu mai există)",
+    "hint": "Celelalte etape folosesc mediul de rulare configurat."
+  }
+}

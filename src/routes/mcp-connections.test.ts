@@ -7,6 +7,7 @@ const calls: Array<{
   url: string;
   method: string;
   authorization: string | null;
+  ifNoneMatch?: string | null;
   body: unknown;
 }> = [];
 let upstreamStatus = 200;
@@ -18,6 +19,7 @@ const upstream = (async (url: any, init: any) => {
     url: String(url),
     method: init.method,
     authorization: new Headers(init.headers).get('authorization'),
+    ifNoneMatch: new Headers(init.headers).get('if-none-match') ?? undefined,
     body: init.body ? JSON.parse(init.body) : undefined,
   });
   if (upstreamFails) throw new Error('connect ECONNREFUSED secret-host');
@@ -69,12 +71,14 @@ function send(
   path: string,
   body?: unknown,
   prefix = '/api/admin/mcp-connections',
+  extraHeaders: Record<string, string> = {},
 ) {
   return fetch(base + prefix + path, {
     method,
     headers: {
       'content-type': 'application/json',
       'x-carapa-device-id': 'device',
+      ...extraHeaders,
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
@@ -205,4 +209,155 @@ test('missing token is 503 and upstream failures map to generic errors', async (
   const unreachable = await send('GET', '');
   expect(unreachable.status).toBe(502);
   expect(JSON.stringify(await unreachable.json())).not.toContain('secret');
+});
+
+test('PUT and DELETE /services/:name whitelist fields, reject unknown keys and pass 409 through', async () => {
+  auth = adminAuth;
+  upstreamStatus = 200;
+  upstreamFails = false;
+  calls.length = 0;
+
+  // Unknown key → 400 without calling Box
+  expect(
+    (
+      await send('PUT', '/services/linear', {
+        url: 'https://mcp.linear.app/mcp',
+        projects: ['carapa'],
+        extra: 'nope',
+      })
+    ).status,
+  ).toBe(400);
+  // Invalid fields / bad service name → 400 without calling Box
+  for (const [path, body] of [
+    ['/services/bad%20name', { url: 'https://a.test', projects: ['carapa'] }],
+    ['/services/linear', { url: 'https://a.test', projects: [] }],
+    ['/services/linear', { url: '', projects: ['carapa'] }],
+    ['/services/linear', { url: 'x'.repeat(2049), projects: ['carapa'] }],
+    [
+      '/services/linear',
+      { url: 'https://a.test', projects: ['carapa'], scopes: ['has space'] },
+    ],
+    [
+      '/services/linear',
+      {
+        url: 'https://a.test',
+        projects: ['carapa'],
+        clientId: 'c'.repeat(513),
+      },
+    ],
+    [
+      '/services/brain',
+      { url: 'https://a.test', projects: ['x'], login: 'basic' },
+    ],
+    [
+      '/services/brain',
+      { url: 'https://a.test', projects: ['x'], login: 'token', clientId: 'c' },
+    ],
+    [
+      '/services/brain',
+      { url: 'https://a.test', projects: ['x'], login: 'token', scopes: [] },
+    ],
+    [
+      '/services/brain',
+      { url: 'https://a.test', projects: ['x'], login: 'token', authHosts: [] },
+    ],
+  ] as const) {
+    expect((await send('PUT', path, body)).status).toBe(400);
+  }
+  expect((await send('DELETE', '/services/bad%20name')).status).toBe(400);
+  expect(calls).toHaveLength(0);
+
+  // Valid PUT → forwards only whitelisted fields
+  const validBody = {
+    url: 'https://mcp.linear.app/mcp',
+    projects: ['carapa', 'other'],
+    authHosts: ['auth.linear.app'],
+    clientId: 'client-123',
+    scopes: ['read', 'write'],
+  };
+  const saved = await send('PUT', '/services/linear', validBody);
+  expect(saved.status).toBe(200);
+  expect(calls).toEqual([
+    {
+      url: 'http://box.test/api/admin/mcp-connections/services/linear',
+      method: 'PUT',
+      authorization: 'Bearer box-token',
+      body: validBody,
+    },
+  ]);
+
+  // login is forwarded
+  calls.length = 0;
+  const tokenBody = {
+    url: 'https://brain.test/mcp',
+    projects: ['carapa'],
+    login: 'token',
+  };
+  expect((await send('PUT', '/services/brain', tokenBody)).status).toBe(200);
+  expect(calls.map((c) => c.body)).toEqual([tokenBody]);
+
+  // DELETE 409 passes through without leaking upstream detail
+  calls.length = 0;
+  upstreamStatus = 409;
+  const conflict = await send('DELETE', '/services/operator_svc');
+  expect(conflict.status).toBe(409);
+  expect(JSON.stringify(await conflict.json())).not.toContain('secret');
+  expect(calls).toEqual([
+    {
+      url: 'http://box.test/api/admin/mcp-connections/services/operator_svc',
+      method: 'DELETE',
+      authorization: 'Bearer box-token',
+      body: undefined,
+    },
+  ]);
+
+  // Non-admin rejected on PUT and DELETE without calling Box
+  calls.length = 0;
+  upstreamStatus = 200;
+  auth = { ...adminAuth, authUser: { id: 'user', role: 'user' } };
+  expect((await send('PUT', '/services/linear', validBody)).status).toBe(403);
+  expect((await send('DELETE', '/services/linear')).status).toBe(403);
+  expect(calls).toHaveLength(0);
+});
+
+test('PUT /services/:name forwards only If-None-Match: * and maps an upstream 412 to a fixed text', async () => {
+  auth = adminAuth;
+  upstreamStatus = 200;
+  upstreamFails = false;
+  const body = { url: 'https://mcp.linear.app/mcp', projects: ['carapa'] };
+  const prefix = '/api/admin/mcp-connections';
+
+  calls.length = 0;
+  expect(
+    (
+      await send('PUT', '/services/linear', body, prefix, {
+        'If-None-Match': '*',
+      })
+    ).status,
+  ).toBe(200);
+  await send('PUT', '/services/linear', body, prefix, {
+    'If-None-Match': '"etag"',
+  });
+  await send('PUT', '/services/linear', body);
+  await send('DELETE', '/services/linear', undefined, prefix, {
+    'If-None-Match': '*',
+  });
+  await send('GET', '', undefined, prefix, { 'If-None-Match': '*' });
+  expect(calls.map((c) => c.ifNoneMatch)).toEqual([
+    '*',
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+  ]);
+
+  upstreamStatus = 412;
+  const exists = await send('PUT', '/services/linear', body, prefix, {
+    'If-None-Match': '*',
+  });
+  expect(exists.status).toBe(412);
+  const text = JSON.stringify(await exists.json());
+  expect(text).toContain('already exists');
+  expect(text).not.toContain('secret');
+  upstreamStatus = 200;
 });

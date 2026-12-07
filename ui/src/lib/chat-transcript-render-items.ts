@@ -33,6 +33,8 @@ export interface RenderItem {
   telemetry?: Record<string, unknown> | null;
   deepLinks?: ChatDeepLink[] | null;
   streaming?: boolean;
+  /** Browser-only user entry still awaiting canonical transcript ownership. */
+  optimistic?: boolean;
   steeringDelivery?: 'pending' | 'steered' | 'queued' | 'unconfirmed';
 }
 
@@ -312,6 +314,7 @@ export function transcriptToRenderItems(
         role: 'user',
         content: displayContent,
         isError: false,
+        optimistic: (entry as any).optimistic === true ? true : undefined,
         source:
           'source' in entry && entry.source
             ? (entry.source as string)

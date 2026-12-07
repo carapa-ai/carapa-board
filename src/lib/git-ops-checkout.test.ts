@@ -32,7 +32,7 @@ import {
   attachWebSocket,
   createWsTicket,
   setSessionVerifier,
-} from '../modules/objectives/ws-events.js';
+} from '../ws-events.js';
 import type { RegisteredGroup } from '../types.js';
 import { taskFixture, truncateTestDb } from '../test-helpers.js';
 import { checkoutTaskBranch, getBranchNameForTask } from './git-ops.js';

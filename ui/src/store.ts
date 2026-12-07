@@ -4,11 +4,29 @@ import type {
   ChatDeepLink,
   ChatMessageAttachment,
   OpenFileContext,
+  WorkspaceViewContext,
   BackgroundTask,
 } from '@/types';
 import type { LiveConversationMetadata } from '@/lib/live-mode';
 import type { MemoryContextLevel, RuntimeSelection } from '@/lib/api';
 import { liveModeSessionId } from '@/lib/live-mode-session';
+import type { DraftAiUserSelection } from '@/components/chat/ai-users-menu';
+import type { PendingAttachment } from '@/hooks/use-paste-attachments';
+
+/** Settings of a blank chat that the composer keeps until its first send. */
+export interface NewChatDraftSettings {
+  aiUsers: DraftAiUserSelection;
+  liveModeEnabled: boolean;
+  liveModeKind: 'personas' | 'work';
+  promptCache1h: boolean;
+  continuousPersonaLoop: boolean;
+}
+
+function revokeAttachmentPreviews(attachments: PendingAttachment[]) {
+  for (const attachment of attachments) {
+    URL.revokeObjectURL(attachment.previewUrl);
+  }
+}
 
 const utf8Encoder = new TextEncoder();
 
@@ -86,13 +104,15 @@ function appendToTaskStreamEntries(
   }
   return next;
 }
-export type ConversationTabValue =
+type CoreTabValue =
   | 'preview'
   | 'changes'
   | 'files'
   | 'browser'
-  | 'bash'
-  | 'mail';
+  | 'app'
+  | 'bash';
+/** A core tab or the id of a plugin workspace tab (`PluginWorkspaceTab.id`). */
+export type ConversationTabValue = CoreTabValue | (string & {});
 
 export interface QueuedPrompt {
   id?: string;
@@ -111,6 +131,8 @@ export interface QueuedPrompt {
   memoryContextLevel: MemoryContextLevel;
   /** Captured when this prompt entered the delivery path; never recomputed. */
   openFileContext?: OpenFileContext;
+  /** Captured when this prompt entered the delivery path; never recomputed. */
+  workspaceViewContext?: WorkspaceViewContext;
   /** A durable server queue owns this prompt. */
   serverOwned?: boolean;
   /** Only persona-owned queues are withdrawable; other server receipts are immutable. */
@@ -128,6 +150,7 @@ export interface QueuedPrompt {
 export type ChatModeOverride = string;
 
 export type AdminOverlayId =
+  | 'runtime-defaults'
   | 'provider-accounts'
   | 'mcp-connections'
   | 'boxes'
@@ -444,6 +467,9 @@ interface UIState {
   // Project settings dialog
   settingsProjectId: string | null;
   setSettingsProjectId: (id: string | null) => void;
+  /** Project whose sandbox details dialog is open at the app root. */
+  sandboxInfoProjectId: string | null;
+  setSandboxInfoProjectId: (id: string | null) => void;
   /** Project whose Share dialog is open; the dialog is mounted once at the app root. */
   shareProjectId: string | null;
   setShareProjectId: (id: string | null) => void;
@@ -535,6 +561,30 @@ interface UIState {
   setChatModeForComposer: (key: string, mode: ChatModeOverride | null) => void;
   memoryLevelByComposerKey: Record<string, MemoryContextLevel>;
   setMemoryLevelForComposer: (key: string, level: MemoryContextLevel) => void;
+  // Unsent runtime pick per composer key; cleared when a message is sent.
+  runtimePickByComposerKey: Record<string, RuntimeSelection>;
+  setRuntimePickForComposer: (
+    key: string,
+    selection: RuntimeSelection | null,
+  ) => void;
+  // Blank-chat settings per new-chat composer key (`${folderKey}:__new__`).
+  newChatDraftSettingsByKey: Record<string, Partial<NewChatDraftSettings>>;
+  patchNewChatDraftSettings: (
+    key: string,
+    patch: Partial<NewChatDraftSettings>,
+  ) => void;
+  clearNewChatDraftSettings: (key: string) => void;
+  // Unsent attachments per composer key. In memory only: File objects and
+  // blob URLs cannot be persisted. Whoever drops an entry revokes its blob URLs.
+  pendingAttachmentsByComposerKey: Record<string, PendingAttachment[]>;
+  addPendingAttachments: (
+    key: string,
+    files: File[],
+    durations?: Array<number | undefined>,
+  ) => void;
+  removePendingAttachment: (key: string, index: number) => void;
+  clearPendingAttachments: (key: string) => void;
+  movePendingAttachments: (fromKey: string, toKey: string) => void;
   memoryCapsuleByConv: Record<
     string,
     { level: MemoryContextLevel; capsule: string }
@@ -614,9 +664,12 @@ interface UIState {
   removeQueuedPrompt: (convKey: string, index: number) => void;
   clearQueuedPrompts: (convKey: string) => void;
 
-  // Last active project (for root redirect)
+  // Last active project (for root redirect), remembered together with the id
+  // of the user that last used it, so a different account signing in on this
+  // device never inherits it (see resetForLogout).
   lastProjectId: string | null;
-  setLastProjectId: (id: string | null) => void;
+  lastProjectUserId: string | null;
+  setLastProjectId: (id: string | null, userId?: string | null) => void;
   kbSaveDialogInfo: { content: string; project_id: string } | null;
   setKbSaveDialogInfo: (
     info: { content: string; project_id: string } | null,
@@ -690,7 +743,11 @@ interface UIState {
   // (connectionMode) so the next account doesn't have to re-pick. Used by
   // src/lib/auth.ts on logout to prevent the next signed-in user from
   // briefly seeing the previous account's chats / drafts / queued prompts.
-  resetForLogout: () => void;
+  // Both logout and finishLogin pass the acting user's id: the remembered
+  // last project then survives sign-out and re-login of the same user
+  // (password, biometric, session-expiry recovery) and is dropped when a
+  // different account signs in.
+  resetForLogout: (keepLastProjectForUserId?: string | null) => void;
 
   // Preview tabs open in the right pane, keyed by project. When a project's
   // tab list is empty, the right pane falls back to ConversationExplorer
@@ -1254,6 +1311,8 @@ export const useStore = create<UIState>()(
 
       settingsProjectId: null,
       setSettingsProjectId: (id) => set({ settingsProjectId: id }),
+      sandboxInfoProjectId: null,
+      setSandboxInfoProjectId: (id) => set({ sandboxInfoProjectId: id }),
       shareProjectId: null,
       setShareProjectId: (id) => set({ shareProjectId: id }),
 
@@ -1600,6 +1659,86 @@ export const useStore = create<UIState>()(
             [key]: level,
           },
         })),
+      runtimePickByComposerKey: {},
+      setRuntimePickForComposer: (key, selection) =>
+        set((s) => {
+          if (selection === null) {
+            if (!(key in s.runtimePickByComposerKey)) return s;
+            const { [key]: _, ...rest } = s.runtimePickByComposerKey;
+            return { runtimePickByComposerKey: rest };
+          }
+          return {
+            runtimePickByComposerKey: {
+              ...s.runtimePickByComposerKey,
+              [key]: selection,
+            },
+          };
+        }),
+      newChatDraftSettingsByKey: {},
+      patchNewChatDraftSettings: (key, patch) =>
+        set((s) => ({
+          newChatDraftSettingsByKey: {
+            ...s.newChatDraftSettingsByKey,
+            [key]: { ...s.newChatDraftSettingsByKey[key], ...patch },
+          },
+        })),
+      clearNewChatDraftSettings: (key) =>
+        set((s) => {
+          if (!(key in s.newChatDraftSettingsByKey)) return s;
+          const { [key]: _, ...rest } = s.newChatDraftSettingsByKey;
+          return { newChatDraftSettingsByKey: rest };
+        }),
+      pendingAttachmentsByComposerKey: {},
+      addPendingAttachments: (key, files, durations) =>
+        set((s) => ({
+          pendingAttachmentsByComposerKey: {
+            ...s.pendingAttachmentsByComposerKey,
+            [key]: [
+              ...(s.pendingAttachmentsByComposerKey[key] ?? []),
+              ...files.map((file, index) => ({
+                file,
+                previewUrl: URL.createObjectURL(file),
+                durationSeconds: durations?.[index],
+              })),
+            ],
+          },
+        })),
+      removePendingAttachment: (key, index) => {
+        const current = get().pendingAttachmentsByComposerKey[key];
+        const removed = current?.[index];
+        if (!current || !removed) return;
+        revokeAttachmentPreviews([removed]);
+        const remaining = current.filter((_, i) => i !== index);
+        set((s) => {
+          const { [key]: _, ...rest } = s.pendingAttachmentsByComposerKey;
+          return {
+            pendingAttachmentsByComposerKey: remaining.length
+              ? { ...rest, [key]: remaining }
+              : rest,
+          };
+        });
+      },
+      clearPendingAttachments: (key) => {
+        const current = get().pendingAttachmentsByComposerKey[key];
+        if (!current) return;
+        revokeAttachmentPreviews(current);
+        set((s) => {
+          const { [key]: _, ...rest } = s.pendingAttachmentsByComposerKey;
+          return { pendingAttachmentsByComposerKey: rest };
+        });
+      },
+      movePendingAttachments: (fromKey, toKey) =>
+        set((s) => {
+          const moving = s.pendingAttachmentsByComposerKey[fromKey];
+          if (!moving || fromKey === toKey) return s;
+          const { [fromKey]: _, ...rest } = s.pendingAttachmentsByComposerKey;
+          return {
+            pendingAttachmentsByComposerKey: {
+              ...rest,
+              [toKey]: [...(rest[toKey] ?? []), ...moving],
+            },
+          };
+        }),
       memoryCapsuleByConv: {},
       setMemoryCapsule: (convId, value) =>
         set((s) => ({
@@ -1800,7 +1939,13 @@ export const useStore = create<UIState>()(
         }),
 
       lastProjectId: null,
-      setLastProjectId: (id) => set({ lastProjectId: id }),
+      lastProjectUserId: null,
+      setLastProjectId: (id, userId = null) =>
+        set(
+          id
+            ? { lastProjectId: id, lastProjectUserId: userId }
+            : { lastProjectId: null, lastProjectUserId: null },
+        ),
 
       sharedContent: null,
       setSharedContent: (content) => set({ sharedContent: content }),
@@ -1831,7 +1976,7 @@ export const useStore = create<UIState>()(
       sidebarProjectsExpanded: true,
       setSidebarProjectsExpanded: (expanded) =>
         set({ sidebarProjectsExpanded: expanded }),
-      sidebarSandboxesExpanded: true,
+      sidebarSandboxesExpanded: false,
       setSidebarSandboxesExpanded: (expanded) =>
         set({ sidebarSandboxesExpanded: expanded }),
       toggleDesktopSidebarCollapsed: () =>
@@ -1848,10 +1993,18 @@ export const useStore = create<UIState>()(
       connectionMode: 'remote',
       setConnectionMode: (mode) => set({ connectionMode: mode }),
 
-      resetForLogout: () => {
+      resetForLogout: (keepLastProjectForUserId) => {
+        Object.values(get().pendingAttachmentsByComposerKey).forEach(
+          revokeAttachmentPreviews,
+        );
         // Reset every user-bound slice. Leaves connectionMode untouched (it's a
         // device preference, not account state). Any new state added to UIState
         // that ties to a user must be reset here too.
+        // The remembered last project is user-bound: keep it only when the
+        // acting user (logout or finishLogin) owns it.
+        const keepLastProject =
+          keepLastProjectForUserId != null &&
+          get().lastProjectUserId === keepLastProjectForUserId;
         set({
           streamingOutput: {},
           streamingOutputStartOffsets: {},
@@ -1888,6 +2041,7 @@ export const useStore = create<UIState>()(
           addDialogOpen: false,
           addProjectDialogOpen: false,
           settingsProjectId: null,
+          sandboxInfoProjectId: null,
           shareProjectId: null,
           addCronjobDialogOpen: false,
           editCronjobId: null,
@@ -1908,6 +2062,9 @@ export const useStore = create<UIState>()(
           draftDeepLinksByKey: {},
           chatModeByComposerKey: {},
           memoryLevelByComposerKey: {},
+          runtimePickByComposerKey: {},
+          newChatDraftSettingsByKey: {},
+          pendingAttachmentsByComposerKey: {},
           memoryCapsuleByConv: {},
           memoryPreparingByConv: {},
           dashboardRefresh: {},
@@ -1920,7 +2077,8 @@ export const useStore = create<UIState>()(
           backgroundTasksByTask: {},
           stalledTaskIds: {},
           queuedPromptsByConv: {},
-          lastProjectId: null,
+          lastProjectId: keepLastProject ? get().lastProjectId : null,
+          lastProjectUserId: keepLastProject ? get().lastProjectUserId : null,
           kbSaveDialogInfo: null,
           messageActionsInfo: null,
           sidebarOpen: false,
@@ -1938,6 +2096,7 @@ export const useStore = create<UIState>()(
       storage: createJSONStorage(() => localStorage),
       partialize: (state) => ({
         lastProjectId: state.lastProjectId,
+        lastProjectUserId: state.lastProjectUserId,
         activeConvByProject: state.activeConvByProject,
         activeObjectiveByProject: state.activeObjectiveByProject,
         pinnedConversationsExpandedByProject:
@@ -1947,6 +2106,8 @@ export const useStore = create<UIState>()(
         draftDeepLinksByKey: state.draftDeepLinksByKey,
         chatModeByComposerKey: state.chatModeByComposerKey,
         memoryLevelByComposerKey: state.memoryLevelByComposerKey,
+        runtimePickByComposerKey: state.runtimePickByComposerKey,
+        newChatDraftSettingsByKey: state.newChatDraftSettingsByKey,
         queuedPromptsByConv: Object.fromEntries(
           Object.entries(state.queuedPromptsByConv).map(([key, prompts]) => [
             key,

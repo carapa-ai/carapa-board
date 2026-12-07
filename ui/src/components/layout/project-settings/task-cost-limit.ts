@@ -1,5 +1,7 @@
-export const TASK_COST_LIMIT_ERROR =
-  'Enter an amount above 0, or clear the field for no limit.';
+import i18next from 'i18next';
+
+export const taskCostLimitError = (): string =>
+  i18next.t('project-settings:dialog.costLimitError');
 
 export type TaskCostLimitParse =
   | { ok: true; value: number | null }

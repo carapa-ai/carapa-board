@@ -63,7 +63,14 @@ export async function insertOAuthClient(
     .from(oauthClients)
     .where(isNull(oauthClients.approved_at));
   if (unapproved.total >= MAX_UNAPPROVED_OAUTH_CLIENTS) return false;
-  await db().insert(oauthClients).values(row);
+  if (row.metadata_expires_at) {
+    await db()
+      .insert(oauthClients)
+      .values(row)
+      .onConflictDoNothing({ target: oauthClients.id });
+  } else {
+    await db().insert(oauthClients).values(row);
+  }
   return true;
 }
 
@@ -73,6 +80,23 @@ export async function getOAuthClient(
   return (
     await db().select().from(oauthClients).where(eq(oauthClients.id, id))
   )[0];
+}
+
+/** Refresh metadata without changing approval or existing grants. */
+export async function updateOAuthClientMetadata(
+  id: string,
+  clientName: string,
+  redirectUris: string[],
+  expiresAt: string,
+): Promise<void> {
+  await db()
+    .update(oauthClients)
+    .set({
+      client_name: clientName,
+      redirect_uris: redirectUris,
+      metadata_expires_at: expiresAt,
+    })
+    .where(eq(oauthClients.id, id));
 }
 
 // ── Pending authorization requests ───────────────────────────────────────────

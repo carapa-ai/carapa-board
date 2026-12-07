@@ -1,0 +1,173 @@
+{
+  "page": {
+    "title": "Conturi de furnizor",
+    "subtitle": "Autentifică-te o singură dată. Datele de acces rămân în afara sandbox-urilor agenților.",
+    "adminRequired": "Este necesar accesul de administrator.",
+    "intro": "Aprobi autentificarea pe site-ul furnizorului sau lipești o cheie API pe care CarapaBox o verifică la furnizor. CarapaBox stochează datele de acces, iar relay-ul le reînnoiește independent de Board. Datele de acces existente care funcționează rămân active până când o nouă autentificare reușește.",
+    "loading": "Se încarcă conturile de furnizor…",
+    "tabInference": "Furnizori de inferență",
+    "tabCode": "Găzduire cod",
+    "automaticDefaults": "Unele modele implicite au fost alese automat deoarece furnizorul lor nu este conectat.",
+    "reviewDefaults": "Verifică modelele implicite"
+  },
+  "providerSuffix": {
+    "key": "cheie",
+    "token": "token"
+  },
+  "keyHelp": {
+    "mistral-vibe": "Consola Mistral → Code → Vibe CLI. Se facturează din alocația Vibe Code a planului.",
+    "mistral-eu": "Consola Mistral → chei API. Se facturează din alocația API.",
+    "openrouter": "openrouter.ai → Keys. Consumă credite preplătite.",
+    "anthropic-api": "Claude Console → chei API. Se facturează ca utilizare API, nu din abonament.",
+    "anthropic-admin": "Claude Console → chei de administrator. Se folosește doar pentru a afișa cheltuielile API; agenții nu o primesc niciodată.",
+    "openai": "platform.openai.com → chei API. Se facturează ca utilizare OpenAI API.",
+    "google": "Google AI Studio → chei API. Deservește ruta /google a relay-ului.",
+    "nvidia": "build.nvidia.com → cheie API (nvapi-…). Deservește ruta /nvidia.",
+    "jev": "Consola Typesafe → cheie API. Deservește ruta /jev a relay-ului.",
+    "gitlab": "GitLab → Preferințe → Tokenuri de acces (read_api). Agenții îl folosesc prin ruta /gitlab a relay-ului; CarapaBox importă cu el și issue-urile proiectului.",
+    "github": "GitHub → Settings → Developer settings → Personal access tokens (fine-grained: Issues și Contents doar citire). Agenții îl folosesc prin ruta /github a relay-ului; CarapaBox importă cu el și issue-urile proiectului."
+  },
+  "states": {
+    "connected": "Conectat",
+    "refreshPending": "Se așteaptă reînnoirea de la relay",
+    "loginRequired": "Autentificare necesară",
+    "starting": "Se pornește autentificarea…",
+    "waiting": "Se așteaptă aprobarea ta",
+    "authorizing": "Se finalizează autentificarea…",
+    "failed": "Autentificare eșuată – anulează și reîncearcă",
+    "expired": "Autentificarea a expirat – anulează și reîncearcă",
+    "keyRequired": "Cheie necesară"
+  },
+  "connect": {
+    "title": "Conectează un cont",
+    "provider": "Furnizor",
+    "accountLabel": "Eticheta contului",
+    "accountLabelPlaceholder": "Abonamentul meu",
+    "useFor": "Folosește pentru",
+    "scopeShared": "Implicit comun",
+    "isolationStrict": "izolare strictă",
+    "isolationClient": "date de acces specifice clientului",
+    "helpKey": "Salvarea unei chei înlocuiește cheia acestui furnizor pentru domeniul selectat.",
+    "helpLogin": "Conectarea adaugă un cont; folosește „Reconectează” pe un cont pentru a-l autentifica din nou. Mai multe conturi ale aceluiași furnizor pentru același domeniu își împart munca: o conversație rămâne pe un singur cont, conversațiile noi folosesc contul a cărui utilizare se resetează cel mai curând, iar o conversație trece pe alt cont doar când al ei ajunge la 100%.",
+    "helpRoutes": "Rutele explicite pentru clienți au prioritate față de valorile implicite comune. Izolarea completă necesită și un client relay strict și montări de sandbox separate.",
+    "accessToken": "Token de acces",
+    "apiKey": "Cheie API",
+    "keyExpiresOn": "Cheia expiră la (opțional)",
+    "hostLabel": "URL {{name}}",
+    "workspaceId": "ID workspace (dacă cheia nu este legată de unul)",
+    "antigravityHint": "Agenții Antigravity trebuie să folosească endpoint-ul /antigravity al relay-ului cu o cheie API fictivă. După autentificarea Google, browserul ajunge pe o pagină antigravity.google; lipiți mai jos adresa completă a acelei pagini pentru a finaliza autentificarea.",
+    "checkingKey": "Se verifică cheia…",
+    "starting": "Se pornește…",
+    "saveKey": "Salvează cheia",
+    "connect": "Conectează",
+    "keySaved": "Cheie verificată și salvată"
+  },
+  "harnessMissing": {
+    "title": "CLI-ul {{harness}} nu este instalat în sandbox, deci această autentificare nu poate începe.",
+    "command": ". ~/.carapa/install.env && python3 \"$STACKS_DIR/carapa-bot/harness.py\" install {{harness}}",
+    "otherSetup": "La alte configurări, rulează <code>harness.py install {{harness}}</code> în directorul stack-ului carapa-bot.",
+    "copy": "Copiază comanda",
+    "copied": "Comandă copiată",
+    "copyFailed": "Copierea a eșuat",
+    "checkAgain": "Verifică din nou"
+  },
+  "accounts": {
+    "title": "Conturi gestionate",
+    "empty": "Încă nu există conturi gestionate. Datele de acces configurate manual în relay rămân neschimbate.",
+    "capacity": "capacitate {{value}}",
+    "serviceIntegration": "Integrare de serviciu",
+    "projectScope": "Proiect {{stack}}/{{instance}}",
+    "moveUp": "Mută {{label}} în sus",
+    "moveDown": "Mută {{label}} în jos",
+    "projectManaged": "Gestionat în Setările proiectului → Integrări",
+    "reconnect": "Reconectează",
+    "continueLogin": "Continuă autentificarea",
+    "usageKey": "Cheie de utilizare · {{label}} · cheie de administrator doar pentru citire, pentru cheltuielile API"
+  },
+  "edit": {
+    "label": "Etichetă",
+    "tier": "Nivel",
+    "tierPlaceholder": "de ex. Max 20x",
+    "capacity": "Capacitate",
+    "capacityPlaceholder": "Necunoscută",
+    "reportedByProvider": "Raportat de furnizor",
+    "capacityHint": "Capacitatea este o estimare relativă, nu o cotă: Claude Max 20x ≈ 1000, Claude Pro ≈ 100, nivelul gratuit ≈ 1. Golește un câmp pentru a-i elimina valoarea.",
+    "removeAccount": "Elimină contul",
+    "removing": "Se elimină…",
+    "saving": "Se salvează…",
+    "removed": "Cont eliminat",
+    "removeConfirm": {
+      "message": "Autentificarea sau cheia salvată se șterge din această instalare. Agenții nu o mai folosesc; alt cont al aceluiași furnizor preia, dacă există unul. Contul în sine nu este închis la furnizor.",
+      "title": "Elimini contul „{{label}}”?"
+    }
+  },
+  "badge": {
+    "keyRejected": "Cheie respinsă",
+    "expired": "Expirat",
+    "expiresToday": "Expiră azi",
+    "expiresIn_one": "Expiră într-o zi",
+    "expiresIn_few": "Expiră în {{count}} zile",
+    "expiresIn_other": "Expiră în {{count}} de zile",
+    "tooltipExpired": "Expirat la {{date}} UTC",
+    "tooltipExpires": "Expiră la {{date}} UTC",
+    "sourceProvider": "raportat de furnizor",
+    "sourceManual": "setat manual",
+    "lastChecked": "Ultima verificare: {{when}}"
+  },
+  "usage": {
+    "loading": "Se încarcă utilizarea…",
+    "unavailable": "Utilizare indisponibilă: {{error}}",
+    "limitResets_one": "O resetare a limitei disponibilă",
+    "limitResets_few": "{{count}} resetări ale limitei disponibile",
+    "limitResets_other": "{{count}} de resetări ale limitei disponibile",
+    "resetExpires_one": "expiră la {{date}}",
+    "resetExpires_few": "prima expiră la {{date}}",
+    "resetExpires_other": "prima expiră la {{date}}",
+    "used": "{{label}} · {{percent}}% utilizat",
+    "capacityLeft": "≈ {{remaining}} din {{capacity}} rămase",
+    "barLabel": "Utilizare {{label}}",
+    "resetsInMinutes": "se resetează în {{minutes}} min",
+    "resetsInHours": "se resetează în {{hours}} h {{minutes}} min",
+    "resetsInDays": "se resetează în {{days}} z"
+  },
+  "credits": {
+    "prepaid": "Credite preplătite",
+    "prepaidFile": "Credite preplătite · cheie din fișierul secret al relay-ului",
+    "left": "{{amount}} rămași",
+    "usedOf": "{{used}} utilizați din {{total}}",
+    "noReset": "fără resetare",
+    "barLabel": "Credite OpenRouter utilizate",
+    "modelPrices": "Prețuri modele ({{number}}) · per milion de tokenuri",
+    "free": "gratuit",
+    "price": "{{input}} intrare · {{output}} ieșire"
+  },
+  "spend": {
+    "inline": "Cheltuieli Anthropic API",
+    "credits": "Credite API · cheie de administrator din fișierul secret al relay-ului",
+    "spent": "{{amount}} cheltuiți luna aceasta",
+    "since": "Din {{date}} (UTC), întreaga organizație · soldul rămas se afișează doar în Anthropic Console",
+    "byModel": "După model ({{number}})"
+  },
+  "mistral": {
+    "title": "Plan Mistral",
+    "subtitle": "Utilizare lunară inclusă · citită din facturarea Mistral"
+  },
+  "login": {
+    "title": "Autentificare la {{provider}}: {{label}}",
+    "stepOpen": "Apasă <strong>Deschide autentificarea furnizorului</strong>. Pagina de autentificare se deschide într-o filă nouă.",
+    "stepApprove": "Autentifică-te acolo și aprobă accesul.",
+    "stepUserCode": "Când pagina cere un cod, introdu codul de mai jos.",
+    "stepCode": "Pagina afișează apoi un cod de autorizare. Copiază-l, lipește-l în câmpul de mai jos și apasă <strong>Finalizează autentificarea</strong>.",
+    "stepCallback": "După autentificare, browserul deschide o pagină a cărei adresă începe cu <code>https://antigravity.google/oauth-callback</code>. Copiați întreaga adresă din bara de adrese, lipiți-o în câmpul de mai jos și apăsați <strong>Finalizează autentificarea</strong>.",
+    "stepNone": "Această casetă se actualizează singură după ce ai aprobat.",
+    "expiresAt": "Această autentificare expiră la {{time}}.",
+    "openSignIn": "Deschide autentificarea furnizorului",
+    "verificationCode": "Cod de verificare:",
+    "callbackLabel": "URL-ul final de callback localhost",
+    "codeLabel": "Codul de autorizare de la furnizor",
+    "complete": "Finalizează autentificarea",
+    "cancel": "Anulează autentificarea",
+    "rejected": "Răspunsul de autentificare nu a fost acceptat. Verifică codul sau URL-ul de callback.",
+    "cancelFailed": "Autentificarea nu a putut fi anulată"
+  }
+}

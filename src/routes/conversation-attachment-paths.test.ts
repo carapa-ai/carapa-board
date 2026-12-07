@@ -25,7 +25,7 @@ import {
   attachWebSocket,
   createWsTicket,
   setSessionVerifier,
-} from '../modules/objectives/ws-events.js';
+} from '../ws-events.js';
 import { signUserJwt, verifyJwt } from '../lib/auth-jwt.js';
 import { WebSocket } from 'ws';
 

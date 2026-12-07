@@ -51,6 +51,8 @@ export interface ToolDefinition {
       task_id?: string;
       conversation_id?: string;
       run_id?: string;
+      /** MCP client name, bounded and present only for MCP calls. */
+      mcp_client_name?: string;
       /** Who started the calling turn; set only for DirectLLM runs. */
       trigger_source?: TriggerSource;
       permissions?: Record<string, string[]>;
@@ -69,6 +71,20 @@ export interface ToolDefinition {
        * when the conversation/task run is stopped or its transport closes.
        */
       signal?: AbortSignal;
+      /**
+       * MCP-only per-call out-param, set by `registerToolsToMcp`: a handler may
+       * assign `value` here to attach extra `_meta` to the MCP CallToolResult.
+       * Only MCP Apps UI sessions forward it (see `src/mcp/apps`); every other
+       * client and non-MCP caller gets the unchanged text-only result.
+       */
+      uiResultMeta?: { value?: Record<string, unknown> };
+      /**
+       * MCP-only per-call out-param, set by `registerToolsToMcp`: a handler may
+       * assign `value` here to append extra text content items after the main
+       * one in the MCP CallToolResult. Only MCP Apps UI sessions forward them
+       * (e.g. the list_tasks hint not to redraw the lane view as a table).
+       */
+      uiResultTexts?: { value?: string[] };
     } & ToolProgressContext,
   ) => Promise<any>;
 }

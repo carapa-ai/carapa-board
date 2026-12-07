@@ -105,6 +105,71 @@ describe('MarkdownContent in-app links', () => {
     expect(push).not.toHaveBeenCalled();
   });
 
+  it('opens a resolvable file:// link as a project file in place', async () => {
+    const onOpenArtifact = vi.fn();
+    render(
+      <MarkdownContent projectFolder="carapa" onOpenArtifact={onOpenArtifact}>
+        {'[a](file:///workspace/group/artifacts/notes.md)'}
+      </MarkdownContent>,
+    );
+
+    const link = screen.getByRole('link', { name: 'a' });
+    expect(link.getAttribute('href')).toBe(
+      '/workspace/group/artifacts/notes.md',
+    );
+    const event = click(link);
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(onOpenArtifact).toHaveBeenCalledWith(
+      'artifacts/notes.md',
+      undefined,
+      'group',
+    );
+    await Promise.resolve();
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it('renders an unresolvable file:// link as inline code, not an anchor', () => {
+    const { container } = render(
+      <MarkdownContent projectFolder="carapa" onOpenArtifact={vi.fn()}>
+        {
+          '[b](file:///etc/hosts) [c](file:///artifacts/other/file.md) [d](file:///objective/carapa/o1) [k](file:///api/knowledge/kb1/files/content?filename=notes.md)'
+        }
+      </MarkdownContent>,
+    );
+
+    expect(screen.queryByRole('link')).toBeNull();
+    expect(
+      Array.from(container.querySelectorAll('code')).map((c) => c.textContent),
+    ).toEqual(['b', 'c', 'd', 'k']);
+  });
+
+  it('keeps ordinary unresolved links as anchors', () => {
+    render(
+      <MarkdownContent>
+        {
+          '[guide](docs/guide.md) [x](/some/unknown) [z](/artifacts/other/file.md) [y](/objective/carapa/o1) [k](/api/knowledge/kb1/files/content?filename=notes.md)'
+        }
+      </MarkdownContent>,
+    );
+
+    expect(
+      screen.getByRole('link', { name: 'guide' }).getAttribute('href'),
+    ).toBe('docs/guide.md');
+    expect(screen.getByRole('link', { name: 'x' }).getAttribute('href')).toBe(
+      '/some/unknown',
+    );
+    expect(screen.getByRole('link', { name: 'z' }).getAttribute('href')).toBe(
+      '/artifacts/other/file.md',
+    );
+    expect(screen.getByRole('link', { name: 'y' }).getAttribute('href')).toBe(
+      '/objective/carapa/o1',
+    );
+    expect(screen.getByRole('link', { name: 'k' }).getAttribute('href')).toBe(
+      '/api/knowledge/kb1/files/content?filename=notes.md',
+    );
+  });
+
   it('reports the activation of an app link to the provider', async () => {
     const onAppLink = vi.fn();
     render(

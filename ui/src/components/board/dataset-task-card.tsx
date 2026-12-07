@@ -1,4 +1,5 @@
 import { memo } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Archive,
   ArchiveRestore,
@@ -47,6 +48,7 @@ export const DatasetTaskCard = memo(function DatasetTaskCard({
   objectiveTitle,
   objectiveStatus,
 }: DatasetTaskCardProps) {
+  const { t } = useTranslation('board-automations');
   const updateMutation = useUpdateDatasetTask(project_id);
   const deleteMutation = useDeleteDatasetTask(project_id);
   const runMutation = useRunDatasetTask(project_id);
@@ -70,9 +72,9 @@ export const DatasetTaskCard = memo(function DatasetTaskCard({
   };
 
   const remove = async () => {
-    const confirmed = await confirmAction('This cannot be undone.', {
-      title: `Delete "${datasetTask.title}"?`,
-      confirmLabel: 'Delete',
+    const confirmed = await confirmAction(t('confirm.cannotUndo'), {
+      title: t('dataset.card.deleteTitle', { title: datasetTask.title }),
+      confirmLabel: t('common:delete'),
       destructive: true,
     });
     if (!confirmed) return;
@@ -86,12 +88,14 @@ export const DatasetTaskCard = memo(function DatasetTaskCard({
 
   const handleRestart = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    const rows = datasetTask.total_rows;
     const confirmed = await confirmAction(
-      `Progress counters (${datasetTask.completed_rows} / ${rows} rows) will reset and all ${rows} row${rows !== 1 ? 's' : ''} will be re-run.`,
+      t('dataset.card.restartMessage', {
+        completed: datasetTask.completed_rows,
+        count: datasetTask.total_rows,
+      }),
       {
-        title: `Restart "${datasetTask.title}" from the beginning?`,
-        confirmLabel: 'Restart',
+        title: t('dataset.card.restartTitle', { title: datasetTask.title }),
+        confirmLabel: t('dataset.card.restartLabel'),
       },
     );
     if (!confirmed) return;
@@ -156,7 +160,7 @@ export const DatasetTaskCard = memo(function DatasetTaskCard({
               <Button
                 variant="ghost"
                 size="icon-xs"
-                title="Edit"
+                title={t('common:edit')}
                 onClick={(e) => {
                   e.stopPropagation();
                   setEditDatasetTaskId(datasetTask.id);
@@ -170,7 +174,7 @@ export const DatasetTaskCard = memo(function DatasetTaskCard({
                 <Button
                   variant="ghost"
                   size="icon-xs"
-                  title={isPaused ? 'Resume' : 'Pause'}
+                  title={isPaused ? t('actions.resume') : t('actions.pause')}
                   onClick={toggleStatus}
                   disabled={updateMutation.isPending}
                 >
@@ -183,7 +187,7 @@ export const DatasetTaskCard = memo(function DatasetTaskCard({
                 <Button
                   variant="ghost"
                   size="icon-xs"
-                  title="Run"
+                  title={t('actions.run')}
                   onClick={handleRun}
                   disabled={runMutation.isPending}
                   className="text-purple-600 hover:text-purple-600/80 dark:text-purple-500 dark:hover:text-purple-500/80"
@@ -196,7 +200,7 @@ export const DatasetTaskCard = memo(function DatasetTaskCard({
               <Button
                 variant="ghost"
                 size="icon-xs"
-                title="Restart from beginning"
+                title={t('actions.restartFromStart')}
                 onClick={handleRestart}
                 disabled={restartMutation.isPending}
                 className="text-orange-700 hover:text-orange-700/80 dark:text-orange-500 dark:hover:text-orange-500/80"
@@ -209,8 +213,8 @@ export const DatasetTaskCard = memo(function DatasetTaskCard({
                 <Button
                   variant="ghost"
                   size="icon-xs"
-                  title="More automation actions"
-                  aria-label="More automation actions"
+                  title={t('actions.more')}
+                  aria-label={t('actions.more')}
                   onClick={(e) => e.stopPropagation()}
                 >
                   <MoreHorizontal className="size-3" />
@@ -223,7 +227,7 @@ export const DatasetTaskCard = memo(function DatasetTaskCard({
                     disabled={updateMutation.isPending}
                   >
                     <ArchiveRestore />
-                    Restore
+                    {t('board:bulk.restore')}
                   </DropdownMenuItem>
                 ) : (
                   <DropdownMenuItem
@@ -231,7 +235,7 @@ export const DatasetTaskCard = memo(function DatasetTaskCard({
                     disabled={updateMutation.isPending}
                   >
                     <Archive />
-                    Archive
+                    {t('board:bulk.archive')}
                   </DropdownMenuItem>
                 )}
                 <DropdownMenuItem
@@ -240,7 +244,7 @@ export const DatasetTaskCard = memo(function DatasetTaskCard({
                   disabled={deleteMutation.isPending}
                 >
                   <Trash2 />
-                  Delete
+                  {t('common:delete')}
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -251,7 +255,10 @@ export const DatasetTaskCard = memo(function DatasetTaskCard({
         <div className="space-y-1">
           <div className="flex items-center justify-between text-[11px] text-muted-foreground">
             <span>
-              {datasetTask.completed_rows} / {datasetTask.total_rows} rows
+              {t('dataset.card.rows', {
+                completed: datasetTask.completed_rows,
+                count: datasetTask.total_rows,
+              })}
             </span>
             <span>{progress}%</span>
           </div>
@@ -275,7 +282,7 @@ export const DatasetTaskCard = memo(function DatasetTaskCard({
               variant="outline"
               className="text-[10px] h-4 px-1 border-muted-foreground/40 text-muted-foreground"
             >
-              Paused
+              {t('badges.paused')}
             </Badge>
           )}
           {placeholders.length > 0 &&

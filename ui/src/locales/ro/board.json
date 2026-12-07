@@ -1,0 +1,239 @@
+{
+  "loadingTasks": "Se încarcă sarcinile...",
+  "loadTasksError": "Nu s-au putut încărca sarcinile",
+  "connectionError": "Conexiunea la server a eșuat",
+  "unknownError": "Eroare necunoscută",
+  "search": {
+    "placeholder": "Caută sarcini...",
+    "clear": "Șterge căutarea"
+  },
+  "filters": {
+    "toggleTitle": "Filtrează după proprietar, declanșator sau obiectiv",
+    "label": "Filtre",
+    "active": "Filtre (active)",
+    "owner": "Proprietar",
+    "allOwners": "Toți proprietarii",
+    "triggeredBy": "Declanșat de",
+    "allTriggerers": "Toți declanșatorii",
+    "objective": "Obiectiv",
+    "allObjectives": "Toate obiectivele"
+  },
+  "actions": {
+    "more": "Mai multe acțiuni ale panoului",
+    "moreWithArchived": "Mai multe acțiuni ale panoului (sarcinile arhivate sunt afișate)",
+    "replayHistory": "Redă istoricul panoului",
+    "showArchived": "Arată arhivate",
+    "cleanBoard": "Curăță panoul"
+  },
+  "sections": {
+    "automations_one": "Automatizări ({{count}})",
+    "automations_few": "Automatizări ({{count}})",
+    "automations_other": "Automatizări ({{count}})",
+    "archived_one": "Arhivate ({{count}})",
+    "archived_few": "Arhivate ({{count}})",
+    "archived_other": "Arhivate ({{count}})",
+    "scheduledTasks_one": "Sarcini programate ({{count}})",
+    "scheduledTasks_few": "Sarcini programate ({{count}})",
+    "scheduledTasks_other": "Sarcini programate ({{count}})",
+    "objectives_one": "Obiective ({{count}})",
+    "objectives_few": "Obiective ({{count}})",
+    "objectives_other": "Obiective ({{count}})",
+    "objectivesLoadError": "Nu s-au putut încărca obiectivele"
+  },
+  "cleanBoard": {
+    "noneFound": "Nu s-au găsit sarcini finalizate nearhivate.",
+    "confirmTitle": "Cureți panoul?",
+    "confirmMessage_one": "{{count}} sarcină finalizată va fi arhivată. O poți aduce înapoi cu Arată arhivate.",
+    "confirmMessage_few": "{{count}} sarcini finalizate vor fi arhivate. Le poți aduce înapoi cu Arată arhivate.",
+    "confirmMessage_other": "{{count}} de sarcini finalizate vor fi arhivate. Le poți aduce înapoi cu Arată arhivate."
+  },
+  "bulk": {
+    "selected_one": "{{count}} selectată",
+    "selected_few": "{{count}} selectate",
+    "selected_other": "{{count}} de selectate",
+    "execute": "Execută",
+    "stop": "Oprește",
+    "archive": "Arhivează",
+    "restore": "Restaurează",
+    "moveTo": "Mută în…",
+    "clear": "Anulează selecția",
+    "startOver": {
+      "label": "Reia de la capăt",
+      "firstActiveStage": "prima etapă activă",
+      "skipNote_one": " {{count}} card selectat nu este într-o etapă de așteptare și va fi omis.",
+      "skipNote_few": " {{count}} carduri selectate nu sunt într-o etapă de așteptare și vor fi omise.",
+      "skipNote_other": " {{count}} de carduri selectate nu sunt într-o etapă de așteptare și vor fi omise.",
+      "confirmTitle_one": "Reiei {{count}} card de la capăt?",
+      "confirmTitle_few": "Reiei {{count}} carduri de la capăt?",
+      "confirmTitle_other": "Reiei {{count}} de carduri de la capăt?",
+      "confirmMessage": "Worktree-ul, branch-ul și istoricul conversației fiecărui card vor fi șterse, iar cardurile se mută în {{stage}}.{{skipNote}}"
+    },
+    "delete": {
+      "stopNote_one": " {{count}} sarcină în execuție va fi oprită mai întâi.",
+      "stopNote_few": " {{count}} sarcini în execuție vor fi oprite mai întâi.",
+      "stopNote_other": " {{count}} de sarcini în execuție vor fi oprite mai întâi.",
+      "confirmTitle_one": "Ștergi {{count}} element selectat?",
+      "confirmTitle_few": "Ștergi {{count}} elemente selectate?",
+      "confirmTitle_other": "Ștergi {{count}} de elemente selectate?",
+      "confirmMessage": "Această acțiune nu poate fi anulată.{{stopNote}}"
+    },
+    "announce": {
+      "move_one": "S-a solicitat mutarea a {{count}} sarcină în {{stage}}",
+      "move_few": "S-a solicitat mutarea a {{count}} sarcini în {{stage}}",
+      "move_other": "S-a solicitat mutarea a {{count}} de sarcini în {{stage}}",
+      "start_one": "S-a solicitat pornirea a {{count}} sarcină",
+      "start_few": "S-a solicitat pornirea a {{count}} sarcini",
+      "start_other": "S-a solicitat pornirea a {{count}} de sarcini",
+      "stop_one": "S-a solicitat oprirea a {{count}} sarcină",
+      "stop_few": "S-a solicitat oprirea a {{count}} sarcini",
+      "stop_other": "S-a solicitat oprirea a {{count}} de sarcini",
+      "startOver_one": "S-a solicitat reluarea a {{count}} sarcină",
+      "startOver_few": "S-a solicitat reluarea a {{count}} sarcini",
+      "startOver_other": "S-a solicitat reluarea a {{count}} de sarcini",
+      "delete_one": "S-a solicitat ștergerea a {{count}} sarcină",
+      "delete_few": "S-a solicitat ștergerea a {{count}} sarcini",
+      "delete_other": "S-a solicitat ștergerea a {{count}} de sarcini",
+      "archive_one": "S-a solicitat arhivarea a {{count}} sarcină",
+      "archive_few": "S-a solicitat arhivarea a {{count}} sarcini",
+      "archive_other": "S-a solicitat arhivarea a {{count}} de sarcini",
+      "restore_one": "S-a solicitat restaurarea a {{count}} sarcină",
+      "restore_few": "S-a solicitat restaurarea a {{count}} sarcini",
+      "restore_other": "S-a solicitat restaurarea a {{count}} de sarcini"
+    }
+  },
+  "dnd": {
+    "instructions": "Apasă tasta Space pentru a prelua un element mutabil. În timp ce îl muți, folosește tastele săgeți pentru a-l deplasa. Apasă din nou Space pentru a-l lăsa în noua poziție sau Escape pentru a anula.",
+    "task": "sarcina",
+    "taskNamed": "sarcina „{{title}}”",
+    "pickedUp": "Ai preluat {{task}}.",
+    "pickedUpFrom": "Ai preluat {{task}} din etapa {{stage}}.",
+    "overStage": "{{task}} este deasupra etapei {{stage}}.",
+    "notOverStage": "{{task}} nu este deasupra unei etape.",
+    "droppedNoChange": "{{task}} a fost lăsată. Nicio modificare.",
+    "droppedInStage": "{{task}} a fost lăsată în etapa {{stage}}.",
+    "movedToStage": "{{task}} a fost mutată în etapa {{stage}}.",
+    "cancelled": "Mutare anulată. {{task}} a revenit.",
+    "cancelledToStage": "Mutare anulată. {{task}} a revenit în etapa {{stage}}."
+  },
+  "column": {
+    "expand": "Extinde {{title}}",
+    "collapse": "Restrânge {{title}}",
+    "selectAll": "Selectează tot în {{title}}",
+    "empty": "Nicio sarcină",
+    "emptySearch": "Niciun rezultat pentru „{{query}}”",
+    "emptyObjective": "Nicio sarcină în {{objective}}",
+    "emptySearchInObjective": "Niciun rezultat pentru „{{query}}” în {{objective}}"
+  },
+  "pipelineNotice": {
+    "setupPrompt": "Folosește skill-ul project-setup pentru a configura acest proiect",
+    "body": "Cardurile de pe acest panou sunt rulate de un singur agent și nimic nu verifică rezultatul. Dacă acest proiect are nevoie, poți adăuga etape de testare și revizuire, o comandă de verificare și prompturi potrivite, inclusiv pentru proiecte fără cod. În chatul proiectului, cere: <code>{{prompt}}</code>, sau editează etapele în setările proiectului.",
+    "copyPrompt": "Copiază promptul",
+    "copied": "Copiat",
+    "openSettings": "Deschide setările proiectului",
+    "dismiss": "Închide"
+  },
+  "card": {
+    "sortableRole": "mutabil",
+    "owner": "Proprietar: {{username}}",
+    "taskId": "ID sarcină: {{id}}",
+    "createdByAgent": "Creat de agent",
+    "createdByCronjob": "Creat de cronjob",
+    "cannotExecuteBlocked": "Nu se poate executa. Blocat de: {{titles}}",
+    "unmergedBranch": "Branch neîmbinat: {{branch}}",
+    "totalCost": "Cost total măsurat al sarcinii",
+    "totalExecutionTime": "Timp total de execuție în toate rulările",
+    "runs_one": "{{count}} rulare",
+    "runs_few": "{{count}} rulări",
+    "runs_other": "{{count}} de rulări",
+    "executionRuns_one": "{{count}} rulare de execuție",
+    "executionRuns_few": "{{count}} rulări de execuție",
+    "executionRuns_other": "{{count}} de rulări de execuție",
+    "ranAt": "rulat {{time}}",
+    "latestRunTooltip": "Ultima rulare finalizată {{completedAt}} · sarcină creată {{createdAt}}",
+    "createdAtTooltip": "Sarcină creată {{createdAt}}",
+    "objective": {
+      "heldTooltip": "{{label}} ({{status}}) — lucrul nu pornește automat",
+      "aria": "Obiectiv: {{label}}",
+      "ariaHeld": "Obiectiv: {{label}}, {{status}}"
+    },
+    "status": {
+      "running": "În execuție",
+      "preparingWorktree": "Se pregătește worktree-ul",
+      "preparingWorktreeShort": "Se pregătește worktree-ul…",
+      "waitingToStart": "Așteaptă pornirea",
+      "mergingBranch": "Se îmbină branch-ul sarcinii",
+      "merging": "Se îmbină…"
+    },
+    "badges": {
+      "archived": "Arhivată",
+      "blockedBy": "Blocat de: {{titles}}",
+      "blockedCount_one": "Blocat de {{count}} sarcină",
+      "blockedCount_few": "Blocat de {{count}} sarcini",
+      "blockedCount_other": "Blocat de {{count}} de sarcini",
+      "skipStagesTitle": "Avansarea automată sare peste: {{stages}}",
+      "skipStages": "sare: {{stages}}",
+      "stalled": "Blocat",
+      "stalledTimeout": "Oprit din cauza inactivității (fără ieșire de la agent)"
+    },
+    "review": {
+      "openForTask": "Deschide ultima revizuire pentru {{title}}",
+      "openTranscript": "Deschide transcriptul ultimei revizuiri"
+    },
+    "actions": {
+      "selectTask": "Selectează {{title}}",
+      "copyId": "Copiază ID-ul sarcinii",
+      "mergeParked": "Unește în ramura implicită",
+      "stop": "Oprește sarcina",
+      "runManually": "Rulează sarcina manual",
+      "blockedTooltip": "Blocat de dependențe neîndeplinite",
+      "retry": "Reîncearcă sarcina",
+      "archive": "Arhivează sarcina",
+      "restore": "Restaurează sarcina"
+    }
+  },
+  "addDialog": {
+    "title": "Adaugă sarcină",
+    "description": "Creează o sarcină nouă pentru acest proiect.",
+    "loadingRuntimes": "Se încarcă mediile de rulare…",
+    "loadRuntimesError": "Nu s-au putut încărca mediile de rulare.",
+    "loadObjectivesError": "Nu s-au putut încărca obiectivele.",
+    "objectiveNone": "Niciunul",
+    "attachFiles": "Atașează fișiere",
+    "create": "Creează",
+    "createAndExecute": "Creează și execută",
+    "runtime": {
+      "label": "Mediu de rulare",
+      "default": "Mediu de rulare implicit",
+      "model": "Model",
+      "reasoning": "Raționament",
+      "inheritReasoning": "Moștenește raționamentul",
+      "preset": "Presetare",
+      "unavailableSuffix": " (indisponibil)"
+    },
+    "fields": {
+      "title": "Titlu",
+      "titlePlaceholder": "Titlul sarcinii",
+      "description": "Descriere",
+      "descriptionPlaceholder": "Descrie ce ar trebui să facă agentul… (lipește capturi cu Ctrl+V sau folosește agrafa)",
+      "objective": "Obiectiv (opțional)",
+      "dependsOn": "Depinde de (opțional)",
+      "executeStage": "Execută în etapa",
+      "priority": "Prioritate"
+    },
+    "priority": {
+      "next": "Următoarea la rând",
+      "top": "Prioritate maximă"
+    },
+    "dependencies": {
+      "select": "Selectează dependența…",
+      "addAnother": "Adaugă altă dependență…",
+      "projectTasks": "Sarcinile proiectului",
+      "showingCurrent": "Se afișează doar sarcinile curente",
+      "showingAll": "Se afișează toate sarcinile",
+      "clearAll": "Șterge tot",
+      "noMatches": "Nicio sarcină găsită pentru „{{query}}”",
+      "tryDisablingFilter": "Încearcă să dezactivezi filtrul „Doar curente”",
+      "remove": "Elimină dependența {{title}}"
+    }
+  }
+}

@@ -1,4 +1,5 @@
 import { useState, useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useStore } from '@/store';
 import {
   Dialog,
@@ -32,6 +33,7 @@ export function mergeSharedIntoDraft(
 }
 
 export function ShareActionDialog() {
+  const { t } = useTranslation('share');
   const navigate = useNavigate();
   const { data: projects = [] } = useProjects();
 
@@ -102,9 +104,12 @@ export function ShareActionDialog() {
       open={!!sharedContent}
       onOpenChange={(open) => !open && handleClose()}
     >
-      <DialogContent className="sm:max-w-[400px] min-w-0 grid-cols-[minmax(0,1fr)] p-0 overflow-hidden gap-0">
+      <DialogContent
+        closeLabel={t('common:close')}
+        className="sm:max-w-[400px] min-w-0 grid-cols-[minmax(0,1fr)] p-0 overflow-hidden gap-0"
+      >
         <DialogHeader className="p-6 pb-2">
-          <DialogTitle>Share to Carapa</DialogTitle>
+          <DialogTitle>{t('action.title')}</DialogTitle>
           <DialogDescription className="line-clamp-2 mt-2 text-xs bg-muted/30 p-2 rounded border italic">
             "{sharedContent.title || sharedContent.text}"
           </DialogDescription>
@@ -130,10 +135,10 @@ export function ShareActionDialog() {
                     </div>
                     <div className="flex flex-col min-w-0">
                       <span className="font-medium text-sm">
-                        Continue last conversation
+                        {t('action.continueLast')}
                       </span>
                       <span className="text-[10px] text-muted-foreground truncate">
-                        In {lastProject.name}
+                        {t('action.inProject', { name: lastProject.name })}
                       </span>
                     </div>
                   </Button>
@@ -148,10 +153,10 @@ export function ShareActionDialog() {
                     </div>
                     <div className="flex flex-col min-w-0">
                       <span className="font-medium text-sm">
-                        New conversation
+                        {t('action.newConversation')}
                       </span>
                       <span className="text-[10px] text-muted-foreground truncate">
-                        In {lastProject.name}
+                        {t('action.inProject', { name: lastProject.name })}
                       </span>
                     </div>
                   </Button>
@@ -168,10 +173,10 @@ export function ShareActionDialog() {
                 </div>
                 <div className="flex flex-col min-w-0">
                   <span className="font-medium text-sm">
-                    Select another project
+                    {t('action.selectAnother')}
                   </span>
                   <span className="text-[10px] text-muted-foreground truncate">
-                    Browse all projects
+                    {t('action.browseAll')}
                   </span>
                 </div>
               </Button>
@@ -180,7 +185,7 @@ export function ShareActionDialog() {
             <div className="space-y-4 min-w-0">
               <div className="flex items-center justify-between">
                 <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  Select Project
+                  {t('action.selectProject')}
                 </h4>
                 <Button
                   variant="ghost"
@@ -188,7 +193,7 @@ export function ShareActionDialog() {
                   className="h-6 text-[10px]"
                   onClick={() => setStep('options')}
                 >
-                  Back
+                  {t('common:back')}
                 </Button>
               </div>
               <div className="h-[250px] w-full min-w-0 overflow-y-auto overflow-x-hidden pr-4 -mr-4">
@@ -234,7 +239,7 @@ export function ShareActionDialog() {
 
         <DialogFooter className="p-4 bg-muted/20 border-t">
           <Button variant="ghost" size="sm" onClick={handleClose}>
-            Cancel
+            {t('common:cancel')}
           </Button>
         </DialogFooter>
       </DialogContent>

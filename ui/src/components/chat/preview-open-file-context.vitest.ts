@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { parseSourceMap, sourcePoint } from './html-source-map';
 import {
   previewTabOpenFileContext,
   selectionLineRange,
@@ -107,5 +108,24 @@ describe('preview open-file context mapping', () => {
     expect(selectionLineRange(root, selection)).toEqual({ start: 2, end: 3 });
     expect(root.querySelector('textarea')).toBeNull();
     root.remove();
+  });
+
+  it('computes the selected element point on the normalised text', () => {
+    const lf = 'a\nb\n<p>x</p>';
+    const crlf = lf.replace(/\n/g, '\r\n');
+    const points = (html: string) => {
+      const p = [...parseSourceMap(html).byId.values()].find(
+        (e) => e.tag === 'p',
+      )!;
+      return [sourcePoint(html, p.outer.start), sourcePoint(html, p.outer.end)];
+    };
+    const expected = [
+      { line: 3, column: 1 },
+      { line: 3, column: 9 },
+    ];
+    expect(points(lf)).toEqual(expected);
+    expect(points(crlf)).toEqual(expected);
+    expect(sourcePoint(crlf, 0)).toEqual({ line: 1, column: 1 });
+    expect(sourcePoint('\nx', 0)).toEqual({ line: 1, column: 1 });
   });
 });

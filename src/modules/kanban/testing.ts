@@ -226,7 +226,7 @@ function isToolEvidence(output: string, start: number): boolean {
     [
       ...markedPrefix.matchAll(
         new RegExp(
-          `<!--\\s*carapa-tool:${kind}(?:\\s+tool-id="[^"]+")?\\s*-->`,
+          `<!--\\s*carapa-tool:${kind}(?:\\s+tool-id="[^"]+")?(?:\\s+mcp-app="1")?\\s*-->`,
           'g',
         ),
       ),
@@ -430,7 +430,7 @@ function findSchemaTargetedDecision(
   return lastMatch;
 }
 
-function hasTestingDecisionKeys(value: string): boolean {
+export function hasTestingDecisionKeys(value: string): boolean {
   const keys = new Set(
     [...value.matchAll(/"(decision|issues|summary)"\s*:/g)].map(
       (match) => match[1],

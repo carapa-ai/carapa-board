@@ -7,6 +7,7 @@ import {
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Target, Plus } from 'lucide-react';
 import { toast } from 'sonner';
+import { useTranslation } from 'react-i18next';
 import { Header } from '@/components/layout/header';
 import { NoModesAvailable } from '@/components/layout/no-modes-available';
 import { ProjectNotFound } from '@/components/layout/project-not-found';
@@ -41,6 +42,7 @@ function ObjectivesDashboard({
   onRetry: () => void;
   isRetrying: boolean;
 }) {
+  const { t } = useTranslation('objectives');
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
@@ -57,7 +59,7 @@ function ObjectivesDashboard({
       });
     },
     onError: (err: Error) =>
-      toast.error(`Failed to create objective: ${err.message}`),
+      toast.error(t('list.createFailed', { message: err.message })),
   });
 
   // Group by status for visual organization
@@ -84,7 +86,7 @@ function ObjectivesDashboard({
       <div className="flex-1 flex items-center justify-center text-muted-foreground">
         <div className="flex items-center gap-2">
           <Target className="size-5 animate-pulse" />
-          Loading objectives...
+          {t('list.loading')}
         </div>
       </div>
     );
@@ -93,7 +95,7 @@ function ObjectivesDashboard({
   if (error && objectives === undefined) {
     return (
       <QueryErrorState
-        title="Could not load objectives"
+        title={t('list.loadFailed')}
         error={error}
         onRetry={onRetry}
         isRetrying={isRetrying}
@@ -115,16 +117,14 @@ function ObjectivesDashboard({
             disabled={createMutation.isPending}
           >
             <Plus className="size-4 mr-1" />
-            {createMutation.isPending ? 'Creating...' : 'New Objective'}
+            {createMutation.isPending ? t('list.creating') : t('list.new')}
           </Button>
         </div>
         {isEmpty ? (
           <div className="flex flex-col items-center justify-center py-24 text-muted-foreground">
             <Target className="size-10 mb-4 opacity-40" />
-            <p className="text-sm">No objectives yet</p>
-            <p className="text-xs mt-1">
-              Create your first objective to get started
-            </p>
+            <p className="text-sm">{t('list.empty.title')}</p>
+            <p className="text-xs mt-1">{t('list.empty.hint')}</p>
           </div>
         ) : (
           <div className="space-y-8">
@@ -134,7 +134,7 @@ function ObjectivesDashboard({
               return (
                 <section key={status}>
                   <h3 className="text-xs font-medium uppercase tracking-wider text-muted-foreground mb-3">
-                    {status} ({items.length})
+                    {t(`list.group.${status}`, { count: items.length })}
                   </h3>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
                     {items

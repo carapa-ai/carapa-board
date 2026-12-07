@@ -1,11 +1,22 @@
-import { describe, test, expect, beforeAll, afterAll } from 'bun:test';
+import {
+  describe,
+  test,
+  expect,
+  beforeAll,
+  afterAll,
+  beforeEach,
+  afterEach,
+} from 'bun:test';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 
 import { DATA_DIR, GROUPS_DIR } from '../../config.js';
 import { groupFsTestHooks } from '../../lib/group-fs.js';
+import { ArchiveMemberTooLargeError } from './archive-safety.js';
 import { eraseChatTranscript } from './chat-transcript-erase.js';
+import { TRANSCRIPT_READ_LIMIT_BYTES } from './transcript-append-service.js';
 
 import {
   readChatTranscript,
@@ -2240,6 +2251,102 @@ describe('Transcript Store (optimized)', () => {
     }
   });
 
+  describe('erase with an oversized archive member', () => {
+    const group_folder = 'test-archive-erase-oversize-group';
+    const convTarget = 'conv-1767225600000-big-target';
+    const groupDir = path.join(GROUPS_DIR, group_folder);
+    const archiveDirPath = path.join(groupDir, 'transcripts', 'archive');
+    const tarPath = path.join(archiveDirPath, '2026-01-01.tar.gz');
+    const targetName = path.basename(
+      chatTranscriptPath(group_folder, undefined, convTarget),
+    );
+    // One byte over the per-member cap; sparse, so nothing real is written.
+    const overCapBytes = TRANSCRIPT_READ_LIMIT_BYTES + 1;
+    let fixtureDir = '';
+
+    // Plain `-czf` (no GNU-only `-S`, busybox tar has none): the oversized
+    // member is a sparse file of zeros, so gzip still packs the bundle tiny.
+    const bundle = (files: Record<string, number | string>) => {
+      fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), 'erase-oversize-'));
+      for (const [name, content] of Object.entries(files)) {
+        const file = path.join(fixtureDir, name);
+        if (typeof content === 'number') {
+          fs.writeFileSync(file, 'BIGDATA!');
+          fs.truncateSync(file, content);
+        } else {
+          fs.writeFileSync(file, content);
+        }
+      }
+      fs.mkdirSync(archiveDirPath, { recursive: true });
+      execFileSync(
+        'tar',
+        ['-czf', tarPath, '-C', fixtureDir, ...Object.keys(files)],
+        { stdio: 'ignore' },
+      );
+    };
+    const members = () =>
+      execFileSync('tar', ['-tzf', tarPath], { encoding: 'utf8' })
+        .split('\n')
+        .filter(Boolean)
+        .sort();
+    // Listing line (mode, size, mtime) and the first bytes of a member.
+    const memberLine = (name: string) =>
+      execFileSync('tar', ['--numeric-owner', '-tvzf', tarPath], {
+        encoding: 'utf8',
+      })
+        .split('\n')
+        .find((line) => line.endsWith(name));
+    const memberHead = (name: string) =>
+      execFileSync(
+        'sh',
+        ['-c', 'tar -xzOf "$1" "$2" | head -c 8', 'sh', tarPath, name],
+        { encoding: 'utf8' },
+      );
+
+    beforeEach(() => {
+      fs.rmSync(groupDir, { recursive: true, force: true });
+    });
+    afterEach(() => {
+      fs.rmSync(groupDir, { recursive: true, force: true });
+      if (fixtureDir) fs.rmSync(fixtureDir, { recursive: true, force: true });
+    });
+
+    test('an oversized unrelated member is kept byte for byte', async () => {
+      bundle({
+        [targetName]: '{"content":"erase me"}\n',
+        'big-other.jsonl': overCapBytes,
+        'small-other.jsonl': '{"content":"keep me"}\n',
+      });
+      const bigLine = memberLine('big-other.jsonl');
+      expect(bigLine).toContain(` ${overCapBytes} `);
+
+      await eraseChatTranscript(group_folder, convTarget);
+
+      expect(members()).toEqual(['big-other.jsonl', 'small-other.jsonl']);
+      expect(memberLine('big-other.jsonl')).toBe(bigLine);
+      expect(memberHead('big-other.jsonl')).toBe('BIGDATA!');
+      expect(
+        execFileSync('tar', ['-xzOf', tarPath, 'small-other.jsonl'], {
+          encoding: 'utf8',
+        }),
+      ).toBe('{"content":"keep me"}\n');
+    }, 60_000);
+
+    test('an oversized target member still fails closed', async () => {
+      bundle({
+        [targetName]: overCapBytes,
+        'small-other.jsonl': '{"content":"keep me"}\n',
+      });
+      const before = fs.readFileSync(tarPath);
+
+      await expect(
+        eraseChatTranscript(group_folder, convTarget),
+      ).rejects.toBeInstanceOf(ArchiveMemberTooLargeError);
+
+      expect(fs.readFileSync(tarPath).equals(before)).toBe(true);
+    }, 60_000);
+  });
+
   test('readChatTranscript restores an archived chat transcript round-trip', async () => {
     // Mirror of the task round-trip test, but for chat. After a sweep
     // (archive + delete live file), readChatTranscript must transparently
@@ -3169,6 +3276,232 @@ describe('persistRecordings', () => {
 });
 
 describe('agent display formatting on replay', () => {
+  test('marks completed MCP tool results with mcp-app="1" only when the service is connected', () => {
+    const entries = [
+      { type: 'message', role: 'user', content: 'hi', id: 'user-1' },
+      {
+        type: 'tool_call',
+        id: 'mcp-1',
+        status: 'started',
+        name: 'mcp__notes__show_board',
+        input: { board: 'x' },
+      },
+      {
+        type: 'tool_call',
+        id: 'mcp-1',
+        status: 'completed',
+        name: 'mcp__notes__show_board',
+        output: [{ type: 'text', text: 'board ok' }],
+      },
+      {
+        type: 'tool_call',
+        id: 'mcp-2',
+        status: 'started',
+        name: 'notes/show_board',
+        input: {},
+      },
+      {
+        type: 'tool_call',
+        id: 'mcp-2',
+        status: 'completed',
+        name: 'notes/show_board',
+        output: [{ type: 'text', text: 'codex ok' }],
+      },
+      {
+        type: 'tool_call',
+        id: 'board-1',
+        status: 'completed',
+        name: 'mcp__carapa-board__list_tasks',
+        output: [{ type: 'text', text: 'tasks' }],
+      },
+      {
+        type: 'tool_call',
+        id: 'fail-1',
+        status: 'completed',
+        name: 'mcp__notes__show_board',
+        output: [{ type: 'text', text: '' }],
+      },
+      {
+        type: 'tool_call',
+        id: 'fail-1',
+        status: 'failed',
+        name: 'mcp__notes__show_board',
+        error: { message: 'boom' },
+      },
+    ] as Array<Record<string, unknown>>;
+    const plain = formatTranscriptEntries(entries) as Array<{
+      content?: string;
+    }>;
+    const plainText = plain.map((e) => String(e.content ?? '')).join('\n');
+    expect(plainText).toContain('<!-- carapa-tool:result tool-id="mcp-1" -->');
+    expect(plainText).not.toContain('mcp-app=');
+
+    const marked = formatTranscriptEntries(entries, {
+      mcpAppServices: new Set(['notes']),
+    }) as Array<{ content?: string }>;
+    const markedText = marked.map((e) => String(e.content ?? '')).join('\n');
+    expect(markedText).toContain(
+      '<!-- carapa-tool:result tool-id="mcp-1" mcp-app="1" -->',
+    );
+    expect(markedText).toContain(
+      '<!-- carapa-tool:result tool-id="mcp-2" mcp-app="1" -->',
+    );
+    // Board tools and failed calls never carry the attribute.
+    expect(markedText).toContain(
+      '<!-- carapa-tool:result tool-id="board-1" -->',
+    );
+    expect(markedText).toContain('<!-- carapa-tool:error tool-id="fail-1" -->');
+    expect(markedText.match(/mcp-app="1"/g)).toHaveLength(2);
+  });
+
+  test('previews a stored MCP result object from its content blocks, not as JSON', () => {
+    const formatted = formatTranscriptEntries([
+      { type: 'message', role: 'user', content: 'hi', id: 'user-1' },
+      {
+        type: 'tool_call',
+        id: 'mcp-obj',
+        status: 'completed',
+        name: 'mcp__notes__show_board',
+        output: {
+          content: [
+            { type: 'text', text: 'first line' },
+            { type: 'text', text: 'second line' },
+          ],
+          structuredContent: { columns: 3 },
+          _meta: { a: 1 },
+        },
+      },
+      {
+        type: 'tool_call',
+        id: 'mcp-structured',
+        status: 'completed',
+        name: 'mcp__notes__chart',
+        output: { content: [], structuredContent: { columns: 3 } },
+      },
+      {
+        type: 'tool_call',
+        id: 'mcp-image',
+        status: 'completed',
+        name: 'mcp__notes__render_chart',
+        output: {
+          content: [{ type: 'image', data: 'aGk=', mimeType: 'image/png' }],
+          structuredContent: { chart: 'done' },
+        },
+      },
+      {
+        type: 'tool_call',
+        id: 'mcp-stdout',
+        status: 'completed',
+        name: 'Bash',
+        output: { stdout: 'out', stderr: 'err' },
+      },
+    ]) as Array<{ content?: string }>;
+    const text = formatted.map((e) => String(e.content ?? '')).join('\n');
+    expect(text).toContain('> first line\n> second line');
+    expect(text).not.toContain('"structuredContent"');
+    // No text in content: the structured content is shown as JSON.
+    expect(text).toContain('> {"columns":3}');
+    // Image-only content has no text either: structured content wins over
+    // the JSON-stringified image block.
+    expect(text).toContain('> {"chart":"done"}');
+    expect(text).not.toContain('aGk=');
+    // stdout/stderr objects keep their existing rendering.
+    expect(text).toContain('> out\n> err');
+  });
+
+  test('keeps steering offsets stable when mcp-app markers are added', () => {
+    const baseEntries = [
+      {
+        type: 'message',
+        role: 'user',
+        content: 'Original prompt',
+        id: 'user-1',
+      },
+      { type: 'message', role: 'user', content: 'Steer here', id: 'steer-1' },
+      {
+        type: 'tool_call',
+        id: 'mcp-1',
+        status: 'started',
+        name: 'mcp__notes__show_board',
+        input: {},
+      },
+      {
+        type: 'tool_call',
+        id: 'mcp-1',
+        status: 'completed',
+        name: 'mcp__notes__show_board',
+        output: [{ type: 'text', text: 'board ok' }],
+      },
+      {
+        type: 'message',
+        role: 'assistant',
+        content: 'Now the prose tail.',
+        id: 'assistant-1',
+      },
+    ] as Array<Record<string, unknown>>;
+
+    // The receipt offset is measured against live markdown, which carries the
+    // plain result marker: locate the prose in the unmarked render.
+    const unmarked = formatTranscriptEntries(baseEntries) as Array<{
+      role?: string;
+      content?: string;
+    }>;
+    const assistantContent = unmarked
+      .filter((e) => e.role === 'assistant')
+      .map((e) => String(e.content ?? ''))
+      .join('');
+    const proseOffset = assistantContent.indexOf('Now the prose tail.');
+    expect(proseOffset).toBeGreaterThan(0);
+    // Aim into the middle of the prose: with the attribute added before
+    // steering reconstruction this offset would land 12 characters earlier
+    // (inside the result block) and the split would move.
+    const steerOffset = proseOffset + 4;
+
+    const entries = [
+      ...baseEntries,
+      {
+        type: 'steering_delivery',
+        messageId: 'steer-1',
+        delivery: 'steered',
+        contentOffset: steerOffset,
+      },
+    ];
+
+    const plain = formatTranscriptEntries(entries) as Array<{
+      role?: string;
+      content?: string;
+    }>;
+    const marked = formatTranscriptEntries(entries, {
+      mcpAppServices: new Set(['notes']),
+    }) as Array<{ role?: string; content?: string }>;
+
+    const markedText = marked.map((e) => String(e.content ?? '')).join('\n');
+    expect(markedText).toContain(
+      '<!-- carapa-tool:result tool-id="mcp-1" mcp-app="1" -->',
+    );
+
+    // The attribute grows the marker by 12 characters, but the steering split
+    // must land at the same place as in the live (unmarked) markdown.
+    const stripAttr = (content: string) => content.replace(/ mcp-app="1"/g, '');
+    expect(
+      marked.map((e) => ({
+        role: e.role,
+        content: stripAttr(String(e.content ?? '')),
+      })),
+    ).toEqual(
+      plain.map((e) => ({ role: e.role, content: String(e.content ?? '') })),
+    );
+    // The segment after the steering boundary starts mid-prose in both renders,
+    // not shifted by the 12 attribute characters.
+    const afterSegment = (list: Array<{ role?: string; content?: string }>) =>
+      list
+        .filter((e) => e.role === 'assistant')
+        .map((e) => String(e.content ?? ''))
+        .find((content) => content.includes('the prose tail.'));
+    expect(afterSegment(marked)).toBe('the prose tail.');
+    expect(afterSegment(plain)).toBe('the prose tail.');
+  });
+
   test('preserves identities for reversed delayed results without steering', () => {
     const formatted = formatTranscriptEntries([
       { type: 'message', role: 'user', content: 'Run both', id: 'user-1' },
@@ -3488,6 +3821,43 @@ describe('cross-runtime context handoff', () => {
     );
     expect(history.some((message) => message.content === 'Latest prompt')).toBe(
       false,
+    );
+  });
+
+  test('multi-line ACP shell tool names render as one quoted tool card', () => {
+    const command =
+      'playwright-cli run-code "async page => {\n  await page.goto(url);\n  return { ok };\n}"';
+    const formatted = formatTranscriptEntries([
+      {
+        id: 'acp-shell-1',
+        type: 'tool_call',
+        status: 'started',
+        name: command,
+        category: 'other',
+        input: { CommandLine: command },
+      },
+    ] as never) as Array<{ content?: string }>;
+    const content = formatted.map((entry) => entry.content || '').join('');
+    const lines = content
+      .split('\n')
+      .filter((line) => line.trim() && !line.startsWith('<!-- carapa-tool:'));
+    expect(lines.length).toBeGreaterThan(3);
+    expect(lines.every((line) => line.startsWith('>'))).toBe(true);
+    expect(content).toContain('> **Bash**');
+    expect(content).toContain('> ```bash');
+
+    const titled = formatTranscriptEntries([
+      {
+        id: 'acp-shell-2',
+        type: 'tool_call',
+        status: 'started',
+        name: 'Run shell command',
+        category: 'execute',
+        input: { CommandLine: 'pwd\r\nls\recho done' },
+      },
+    ] as never) as Array<{ content?: string }>;
+    expect(titled.map((entry) => entry.content || '').join('')).toContain(
+      '> ```bash\n> pwd\n> ls\n> echo done\n> ```',
     );
   });
 

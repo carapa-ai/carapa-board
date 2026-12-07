@@ -1,4 +1,6 @@
 import { Link } from '@tanstack/react-router';
+import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import {
   Calendar,
   Clock,
@@ -12,6 +14,7 @@ import { cn } from '@/lib/utils';
 import { objectiveStatusConfig } from '@/lib/objective-status';
 import { COST_TEXT_CLASS } from '@/lib/cost-display';
 import type { Objective } from '@/types';
+import { uiLocale } from '@/lib/i18n';
 
 function formatDuration(ms: number): string {
   if (ms < 1000) return `${ms}ms`;
@@ -22,15 +25,15 @@ function formatDuration(ms: number): string {
   return rem > 0 ? `${m}m ${rem}s` : `${m}m`;
 }
 
-function formatRelativeTime(iso: string): string {
+function formatRelativeTime(iso: string, t: TFunction<'objectives'>): string {
   const diff = Date.now() - new Date(iso).getTime();
   const mins = Math.floor(diff / 60000);
-  if (mins < 1) return 'just now';
-  if (mins < 60) return `${mins}m ago`;
+  if (mins < 1) return t('time:justNow');
+  if (mins < 60) return t('card.ago.minutes', { n: mins });
   const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}h ago`;
+  if (hours < 24) return t('card.ago.hours', { n: hours });
   const days = Math.floor(hours / 24);
-  return `${days}d ago`;
+  return t('card.ago.days', { n: days });
 }
 
 interface ObjectiveCardProps {
@@ -39,8 +42,10 @@ interface ObjectiveCardProps {
 }
 
 export function ObjectiveCard({ objective, project_id }: ObjectiveCardProps) {
-  const status =
-    objectiveStatusConfig[objective.status] ?? objectiveStatusConfig.draft;
+  const { t } = useTranslation('objectives');
+  const statusKey =
+    objective.status in objectiveStatusConfig ? objective.status : 'draft';
+  const status = objectiveStatusConfig[statusKey];
   const StatusIcon = status.icon;
   const deadlineDate = objective.deadline ? new Date(objective.deadline) : null;
   const isOverdue =
@@ -67,10 +72,13 @@ export function ObjectiveCard({ objective, project_id }: ObjectiveCardProps) {
               )}
             >
               <StatusIcon className="size-3" />
-              {status.label}
+              {t(`status.${statusKey}`)}
             </span>
             {objective.isAgentRunning && (
-              <span className="relative flex size-2.5" title="Agent running">
+              <span
+                className="relative flex size-2.5"
+                title={t('card.agentRunning')}
+              >
                 <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-cyan-600 opacity-75 dark:bg-cyan-400" />
                 <span className="relative inline-flex size-2.5 rounded-full bg-cyan-600 dark:bg-cyan-500" />
               </span>
@@ -78,21 +86,21 @@ export function ObjectiveCard({ objective, project_id }: ObjectiveCardProps) {
             {!objective.isAgentRunning &&
               objective.chatStatus === 'working' && (
                 <span
-                  className="size-2 rounded-full bg-blue-600 dark:bg-blue-500 animate-pulse shrink-0"
-                  title="Agent responding"
+                  className="size-2 rounded-full bg-blue-600 dark:bg-blue-500 shrink-0"
+                  title={t('card.agentResponding')}
                 />
               )}
             {!objective.isAgentRunning &&
               objective.chatStatus === 'finished' && (
                 <span
                   className="size-2 rounded-full bg-green-600 dark:bg-green-500 shrink-0"
-                  title="New response"
+                  title={t('card.newResponse')}
                 />
               )}
             {!objective.isAgentRunning && objective.chatStatus === 'failed' && (
               <span
                 className="size-2 rounded-full bg-red-600 dark:bg-red-500 shrink-0"
-                title="Oops! Agent response failed"
+                title={t('card.agentFailed')}
                 data-ui="objective-chat-status-failed"
               />
             )}
@@ -100,7 +108,7 @@ export function ObjectiveCard({ objective, project_id }: ObjectiveCardProps) {
               objective.chatStatus === 'pending' && (
                 <span
                   className="size-2 rounded-full bg-blue-600 dark:bg-blue-500 shrink-0"
-                  title="Plan pending implementation"
+                  title={t('card.planPending')}
                   data-ui="objective-chat-status-pending"
                 />
               )}
@@ -129,7 +137,7 @@ export function ObjectiveCard({ objective, project_id }: ObjectiveCardProps) {
           <div className="flex items-center justify-between mb-1">
             <span className="text-xs text-muted-foreground flex items-center gap-1">
               <TrendingUp className="size-3" />
-              Progress
+              {t('card.progress')}
             </span>
             <span className="text-xs font-medium text-foreground">
               {objective.progress}%
@@ -160,7 +168,7 @@ export function ObjectiveCard({ objective, project_id }: ObjectiveCardProps) {
               )}
             >
               <Calendar className="size-3" />
-              {deadlineDate.toLocaleDateString(undefined, {
+              {deadlineDate.toLocaleDateString(uiLocale(), {
                 month: 'short',
                 day: 'numeric',
               })}
@@ -168,12 +176,12 @@ export function ObjectiveCard({ objective, project_id }: ObjectiveCardProps) {
           ) : (
             <span className="flex items-center gap-1 opacity-50">
               <Calendar className="size-3" />
-              No deadline
+              {t('card.noDeadline')}
             </span>
           )}
           <span className="flex items-center gap-1">
             <Clock className="size-3" />
-            {updatedDate.toLocaleDateString(undefined, {
+            {updatedDate.toLocaleDateString(uiLocale(), {
               month: 'short',
               day: 'numeric',
             })}
@@ -185,7 +193,7 @@ export function ObjectiveCard({ objective, project_id }: ObjectiveCardProps) {
           <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-zinc-600 dark:text-zinc-500 mt-3 pt-3 border-t border-border/50">
             <span
               className={cn('flex items-center gap-1', COST_TEXT_CLASS)}
-              title="Total cost"
+              title={t('card.stats.totalCost')}
             >
               <DollarSign className="size-3" />$
               {objective.runStats.totalCostUsd.toFixed(2)}
@@ -193,17 +201,26 @@ export function ObjectiveCard({ objective, project_id }: ObjectiveCardProps) {
                 ? ` / $${objective.cost_limit_usd.toFixed(2)}`
                 : ''}
             </span>
-            <span className="flex items-center gap-1" title="Number of runs">
+            <span
+              className="flex items-center gap-1"
+              title={t('card.stats.runCount')}
+            >
               <Play className="size-3" />
               {objective.runStats.runCount}
             </span>
             {objective.runStats.lastRunAt && (
-              <span className="flex items-center gap-1" title="Last run">
+              <span
+                className="flex items-center gap-1"
+                title={t('card.stats.lastRun')}
+              >
                 <Clock className="size-3" />
-                {formatRelativeTime(objective.runStats.lastRunAt)}
+                {formatRelativeTime(objective.runStats.lastRunAt, t)}
               </span>
             )}
-            <span className="flex items-center gap-1" title="Average duration">
+            <span
+              className="flex items-center gap-1"
+              title={t('card.stats.avgDuration')}
+            >
               <Timer className="size-3" />
               {formatDuration(objective.runStats.avgDurationMs)}
             </span>
@@ -213,7 +230,7 @@ export function ObjectiveCard({ objective, project_id }: ObjectiveCardProps) {
                 objective.runStats.successRate < 0.5 &&
                   'text-red-600 dark:text-red-400',
               )}
-              title="Success rate"
+              title={t('card.stats.successRate')}
             >
               <CheckCircle2 className="size-3" />
               {Math.round(objective.runStats.successRate * 100)}%

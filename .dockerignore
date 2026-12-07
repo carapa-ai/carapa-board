@@ -13,3 +13,6 @@ dist/
 *.db
 *.db-shm
 *.db-wal
+
+plugins/*/.git
+plugins/*/node_modules

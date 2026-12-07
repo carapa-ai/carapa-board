@@ -1,12 +1,20 @@
 # Publishing the Android app (Google Play)
 
+> **Status: Google Play distribution is not planned.** A central Play Store
+> build would not reach each self-hosted board, so every board builds and
+> serves its own downloadable APK directly; see
+> [Installing the Android app](android-app-install.md), which has the build and
+> publish commands. For that APK, only the keystore and signing properties file
+> in [section 1](#1-release-build-and-signing) and the build-content rules in
+> section 2 apply. Everything marked **Play-only (historical)** is earlier
+> planning for a Play upload and is not needed for a board-hosted APK.
+
 Status as of 2026-11-13. Release signing, the signed-bundle script and the
-versioning rules (sections 1-3) are implemented; the rest of this page lists
-what a public release still needs. `ui/android/install-apk.sh` makes a
-**debug** APK for one person's board, installs it over USB and arms
-debug-only hooks. A public build must work for any self-hosted board and
-contain nothing that belongs to one operator; `ui/android/build-release.sh`
-produces it.
+versioning rules (sections 1-3) are implemented. `ui/android/install-apk.sh`
+makes a **debug** APK for one person's board, installs it over USB and arms
+debug-only hooks. A build for other people's boards must work for any
+self-hosted board and contain nothing that belongs to one operator;
+`ui/android/build-release.sh` produces it.
 
 Already done (no work left):
 
@@ -23,17 +31,25 @@ Already done (no work left):
 
 ## 1. Release build and signing
 
-`ui/android/build-release.sh` produces a signed Android App Bundle (`.aab`, the
-only format Play accepts for new apps) at
-`ui/android/app/build/outputs/bundle/release/app-release.aab`.
+`ui/android/build-release.sh apk` produces the release-signed APK that a board
+serves for download; see [Android app install](android-app-install.md). The
+keystore and signing properties below are the local signing steps for that
+APK. `ui/android/build-release.sh` without `apk` builds a signed Android App
+Bundle (`.aab`, the only format Play accepts for new apps) at
+`ui/android/app/build/outputs/bundle/release/app-release.aab`; that bundle is
+only useful for a Play upload.
 
-- **Upload key.** Create a keystore once
+- **Signing keystore.** Create a keystore once
   (`keytool -genkeypair -v -keystore upload.jks -keyalg RSA -keysize 4096 -validity 10000 -alias upload`).
-  Keep it outside every checkout and back it up; losing it means asking
-  Google to reset the upload key. Enrol in **Play App Signing**: Google holds
-  the real app signing key and re-signs uploads. Creating the keystore,
-  enrolling and uploading the bundle are manual operator steps; nothing in the
-  repository does them.
+  Keep it outside every checkout and back it up. Creating the keystore is a
+  manual operator step; nothing in the repository does it. Keep using the same
+  keystore for every APK of the board: Android refuses an update signed with a
+  different key.
+- **Play-only (historical): Play App Signing.** For a Play upload the keystore
+  is the upload key (losing it means asking Google to reset it), and you would
+  enrol in **Play App Signing**, where Google holds the real app signing key
+  and re-signs uploads. Enrolling and uploading are manual operator steps. A
+  board-hosted APK skips this: it is signed with your local keystore only.
 - **Signing properties file.** Put a Java properties file next to the keystore,
   outside the repository, and point `ANDROID_RELEASE_KEYSTORE_PROPERTIES` at it:
 
@@ -53,12 +69,16 @@ only format Play accepts for new apps) at
   `*.jks`, `*.keystore` and `keystore.properties` are gitignored as a second
   line of defence. Never commit any of them.
 
-- **Build command.** `ANDROID_RELEASE_KEYSTORE_PROPERTIES=/path/keystore.properties ui/android/build-release.sh`.
-  It refuses to run when tracked files have uncommitted changes (one bundle,
-  one commit; a run that follows another in a worktree is refused until you
-  drop the `cap sync` output the first one left, with the `git checkout --`
-  command the refusal prints), needs `google-services.json` and the CapacitorUpdater patch like
-  `install-apk.sh`, and then:
+- **Build command.** For the board-hosted APK use the commands in
+  [Android app install](android-app-install.md) (`build-release.sh apk`, which
+  also publishes the APK). **Play-only (historical):** without the `apk`
+  argument, `ANDROID_RELEASE_KEYSTORE_PROPERTIES=/path/keystore.properties ui/android/build-release.sh`
+  builds the Play bundle (`.aab`) and publishes nothing.
+  In both modes the script refuses to run when tracked files have uncommitted
+  changes (one build, one commit; a run that follows another in a worktree is
+  refused until you drop the `cap sync` output the first one left, with the
+  `git checkout --` command the refusal prints), needs `google-services.json`
+  and the CapacitorUpdater patch like `install-apk.sh`, and then:
   - builds the web bundle with `VITE_API_URL`, `VITE_LOCAL_IP` and
     `VITE_LOCAL_HOSTNAMES` forced to empty, whatever `ui/.env*` or your
     environment hold, and fails afterwards if the synced assets still contain a
@@ -66,8 +86,8 @@ only format Play accepts for new apps) at
     `.env.production` or `.env.production.local`;
   - unsets `ANDROID_OTA_PUBLIC_KEY` (see section 2), takes the built-in bundle
     version and generation from `ui/ota/candidate.json`, and runs
-    `./gradlew bundleRelease`;
-  - prints the bundle path, size, SHA-256, `versionCode`, `versionName` and
+    `./gradlew bundleRelease` (bundle mode only);
+  - prints the artifact path, size, SHA-256, `versionCode`, `versionName` and
     commit. It never calls `adb`, installs, uploads, or writes a keystore or
     password.
 - The release build type is not debuggable; keep it that way (`run-as`, which
@@ -89,6 +109,9 @@ only format Play accepts for new apps) at
 
 ## 3. Versioning
 
+The `versionCode` and `versionName` rules apply to every build. The Play
+upload points are **Play-only (historical)**.
+
 - `versionCode` comes from `ui/android/native-shell-version.json`
   (`versionCode`, currently 19). Play rejects an upload whose `versionCode` is
   not higher than every earlier upload, so **bump it for every Play upload**,
@@ -105,6 +128,11 @@ only format Play accepts for new apps) at
   see "incompatible" until they update from Play.
 
 ## 4. Push notifications
+
+**Play-only (historical).** This section and the rest of the page record the
+planning for a public Play app. A board-hosted APK is built with the
+operator's own Firebase project, so the push limits below do not apply to it;
+see [FCM setup](fcm-setup.md).
 
 How it works today:
 

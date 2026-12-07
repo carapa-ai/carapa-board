@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import {
   Archive,
   ExternalLink,
@@ -47,6 +48,8 @@ interface AbComparisonPanelProps {
   variants: TaskSummary[];
   /** Base stages of the project. */
   stages: StageDefinition[];
+  /** The project's `taskMergeMode`: the pick merges locally or opens a request. */
+  taskMergeMode?: 'local' | 'pull_request';
   onOpenTask: (taskId: string) => void;
 }
 
@@ -63,17 +66,24 @@ function runsInStageType(
 }
 
 /**
- * Where a variant stands in Testing, separate from how often it failed there.
- * A pass resets `testing_failure_count`; a failure leaves it above zero and
- * sends the card back to coding.
+ * Where a variant stands in Testing (a key of `ab.outcome`), separate from how
+ * often it failed there. A pass resets `testing_failure_count`; a failure
+ * leaves it above zero and sends the card back to coding.
  */
 function testingOutcome(
   testingRuns: TaskRunLog[],
   values: TaskSummary['custom_values'],
   isDone: boolean,
-): string {
+):
+  | 'notRun'
+  | 'pending'
+  | 'running'
+  | 'errored'
+  | 'stopped'
+  | 'failed'
+  | 'passed' {
   const latest = testingRuns[0];
-  if (!latest) return isDone ? 'not run' : 'pending';
+  if (!latest) return isDone ? 'notRun' : 'pending';
   if (latest.status === 'running') return 'running';
   if (latest.status === 'error') return 'errored';
   if (latest.status === 'stopped') return 'stopped';
@@ -129,6 +139,7 @@ function VariantRow({
   onMerge: (variant: TaskSummary) => void;
   onDismiss: (variant: TaskSummary) => void;
 }) {
+  const { t } = useTranslation('board-automations');
   const resolveAgentLabel = useResolveAgentLabel();
   const resolveModelLabel = useResolveModelLabel();
   const stage = findStage(stages, variant.status);
@@ -158,7 +169,9 @@ function VariantRow({
     // The recorded model wins over any model embedded in the profile label:
     // several profiles can share one command.
     const harness = agent.split(' · ')[0];
-    return model ? `${harness || 'agent'} · ${model}` : agent || '—';
+    return model
+      ? `${harness || t('ab.row.agentFallback')} · ${model}`
+      : agent || '—';
   };
   const coder = runtimeLabel(runsInStageType(runs, stages, 'active')[0]);
   const reviewRuns = runsInStageType(runs, stages, 'review');
@@ -175,12 +188,16 @@ function VariantRow({
   const testingResult = !stages.some((s) => s.type === 'testing')
     ? '—'
     : [
-        testingOutcome(
-          runsInStageType(runs, stages, 'testing'),
-          values,
-          isDone,
+        t(
+          `ab.outcome.${testingOutcome(
+            runsInStageType(runs, stages, 'testing'),
+            values,
+            isDone,
+          )}`,
         ),
-        testingFailures > 0 ? `${testingFailures} failed` : null,
+        testingFailures > 0
+          ? t('ab.row.testingFailed', { count: testingFailures })
+          : null,
       ]
         .filter(Boolean)
         .join(' · ');
@@ -228,7 +245,7 @@ function VariantRow({
             data-ui="ab-dismissed-badge"
             className="text-[10px] text-muted-foreground"
           >
-            Dismissed
+            {t('ab.row.dismissed')}
           </Badge>
         )}
         {isWinner && (
@@ -239,7 +256,7 @@ function VariantRow({
             className="gap-1 bg-green-700 text-[10px] text-white dark:bg-green-600"
           >
             <Trophy className="size-3" />
-            Winner
+            {t('ab.row.winnerBadge')}
           </Badge>
         )}
         <div className="ml-auto flex items-center gap-1.5">
@@ -253,7 +270,7 @@ function VariantRow({
             onClick={() => onOpenTask(variant.id)}
           >
             <ExternalLink className="size-3" />
-            Open
+            {t('ab.row.open')}
           </Button>
           {isDone && (
             <Button
@@ -274,7 +291,7 @@ function VariantRow({
               ) : (
                 <GitMerge className="size-3" />
               )}
-              {mergePending ? 'Merging…' : 'Merge this variant'}
+              {mergePending ? t('ab.row.merging') : t('ab.row.mergeVariant')}
             </Button>
           )}
           {!isWinner && (
@@ -289,35 +306,38 @@ function VariantRow({
               onClick={() => onDismiss(variant)}
             >
               <Archive className="size-3" />
-              Dismiss
+              {t('ab.row.dismiss')}
             </Button>
           )}
         </div>
       </div>
       <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 sm:grid-cols-3">
-        <MetricCell label="Coder" uiName="ab-metric-coder">
+        <MetricCell label={t('ab.metrics.coder')} uiName="ab-metric-coder">
           <span title={coder}>{coder}</span>
         </MetricCell>
-        <MetricCell label="Reviewer" uiName="ab-metric-reviewer">
+        <MetricCell
+          label={t('ab.metrics.reviewer')}
+          uiName="ab-metric-reviewer"
+        >
           <span title={reviewer}>{reviewer}</span>
         </MetricCell>
-        <MetricCell label="Review" uiName="ab-metric-review">
+        <MetricCell label={t('ab.metrics.review')} uiName="ab-metric-review">
           {score != null ? (
             <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-500">
               <Star className="size-3" />
               {score}
               <span className="text-muted-foreground">
-                · {rounds} {rounds === 1 ? 'round' : 'rounds'}
+                · {t('ab.row.rounds', { count: rounds })}
               </span>
             </span>
           ) : (
             '—'
           )}
         </MetricCell>
-        <MetricCell label="Testing" uiName="ab-metric-testing">
+        <MetricCell label={t('ab.metrics.testing')} uiName="ab-metric-testing">
           {testingResult}
         </MetricCell>
-        <MetricCell label="Cost" uiName="ab-metric-cost">
+        <MetricCell label={t('ab.metrics.cost')} uiName="ab-metric-cost">
           {variant.costUsd != null ? (
             <span className={cn('tabular-nums', COST_TEXT_CLASS)}>
               ${variant.costUsd.toFixed(4)}
@@ -326,12 +346,15 @@ function VariantRow({
             '—'
           )}
         </MetricCell>
-        <MetricCell label="Duration" uiName="ab-metric-duration">
+        <MetricCell
+          label={t('ab.metrics.duration')}
+          uiName="ab-metric-duration"
+        >
           {variant.totalRunDurationMs
             ? formatDuration(variant.totalRunDurationMs)
             : '—'}
         </MetricCell>
-        <MetricCell label="Diff" uiName="ab-metric-diff">
+        <MetricCell label={t('ab.metrics.diff')} uiName="ab-metric-diff">
           {files.length > 0 ? (
             <span className="tabular-nums">
               <span className="text-green-700 dark:text-green-500">
@@ -342,14 +365,17 @@ function VariantRow({
               </span>
               <span className="text-muted-foreground">
                 {' '}
-                · {files.length} {files.length === 1 ? 'file' : 'files'}
+                · {t('ab.row.files', { count: files.length })}
               </span>
             </span>
           ) : (
             '—'
           )}
         </MetricCell>
-        <MetricCell label="Fork commit" uiName="ab-metric-fork-commit">
+        <MetricCell
+          label={t('ab.metrics.forkCommit')}
+          uiName="ab-metric-fork-commit"
+        >
           {forkCommit ? (
             <span className="font-mono" title={forkCommit}>
               {forkCommit.slice(0, 7)}
@@ -372,10 +398,14 @@ export function AbComparisonPanel({
   parent,
   variants,
   stages,
+  taskMergeMode,
   onOpenTask,
 }: AbComparisonPanelProps) {
+  const { t } = useTranslation('board-automations');
   const pickWinner = usePickAbWinner(projectId);
   const updateTask = useUpdateTask(projectId);
+  // In PR/MR mode the pick opens a merge request instead of merging locally.
+  const pullRequestMode = taskMergeMode === 'pull_request';
   const [confirming, setConfirming] = useState<TaskSummary | null>(null);
   const [dismissing, setDismissing] = useState<TaskSummary | null>(null);
   const winnerId = taskAbWinnerId(parent);
@@ -426,12 +456,15 @@ export function AbComparisonPanel({
       className="space-y-2"
     >
       <div className="flex flex-wrap items-center gap-2">
-        <h3 className="text-xs font-semibold">Variant comparison</h3>
+        <h3 className="text-xs font-semibold">{t('ab.panel.title')}</h3>
         <span
           data-ui="ab-comparison-progress"
           className="text-[11px] text-muted-foreground"
         >
-          {doneCount}/{variants.length} done
+          {t('ab.panel.progress', {
+            done: doneCount,
+            count: variants.length,
+          })}
         </span>
         {winnerId && (
           <span
@@ -439,8 +472,11 @@ export function AbComparisonPanel({
             className="inline-flex items-center gap-1 text-[11px] text-green-700 dark:text-green-500"
           >
             <Trophy className="size-3" />
-            Winner:{' '}
-            {winner ? variantLabel(taskStageVariant(winner) ?? '?') : winnerId}
+            {t('ab.panel.winner', {
+              variant: winner
+                ? variantLabel(taskStageVariant(winner) ?? '?')
+                : winnerId,
+            })}
           </span>
         )}
       </div>
@@ -450,7 +486,11 @@ export function AbComparisonPanel({
           className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground"
         >
           <Loader2 className="size-3 animate-spin" />
-          Merging variant…
+          {t(
+            pullRequestMode
+              ? 'ab.panel.openingVariantRequest'
+              : 'ab.panel.mergingVariant',
+          )}
         </p>
       )}
       {pickWinner.error && !approvalOfError(pickWinner.error) && (
@@ -464,7 +504,7 @@ export function AbComparisonPanel({
       )}
       {variants.length === 0 ? (
         <p className="text-xs text-muted-foreground">
-          Variant cards appear once the experiment forks.
+          {t('ab.panel.noVariants')}
         </p>
       ) : (
         <ul className="space-y-2">
@@ -500,16 +540,18 @@ export function AbComparisonPanel({
         <DialogContent data-ui="ab-merge-confirm-dialog">
           <DialogHeader>
             <DialogTitle>
-              Merge variant{' '}
-              {confirming
-                ? variantLabel(taskStageVariant(confirming) ?? '?')
-                : ''}
-              ?
+              {t('ab.mergeDialog.title', {
+                variant: confirming
+                  ? variantLabel(taskStageVariant(confirming) ?? '?')
+                  : '',
+              })}
             </DialogTitle>
             <DialogDescription>
-              Only this variant&apos;s branch is merged into the default branch
-              and the experiment is completed. The other variants stay unmerged.
-              This cannot be undone from here.
+              {t(
+                pullRequestMode
+                  ? 'ab.mergeDialog.descriptionPullRequest'
+                  : 'ab.mergeDialog.description',
+              )}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -519,7 +561,7 @@ export function AbComparisonPanel({
               data-ui="ab-merge-cancel"
               onClick={closeConfirm}
             >
-              Cancel
+              {t('common:cancel')}
             </Button>
             <Button
               type="button"
@@ -530,7 +572,7 @@ export function AbComparisonPanel({
               {pickWinner.isPending && (
                 <Loader2 className="size-3.5 animate-spin" />
               )}
-              Merge this variant
+              {t('ab.row.mergeVariant')}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -545,15 +587,14 @@ export function AbComparisonPanel({
         <DialogContent data-ui="ab-dismiss-confirm-dialog">
           <DialogHeader>
             <DialogTitle>
-              Dismiss variant{' '}
-              {dismissing
-                ? variantLabel(taskStageVariant(dismissing) ?? '?')
-                : ''}
-              ?
+              {t('ab.dismissDialog.title', {
+                variant: dismissing
+                  ? variantLabel(taskStageVariant(dismissing) ?? '?')
+                  : '',
+              })}
             </DialogTitle>
             <DialogDescription>
-              Its card is archived and its worktree removed. A dismissed variant
-              can no longer be merged.
+              {t('ab.dismissDialog.description')}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -563,14 +604,14 @@ export function AbComparisonPanel({
               data-ui="ab-dismiss-cancel"
               onClick={() => setDismissing(null)}
             >
-              Cancel
+              {t('common:cancel')}
             </Button>
             <Button
               type="button"
               data-ui="ab-dismiss-confirm"
               onClick={confirmDismiss}
             >
-              Dismiss variant
+              {t('ab.dismissDialog.confirm')}
             </Button>
           </DialogFooter>
         </DialogContent>

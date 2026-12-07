@@ -5,9 +5,12 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { TabsContent } from '@/components/ui/tabs';
 import { GitBranch, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
+import { Trans, useTranslation } from 'react-i18next';
 import { pushDefaultBranch } from '@/lib/api';
+import { PluginSlot } from '@/components/plugin-slot';
 import type { ProjectSettings } from '@/types';
 import {
+  AppliesImmediately,
   SettingsSection,
   TAB_CONTENT_CLASS,
   type AppConfig,
@@ -15,13 +18,13 @@ import {
 } from './shared';
 import {
   defaultBranchError,
+  releaseBranchError,
   repositoryUrlError,
 } from './repository-validation';
 
 interface RepositoryTabProps extends FormProps {
   project_id: string | null;
   config: AppConfig | undefined;
-  gitNexusRepos: { name: string; path: string }[] | undefined;
   savedProjectSettings: ProjectSettings | undefined;
   pushSettingsChanged: boolean;
   canEditRepository: boolean;
@@ -36,7 +39,6 @@ export function RepositoryTab({
   setForm,
   project_id,
   config,
-  gitNexusRepos,
   savedProjectSettings,
   pushSettingsChanged,
   canEditRepository,
@@ -45,8 +47,13 @@ export function RepositoryTab({
   worktreeFilesText,
   setWorktreeFilesText,
 }: RepositoryTabProps) {
+  const { t } = useTranslation('project-infra');
   const repositoryUrlProblem = repositoryUrlError(form.repositoryUrl);
   const defaultBranchProblem = defaultBranchError(form.defaultBranch);
+  const releaseBranchProblem = releaseBranchError(
+    form.releaseBranch,
+    form.defaultBranch,
+  );
   return (
     <TabsContent
       value="repository"
@@ -54,18 +61,18 @@ export function RepositoryTab({
       className={TAB_CONTENT_CLASS}
     >
       <div className="space-y-4">
-        <SettingsSection name="source" title="Source">
+        <SettingsSection name="source" title={t('repository.sections.source')}>
           {!canEditRepository && (
             <p
               data-ui="project-settings-repository-owner-only"
               className="text-xs text-muted-foreground"
             >
-              Only the project owner can change the repository connection.
+              {t('repository.ownerOnly')}
             </p>
           )}
           <div className="space-y-2">
             <label className="text-sm font-medium" htmlFor="settings-repo">
-              Repository URL
+              {t('repository.url.label')}
             </label>
             <Input
               id="settings-repo"
@@ -103,29 +110,19 @@ export function RepositoryTab({
               className="text-sm font-medium"
               htmlFor="settings-repo-location"
             >
-              Repository Location
+              {t('repository.location.label')}
             </label>
-            {gitNexusRepos && gitNexusRepos.length > 0 ? (
-              <Select
-                id="settings-repo-location"
-                className="w-full"
-                value={form.repositoryLocation ?? ''}
-                disabled={!canEditRepository}
-                onValueChange={(nextValue) =>
-                  setForm({
-                    ...form,
-                    repositoryLocation: nextValue,
-                  })
-                }
-              >
-                <SelectItem value="">— Select Repository —</SelectItem>
-                {gitNexusRepos.map((repo) => (
-                  <SelectItem key={repo.path} value={repo.path}>
-                    {repo.name} ({repo.path})
-                  </SelectItem>
-                ))}
-              </Select>
-            ) : (
+            <PluginSlot
+              name="project-settings.repository-location"
+              config={config}
+              props={{
+                id: 'settings-repo-location',
+                value: form.repositoryLocation ?? '',
+                disabled: !canEditRepository,
+                onChange: (repositoryLocation) =>
+                  setForm({ ...form, repositoryLocation }),
+              }}
+            >
               <Input
                 id="settings-repo-location"
                 placeholder="/home/user/projects/my-repo"
@@ -138,55 +135,95 @@ export function RepositoryTab({
                   })
                 }
               />
-            )}
+            </PluginSlot>
             <p className="text-xs text-muted-foreground">
-              Absolute path to the git repository on the host machine
+              {t('repository.location.hint')}
             </p>
           </div>
 
-          <div className="space-y-2">
-            <label
-              className="text-sm font-medium"
-              htmlFor="settings-default-branch"
-            >
-              Default Branch
-            </label>
-            <Input
-              id="settings-default-branch"
-              placeholder="develop"
-              value={form.defaultBranch ?? ''}
-              aria-invalid={defaultBranchProblem ? true : undefined}
-              aria-describedby={
-                defaultBranchProblem
-                  ? 'settings-default-branch-error'
-                  : undefined
-              }
-              onChange={(e) =>
-                setForm({ ...form, defaultBranch: e.target.value })
-              }
-            />
-            {defaultBranchProblem && (
-              <p
-                id="settings-default-branch-error"
-                data-ui="project-settings-default-branch-error"
-                className="text-xs text-destructive"
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="space-y-2">
+              <label
+                className="text-sm font-medium"
+                htmlFor="settings-default-branch"
               >
-                {defaultBranchProblem}
+                {t('repository.defaultBranch.label')}
+              </label>
+              <Input
+                id="settings-default-branch"
+                placeholder="develop"
+                value={form.defaultBranch ?? ''}
+                aria-invalid={defaultBranchProblem ? true : undefined}
+                aria-describedby={
+                  defaultBranchProblem
+                    ? 'settings-default-branch-error'
+                    : undefined
+                }
+                onChange={(e) =>
+                  setForm({ ...form, defaultBranch: e.target.value })
+                }
+              />
+              {defaultBranchProblem && (
+                <p
+                  id="settings-default-branch-error"
+                  data-ui="project-settings-default-branch-error"
+                  className="text-xs text-destructive"
+                >
+                  {defaultBranchProblem}
+                </p>
+              )}
+              <p className="text-xs text-muted-foreground">
+                {t('repository.defaultBranch.hint')}
               </p>
-            )}
-            <p className="text-xs text-muted-foreground">
-              Base branch to return to after each task (default: develop)
-            </p>
+            </div>
+
+            <div className="space-y-2">
+              <label
+                className="text-sm font-medium"
+                htmlFor="settings-release-branch"
+              >
+                {t('repository.releaseBranch.label')}
+              </label>
+              <Input
+                id="settings-release-branch"
+                placeholder="main"
+                value={form.releaseBranch ?? ''}
+                aria-invalid={releaseBranchProblem ? true : undefined}
+                aria-describedby={
+                  releaseBranchProblem
+                    ? 'settings-release-branch-error'
+                    : undefined
+                }
+                onChange={(e) =>
+                  setForm({ ...form, releaseBranch: e.target.value })
+                }
+              />
+              {releaseBranchProblem && (
+                <p
+                  id="settings-release-branch-error"
+                  data-ui="project-settings-release-branch-error"
+                  className="text-xs text-destructive"
+                >
+                  {releaseBranchProblem}
+                </p>
+              )}
+              <p className="text-xs text-muted-foreground">
+                {t('repository.releaseBranch.hint')}
+              </p>
+            </div>
           </div>
         </SettingsSection>
 
-        <SettingsSection name="worktrees-checkout" title="Worktrees & checkout">
+        <SettingsSection
+          name="worktrees-checkout"
+          title={t('repository.sections.worktreesCheckout')}
+        >
           <div className="space-y-2">
             <label
               className="text-sm font-medium"
               htmlFor="settings-task-checkout-mode"
             >
-              Task checkout
+              {t('repository.checkout.label')}
             </label>
             <Select
               id="settings-task-checkout-mode"
@@ -202,13 +239,18 @@ export function RepositoryTab({
                 })
               }
             >
-              <SelectItem value="shared">Shared checkout</SelectItem>
-              <SelectItem value="branch">Dedicated branch</SelectItem>
-              <SelectItem value="worktree">Dedicated worktree</SelectItem>
+              <SelectItem value="shared">
+                {t('repository.checkout.shared')}
+              </SelectItem>
+              <SelectItem value="branch">
+                {t('repository.checkout.branch')}
+              </SelectItem>
+              <SelectItem value="worktree">
+                {t('repository.checkout.worktree')}
+              </SelectItem>
             </Select>
             <p className="text-xs text-muted-foreground mt-1">
-              Shared and branch tasks serialize with non-worktree conversations;
-              they may wait for the shared checkout.
+              {t('repository.checkout.hint')}
             </p>
           </div>
 
@@ -219,7 +261,7 @@ export function RepositoryTab({
                   className="text-sm font-medium"
                   htmlFor="settings-parallel"
                 >
-                  Max Parallel Worktrees
+                  {t('repository.maxParallel.label')}
                 </label>
                 <Input
                   id="settings-parallel"
@@ -238,41 +280,41 @@ export function RepositoryTab({
                   }
                 />
                 <p className="text-xs text-muted-foreground">
-                  How many tasks can execute in parallel via worktrees (default:
-                  1)
+                  {t('repository.maxParallel.hint')}
                 </p>
               </div>
             </div>
           )}
 
-          <div className="space-y-2">
-            <label
-              className="text-sm font-medium"
-              htmlFor="settings-worktree-files"
-            >
-              Files to Symlink into Worktrees
-            </label>
-            <Input
-              id="settings-worktree-files"
-              placeholder=".env, config/local.php"
-              value={worktreeFilesText}
-              onChange={(e) => {
-                const text = e.target.value;
-                setWorktreeFilesText(text);
-                setForm((f) => ({
-                  ...f,
-                  worktreeFiles: text
-                    .split(',')
-                    .map((s: string) => s.trim())
-                    .filter(Boolean),
-                }));
-              }}
-            />
-            <p className="text-xs text-muted-foreground">
-              Gitignored files to symlink from the main repo into each task
-              worktree (comma-separated)
-            </p>
-          </div>
+          {(form.taskCheckoutMode ?? 'shared') === 'worktree' && (
+            <div className="space-y-2">
+              <label
+                className="text-sm font-medium"
+                htmlFor="settings-worktree-files"
+              >
+                {t('repository.worktreeFiles.label')}
+              </label>
+              <Input
+                id="settings-worktree-files"
+                placeholder=".env, config/local.php"
+                value={worktreeFilesText}
+                onChange={(e) => {
+                  const text = e.target.value;
+                  setWorktreeFilesText(text);
+                  setForm((f) => ({
+                    ...f,
+                    worktreeFiles: text
+                      .split(',')
+                      .map((s: string) => s.trim())
+                      .filter(Boolean),
+                  }));
+                }}
+              />
+              <p className="text-xs text-muted-foreground">
+                {t('repository.worktreeFiles.hint')}
+              </p>
+            </div>
+          )}
 
           <div className="flex items-center space-x-2">
             <Checkbox
@@ -286,12 +328,46 @@ export function RepositoryTab({
               htmlFor="settings-auto-push"
               className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70"
             >
-              Automatic Push After Merge
+              {t('repository.autoPush')}
             </label>
           </div>
 
+          <div className="space-y-2">
+            <label
+              className="text-sm font-medium"
+              htmlFor="settings-task-merge-mode"
+            >
+              {t('repository.mergeMode.label')}
+            </label>
+            <Select
+              id="settings-task-merge-mode"
+              className="w-full"
+              value={form.taskMergeMode ?? 'local'}
+              onValueChange={(nextValue) =>
+                setForm({
+                  ...form,
+                  taskMergeMode: nextValue as 'local' | 'pull_request',
+                })
+              }
+            >
+              <SelectItem value="local">
+                {t('repository.mergeMode.local')}
+              </SelectItem>
+              <SelectItem value="pull_request">
+                {t('repository.mergeMode.pullRequest')}
+              </SelectItem>
+            </Select>
+            <p className="text-xs text-muted-foreground">
+              <Trans
+                i18nKey="repository.mergeMode.hint"
+                ns="project-infra"
+                components={{ code: <code /> }}
+              />
+            </p>
+          </div>
+
           {/* Push to Remote */}
-          <div className="flex items-center gap-3 pt-2 border-t">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 pt-2 border-t">
             <Button
               variant="outline"
               size="sm"
@@ -306,12 +382,16 @@ export function RepositoryTab({
                 try {
                   const result = await pushDefaultBranch(project_id);
                   if (result.ok) {
-                    toast.success('Pushed to remote');
+                    toast.success(t('repository.push.success'));
                   } else {
-                    toast.error(`Push failed: ${result.output}`);
+                    toast.error(
+                      t('repository.push.failed', { error: result.output }),
+                    );
                   }
                 } catch (err: any) {
-                  toast.error(`Push failed: ${err.message}`);
+                  toast.error(
+                    t('repository.push.failed', { error: err.message }),
+                  );
                 } finally {
                   setIsPushing(false);
                 }
@@ -322,19 +402,23 @@ export function RepositoryTab({
               ) : (
                 <GitBranch className="h-4 w-4 mr-1" />
               )}
-              Push to Remote
+              {t('repository.push.button')}
             </Button>
             <span className="text-xs text-muted-foreground">
               {pushSettingsChanged
-                ? 'Save repository settings before pushing'
-                : `Push ${savedProjectSettings?.defaultBranch?.trim() || 'develop'} to saved repository`}
+                ? t('repository.push.saveFirst')
+                : t('repository.push.target', {
+                    branch:
+                      savedProjectSettings?.defaultBranch?.trim() || 'develop',
+                  })}
             </span>
+            <AppliesImmediately />
           </div>
         </SettingsSection>
 
         <SettingsSection
           name="code-intelligence-issues"
-          title="Code intelligence & issues"
+          title={t('repository.sections.codeIntelligence')}
         >
           <div className="flex items-start space-x-2 pt-1">
             <Checkbox
@@ -353,88 +437,61 @@ export function RepositoryTab({
                 htmlFor="settings-issue-import-enabled"
                 className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70"
               >
-                Import issues
+                {t('repository.issues.import')}
               </label>
               <p className="text-xs text-muted-foreground mt-1">
-                Automatically add unseen open GitLab or GitHub issues to
-                Backlog. The repository is derived from the URL above. The token
-                is the account for that server that this project's sandbox uses
-                (or the shared one) in Provider accounts → Code hosting, in the
-                account menu.
+                {t('repository.issues.importHint')}
               </p>
             </div>
           </div>
 
-          {config?.enableGitNexus && (
+          {form.issueImportEnabled && (
             <div className="space-y-2">
               <label
                 className="text-sm font-medium"
-                htmlFor="settings-related-repos"
+                htmlFor="settings-issue-write-back"
               >
-                Repositories Available to GitNexus
+                {t('repository.issues.writeBack.label')}
               </label>
-              {gitNexusRepos && gitNexusRepos.length > 0 ? (
-                <div className="grid grid-cols-1 gap-2 max-h-40 overflow-y-auto p-2 border rounded-md sm:grid-cols-2">
-                  {gitNexusRepos.map((repo) => (
-                    <div
-                      key={repo.path}
-                      className="flex items-center space-x-2"
-                    >
-                      <Checkbox
-                        id={`related-${repo.name}`}
-                        checked={(form.relatedRepositories ?? []).includes(
-                          repo.path,
-                        )}
-                        onCheckedChange={(checked) => {
-                          const current = form.relatedRepositories ?? [];
-                          if (checked) {
-                            setForm({
-                              ...form,
-                              relatedRepositories: [...current, repo.path],
-                            });
-                          } else {
-                            setForm({
-                              ...form,
-                              relatedRepositories: current.filter(
-                                (p) => p !== repo.path,
-                              ),
-                            });
-                          }
-                        }}
-                      />
-                      <label
-                        htmlFor={`related-${repo.name}`}
-                        className="text-xs truncate cursor-pointer"
-                        title={repo.path}
-                      >
-                        {repo.name}
-                      </label>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <Input
-                  id="settings-related-repos"
-                  placeholder="/path/to/your/project"
-                  value={(form.relatedRepositories ?? []).join(', ')}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      relatedRepositories: e.target.value
-                        .split(',')
-                        .map((s: string) => s.trim())
-                        .filter(Boolean),
-                    })
-                  }
-                />
-              )}
+              <Select
+                id="settings-issue-write-back"
+                className="w-full"
+                value={form.issueWriteBack ?? 'off'}
+                onValueChange={(nextValue) =>
+                  setForm({
+                    ...form,
+                    issueWriteBack: nextValue as
+                      | 'off'
+                      | 'comment'
+                      | 'comment_and_close',
+                  })
+                }
+              >
+                <SelectItem value="off">
+                  {t('repository.issues.writeBack.off')}
+                </SelectItem>
+                <SelectItem value="comment">
+                  {t('repository.issues.writeBack.comment')}
+                </SelectItem>
+                <SelectItem value="comment_and_close">
+                  {t('repository.issues.writeBack.commentAndClose')}
+                </SelectItem>
+              </Select>
               <p className="text-xs text-muted-foreground">
-                Additional repositories agents may query through GitNexus code
-                intelligence. Repositories must already be indexed by GitNexus;
-                this setting does not mount or index them.
+                <Trans
+                  i18nKey="repository.issues.writeBack.hint"
+                  ns="project-infra"
+                  components={{ code: <code /> }}
+                />
               </p>
             </div>
           )}
+
+          <PluginSlot
+            name="project-settings.repository-fields"
+            config={config}
+            props={{ form, setForm }}
+          />
         </SettingsSection>
       </div>
     </TabsContent>

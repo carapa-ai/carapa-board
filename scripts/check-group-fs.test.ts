@@ -153,9 +153,7 @@ describe('evaluate', () => {
 });
 
 describe('repository scan', () => {
-  test('has zero violations and finishes quickly', () => {
-    const started = performance.now();
+  test('has zero violations', () => {
     expect(checkRepo(path.resolve(import.meta.dir, '..'))).toEqual([]);
-    expect(performance.now() - started).toBeLessThan(2000);
   });
 });

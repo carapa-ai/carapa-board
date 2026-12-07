@@ -165,9 +165,8 @@ describe('transcript append service', () => {
       );
       child.kill('SIGKILL');
       await child.exited;
-      const start = performance.now();
+      // The sync path never waits: a lock that was not recovered throws busy.
       appendTranscriptLinesSync(target, [{ id: 'recovered' }]);
-      expect(performance.now() - start).toBeLessThan(100);
       expect(readJsonl(target)).toEqual([{ id: 'recovered' }]);
     } finally {
       child.kill('SIGKILL');

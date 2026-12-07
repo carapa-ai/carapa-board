@@ -40,7 +40,7 @@ import {
   resolveBrainUrl,
 } from './brain-client.js';
 import { GroupFsError } from '../../lib/group-fs.js';
-import { broadcast } from './ws-events.js';
+import { broadcast } from '../../ws-events.js';
 import { getGroupByFolder } from '../../state-manager.js';
 import {
   moveObjectiveConversations,

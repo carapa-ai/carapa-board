@@ -1,7 +1,12 @@
 import fs from 'fs';
 import path from 'path';
 import { sha256Hex } from '../../lib/hash.js';
-import { spawn } from 'child_process';
+import {
+  convertDocumentToMarkdown,
+  DOCUMENT_MAX_CHARS,
+  KNOWLEDGE_CONVERSION_TIMEOUT_MS,
+} from '../../lib/document-conversion.js';
+import { getDocumentConverter } from '../../lib/document-converter.js';
 import { PDFParse } from 'pdf-parse';
 import { trackBackgroundWork } from '../../lib/background-work-gate.js';
 import { logger } from '../../logger.js';
@@ -1617,6 +1622,32 @@ Reply with ONLY "MATCH" or "MISMATCH".`;
       return fs.readFileSync(filePath, 'utf-8');
     }
 
+    if (getDocumentConverter()) {
+      try {
+        return await convertDocumentToMarkdown(
+          {
+            buffer: fs.readFileSync(filePath),
+            filename: path.basename(filePath),
+          },
+          {
+            timeoutMs: KNOWLEDGE_CONVERSION_TIMEOUT_MS,
+            maxChars: DOCUMENT_MAX_CHARS,
+          },
+        );
+      } catch (err) {
+        if (ext !== '.pdf') {
+          logger.error({ err, filePath }, 'Failed to convert document');
+          throw new Error(
+            `Document conversion failed: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+        logger.warn(
+          { err, filePath },
+          'Document converter failed on a PDF; falling back to pdf-parse',
+        );
+      }
+    }
+
     if (ext === '.pdf') {
       try {
         const dataBuffer = fs.readFileSync(filePath);
@@ -1632,33 +1663,8 @@ Reply with ONLY "MATCH" or "MISMATCH".`;
       }
     }
 
-    return new Promise((resolve, reject) => {
-      try {
-        const proc = spawn('python3', ['scripts/docling-wrapper.py', filePath]);
-        let stdout = '';
-        let stderr = '';
-
-        proc.on('error', (err: any) => {
-          if (err.code === 'ENOENT') {
-            reject(
-              new Error(
-                'Python 3 is not installed in the container. PDF/Office document conversion via Docling is unavailable. Using lightweight fallback for PDFs.',
-              ),
-            );
-          } else {
-            reject(err);
-          }
-        });
-
-        proc.stdout.on('data', (data) => (stdout += data));
-        proc.stderr.on('data', (data) => (stderr += data));
-        proc.on('close', (code) => {
-          if (code === 0) resolve(stdout);
-          else reject(new Error(stderr || `Docling failed with code ${code}`));
-        });
-      } catch (err) {
-        reject(err);
-      }
-    });
+    throw new Error(
+      `No document converter module is installed, so ${ext || 'this file type'} files cannot be converted. Only .md, .txt and .pdf can be ingested.`,
+    );
   }
 }

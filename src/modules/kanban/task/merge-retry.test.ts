@@ -62,6 +62,7 @@ function setup(
   const mergeCalls: string[] = [];
   const completed: string[] = [];
   const drained: string[] = [];
+  const claims = new Map<string, AbortController>();
   const deps: MergeRetryDependencies = {
     isEnabled: () => options.enabled ?? true,
     listTasks: async () => tasks,
@@ -71,6 +72,15 @@ function setup(
     getRuns: async () => options.runs ?? [],
     branchExists: async () => true,
     stillParked: async () => options.stillParked ?? true,
+    claimExecution: (t) => {
+      if (claims.has(t.id)) return null;
+      const claim = new AbortController();
+      claims.set(t.id, claim);
+      return claim;
+    },
+    releaseExecution: (t, claim) => {
+      if (claims.get(t.id) === claim) claims.delete(t.id);
+    },
     sharedCheckoutIsSafe: mock(async () => options.safe ?? true),
     inspectDrift: async () =>
       options.drift ?? { ok: true, developFiles: [], taskFiles: ['a.ts'] },
@@ -88,10 +98,69 @@ function setup(
     appendNotice: (_task, content) => notices.push(content),
     logger: { debug: () => {}, info: () => {}, warn: () => {} },
   };
-  return { deps, notices, mergeCalls, completed, drained };
+  return { deps, notices, mergeCalls, completed, drained, claims };
 }
 
 describe('sweepParkedApprovedMerges', () => {
+  test('a direct parked-merge attempt also leaves a card with an open merge request', async () => {
+    const { deps, mergeCalls } = setup([task('t1')]);
+    deps.getMergeRequest = async () =>
+      ({ state: 'open' }) as Awaited<
+        ReturnType<NonNullable<MergeRetryDependencies['getMergeRequest']>>
+      >;
+    expect(await attemptParkedMerge(task('t1'), group, [], deps)).toBe(
+      'merge_request',
+    );
+    expect(mergeCalls).toEqual([]);
+  });
+
+  test('a PR/MR publication by the retry path settles the unstarted entry hook', async () => {
+    const { deps, notices } = setup([task('t1')], {
+      merge: {
+        mergeOk: false,
+        failureKind: 'merge_request',
+        output: 'Waiting for merge request u to be merged',
+      },
+    });
+    const settled: string[] = [];
+    deps.settleEntryHooks = async (t) => {
+      settled.push(t.id);
+    };
+    expect(await attemptParkedMerge(task('t1'), group, [], deps)).toBe(
+      'merge_request',
+    );
+    expect(notices).toEqual(['Waiting for merge request u to be merged']);
+    expect(settled).toEqual(['t1']);
+  });
+
+  test('the sweep settles the entry hook of a card with an open request, relative to when the request began', async () => {
+    const { deps, mergeCalls } = setup([task('t1')]);
+    deps.getMergeRequest = async () =>
+      ({ state: 'open', createdAt: LATER }) as Awaited<
+        ReturnType<NonNullable<MergeRetryDependencies['getMergeRequest']>>
+      >;
+    const settled: string[] = [];
+    deps.settleEntryHooks = async (t, _g, notAfter) => {
+      settled.push(`${t.id}@${notAfter}`);
+    };
+    await sweepParkedApprovedMerges(deps);
+    expect(settled).toEqual([`t1@${LATER}`]);
+    expect(mergeCalls).toEqual([]);
+  });
+
+  test('skips a card with an open merge request (PR/MR mode)', async () => {
+    const { deps, mergeCalls } = setup([task('t1')]);
+    deps.getMergeRequest = async () =>
+      ({ state: 'open' }) as Awaited<
+        ReturnType<NonNullable<MergeRetryDependencies['getMergeRequest']>>
+      >;
+    expect(await sweepParkedApprovedMerges(deps)).toEqual({
+      attempted: 0,
+      merged: 0,
+    });
+    expect(mergeCalls).toEqual([]);
+  });
+
   test('merges an eligible card once and completes it', async () => {
     const { deps, mergeCalls, completed, notices } = setup([task('t1')]);
     const result = await sweepParkedApprovedMerges(deps);
@@ -101,7 +170,10 @@ describe('sweepParkedApprovedMerges', () => {
     expect(notices).toEqual([]);
   });
 
-  test('drains the project queue once after a merge, not after refusals or conflicts', async () => {
+  test('drains the project queue once after every claimed attempt, whatever the outcome', async () => {
+    // The claim holds an execution slot for the whole attempt, so the queue
+    // is woken after it is released even when nothing was merged: a queued
+    // card may have been waiting behind the claim.
     const merged = setup([task('t1')]);
     await sweepParkedApprovedMerges(merged.deps);
     expect(merged.drained).toEqual(['proj']);
@@ -110,12 +182,16 @@ describe('sweepParkedApprovedMerges', () => {
       merge: { mergeOk: false, failureKind: 'conflict', output: 'CONFLICT' },
     });
     await sweepParkedApprovedMerges(conflict.deps);
-    expect(conflict.drained).toEqual([]);
+    expect(conflict.drained).toEqual(['proj']);
 
     const refused = setup([task('t1')]);
     refused.deps.completeApprovedMerge = async () => false;
     await sweepParkedApprovedMerges(refused.deps);
-    expect(refused.drained).toEqual([]);
+    expect(refused.drained).toEqual(['proj']);
+
+    const moved = setup([task('t1')], { stillParked: false });
+    await sweepParkedApprovedMerges(moved.deps);
+    expect(moved.drained).toEqual(['proj']);
   });
 
   test('a failing drain is logged and does not change the outcome', async () => {
@@ -125,11 +201,11 @@ describe('sweepParkedApprovedMerges', () => {
       throw new Error('drain boom');
     };
     deps.logger = { ...deps.logger, warn };
-    expect(await attemptParkedMerge(task('t1'), group, [], deps)).toBe(
-      'merged',
-    );
-    await Promise.resolve();
-    await Promise.resolve();
+    expect(await sweepParkedApprovedMerges(deps)).toEqual({
+      attempted: 1,
+      merged: 1,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
@@ -269,6 +345,52 @@ describe('sweepParkedApprovedMerges', () => {
     });
     expect(mergeCalls).toEqual([]);
     expect(notices).toEqual([]);
+  });
+
+  test('a move during the attempt is not admitted and the claim is released when it settles', async () => {
+    const { deps, mergeCalls, completed, claims } = setup([task('t1')]);
+    let status = 'backlog';
+    let releaseLease!: () => void;
+    const lease = new Promise<void>((resolve) => {
+      releaseLease = resolve;
+    });
+    const admissions: (AbortController | null)[] = [];
+    deps.stillParked = async () => status === 'backlog';
+    deps.mergeTaskBranchWithResolution = async (t) => {
+      mergeCalls.push(t.id);
+      await lease; // the deferred shared-checkout lease wait
+      return { mergeOk: true, output: 'merged' };
+    };
+    deps.completeApprovedMerge = async (t) => {
+      completed.push(t.id);
+      // The applyTransition re-check refuses a card that moved meanwhile.
+      return status === 'backlog';
+    };
+    const sweep = sweepParkedApprovedMerges(deps);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(mergeCalls).toEqual(['t1']);
+    // The user moves the card to coding while the merge waits for the lease;
+    // admission tries to take the execution claim, as executeTask does.
+    status = 'coding';
+    admissions.push(deps.claimExecution(task('t1')));
+    releaseLease();
+    expect(await sweep).toEqual({ attempted: 1, merged: 1 });
+    expect(admissions).toEqual([null]);
+    expect(completed).toEqual(['t1']);
+    // The attempt settled, so the claim is free again.
+    expect(claims.has('t1')).toBe(false);
+    const reClaim = deps.claimExecution(task('t1'));
+    expect(reClaim).not.toBeNull();
+    if (reClaim) deps.releaseExecution(task('t1'), reClaim);
+  });
+
+  test('the claim is released when the attempt throws', async () => {
+    const { deps, claims } = setup([task('t1')]);
+    deps.stillParked = async () => {
+      throw new Error('db down');
+    };
+    await expect(sweepParkedApprovedMerges(deps)).rejects.toThrow('db down');
+    expect(claims.has('t1')).toBe(false);
   });
 
   test('kill switch disables the sweep', async () => {

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   chooseAccountAvatar,
@@ -14,16 +15,40 @@ import type { AccountPreferences, AccountProfile } from '@/types';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
+import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardTitle } from '@/components/ui/card';
 import { SecureImage } from '@/components/secure-image';
-import { ImagePlus, Loader2, Sparkles, UserRound } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronUp,
+  ImagePlus,
+  Loader2,
+  Sparkles,
+  Upload,
+  UserRound,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { useSpeechLanguageOptions } from '@/components/chat/listening-language-picker';
 
 const preferencesKey = ['preferences', 'account'] as const;
 const generationKey = ['preferences', 'account', 'avatar-generation'] as const;
 
-export function PreferencesCard() {
+interface PreferencesCardProps {
+  /**
+   * Which part of the card to render: the profile (display name & avatar), the
+   * chat preferences, or both (the default, kept for existing callers).
+   * Each section saves only its own fields.
+   */
+  section?: 'all' | 'profile' | 'chat';
+  /** Reports whether the rendered section currently has unsaved edits. */
+  onDirtyChange?: (dirty: boolean) => void;
+}
+
+export function PreferencesCard({
+  section = 'all',
+  onDirtyChange,
+}: PreferencesCardProps) {
+  const { t } = useTranslation('account-preferences');
   const queryClient = useQueryClient();
   const user = useAuth((state) => state.user);
   const { data, isLoading, isError, refetch } = useQuery({
@@ -42,11 +67,13 @@ export function PreferencesCard() {
   const [displayName, setDisplayName] = useState('');
   const [displayNameBaseline, setDisplayNameBaseline] = useState('');
   const [avatarPrompt, setAvatarPrompt] = useState('');
+  const [avatarEditorOpen, setAvatarEditorOpen] = useState(false);
+  const avatarFileInputRef = useRef<HTMLInputElement>(null);
   const [dictationLanguage, setDictationLanguage] = useState<string | null>(
     null,
   );
   const [languageBaseline, setLanguageBaseline] = useState<string | null>(null);
-  const languageOptions = useSpeechLanguageOptions('Operator default');
+  const languageOptions = useSpeechLanguageOptions(t('chat.operatorDefault'));
 
   // Latest rendered baselines, read by the sync effect below so it does not
   // need the current values as dependencies.
@@ -103,30 +130,34 @@ export function PreferencesCard() {
       setLanguageBaseline(language);
       queryClient.setQueryData(preferencesKey, res);
       await refreshAuthUser();
-      toast.success('Preferences saved');
+      toast.success(t('toast.saved'));
     },
     onError: (error: Error) => {
-      toast.error(`Failed to save: ${error.message || 'unknown error'}`);
+      toast.error(
+        t('toast.saveFailed', {
+          message: error.message || t('toast.unknownError'),
+        }),
+      );
     },
   });
   const upload = useMutation({
     mutationFn: (dataUrl: string) => uploadAccountAvatar(dataUrl),
     onSuccess: async (profile) => {
       await mergeProfile(profile);
-      toast.success('Avatar uploaded');
+      toast.success(t('toast.avatarUploaded'));
     },
     onError: (error: Error) =>
-      toast.error(error.message || 'Avatar upload failed'),
+      toast.error(error.message || t('toast.avatarUploadFailed')),
   });
   const generate = useMutation({
     mutationFn: (mode: 'generate' | 'modify') =>
       generateAccountAvatar(avatarPrompt, mode),
     onSuccess: (state) => {
       queryClient.setQueryData(generationKey, state);
-      toast.success('Avatar generation started');
+      toast.success(t('toast.generationStarted'));
     },
     onError: (error: Error) =>
-      toast.error(error.message || 'Avatar generation failed'),
+      toast.error(error.message || t('avatar.generationFailed')),
   });
   const choose = useMutation({
     mutationFn: (choice: 'current' | 'candidate') =>
@@ -134,11 +165,13 @@ export function PreferencesCard() {
     onSuccess: async (profile, choice) => {
       await mergeProfile(profile);
       toast.success(
-        choice === 'candidate' ? 'New avatar selected' : 'Current avatar kept',
+        choice === 'candidate'
+          ? t('toast.newAvatarSelected')
+          : t('toast.currentAvatarKept'),
       );
     },
     onError: (error: Error) =>
-      toast.error(error.message || 'Unable to save avatar choice'),
+      toast.error(error.message || t('toast.choiceFailed')),
   });
 
   useEffect(() => {
@@ -150,32 +183,50 @@ export function PreferencesCard() {
     }
   }, [generation.data?.finishedAt, generation.data?.status, queryClient]);
 
+  const showProfile = section !== 'chat';
+  const showChat = section !== 'profile';
   const dirty =
-    content !== baseline ||
-    displayName !== displayNameBaseline ||
-    dictationLanguage !== languageBaseline;
+    (showChat &&
+      (content !== baseline || dictationLanguage !== languageBaseline)) ||
+    (showProfile && displayName !== displayNameBaseline);
   const isGenerating =
     generate.isPending || generation.data?.status === 'running';
+  // An active, failed or freshly generated avatar must never hide behind the
+  // collapsed editor, so those states force it open.
+  const avatarUrgent =
+    isGenerating ||
+    generation.data?.status === 'error' ||
+    !!data?.avatarCandidateUrl;
+  const showAvatarEditor = avatarEditorOpen || avatarUrgent;
   // Without loaded data the form would show blank baselines; saving from it
   // could overwrite the stored preferences.
   const loadFailed = isError && !data;
 
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
+
   return (
     <Card data-ui="account-profile-preferences-card">
       <CardContent className="space-y-6 p-6">
-        <div className="space-y-1">
-          <CardTitle className="text-base">Account identity</CardTitle>
-          <p className="text-sm text-muted-foreground">
-            Your display name and avatar identify you in chats. Your username
-            remains your login identifier and is used when no display name is
-            set.
-          </p>
-        </div>
+        {showProfile && (
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <CardTitle className="text-base">{t('identity.title')}</CardTitle>
+              <Badge variant="secondary" data-ui="account-profile-scope-synced">
+                {t('identity.syncedToAccount')}
+              </Badge>
+            </div>
+            <p className="text-sm text-muted-foreground">
+              {t('identity.description')}
+            </p>
+          </div>
+        )}
 
         {isLoading ? (
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
             <Loader2 className="size-4 animate-spin" />
-            Loading…
+            {t('common:loading')}
           </div>
         ) : loadFailed ? (
           <div
@@ -183,7 +234,7 @@ export function PreferencesCard() {
             data-ui="account-preferences-load-error"
             role="alert"
           >
-            <span className="text-destructive">Could not load preferences</span>
+            <span className="text-destructive">{t('identity.loadFailed')}</span>
             <Button
               type="button"
               variant="outline"
@@ -191,222 +242,298 @@ export function PreferencesCard() {
               data-ui="account-preferences-retry"
               onClick={() => void refetch()}
             >
-              Retry
+              {t('common:retry')}
             </Button>
           </div>
         ) : (
           <>
-            <section
-              className="space-y-4 rounded-md border p-4"
-              data-ui="account-profile-editor"
-            >
-              <div className="flex flex-wrap items-center gap-4">
-                <span
-                  className="relative size-20 shrink-0 rounded-full bg-muted ring-1 ring-border"
-                  data-ui="account-avatar-current-preview"
-                >
-                  {data?.avatarUrl ? (
-                    <SecureImage
-                      src={data.avatarUrl}
-                      alt={`${displayName || user?.username || 'Account'} avatar`}
-                      className="absolute inset-0 size-full rounded-full object-cover"
-                    />
-                  ) : (
-                    <UserRound className="size-full p-4 text-muted-foreground" />
-                  )}
-                </span>
-                <div className="min-w-64 flex-1 space-y-2">
-                  <label className="block space-y-1">
-                    <span className="text-sm font-medium">Display name</span>
-                    <Input
-                      data-ui="account-display-name-input"
-                      value={displayName}
-                      maxLength={120}
-                      onChange={(event) => setDisplayName(event.target.value)}
-                      placeholder={user?.username || 'Username'}
-                    />
-                  </label>
-                  <p className="text-xs text-muted-foreground">
-                    Login username: {user?.username || 'Unknown'}
-                  </p>
-                </div>
-              </div>
-
-              <label className="block space-y-1">
-                <span className="text-sm font-medium">Avatar prompt</span>
-                <Textarea
-                  data-ui="account-avatar-prompt"
-                  value={avatarPrompt}
-                  onChange={(event) => setAvatarPrompt(event.target.value)}
-                  placeholder={`Describe a square profile portrait for ${displayName || user?.username || 'your account'}. Leave blank for a default prompt.`}
-                  rows={3}
-                />
-              </label>
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  data-ui="account-generate-avatar"
-                  disabled={isGenerating}
-                  onClick={() => generate.mutate('generate')}
-                >
-                  {generate.isPending && generate.variables === 'generate' ? (
-                    <Loader2 className="mr-2 size-4 animate-spin" />
-                  ) : (
-                    <ImagePlus className="mr-2 size-4" />
-                  )}
-                  Generate new
-                </Button>
-                {data?.avatarUrl && (
+            {showProfile && (
+              <section
+                className="space-y-4 rounded-md border p-4"
+                data-ui="account-profile-editor"
+              >
+                <div className="flex flex-wrap items-center gap-4">
+                  <span
+                    className="relative size-20 shrink-0 rounded-full bg-muted ring-1 ring-border"
+                    data-ui="account-avatar-current-preview"
+                  >
+                    {data?.avatarUrl ? (
+                      <SecureImage
+                        src={data.avatarUrl}
+                        alt={t('profile.avatarAlt', {
+                          name:
+                            displayName ||
+                            user?.username ||
+                            t('profile.accountFallback'),
+                        })}
+                        className="absolute inset-0 size-full rounded-full object-cover"
+                      />
+                    ) : (
+                      <UserRound className="size-full p-4 text-muted-foreground" />
+                    )}
+                  </span>
+                  <div className="min-w-64 flex-1 space-y-2">
+                    <label className="block space-y-1">
+                      <span className="text-sm font-medium">
+                        {t('profile.displayName')}
+                      </span>
+                      <Input
+                        data-ui="account-display-name-input"
+                        value={displayName}
+                        maxLength={120}
+                        onChange={(event) => setDisplayName(event.target.value)}
+                        placeholder={
+                          user?.username || t('profile.usernamePlaceholder')
+                        }
+                      />
+                    </label>
+                    <p className="text-xs text-muted-foreground">
+                      {t('profile.loginUsername', {
+                        username: user?.username || t('profile.unknown'),
+                      })}
+                    </p>
+                  </div>
                   <Button
                     type="button"
-                    variant="secondary"
-                    data-ui="account-modify-avatar"
-                    disabled={isGenerating}
-                    onClick={() => generate.mutate('modify')}
+                    variant="outline"
+                    size="sm"
+                    data-ui="account-toggle-avatar-editor"
+                    aria-expanded={showAvatarEditor}
+                    aria-controls="account-avatar-editor"
+                    onClick={() => setAvatarEditorOpen((open) => !open)}
                   >
-                    {generate.isPending && generate.variables === 'modify' ? (
-                      <Loader2 className="mr-2 size-4 animate-spin" />
+                    {showAvatarEditor ? (
+                      <ChevronUp className="mr-2 size-4" />
                     ) : (
-                      <Sparkles className="mr-2 size-4" />
+                      <ChevronDown className="mr-2 size-4" />
                     )}
-                    Modify current
+                    {showAvatarEditor
+                      ? t('avatar.hideEditor')
+                      : t('avatar.changeAvatar')}
                   </Button>
+                </div>
+
+                {showAvatarEditor && (
+                  <div
+                    id="account-avatar-editor"
+                    className="space-y-4"
+                    data-ui="account-avatar-editor"
+                  >
+                    <label className="block space-y-1">
+                      <span className="text-sm font-medium">
+                        {t('avatar.promptLabel')}
+                      </span>
+                      <Textarea
+                        data-ui="account-avatar-prompt"
+                        value={avatarPrompt}
+                        onChange={(event) =>
+                          setAvatarPrompt(event.target.value)
+                        }
+                        placeholder={t('avatar.promptPlaceholder', {
+                          name:
+                            displayName ||
+                            user?.username ||
+                            t('profile.yourAccountFallback'),
+                        })}
+                        rows={3}
+                      />
+                    </label>
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        data-ui="account-generate-avatar"
+                        disabled={isGenerating}
+                        onClick={() => generate.mutate('generate')}
+                      >
+                        {generate.isPending &&
+                        generate.variables === 'generate' ? (
+                          <Loader2 className="mr-2 size-4 animate-spin" />
+                        ) : (
+                          <ImagePlus className="mr-2 size-4" />
+                        )}
+                        {t('avatar.generateNew')}
+                      </Button>
+                      {data?.avatarUrl && (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          data-ui="account-modify-avatar"
+                          disabled={isGenerating}
+                          onClick={() => generate.mutate('modify')}
+                        >
+                          {generate.isPending &&
+                          generate.variables === 'modify' ? (
+                            <Loader2 className="mr-2 size-4 animate-spin" />
+                          ) : (
+                            <Sparkles className="mr-2 size-4" />
+                          )}
+                          {t('avatar.modifyCurrent')}
+                        </Button>
+                      )}
+                      <Button
+                        type="button"
+                        variant="outline"
+                        data-ui="account-upload-avatar-trigger"
+                        disabled={upload.isPending}
+                        onClick={() => avatarFileInputRef.current?.click()}
+                      >
+                        {upload.isPending ? (
+                          <Loader2 className="mr-2 size-4 animate-spin" />
+                        ) : (
+                          <Upload className="mr-2 size-4" />
+                        )}
+                        {upload.isPending
+                          ? t('avatar.uploading')
+                          : t('avatar.upload')}
+                      </Button>
+                      <input
+                        ref={avatarFileInputRef}
+                        data-ui="account-upload-avatar"
+                        className="sr-only"
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        disabled={upload.isPending}
+                        onChange={(event) => {
+                          const file = event.target.files?.[0];
+                          event.currentTarget.value = '';
+                          if (!file) return;
+                          const reader = new FileReader();
+                          reader.onload = () =>
+                            upload.mutate(String(reader.result));
+                          reader.readAsDataURL(file);
+                        }}
+                      />
+                    </div>
+                  </div>
                 )}
-                <label className="inline-flex h-9 cursor-pointer items-center rounded-md border px-3 text-sm hover:bg-accent">
-                  {upload.isPending ? 'Uploading…' : 'Upload avatar'}
-                  <input
-                    data-ui="account-upload-avatar"
-                    className="hidden"
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    disabled={upload.isPending}
-                    onChange={(event) => {
-                      const file = event.target.files?.[0];
-                      event.currentTarget.value = '';
-                      if (!file) return;
-                      const reader = new FileReader();
-                      reader.onload = () =>
-                        upload.mutate(String(reader.result));
-                      reader.readAsDataURL(file);
-                    }}
-                  />
-                </label>
-              </div>
 
-              {generation.data?.status === 'running' && (
-                <p
-                  className="flex items-center text-xs text-muted-foreground"
-                  data-ui="account-avatar-generation-status"
-                >
-                  <Loader2 className="mr-2 size-3.5 animate-spin" />
-                  Generation continues in the background. You can leave this
-                  page.
-                </p>
-              )}
-              {generation.data?.status === 'completed' && (
-                <p
-                  className="text-xs text-muted-foreground"
-                  data-ui="account-avatar-generation-status"
-                >
-                  Avatar generation completed.
-                </p>
-              )}
-              {generation.data?.status === 'error' && (
-                <p
-                  className="text-xs text-destructive"
-                  data-ui="account-avatar-generation-status"
-                >
-                  {generation.data.error || 'Avatar generation failed'}
-                </p>
-              )}
-
-              {data?.avatarCandidateUrl && (
-                <div
-                  className="space-y-3 rounded-md bg-muted/40 p-3"
-                  data-ui="account-avatar-comparison"
-                >
-                  <p className="text-sm font-medium">
-                    Choose the avatar to keep
+                {generation.data?.status === 'running' && (
+                  <p
+                    className="flex items-center text-xs text-muted-foreground"
+                    data-ui="account-avatar-generation-status"
+                  >
+                    <Loader2 className="mr-2 size-3.5 animate-spin" />
+                    {t('avatar.generationRunning')}
                   </p>
-                  <div className="grid max-w-xl grid-cols-2 gap-4">
-                    {data.avatarUrl && (
+                )}
+                {generation.data?.status === 'completed' && (
+                  <p
+                    className="text-xs text-muted-foreground"
+                    data-ui="account-avatar-generation-status"
+                  >
+                    {t('avatar.generationCompleted')}
+                  </p>
+                )}
+                {generation.data?.status === 'error' && (
+                  <p
+                    className="text-xs text-destructive"
+                    data-ui="account-avatar-generation-status"
+                  >
+                    {generation.data.error || t('avatar.generationFailed')}
+                  </p>
+                )}
+
+                {data?.avatarCandidateUrl && (
+                  <div
+                    className="space-y-3 rounded-md bg-muted/40 p-3"
+                    data-ui="account-avatar-comparison"
+                  >
+                    <p className="text-sm font-medium">
+                      {t('avatar.chooseTitle')}
+                    </p>
+                    <div className="grid max-w-xl grid-cols-2 gap-4">
+                      {data.avatarUrl && (
+                        <div
+                          className="space-y-2"
+                          data-ui="account-avatar-current"
+                        >
+                          <SecureImage
+                            src={data.avatarUrl}
+                            alt={t('avatar.currentAlt')}
+                            className="aspect-square w-full rounded-md object-cover"
+                          />
+                          <Button
+                            type="button"
+                            variant="outline"
+                            className="w-full"
+                            disabled={choose.isPending || isGenerating}
+                            onClick={() => choose.mutate('current')}
+                          >
+                            {t('avatar.keepCurrent')}
+                          </Button>
+                        </div>
+                      )}
                       <div
                         className="space-y-2"
-                        data-ui="account-avatar-current"
+                        data-ui="account-avatar-candidate"
                       >
                         <SecureImage
-                          src={data.avatarUrl}
-                          alt="Current avatar"
+                          src={data.avatarCandidateUrl}
+                          alt={t('avatar.candidateAlt')}
                           className="aspect-square w-full rounded-md object-cover"
                         />
                         <Button
                           type="button"
-                          variant="outline"
                           className="w-full"
                           disabled={choose.isPending || isGenerating}
-                          onClick={() => choose.mutate('current')}
+                          onClick={() => choose.mutate('candidate')}
                         >
-                          Keep current
+                          {t('avatar.useNew')}
                         </Button>
                       </div>
-                    )}
-                    <div
-                      className="space-y-2"
-                      data-ui="account-avatar-candidate"
-                    >
-                      <SecureImage
-                        src={data.avatarCandidateUrl}
-                        alt="Generated avatar candidate"
-                        className="aspect-square w-full rounded-md object-cover"
-                      />
-                      <Button
-                        type="button"
-                        className="w-full"
-                        disabled={choose.isPending || isGenerating}
-                        onClick={() => choose.mutate('candidate')}
-                      >
-                        Use new avatar
-                      </Button>
                     </div>
                   </div>
-                </div>
-              )}
-            </section>
+                )}
+              </section>
+            )}
 
-            <section className="space-y-4" data-ui="account-chat-preferences">
-              <div className="space-y-1">
-                <CardTitle className="text-base">Your Preferences</CardTitle>
-                <p className="text-sm text-muted-foreground">
-                  Personal notes included in every authenticated chat you start.
-                  Per-project preferences override these defaults.
-                </p>
-              </div>
-              <Textarea
-                data-ui="account-preferences-input"
-                value={content}
-                onChange={(event) => setContent(event.target.value)}
-                rows={14}
-                placeholder="e.g. Match the language I write in and prefer concise replies."
-              />
-              <label className="block space-y-2">
-                <span className="text-sm font-medium">Dictation language</span>
-                <Select
-                  data-ui="account-dictation-language"
-                  className="w-full"
-                  value={dictationLanguage ?? ''}
-                  onValueChange={(nextValue) =>
-                    setDictationLanguage(nextValue || null)
-                  }
-                >
-                  {languageOptions.map((language) => (
-                    <SelectItem key={language.code} value={language.code}>
-                      {language.label}
-                    </SelectItem>
-                  ))}
-                </Select>
-              </label>
-            </section>
+            {showChat && (
+              <section className="space-y-4" data-ui="account-chat-preferences">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <CardTitle className="text-base">
+                      {t('chat.title')}
+                    </CardTitle>
+                    <Badge
+                      variant="secondary"
+                      data-ui="account-chat-scope-synced"
+                    >
+                      {t('chat.syncedToAccount')}
+                    </Badge>
+                  </div>
+                  <p className="text-sm text-muted-foreground">
+                    {t('chat.description')}
+                  </p>
+                </div>
+                <Textarea
+                  data-ui="account-preferences-input"
+                  value={content}
+                  onChange={(event) => setContent(event.target.value)}
+                  rows={14}
+                  placeholder={t('chat.placeholder')}
+                />
+                <label className="block space-y-2">
+                  <span className="text-sm font-medium">
+                    {t('chat.dictationLanguage')}
+                  </span>
+                  <Select
+                    data-ui="account-dictation-language"
+                    className="w-full"
+                    value={dictationLanguage ?? ''}
+                    onValueChange={(nextValue) =>
+                      setDictationLanguage(nextValue || null)
+                    }
+                  >
+                    {languageOptions.map((language) => (
+                      <SelectItem key={language.code} value={language.code}>
+                        {language.label}
+                      </SelectItem>
+                    ))}
+                  </Select>
+                </label>
+              </section>
+            )}
           </>
         )}
 
@@ -416,30 +543,35 @@ export function PreferencesCard() {
               variant="outline"
               disabled={!dirty || save.isPending}
               onClick={() => {
-                setContent(baseline);
-                setDisplayName(displayNameBaseline);
-                setDictationLanguage(languageBaseline);
+                if (showChat) {
+                  setContent(baseline);
+                  setDictationLanguage(languageBaseline);
+                }
+                if (showProfile) setDisplayName(displayNameBaseline);
               }}
             >
-              Reset
+              {t('actions.reset')}
             </Button>
             <Button
               data-ui="account-save-profile-preferences"
               disabled={!dirty || save.isPending}
               onClick={() =>
                 save.mutate({
-                  content:
-                    content === baseline
+                  content: !showChat
+                    ? undefined
+                    : content === baseline
                       ? undefined
                       : content.trim() === ''
                         ? null
                         : content,
-                  language:
-                    dictationLanguage === languageBaseline
+                  language: !showChat
+                    ? undefined
+                    : dictationLanguage === languageBaseline
                       ? undefined
                       : dictationLanguage,
-                  displayName:
-                    displayName === displayNameBaseline
+                  displayName: !showProfile
+                    ? undefined
+                    : displayName === displayNameBaseline
                       ? undefined
                       : displayName.trim() || null,
                 })
@@ -448,7 +580,7 @@ export function PreferencesCard() {
               {save.isPending && (
                 <Loader2 className="mr-2 size-4 animate-spin" />
               )}
-              Save
+              {t('common:save')}
             </Button>
           </div>
         )}

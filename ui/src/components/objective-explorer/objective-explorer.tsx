@@ -1,18 +1,23 @@
 import { useState, type ReactNode } from 'react';
 import { X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { useProject } from '@/hooks/use-projects';
 import { useAuth } from '@/lib/auth';
-import { canViewProjectMail } from '@/lib/mail-state';
 import { canUseProjectShell, showsChangesTab } from '@/lib/project-code';
 import { Tabs, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { WorkspaceTabsList } from '@/components/chat/workspace-tabs-list';
 import { workspaceContentClassName } from '@/components/chat/workspace-toolbar';
+import {
+  OBJECTIVE_CORE_TAB_IDS,
+  PluginWorkspaceContents,
+  PluginWorkspaceTriggers,
+  usePluginWorkspaceTabs,
+} from '@/components/chat/plugin-workspace-tabs';
 import { RunsTab } from './runs-tab';
 import { EventsTab } from './events-tab';
 import { ObjectiveDashboard } from './objective-dashboard';
 import { BrowserTab } from '@/components/chat/browser-tab';
 import { BashTab } from '@/components/chat/bash-tab';
-import { MailTab } from '@/components/chat/mail-tab';
 import { ChangesTab } from '@/components/chat/changes-tab';
 import { FilesTab } from '@/components/chat/files-tab';
 
@@ -37,7 +42,7 @@ interface Props {
 export function ObjectiveExplorer({
   project_id,
   objective_id,
-  objective_title = 'Objective',
+  objective_title,
   initial_report,
   onInitialReportOpened,
   conversation_id,
@@ -48,17 +53,26 @@ export function ObjectiveExplorer({
   tabValue,
   onTabValueChange,
 }: Props) {
+  const { t } = useTranslation('workspace');
   const [uncontrolledTab, setUncontrolledTab] = useState('files');
   const { data: project } = useProject(project_id);
   const user = useAuth((s) => s.user);
-  const showMail = canViewProjectMail(project, user);
   const showBash = canUseProjectShell(project, user);
   const requestedTab = tabValue ?? uncontrolledTab;
   const showChanges = showsChangesTab(project);
+  const pluginTabs = usePluginWorkspaceTabs(
+    OBJECTIVE_CORE_TAB_IDS,
+    project,
+    user,
+  );
+  // A tab that is neither core nor a rendered plugin tab shows Files.
+  const pluginTabMissing =
+    !OBJECTIVE_CORE_TAB_IDS.includes(requestedTab) &&
+    !pluginTabs.tabs.some(({ tab }) => tab.id === requestedTab);
   const selectedTab =
-    (requestedTab === 'mail' && !showMail) ||
     (requestedTab === 'bash' && !showBash) ||
-    (requestedTab === 'changes' && !showChanges)
+    (requestedTab === 'changes' && !showChanges) ||
+    pluginTabMissing
       ? 'files'
       : requestedTab;
   const showPreviewStrip =
@@ -80,22 +94,26 @@ export function ObjectiveExplorer({
       >
         <div className="flex min-w-0 items-center border-b border-border pr-1">
           <WorkspaceTabsList>
-            <TabsTrigger value="dashboard">Dashboard</TabsTrigger>
-            <TabsTrigger value="runs">Runs</TabsTrigger>
-            <TabsTrigger value="events">Events</TabsTrigger>
-            <TabsTrigger value="files">Files</TabsTrigger>
-            <TabsTrigger value="browser">Browser</TabsTrigger>
-            {showMail && <TabsTrigger value="mail">Mail</TabsTrigger>}
-            {showBash && <TabsTrigger value="bash">Bash</TabsTrigger>}
-            {showChanges && <TabsTrigger value="changes">Changes</TabsTrigger>}
+            <TabsTrigger value="dashboard">{t('tabs.dashboard')}</TabsTrigger>
+            <TabsTrigger value="runs">{t('tabs.runs')}</TabsTrigger>
+            <TabsTrigger value="events">{t('tabs.events')}</TabsTrigger>
+            <TabsTrigger value="files">{t('tabs.files')}</TabsTrigger>
+            <TabsTrigger value="browser">{t('tabs.browser')}</TabsTrigger>
+            <PluginWorkspaceTriggers tabs={pluginTabs.tabs} />
+            {showBash && (
+              <TabsTrigger value="bash">{t('tabs.bash')}</TabsTrigger>
+            )}
+            {showChanges && (
+              <TabsTrigger value="changes">{t('tabs.changes')}</TabsTrigger>
+            )}
           </WorkspaceTabsList>
           {onClose && (
             <button
               type="button"
               onClick={onClose}
               className="shrink-0 rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-              title="Hide panel"
-              aria-label="Hide objective workspace"
+              title={t('tabs.hidePanel')}
+              aria-label={t('tabs.hideObjectiveWorkspace')}
             >
               <X className="size-4" />
             </button>
@@ -113,7 +131,7 @@ export function ObjectiveExplorer({
             <ObjectiveDashboard
               project_id={project_id}
               objective_id={objective_id}
-              objective_title={objective_title}
+              objective_title={objective_title ?? t('tabs.objective')}
             />
           </TabsContent>
           <TabsContent
@@ -154,20 +172,13 @@ export function ObjectiveExplorer({
               active={selectedTab === 'browser'}
             />
           </TabsContent>
-          {showMail && (
-            <TabsContent
-              value="mail"
-              forceMount
-              className="absolute inset-0 overflow-hidden data-[state=inactive]:hidden"
-            >
-              <MailTab
-                key={project_id}
-                projectId={project_id}
-                active={selectedTab === 'mail'}
-                configured={!!project?.settings?.carapaMailTokenSet}
-              />
-            </TabsContent>
-          )}
+          <PluginWorkspaceContents
+            tabs={pluginTabs.tabs}
+            projectId={project_id}
+            project={project}
+            activeTab={selectedTab}
+            conversationId={conversation_id ?? null}
+          />
           {showBash && (
             <TabsContent
               value="bash"
@@ -193,7 +204,7 @@ export function ObjectiveExplorer({
                 />
               ) : (
                 <p className="py-8 text-center text-sm text-muted-foreground">
-                  Select a conversation to see its changes.
+                  {t('tabs.selectConversationForChanges')}
                 </p>
               )}
             </TabsContent>

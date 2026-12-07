@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Check, Hourglass } from 'lucide-react';
+import i18next from 'i18next';
+import { useTranslation } from 'react-i18next';
 import { Slider } from 'radix-ui';
 import {
   fetchProjectHarnesses,
@@ -17,6 +19,11 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
+import {
+  isSelectionUnavailable,
+  restrictCatalogToAvailable,
+  selectionNeedsProviderAccount,
+} from '@/lib/runtime-availability';
 
 interface RuntimePickerProps {
   catalog?: RuntimeCatalog;
@@ -25,12 +32,46 @@ interface RuntimePickerProps {
   allowClear?: boolean;
   presets?: RuntimeCatalog['presets'];
   presentation?: 'form' | 'panel';
+  /** Layout classes for the `form` presentation's grid. */
+  className?: string;
+  runtimeLabel?: string;
+  defaultRuntimeLabel?: string;
+  modelLabel?: string;
+  reasoningLabel?: string;
   reasoningEmptyLabel?: string;
+  presetLabel?: string;
+  unavailableSuffix?: string;
   /** Hide harnesses the project's sandbox host has not installed. */
   projectId?: string;
   /** Claude prompt-cache lifetime; the toggle shows in the panel only for Claude harnesses. */
   promptCache1h?: boolean;
   onPromptCache1hChange?: (value: boolean) => void;
+}
+
+/**
+ * Marks a runtime whose provider account is not connected (`needsProviderAccount`
+ * is the provider id) or that has no endpoint (null).
+ */
+export function RuntimeProviderMissingMark({
+  needsProviderAccount,
+  className,
+}: {
+  needsProviderAccount: string | null;
+  className?: string;
+}) {
+  const { t } = useTranslation('chat-parts');
+  return (
+    <span
+      data-ui="runtime-provider-missing"
+      className={cn('shrink-0 text-[10px] text-destructive', className)}
+    >
+      {needsProviderAccount === null
+        ? t('runtimePicker.cannotRun')
+        : t('runtimePicker.providerMissing', {
+            provider: needsProviderAccount,
+          })}
+    </span>
+  );
 }
 
 /** Restrict a catalog to the given harnesses; `keep` stays listed so a stored selection remains visible. */
@@ -98,11 +139,29 @@ export function RuntimePicker({
   allowClear = true,
   presets: allPresets = [],
   presentation = 'form',
-  reasoningEmptyLabel = 'Inherit reasoning',
+  className,
+  runtimeLabel: runtimeLabelProp,
+  defaultRuntimeLabel: defaultRuntimeLabelProp,
+  modelLabel: modelLabelProp,
+  reasoningLabel: reasoningLabelProp,
+  reasoningEmptyLabel: reasoningEmptyLabelProp,
+  presetLabel: presetLabelProp,
+  unavailableSuffix: unavailableSuffixProp,
   projectId,
   promptCache1h,
   onPromptCache1hChange,
 }: RuntimePickerProps) {
+  const { t } = useTranslation('chat-parts');
+  const runtimeLabel = runtimeLabelProp ?? t('runtimePicker.runtime');
+  const defaultRuntimeLabel =
+    defaultRuntimeLabelProp ?? t('runtimePicker.defaultRuntime');
+  const modelLabel = modelLabelProp ?? t('runtimePicker.model');
+  const reasoningLabel = reasoningLabelProp ?? t('runtimePicker.reasoning');
+  const reasoningEmptyLabel =
+    reasoningEmptyLabelProp ?? t('runtimePicker.inheritReasoning');
+  const presetLabel = presetLabelProp ?? t('runtimePicker.preset');
+  const unavailableSuffix =
+    unavailableSuffixProp ?? t('runtimePicker.unavailableSuffix');
   const { data: installed } = useQuery({
     queryKey: queryKeys.projectHarnesses(projectId ?? ''),
     queryFn: () => fetchProjectHarnesses(projectId!),
@@ -110,17 +169,30 @@ export function RuntimePicker({
     staleTime: 30_000,
   });
   const harnessIds = installed?.harnessIds;
+  // A stored selection stays listed even when its harness or provider account is gone.
   const catalog = useMemo(
-    () => restrictCatalogHarnesses(fullCatalog, harnessIds, value?.harnessId),
-    [fullCatalog, harnessIds, value?.harnessId],
+    () =>
+      restrictCatalogToAvailable(
+        restrictCatalogHarnesses(fullCatalog, harnessIds, value?.harnessId),
+        value,
+      ),
+    [fullCatalog, harnessIds, value],
   );
-  const presets = harnessIds
-    ? allPresets.filter(
-        (item) =>
-          item.selection.harnessId === value?.harnessId ||
-          harnessIds.includes(item.selection.harnessId),
-      )
-    : allPresets;
+  const presets = allPresets.filter(
+    (item) =>
+      (!harnessIds ||
+        item.selection.harnessId === value?.harnessId ||
+        harnessIds.includes(item.selection.harnessId)) &&
+      (!fullCatalog ||
+        !isSelectionUnavailable(fullCatalog, item.selection) ||
+        (item.selection.harnessId === value?.harnessId &&
+          item.selection.modelId === value?.modelId)),
+  );
+  // The stored value stays listed (see above); say why it cannot run.
+  const valueNeeds =
+    fullCatalog && value
+      ? selectionNeedsProviderAccount(fullCatalog, value)
+      : undefined;
   const model = catalog?.models.find((item) => item.id === value?.modelId);
   const binding = model?.bindings.find(
     (item) => item.harnessId === value?.harnessId,
@@ -177,6 +249,7 @@ export function RuntimePicker({
         reasoningOptions={reasoningOptions}
         value={value}
         reasoningValue={value.reasoning ?? binding?.reasoning.default}
+        valueNeeds={valueNeeds}
         presets={presets}
         promptCache={
           isClaudeHarness &&
@@ -194,17 +267,17 @@ export function RuntimePicker({
   }
 
   return (
-    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+    <div className={cn('grid grid-cols-1 gap-2 sm:grid-cols-3', className)}>
       <Select
         className="w-full"
         value={value?.harnessId ?? ''}
-        aria-label="Runtime"
+        aria-label={runtimeLabel}
         onValueChange={(nextValue) => {
           if (!nextValue) return allowClear && onChange(null);
           selectHarness(nextValue);
         }}
       >
-        {allowClear && <SelectItem value="">Default runtime</SelectItem>}
+        {allowClear && <SelectItem value="">{defaultRuntimeLabel}</SelectItem>}
         {catalog.harnesses.map((harness) => (
           <SelectItem key={harness.id} value={harness.id}>
             {harness.label}
@@ -214,7 +287,7 @@ export function RuntimePicker({
       <Select
         className="w-full"
         value={value?.modelId ?? ''}
-        aria-label="Model"
+        aria-label={modelLabel}
         disabled={!value?.harnessId}
         onValueChange={(nextValue) =>
           select({
@@ -224,18 +297,27 @@ export function RuntimePicker({
           })
         }
       >
-        {!value?.modelId && <SelectItem value="">Model</SelectItem>}
+        {!value?.modelId && <SelectItem value="">{modelLabel}</SelectItem>}
         {compatibleModels.map((compatibleModel) => (
           <SelectItem key={compatibleModel.id} value={compatibleModel.id}>
             {compatibleModel.label}
-            {compatibleModel.unavailable ? ' (unavailable)' : ''}
+            {compatibleModel.unavailable ? unavailableSuffix : ''}
+            {valueNeeds !== undefined &&
+              compatibleModel.id === value?.modelId && (
+                <>
+                  {' '}
+                  <RuntimeProviderMissingMark
+                    needsProviderAccount={valueNeeds}
+                  />
+                </>
+              )}
           </SelectItem>
         ))}
       </Select>
       <Select
         className="w-full"
         value={value?.reasoning ?? ''}
-        aria-label="Reasoning"
+        aria-label={reasoningLabel}
         disabled={!binding || binding.reasoning.options.length === 0}
         onValueChange={(nextValue) =>
           onChange({ ...value!, reasoning: nextValue || undefined })
@@ -244,7 +326,7 @@ export function RuntimePicker({
         <SelectItem value="">{reasoningEmptyLabel}</SelectItem>
         {binding?.reasoning.options.map((option) => (
           <SelectItem key={option} value={option}>
-            {option}
+            {reasoningLevelText(option)}
           </SelectItem>
         ))}
       </Select>
@@ -252,13 +334,13 @@ export function RuntimePicker({
         <Select
           className="w-full"
           value=""
-          aria-label="Preset"
+          aria-label={presetLabel}
           onValueChange={(nextValue) => {
             const preset = presets.find((item) => item.id === nextValue);
             if (preset) select(preset.selection);
           }}
         >
-          <SelectItem value="">Preset</SelectItem>
+          <SelectItem value="">{presetLabel}</SelectItem>
           {presets.map((preset) => (
             <SelectItem key={preset.id} value={preset.id}>
               {preset.label}
@@ -276,6 +358,8 @@ interface RuntimePickerPanelProps {
   reasoningOptions: string[];
   value: RuntimeSelection;
   reasoningValue?: string;
+  /** `needsProviderAccount` of the selected binding; undefined when it can run. */
+  valueNeeds?: string | null;
   presets: RuntimeCatalog['presets'];
   promptCache?: { enabled: boolean; onChange: (enabled: boolean) => void };
   onHarness: (harnessId: string) => void;
@@ -286,6 +370,15 @@ interface RuntimePickerPanelProps {
 
 const capitalize = (text: string) => text[0].toUpperCase() + text.slice(1);
 
+/** A catalog reasoning level in the UI language; unknown levels stay as they are. */
+const reasoningLevelText = (level: string) =>
+  i18next.t(`chat-parts:runtimePicker.reasoningLevel.${level}`, {
+    defaultValue: level,
+  });
+
+export const reasoningLevelLabel = (level: string) =>
+  capitalize(reasoningLevelText(level));
+
 /** Single-surface picker: harness icons, model list, reasoning slider, presets button. */
 function RuntimePickerPanel({
   harnesses,
@@ -293,6 +386,7 @@ function RuntimePickerPanel({
   reasoningOptions,
   value,
   reasoningValue,
+  valueNeeds,
   presets,
   promptCache,
   onHarness,
@@ -300,6 +394,7 @@ function RuntimePickerPanel({
   onReasoning,
   onPreset,
 }: RuntimePickerPanelProps) {
+  const { t } = useTranslation('chat-parts');
   const reasoningIndex = reasoningValue
     ? reasoningOptions.indexOf(reasoningValue)
     : -1;
@@ -320,7 +415,7 @@ function RuntimePickerPanel({
       <div
         data-ui="runtime-harness-grid"
         role="radiogroup"
-        aria-label="Harness"
+        aria-label={t('runtimePicker.harness')}
         className="flex flex-wrap gap-1"
       >
         {harnesses.map((harness) => {
@@ -353,7 +448,7 @@ function RuntimePickerPanel({
         ref={modelListRef}
         data-ui="runtime-model-list"
         role="listbox"
-        aria-label="Model"
+        aria-label={t('runtimePicker.model')}
         className="h-41 overflow-y-auto rounded-md border border-border/60 p-0.5"
       >
         {models.map((model) => {
@@ -393,8 +488,14 @@ function RuntimePickerPanel({
                   data-ui="runtime-model-unavailable"
                   className="ml-auto shrink-0 text-[10px] text-muted-foreground"
                 >
-                  unavailable
+                  {t('runtimePicker.unavailable')}
                 </span>
+              )}
+              {selected && valueNeeds !== undefined && (
+                <RuntimeProviderMissingMark
+                  needsProviderAccount={valueNeeds}
+                  className="ml-auto"
+                />
               )}
             </button>
           );
@@ -408,7 +509,7 @@ function RuntimePickerPanel({
       ) : (
         <div data-ui="runtime-reasoning-slider" className="px-5 pb-1 pt-1">
           <Slider.Root
-            aria-label="Reasoning"
+            aria-label={t('runtimePicker.reasoning')}
             min={0}
             max={lastIndex}
             step={1}
@@ -457,7 +558,7 @@ function RuntimePickerPanel({
                 style={{ left: pointPosition(index) }}
                 onClick={() => onReasoning(option)}
               >
-                {capitalize(option)}
+                {reasoningLevelLabel(option)}
               </button>
             ))}
           </div>
@@ -470,7 +571,7 @@ function RuntimePickerPanel({
             type="button"
             data-ui="runtime-prompt-cache-toggle"
             aria-pressed={promptCache.enabled}
-            title="Claude only. Keeps the cached conversation for 1 hour instead of 5 minutes, so replies after a longer pause stay fast and cheap. Each cache write costs more (2× instead of 1.25× the input price)."
+            title={t('runtimePicker.cacheTitle')}
             className={cn(
               'flex h-8 w-full items-center gap-2 rounded-md border px-2 text-xs outline-hidden transition-colors focus-visible:ring-2 focus-visible:ring-ring sm:text-sm',
               promptCache.enabled
@@ -481,11 +582,13 @@ function RuntimePickerPanel({
           >
             <Hourglass className="size-3.5 shrink-0" />
             <span className="min-w-0 truncate">
-              {promptCache.enabled ? '1-hour cache' : '5-minute cache'}
+              {promptCache.enabled
+                ? t('runtimePicker.cache1h')
+                : t('runtimePicker.cache5m')}
             </span>
           </button>
           <p className="px-1 text-[10px] text-muted-foreground">
-            Applies from the next message.
+            {t('runtimePicker.appliesNext')}
           </p>
         </div>
       )}
@@ -498,7 +601,7 @@ function RuntimePickerPanel({
               data-ui="runtime-presets-trigger"
               className="w-full text-muted-foreground"
             >
-              Presets
+              {t('runtimePicker.presets')}
             </FieldTrigger>
           </DropdownMenuTrigger>
           <DropdownMenuContent

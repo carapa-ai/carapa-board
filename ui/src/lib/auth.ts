@@ -1,7 +1,12 @@
 import { clearProjectCache } from './project-cache';
+import { resetLanguagePacks } from './i18n';
+import {
+  clearPendingAppNavigateEvents,
+  clearPendingAppTabNavigations,
+} from './app-navigation';
+import { clearPendingWorkspaceTabShowEvents } from './workspace-tab-navigation';
 import { create } from 'zustand';
 import { toast } from 'sonner';
-import { useMailState } from './mail-state';
 import { Capacitor } from '@capacitor/core';
 import {
   API_BASE_URL,
@@ -80,6 +85,8 @@ export interface AuthUser {
   role: AuthRole;
   displayName?: string | null;
   avatarUrl?: string | null;
+  /** ISO time of this user's pending account deletion request. */
+  deletionRequestedAt?: string | null;
 }
 
 interface AuthState {
@@ -244,6 +251,7 @@ import { NativeBridge } from './native-bridge';
 import { initPush, disposePush } from './push';
 import { queryClient } from './query-client';
 import { connectWebSocket, disconnectWebSocket } from './websocket';
+import { resetPluginSessions } from './plugin-ui';
 import { useStore } from '@/store';
 import { router } from './router';
 
@@ -265,8 +273,15 @@ async function finishLogin(
 ): Promise<void> {
   // Drop state from a prior session, including expiry paths that never logged out.
   queryClient.clear();
-  useStore.getState().resetForLogout();
-  useMailState.setState({ accounts: {}, navigation: {} });
+  // Keep the remembered start project only when the same user signs back in
+  // (password re-login, biometric unlock, session-expiry recovery); a
+  // different account must never be redirected to the previous user's project.
+  useStore.getState().resetForLogout(data.user?.id ?? null);
+  resetPluginSessions();
+  // Queued App tab navigation belongs to the previous session's user.
+  clearPendingAppNavigateEvents();
+  clearPendingAppTabNavigations();
+  clearPendingWorkspaceTabShowEvents();
   markUserActive();
 
   const userId = data.user?.id ?? null;
@@ -685,10 +700,24 @@ export async function logout(): Promise<void> {
   // Drop every per-user UI artifact:
   //   - TanStack Query cache (conversation messages, project lists, etc.)
   //   - Zustand store (active conversation, drafts, queued prompts, streams…)
+  //   - Plugin UI session state (e.g. the mail plugin's drafts and open view)
   clearProjectCache();
   queryClient.clear();
-  useStore.getState().resetForLogout();
-  useMailState.setState({ accounts: {}, navigation: {} });
+  // The remembered start project is owner-tagged: pass the signing-out user's
+  // id so it survives sign-out and the same user's next sign-in still finds
+  // it. A different account's login drops it — finishLogin passes that
+  // account's id, which cannot match the stored owner.
+  useStore.getState().resetForLogout(useAuth.getState().user?.id ?? null);
+  resetPluginSessions();
+  // Queued App tab navigation belongs to this session's user; the next
+  // account on this browser must not inherit it.
+  clearPendingAppNavigateEvents();
+  clearPendingAppTabNavigations();
+  clearPendingWorkspaceTabShowEvents();
+  // Board-installed language packs need a signed-in session, so drop them too:
+  // until the next sign-in only built-in languages exist and a saved pack
+  // choice falls back to English (SPEC "Language packs").
+  await resetLanguagePacks();
 
   // Strand the URL too. AuthGate keeps the routed tree mounted under the login
   // overlay, so without this the next user lands on the previous user's URL

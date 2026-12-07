@@ -74,13 +74,6 @@ export const NOW_GROUP_IDS: readonly NowGroupId[] = [
   'completed',
 ];
 
-export const NOW_GROUP_LABELS: Record<NowGroupId, string> = {
-  running: 'Running',
-  'needs-you': 'Needs you',
-  unread: 'Replies',
-  completed: 'Completed',
-};
-
 export interface NowRowModel {
   key: string;
   kind: 'conversation' | 'task';
@@ -93,6 +86,10 @@ export interface NowRowModel {
   at: string;
   /** Conversations: false once the latest reply was opened. */
   unread?: boolean;
+  /** Runtime harness the item runs on, when the server could determine it. */
+  harnessId?: string;
+  /** Conversations: true when the conversation is pinned. */
+  pinned?: boolean;
   /** Unread text notifications about this row; dismissing the row acks them. */
   notificationIds: string[];
   /** Unanswered form about this row: it is answered from the bell, not checked off. */
@@ -169,6 +166,8 @@ export function partitionAttention(
       state: item.state,
       at: item.at,
       unread: item.unread,
+      harnessId: item.harnessId,
+      pinned: item.pinned,
       notificationIds: [],
     };
     rows.push(row);
@@ -192,6 +191,7 @@ export function partitionAttention(
         title: notification.summary,
         state: notification.kind === 'text' ? 'unread' : 'pending',
         at: notification.created_at,
+        harnessId: notification.harnessId,
         notificationIds: [],
       };
       rows.push(row);

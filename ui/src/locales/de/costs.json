@@ -1,0 +1,83 @@
+{
+  "title": "API-Kostenbericht",
+  "denied": "Administratorzugriff erforderlich.",
+  "heading": "Tägliche Lauf-Kosten",
+  "intro": "API-äquivalente Kosten aller erfassten Läufe, nach deiner lokalen Zeitzone gruppiert.",
+  "filters": {
+    "project": "Projekt",
+    "projectLabel": "Nach Projekt filtern",
+    "allProjects": "Alle Projekte",
+    "type": "Typ",
+    "allTypes": "Alle Typen",
+    "chat": "Chat",
+    "task": "Aufgabe",
+    "event": "Ereignisverarbeitung",
+    "days_one": "{{count}} Tag",
+    "days_other": "{{count}} Tage",
+    "year": "1 Jahr"
+  },
+  "error": "Kostenbericht konnte nicht geladen werden",
+  "summary": {
+    "cost": "API-äquivalente Kosten",
+    "runs": "Läufe mit Kosten"
+  },
+  "table": {
+    "day": "Tag",
+    "other": "Sonstige",
+    "total": "Gesamt",
+    "runs": "Läufe",
+    "runCount_one": "{{count}} Lauf",
+    "runCount_other": "{{count}} Läufe",
+    "pricedOnly_one": "{{count}} mit Preis",
+    "pricedOnly_other": "{{count}} mit Preis",
+    "pricedAndUnpriced_one": "$t(costs:table.pricedOnly, {\"count\": {{priced}}}), {{count}} ohne Kostendaten",
+    "pricedAndUnpriced_other": "$t(costs:table.pricedOnly, {\"count\": {{priced}}}), {{count}} ohne Kostendaten",
+    "unpriced_one": "{{count}} ohne Preis",
+    "unpriced_other": "{{count}} ohne Preis",
+    "empty": "Keine Läufe mit Kosten in diesem Zeitraum."
+  },
+  "unpriced": {
+    "title": "Läufe ohne Preis",
+    "source": "Quelle",
+    "agentModel": "Agent / Modell",
+    "stage": "Stufe",
+    "status": "Status",
+    "reason": "Grund",
+    "examples": "Beispiele",
+    "noModel": "kein Modell"
+  },
+  "source": {
+    "chat": "Chat",
+    "task": "Aufgabe",
+    "event": "Ereignis",
+    "brain": "Brain",
+    "external": "Extern"
+  },
+  "stage": {
+    "backlog": "Backlog",
+    "question": "Rückfrage",
+    "in_progress": "In Arbeit",
+    "testing": "Test",
+    "review": "Review",
+    "completed": "Abgeschlossen",
+    "failed": "Fehlgeschlagen"
+  },
+  "status": {
+    "running": "Läuft",
+    "success": "Erfolgreich",
+    "error": "Fehler",
+    "completed": "Abgeschlossen",
+    "failed": "Fehlgeschlagen",
+    "stopped": "Gestoppt",
+    "cancelled": "Abgebrochen"
+  },
+  "reason": {
+    "running": "Läuft noch",
+    "no_model": "Kein Modell erfasst",
+    "pricing_file_missing": "Preisdatei fehlt oder nicht in USD",
+    "model_not_priced": "Modell nicht in der Preisdatei",
+    "no_usage_telemetry": "Keine Token-Nutzung erfasst (Lauf hängt/fehlerhaft)",
+    "other": "Sonstiges (Tokens erfasst, aber keine Kosten)"
+  },
+  "footnote": "Die Gesamtkosten umfassen nur Läufe mit erfasstem Preis. Leere Tage werden angezeigt; Läufe ohne Preis sind separat markiert und oben mit dem Grund aufgelistet, warum sie nicht bepreist werden konnten (die 50 größten Gruppen). Die Auswahl eines übergeordneten Projekts schließt alle untergeordneten ein. Modelle, deren Name „gemini“ enthält, werden Gemini zugeordnet."
+}

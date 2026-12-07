@@ -14,9 +14,10 @@ import {
   ingestProviderListing,
 } from './provider-login-state.js';
 import { checkManagedKeyNotifications } from './key-expiry-notifier.js';
-import { getChatAgents } from './chat-agents.js';
+import { getChatAgents, type ChatAgentOption } from './chat-agents.js';
 import {
   DISCOVERY_FILE_NAME,
+  discoverBlocks,
   readDiscoveryCache,
   type DiscoveredModel,
   type DiscoveryCache,
@@ -170,18 +171,26 @@ export function refreshModelDiscovery(): Promise<void> {
   return inFlight;
 }
 
-/** ACP harnesses whose `discover.account` is this provider. */
-function acpHarnessesFor(provider: string): string[] {
-  let raw: any;
+/** The harnesses declared in board_agents.jsonc, as written (none if unreadable). */
+function declaredHarnesses(): Record<string, any> {
   try {
-    raw = parseJsonc(
+    const raw: any = parseJsonc(
       fs.readFileSync(path.join(DATA_DIR, 'board_agents.jsonc'), 'utf8'),
     );
+    return raw?.harnesses || {};
   } catch {
-    return [];
+    return {};
   }
-  return Object.entries<any>(raw?.harnesses || {})
-    .filter(([, h]) => h?.discover?.account === provider)
+}
+
+/** ACP harnesses with a `discover` block whose account is this provider. */
+function acpHarnessesFor(provider: string): string[] {
+  return Object.entries<any>(declaredHarnesses())
+    .filter(
+      ([, h]) =>
+        h?.kind !== 'direct' &&
+        discoverBlocks(h?.discover).some((b) => b?.account === provider),
+    )
     .map(([id]) => id);
 }
 
@@ -198,7 +207,25 @@ async function probeHarness(harnessId: string): Promise<void> {
     import('../state-manager.js'),
     import('../sandbox/process.js'),
   ]);
-  const agent = getChatAgents().find((a) => a.harnessId === harnessId);
+  // A `from: "harness"` harness has no model, so no chat agent, until this
+  // probe records its list: fall back to its declaration in the catalog.
+  const declared = declaredHarnesses()[harnessId];
+  const agent: ChatAgentOption | undefined =
+    getChatAgents().find((a) => a.harnessId === harnessId) ??
+    (declared?.kind === 'cli' && typeof declared.agentCmd === 'string'
+      ? {
+          id: harnessId,
+          label:
+            typeof declared.label === 'string' ? declared.label : harnessId,
+          agentCmd: declared.agentCmd,
+          env:
+            declared.env && typeof declared.env === 'object'
+              ? declared.env
+              : undefined,
+          harnessId,
+          harnessKind: 'cli',
+        }
+      : undefined);
   const agentCmd = agent?.agentCmd;
   if (
     !agentCmd ||
@@ -222,12 +249,16 @@ async function probeHarness(harnessId: string): Promise<void> {
   });
 }
 
+/** Harnesses probed by this Board process; a failing probe is not repeated every poll. */
+const probedHarnesses = new Set<string>();
+
 /** After an account connects: refresh, then probe its harnesses with no list yet. */
 async function discoverForProvider(provider: string): Promise<void> {
   await refreshModelDiscovery();
   const known = readDiscoveryCache(cacheFile())?.harnesses || {};
   for (const harnessId of acpHarnessesFor(provider)) {
     if (known[harnessId]) continue;
+    probedHarnesses.add(harnessId);
     try {
       await probeHarness(harnessId);
     } catch (err) {
@@ -268,6 +299,19 @@ export function noteProviderAccounts(listing: any): void {
         providers.add(key.split(':')[0]);
     for (const [id, provider] of lastLogins)
       if (!logins.has(id)) providers.add(provider);
+  }
+  // A harness added to the catalog after its account connected has no list
+  // yet and no connection event to probe it: probe it once now.
+  const known = readDiscoveryCache(cacheFile())?.harnesses || {};
+  for (const [key, state] of accounts) {
+    const provider = key.split(':')[0];
+    if (state !== 'connected') continue;
+    const pending = acpHarnessesFor(provider).filter(
+      (id) => !known[id] && !probedHarnesses.has(id),
+    );
+    // Marked now, not when the probe starts, so the next listing does not start another.
+    for (const id of pending) probedHarnesses.add(id);
+    if (pending.length) providers.add(provider);
   }
   lastAccounts = accounts;
   lastLogins = logins;

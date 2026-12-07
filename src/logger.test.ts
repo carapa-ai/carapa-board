@@ -7,16 +7,18 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { Writable } from 'node:stream';
 import { afterAll, describe, expect, test } from 'bun:test';
 import pretty from 'pino-pretty';
 import {
   createLogger,
+  fetchRequestTarget,
   readLogFileOptions,
   sanitizeLogValue,
   scrubSecretText,
   serializeError,
+  stackLocations,
 } from './logger.js';
 
 describe('safe process logging policy', () => {
@@ -423,6 +425,162 @@ describe('safe process logging policy', () => {
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
+  });
+});
+
+describe('stackLocations and fetchRequestTarget', () => {
+  const repoRoot = dirname(import.meta.dir);
+
+  test('keeps named frames with repo-relative file:line and never the message', async () => {
+    async function namedThrowingFunction() {
+      // The message contains a frame-shaped continuation line on purpose: it
+      // must never be parsed as a stack frame.
+      throw new TypeError(
+        'token=abc123 zz-secret-zz\n    at fakeFrame (/tmp/upstream.js:1:2)\nqq-line-two-qq',
+      );
+    }
+    const error: unknown = await namedThrowingFunction().then(
+      () => null,
+      (thrown: unknown) => thrown,
+    );
+    const locations = stackLocations(error);
+    expect(locations.length).toBeGreaterThan(0);
+    expect(
+      locations.some((frame) => frame.includes('namedThrowingFunction')),
+    ).toBe(true);
+    expect(locations.some((frame) => frame.includes('logger.test.ts'))).toBe(
+      true,
+    );
+    const joined = locations.join('\n');
+    for (const part of [
+      'token=abc123',
+      'zz-secret-zz',
+      'qq-line-two-qq',
+      'fakeFrame',
+      'upstream.js',
+    ]) {
+      expect(joined).not.toContain(part);
+    }
+  });
+
+  test('stack locations survive the runtime sanitizer in the written log line', async () => {
+    async function namedThrowingFunction() {
+      throw new TypeError('token=abc123 zz-secret-zz');
+    }
+    const error: unknown = await namedThrowingFunction().then(
+      () => null,
+      (thrown: unknown) => thrown,
+    );
+    const chunks: Buffer[] = [];
+    const written = Promise.withResolvers<void>();
+    const destination = new Writable({
+      write(chunk, _encoding, callback) {
+        chunks.push(Buffer.from(chunk));
+        callback();
+        written.resolve();
+      },
+    });
+    // The developer .env may set LOG_FILE, which would route the record through
+    // the multistream file path; keep this test on the plain single-sink path.
+    const savedLogFile = process.env.LOG_FILE;
+    delete process.env.LOG_FILE;
+    try {
+      const testLogger = createLogger(false, destination, 'info');
+      testLogger.error(
+        {
+          err: error instanceof Error ? error : undefined,
+          stackLocations: stackLocations(error),
+        },
+        'Unhandled promise rejection — continuing process',
+      );
+      await written.promise;
+    } finally {
+      if (savedLogFile === undefined) delete process.env.LOG_FILE;
+      else process.env.LOG_FILE = savedLogFile;
+    }
+
+    const record = JSON.parse(Buffer.concat(chunks).toString()) as {
+      stackLocations: string[];
+    };
+    expect(record.stackLocations.length).toBeGreaterThan(0);
+    expect(
+      record.stackLocations.some((frame) =>
+        frame.includes('namedThrowingFunction'),
+      ),
+    ).toBe(true);
+    expect(record.stackLocations.join('\n')).not.toContain('abc123');
+    expect(record.stackLocations.join('\n')).not.toContain('zz-secret-zz');
+    expect(JSON.stringify(record)).not.toContain('abc123');
+  });
+
+  test('caps at 5 parsed frames, drops non-frame lines, relativizes repo paths', () => {
+    // The header carries a frame-shaped line inside the message; it must be
+    // stripped with the rest of the header, never parsed as a frame.
+    const error = new Error('boom\n    at headerFake (x:0:0)');
+    error.stack = [
+      'Error: boom',
+      '    at headerFake (x:0:0)',
+      'a non-frame continuation line',
+      `    at async first (${repoRoot}/src/one.ts:1:11)`,
+      '    at second (src/two.ts:2:22)',
+      '    at <anonymous> (/elsewhere/three.ts:3:33)',
+      '    at /elsewhere/four.ts:4:44',
+      '    at processTicksAndRejections (native:7:39)',
+      '    at node:internal/timers:9:99',
+      '    at seventh (/elsewhere/seven.ts:7:77)',
+    ].join('\n');
+    const locations = stackLocations(error);
+    expect(locations).toEqual([
+      'first src/one.ts:1:11',
+      'second src/two.ts:2:22',
+      '<anonymous> /elsewhere/three.ts:3:33',
+      '<anonymous> /elsewhere/four.ts:4:44',
+      'processTicksAndRejections native:7:39',
+    ]);
+    expect(locations.join('\n')).not.toContain('headerFake');
+    expect(stackLocations(error, 2)).toEqual([
+      'first src/one.ts:1:11',
+      'second src/two.ts:2:22',
+    ]);
+  });
+
+  test('returns [] for non-Error reasons and missing stacks', () => {
+    expect(stackLocations('x')).toEqual([]);
+    expect(stackLocations({ a: 1 })).toEqual([]);
+    expect(stackLocations(null)).toEqual([]);
+    expect(stackLocations(undefined)).toEqual([]);
+    expect(stackLocations(42)).toEqual([]);
+    const noStack = new Error('x');
+    Object.defineProperty(noStack, 'stack', { value: undefined });
+    expect(stackLocations(noStack)).toEqual([]);
+    // A stack materialized before the message was mutated no longer starts
+    // with the current name+message header; refuse to parse it at all rather
+    // than risk treating stale message lines as frames.
+    const stale = new Error('original');
+    void stale.stack;
+    stale.message = 'mutated\n    at staleFake (y:1:1)';
+    expect(stackLocations(stale)).toEqual([]);
+  });
+
+  test('fetch request target keeps origin and path but never the query', () => {
+    const fetchError = new TypeError('ECONNRESET: socket closed');
+    Object.assign(fetchError, {
+      code: 'ECONNRESET',
+      path: 'http://127.0.0.1:59998/reset/path?token=' + 'abc123',
+    });
+    expect(fetchRequestTarget(fetchError)).toBe(
+      'http://127.0.0.1:59998/reset/path',
+    );
+    const secretInPath = new TypeError('fetch failed') as Error & {
+      path?: unknown;
+    };
+    secretInPath.path = 'http://example.test/p/token=abc123/x';
+    expect(fetchRequestTarget(secretInPath)).not.toContain('abc123');
+    const fsError = new Error('ENOENT') as Error & { path?: unknown };
+    fsError.path = '/etc/private/passwd';
+    expect(fetchRequestTarget(fsError)).toBeUndefined();
+    expect(fetchRequestTarget('not an error')).toBeUndefined();
+    expect(fetchRequestTarget(new Error('no url fields'))).toBeUndefined();
   });
 });
 

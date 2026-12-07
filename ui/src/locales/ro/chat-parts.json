@@ -1,0 +1,359 @@
+{
+  "aiUsers": {
+    "pauseNamed": "Pune în pauză {{name}}",
+    "resumeNamed": "Reia {{name}}",
+    "removeNamed": "Elimină {{name}}",
+    "continueAutomatically": "Continuă automat",
+    "starting": "Se pornește…",
+    "startNextRound": "Pornește runda următoare",
+    "mainParticipant": "Participant principal",
+    "projectDefault": "Implicit al proiectului",
+    "noPersona": "Fără persona",
+    "invite": "Invită",
+    "noInviteDefaults": "Nu folosi invitațiile implicite ale proiectului",
+    "teamAvailable_one": "{{count}} disponibil",
+    "teamAvailable_other": "{{count}} de disponibile",
+    "teamAvailable_few": "{{count}} disponibile",
+    "teamAllInvited": "Toți membrii sunt deja invitați",
+    "pause": "Pauză",
+    "resume": "Reia",
+    "remove": "Elimină",
+    "none": "Niciun utilizator AI configurat"
+  },
+  "bubble": {
+    "attachment": {
+      "openFailed": "Fișierul nu a putut fi deschis",
+      "loadFailed": "Nu s-a putut încărca {{type}}.",
+      "type": {
+        "image": "imaginea",
+        "audio": "fișierul audio",
+        "video": "fișierul video",
+        "document": "documentul"
+      },
+      "image": "Imagine",
+      "openImage": "Deschide imaginea",
+      "viewOriginal": "Vezi originalul",
+      "pauseAudio": "Pune audio în pauză",
+      "playAudio": "Redă audio",
+      "audioProgress": "Progres audio",
+      "document": "Document"
+    },
+    "telemetry": {
+      "context": "Context: {{used}} / {{size}}k ({{percent}}%)",
+      "total": "Total: ↑{{input}} ↓{{output}}"
+    },
+    "sentWhatsApp": "Trimis prin WhatsApp",
+    "sentAndroid": "Trimis din aplicația Android",
+    "sentIos": "Trimis din aplicația iOS",
+    "requestFailed": "Cererea a eșuat ({{status}})",
+    "earlierOutputFailedWithReason": "Ieșirea anterioară nu a putut fi încărcată: {{reason}}",
+    "earlierOutputFailed": "Ieșirea anterioară nu a putut fi încărcată",
+    "loadingEarlierOutput": "Se încarcă ieșirea anterioară…",
+    "loadEarlierOutput": "Încarcă ieșirea anterioară",
+    "copyTitle": "Copiază în clipboard",
+    "copyLabel": "Copiază mesajul",
+    "stop": "Oprește",
+    "replayNarration": "Redă din nou narațiunea live",
+    "playLabel": "Citește mesajul cu voce tare",
+    "playTitle": "Redă (text-to-speech)",
+    "forkTitle": "Ramifică de aici",
+    "forkLabel": "Ramifică conversația de la acest mesaj",
+    "saveToKbTitle": "Salvează în baza de cunoștințe",
+    "saveToKbLabel": "Salvează mesajul în baza de cunoștințe",
+    "inspect": "Inspectează promptul și transcrierea",
+    "inspection": {
+      "title": "Inspecția turei persona",
+      "description": "Promptul exact capturat, metadatele de predare și transcrierea furnizorului pentru această tură.",
+      "loading": "Se încarcă detaliile turei…",
+      "loadFailed": "Detaliile turei nu au putut fi încărcate.",
+      "handoff": "Predare",
+      "systemPrompt": "Prompt de sistem",
+      "turnPrompt": "Promptul turei",
+      "history": "Istoricul conversației furnizat modelului",
+      "transcript": "Transcrierea rulării (evenimente V1)",
+      "noTranscript": "Nu a fost emisă nicio transcriere a furnizorului."
+    },
+    "actions": "Acțiuni pentru mesaj",
+    "links": "Linkurile mesajului",
+    "avatar": "Avatarul lui {{name}}",
+    "agent": "Agent",
+    "speakingTitle": "Vorbește…",
+    "streamingTitle": "Se transmite…",
+    "speaking": "Vorbește",
+    "streaming": "Se transmite",
+    "preparingMemory": "Se pregătește memoria…",
+    "thinking": "Se gândește…",
+    "waitingToSpeak": "Așteaptă să vorbească…",
+    "preparingVoice": "Se pregătește vocea…",
+    "note": "Notă",
+    "you": "Tu"
+  },
+  "htmlEditorHelp": {
+    "button": "Ajutor editor",
+    "title": "Ajutor pentru editorul HTML",
+    "description": "Tastele și gesturile editorului Visual și ce au în comun Source și Visual."
+  },
+  "liveMode": {
+    "autoDetected": "limbă detectată automat",
+    "listeningIn": "Ascult în {{language}} · {{engine}}",
+    "engine": {
+      "server": "Transcriere CarapaBoard",
+      "whisper": "Whisper pe acest dispozitiv",
+      "system": "Recunoaștere Android"
+    },
+    "echoGuard": "Răspunsul este redat: se aude doar vorbirea clar mai tare",
+    "stopLabel": "Oprește modul live",
+    "startLabel": "Pornește modul live",
+    "stop": "Oprește",
+    "stopSuffix": " modul live",
+    "title": "Mod live",
+    "policy": "Politica de vorbire a modului live",
+    "personaPolicy": "Persona · răspunsuri complete",
+    "workPolicy": "Lucru · narațiune scurtă",
+    "startsWithFirst": "Începe cu primul mesaj",
+    "otherDevice": "Modul live este activ pe alt dispozitiv",
+    "listeningTitle": "{{description}} · schimbă pentru această conversație",
+    "listeningAria": "{{description}}. Limba de vorbire pentru această conversație",
+    "muteMicLabel": "Dezactivează microfonul modului live",
+    "unmuteMicLabel": "Activează microfonul modului live",
+    "muteMic": "Dezactivează microfonul",
+    "unmuteMic": "Activează microfonul",
+    "unmuteSpeechLabel": "Activează vorbirea modului live",
+    "muteSpeechLabel": "Dezactivează vorbirea modului live",
+    "unmuteSpeech": "Activează vorbirea",
+    "muteSpeech": "Dezactivează vorbirea",
+    "announceOff": "Dezactivează anunțurile de finalizare din fundal",
+    "announceOn": "Anunță finalizarea din fundal",
+    "enableAudioTitle": "Permite acestui dispozitiv să redea vorbirea modului live",
+    "enableAudio": "Activează sunetul",
+    "audioState": "Starea audio live",
+    "audioSummary": "Microfon {{mic}}{{echo}}. Vorbire {{speech}}.",
+    "echoNote": " ({{hint}})",
+    "off": "oprit",
+    "speechError": "eroare: {{error}}",
+    "voiceStatus": {
+      "idle": "inactiv",
+      "initializing": "se inițializează",
+      "ready": "pregătit",
+      "hearing": "aude",
+      "transcribing": "transcrie",
+      "no-speech": "fără vorbire",
+      "empty": "gol",
+      "unavailable": "indisponibil",
+      "reconnecting": "se reconectează",
+      "error": "eroare"
+    },
+    "speechStatus": {
+      "idle": "inactivă",
+      "synthesizing": "se sintetizează",
+      "speaking": "vorbește"
+    }
+  },
+  "markdown": {
+    "imageUnavailableAlt": "Imagine indisponibilă: {{alt}}",
+    "imageUnavailable": "Imagine indisponibilă",
+    "plan": {
+      "openArtifact": "Deschide artefactul în panoul din dreapta",
+      "startImplementing": "Începe implementarea",
+      "sentToKanban": "Trimis la Kanban",
+      "sendToKanban": "Trimite la Kanban"
+    },
+    "question": {
+      "noPreview": "Nu există previzualizare pentru această opțiune.",
+      "customPlaceholder": "Scrie un răspuns propriu…",
+      "sendCustom": "Trimite răspunsul propriu",
+      "submit": "Trimite"
+    },
+    "tool": {
+      "expandResult": "Extinde rezultatul instrumentului",
+      "collapseResult": "Restrânge rezultatul instrumentului",
+      "expandFailedResult": "Extinde rezultatul eșuat al instrumentului",
+      "collapseFailedResult": "Restrânge rezultatul eșuat al instrumentului",
+      "showLess": "Arată mai puțin",
+      "showMore": "Arată mai multă ieșire",
+      "calls_one": "{{formatted}} apel de instrument",
+      "calls_other": "{{formatted}} de apeluri de instrument",
+      "calls_few": "{{formatted}} apeluri de instrument",
+      "failedCount_one": "{{formatted}} eșuat",
+      "failedCount_few": "{{formatted}} eșuate",
+      "failedCount_other": "{{formatted}} de eșuate",
+      "failedSuffix": ", {{failed}}",
+      "expandGroup": "Extinde {{calls}}{{failed}}",
+      "collapseGroup": "Restrânge {{calls}}{{failed}}",
+      "collapseReasoning": "Restrânge raționamentul",
+      "expandReasoning": "Extinde raționamentul",
+      "toolResult": "Rezultat instrument",
+      "error": "Eroare",
+      "tool": "Instrument",
+      "status": {
+        "failed": "Eșuat",
+        "completed": "Finalizat",
+        "running": "Rulează",
+        "requested": "Solicitat"
+      },
+      "collapseActivity": "Restrânge activitatea instrumentului {{label}}",
+      "expandActivity": "Extinde activitatea instrumentului {{label}}",
+      "collapseResultShort": "Restrânge rezultatul",
+      "expandResultShort": "Extinde rezultatul"
+    },
+    "copyCode": "Copiază codul",
+    "mermaidFailed": "Diagrama Mermaid nu a putut fi randată",
+    "frontmatter": {
+      "key": "Cheie",
+      "value": "Valoare"
+    }
+  },
+  "meetingRecording": {
+    "recording": "Se înregistrează… {{duration}}",
+    "stop": "Oprește",
+    "transcribing": "se transcrie…",
+    "awaiting": "Se așteaptă transcrierea…",
+    "noTranscript": "Nu a fost capturată nicio transcriere.",
+    "language": "Limbă: {{language}}",
+    "resume": "Reia",
+    "summarize": "Rezumă",
+    "actionItems": "Puncte de acțiune",
+    "askAgent": "Întreabă agentul…",
+    "dismiss": "Închide",
+    "openTranscript": "Deschide fișierul de transcriere",
+    "openRecordingN": "Deschide înregistrarea {{number}}",
+    "openRecording": "Deschide înregistrarea"
+  },
+  "runtimePicker": {
+    "reasoningLevel": {
+      "off": "Oprit",
+      "none": "Niciunul",
+      "minimal": "Minim",
+      "low": "Scăzut",
+      "medium": "Mediu",
+      "high": "Ridicat",
+      "xhigh": "Foarte ridicat",
+      "max": "Maxim"
+    },
+    "runtime": "Mediu de rulare",
+    "defaultRuntime": "Mediu de rulare implicit",
+    "model": "Model",
+    "reasoning": "Raționament",
+    "inheritReasoning": "Moștenește raționamentul",
+    "preset": "Presetare",
+    "unavailableSuffix": " (indisponibil)",
+    "harness": "Program agent",
+    "unavailable": "indisponibil",
+    "providerMissing": "furnizor neconectat: {{provider}}",
+    "cannotRun": "nu poate rula",
+    "cacheTitle": "Doar Claude. Păstrează conversația din cache 1 oră în loc de 5 minute, astfel încât răspunsurile după o pauză mai lungă rămân rapide și ieftine. Fiecare scriere în cache costă mai mult (2× în loc de 1,25× prețul de intrare).",
+    "cache1h": "Cache de 1 oră",
+    "cache5m": "Cache de 5 minute",
+    "appliesNext": "Se aplică de la următorul mesaj.",
+    "presets": "Presetări"
+  },
+  "scheduledTasks": {
+    "open": "Deschide sarcina programată: {{prompt}}",
+    "running": "Rulează",
+    "status": {
+      "active": "activă",
+      "paused": "în pauză",
+      "completed": "finalizată"
+    },
+    "resume": "Reia sarcina programată",
+    "pause": "Pune în pauză sarcina programată",
+    "delete": "Șterge sarcina programată",
+    "deleteBody": "Această acțiune nu poate fi anulată.",
+    "deleteTitle": "Ștergi această sarcină programată?",
+    "title": "Sarcini programate",
+    "empty": "Nu există sarcini programate."
+  },
+  "forkDivider": {
+    "forked": "Ramificat",
+    "from": "din"
+  },
+  "conversationListEmpty": {
+    "loadFailed": "Conversațiile nu au putut fi încărcate.",
+    "empty": "Încă nu există conversații."
+  },
+  "jumpToLatest": {
+    "label": "Salt la ultimul mesaj",
+    "button": "Salt la ultimul"
+  },
+  "promptRail": {
+    "label": "Navigator de prompturi",
+    "loading": "Se încarcă mesajul…",
+    "bookmark": "Marchează acest prompt",
+    "bookmarkFilter": "Arată doar prompturile marcate",
+    "bookmarkFailed": "Nu s-a putut actualiza marcajul",
+    "bookmarkLimit_one": "Cel mult {{count}} marcaj per conversație",
+    "bookmarkLimit_few": "Cel mult {{count}} marcaje per conversație",
+    "bookmarkLimit_other": "Cel mult {{count}} de marcaje per conversație"
+  },
+  "queuedPrompts": {
+    "summary_one": "{{count}} prompt din coadă va fi trimis următorul.",
+    "summary_other": "{{count}} de prompturi din coadă vor fi trimise următoarele.",
+    "summary_few": "{{count}} prompturi din coadă vor fi trimise următoarele.",
+    "attachments_one": "{{count}} atașament",
+    "attachments_other": "{{count}} de atașamente",
+    "attachments_few": "{{count}} atașamente",
+    "sendNowTitle": "Folosește acest prompt din coadă pentru a ghida tura în curs",
+    "sendNow": "Trimite acum",
+    "editTitle": "Editează acest prompt din coadă",
+    "delete": "Șterge promptul din coadă"
+  },
+  "runtimeCatalog": {
+    "loading": "Se încarcă mediile de rulare…",
+    "loadFailed": "Mediile de rulare nu au putut fi încărcate."
+  },
+  "selectedElement": {
+    "line": "Rd. {{line}}",
+    "lines": "Rd. {{start}}–{{end}}",
+    "clear": "Elimină elementul selectat",
+    "saveError": "Mesajul nu a fost trimis: {{file}} nu a putut fi salvat. Rezolvă în editorul de fișiere, apoi trimite din nou."
+  },
+  "workspaceViewContext": {
+    "clear": "Elimină contextul vizualizării spațiului de lucru"
+  },
+  "deleteConversation": {
+    "title": "Ștergi conversația?",
+    "description": "„{{title}}” și mesajele ei vor fi șterse. Această acțiune nu poate fi anulată.",
+    "failed": "Conversația nu a putut fi ștearsă: {{error}}"
+  },
+  "repositorySetup": {
+    "title": "Configurează un cămin pentru aplicația ta",
+    "notInitialized": "Folderul tău de cod este conectat, dar Git nu este încă inițializat. Roagă agentul să te ajute să îl pregătești pentru salvarea versiunilor și pentru copii de lucru separate.",
+    "noRepo": "Acest proiect de cod nu are un folder conectat pentru cod și versiunile salvate. Roagă agentul să te ajute să îl configurezi.",
+    "setUp": "Configurează acest proiect",
+    "chatOnly": "Doar conversezi și salvezi fișiere?",
+    "openSettings": "Deschide setările proiectului",
+    "turnOff": "și dezactivează Proiect de cod. Nu este nevoie de un depozit de cod."
+  },
+  "knowledge": {
+    "insertLinkTo": "Inserează linkul către {{filename}}",
+    "insertLink": "Inserează link",
+    "projectUnavailable": "Proiectul nu este disponibil",
+    "baseUnavailable": "Baza de cunoștințe nu este disponibilă",
+    "label": "Cunoștințe",
+    "pickerTitle": "Adaugă document de cunoștințe",
+    "pickerDescription": "Răsfoiește documentele partajate cu acest proiect. Deschide un document pentru previzualizare sau inserează linkul lui.",
+    "search": "Caută documente de cunoștințe"
+  },
+  "htmlVisual": {
+    "cannotShow": "Acest fișier nu poate fi afișat în modul Visual.",
+    "url": "URL",
+    "imageSource": "Sursa imaginii",
+    "altText": "Text alternativ",
+    "path": "Calea elementului selectat",
+    "editLink": "Editează linkul",
+    "editImage": "Editează imaginea",
+    "deleteElement": "Șterge elementul",
+    "undo": "Anulează",
+    "undoTooltip": "Anulează (Ctrl+Z)",
+    "redo": "Refă",
+    "redoTooltip": "Refă (Ctrl+Shift+Z)",
+    "apply": "Aplică"
+  },
+  "welcome": {
+    "heading": "Conectează un cont de furnizor ca să poți conversa",
+    "connectAccount": "Chatul are nevoie de un cont de furnizor: autentifică-te cu un abonament sau salvează o cheie API.",
+    "accountWithoutRuntime": "Un cont de furnizor este conectat, dar catalogul de runtime nu conține niciun model care îl folosește. Adaugă unul în board_agents.jsonc.",
+    "connectButton": "Conectează un cont de furnizor",
+    "contactAdmin": "Cere unui administrator să conecteze un cont de furnizor."
+  }
+}

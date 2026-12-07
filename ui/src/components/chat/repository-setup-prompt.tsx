@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 
 const SETUP_RUNTIME_GUIDANCE =
@@ -22,30 +23,31 @@ export function RepositorySetupPrompt({
   onSetup: () => void;
   onSettings: () => void;
 }) {
+  const { t } = useTranslation('chat-parts');
   return (
     <div
       className="mx-auto mb-4 max-w-lg rounded-lg border border-border bg-muted/30 p-3 text-sm space-y-2"
       data-ui="repository-setup-prompt"
     >
-      <p className="font-medium">Set up a home for your app</p>
+      <p className="font-medium">{t('repositorySetup.title')}</p>
       <p className="text-xs text-muted-foreground">
         {reason === 'not-initialized'
-          ? 'Your code folder is connected, but Git is not initialized yet. Ask the agent to help you prepare it for saving versions and separate working copies.'
-          : 'This code project has no connected folder for its code and saved versions. Ask the agent to help you set it up.'}
+          ? t('repositorySetup.notInitialized')
+          : t('repositorySetup.noRepo')}
       </p>
       <Button type="button" size="sm" variant="outline" onClick={onSetup}>
-        Set up this project
+        {t('repositorySetup.setUp')}
       </Button>
       <p className="text-xs text-muted-foreground">
-        Only chatting and saving files?{' '}
+        {t('repositorySetup.chatOnly')}{' '}
         <button
           type="button"
           className="underline underline-offset-2 hover:text-foreground"
           onClick={onSettings}
         >
-          Open Project Settings
+          {t('repositorySetup.openSettings')}
         </button>{' '}
-        and turn off Code project. No code repository is needed.
+        {t('repositorySetup.turnOff')}
       </p>
     </div>
   );

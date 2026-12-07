@@ -1,3 +1,4 @@
+import userEvent from '@testing-library/user-event';
 import {
   cleanup,
   fireEvent,
@@ -201,6 +202,8 @@ vi.mock('@/hooks/use-task-mutations', () => {
     useStopTask: mutation,
     useExecuteTask: mutation,
     useForkTask: mutation,
+    useMoveTask: () => ({ moveTask: vi.fn(), bulkMoveTasks: vi.fn() }),
+    useMergingTasks: () => new Map(),
     useMoveTaskToProject: () => ({
       mutate: moveTask.mutate,
       mutateAsync: vi.fn().mockResolvedValue(undefined),
@@ -308,7 +311,11 @@ describe('TaskDetailDialog task description integration', () => {
   it('shows eligible destinations in the project tree and moves immediately on selection', async () => {
     renderTaskDetailDialog();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Move to project' }));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Task actions' }));
+    await user.click(
+      await screen.findByRole('menuitem', { name: 'Move to project' }),
+    );
     const picker = screen.getByRole('button', { name: 'Move task to project' });
     expect(picker.getAttribute('data-ui')).toBe('move-project-picker');
     fireEvent.pointerDown(picker);
@@ -419,7 +426,7 @@ describe('TaskDetailDialog task description integration', () => {
       },
     ];
     renderTaskDetailDialog();
-    fireEvent.click(screen.getByRole('tab', { name: /Run History/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /Details/ }));
 
     await waitFor(() =>
       expect(

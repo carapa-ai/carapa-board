@@ -30,15 +30,46 @@ export function setGroupLookup(
 }
 
 /**
+ * True when `folder` is a single safe path segment: non-empty, at most 255
+ * bytes, and free of `/`, `\`, NUL and `..`, so joining it under a root can
+ * never traverse out of it. Registered group folders are slugs
+ * (`[a-z0-9-]`), so every registered folder passes.
+ */
+export function isSafeGroupFolderSegment(folder: unknown): folder is string {
+  return (
+    typeof folder === 'string' &&
+    folder.length > 0 &&
+    folder.length <= 255 &&
+    !folder.includes('/') &&
+    !folder.includes('\\') &&
+    !folder.includes('..') &&
+    !folder.includes('\0')
+  );
+}
+
+/** Thrown when a group folder value is not a single safe path segment. */
+export class UnsafeGroupFolderError extends Error {
+  constructor(readonly folder: unknown) {
+    super(`Refusing unsafe group folder: ${JSON.stringify(folder)}`);
+    this.name = 'UnsafeGroupFolderError';
+  }
+}
+
+/**
  * Directory of a group folder for a given parent: `groups/<parent>/<folder>/`
  * for a child, `groups/<folder>/` otherwise. Lets callers name the directory a
- * project has before and after a parent change.
+ * project has before and after a parent change. The folder must be a single
+ * safe path segment (see isSafeGroupFolderSegment); anything else — in
+ * particular a route parameter containing `/`, `\` or `..` — is refused with
+ * UnsafeGroupFolderError before any path is built.
  */
 export function groupDirFor(
   folder: string,
   parentId?: string | null,
   root: string = GROUPS_DIR,
 ): string {
+  if (!isSafeGroupFolderSegment(folder))
+    throw new UnsafeGroupFolderError(folder);
   return parentId ? path.join(root, parentId, folder) : path.join(root, folder);
 }
 
@@ -46,6 +77,9 @@ export function groupDirFor(
  * Resolve a group folder name to its filesystem directory path.
  * Children with a parentId are nested: groups/<parent>/<folder>/
  * All others remain flat: groups/<folder>/
+ * Throws UnsafeGroupFolderError when `folder` is not a single safe path
+ * segment, so a traversal-shaped value can never resolve to another
+ * directory.
  */
 export function getGroupDir(folder: string): string {
   return groupDirFor(folder, groupLookup?.(folder)?.parentId);

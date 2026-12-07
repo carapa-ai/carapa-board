@@ -1,0 +1,1 @@
+ALTER TABLE "memory_reflector_runs" ADD COLUMN IF NOT EXISTS "first_transient_failure_at" text;

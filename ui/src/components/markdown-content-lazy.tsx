@@ -1,6 +1,7 @@
 import type { MarkdownFileOpenHandler } from '@/lib/project-file-links';
 import {
   MarkdownContent as EagerMarkdownContent,
+  type QuestionAnswerValue,
   type QuestionSendHandler,
   type PlanKanbanAction,
 } from './markdown-content';
@@ -15,7 +16,7 @@ export function MarkdownContent(props: {
   onSendPlanToKanban?: (plan: PlanKanbanAction) => Promise<void>;
   onOpenArtifact?: MarkdownFileOpenHandler;
   projectFolder?: string;
-  questionAnswer?: string;
+  questionAnswer?: string | QuestionAnswerValue;
   liveRevealProgress?: number;
   liveRevealPreserveLayout?: boolean;
   toolCallDisplay?: ToolCallDisplay;

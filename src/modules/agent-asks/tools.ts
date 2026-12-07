@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { ASSISTANT_NAME } from '../../config.js';
 import {
@@ -26,24 +27,43 @@ import {
   crossProjectReadAllowed,
 } from '../../lib/privacy-policy.js';
 import { MAX_LEN } from '../../routes/_helpers.js';
+import { mimetypeForPath } from '../../lib/file-content.js';
+import { logger } from '../../logger.js';
 import type { RegisteredGroup } from '../../types.js';
 import { presentAccountIdentity } from '../account/profile.js';
-import { ConversationWorktreeTransitionInProgressError } from '../chat/db-chats.js';
+import {
+  MAX_HANDOFF_FILES,
+  handoffFilesSchema,
+  readHandoffFiles,
+} from '../chat/artifact-handoff.js';
+import {
+  beginChatSteeringDelivery,
+  completeChatSteeringDelivery,
+  ConversationWorktreeTransitionInProgressError,
+} from '../chat/db-chats.js';
+import type { ChatMessage, ChatMessageAttachment } from '../chat/types.js';
+import {
+  attachedFilesBlock,
+  discardStoredUploads,
+  storeProjectUpload,
+  type StoredUpload,
+} from '../chat/upload-storage.js';
 import { isSafeWorktreeBranch } from '../chat/worktree-branch.js';
 import { userMayPostInConversation } from '../knowledge/db-kb.js';
 import { chatEventScope } from '../chat/conversation-scope.js';
 import type { StartConversationTurnInput } from '../push/form-response-router.js';
 import { getObjective } from '../objectives/db-objectives.js';
-import { broadcast } from '../objectives/ws-events.js';
+import { broadcast } from '../../ws-events.js';
 import { serialize } from '../../lib/serial-queue.js';
 import type { ToolDefinition } from '../tools/types.js';
 import {
   AgentAskPendingError,
   failPendingAgentAsk,
-  hasPendingAskOnConversation,
+  getPendingAskOnConversation,
   hasPendingInboundAsk,
   insertAgentAsk,
   isAgentAskTarget,
+  type AgentAskRow,
 } from './db-agent-asks.js';
 
 const TITLE_FROM_PROMPT_CHARS = 80;
@@ -83,7 +103,7 @@ const inputSchema = {
     .min(1)
     .optional()
     .describe(
-      'Continue this existing conversation of the target project instead of starting a new one. Your human owner must be able to post in it. With objective_id, it must be a chat of that objective.',
+      'Continue this conversation instead of a new one; the owner must be able to post in it (with objective_id: its chat). A pending ask from you is a follow-up (delivery "steered" if the running turn accepts it, else "queued"); other pending asks and non-ask turns are refused.',
     ),
   reply_to_objective_id: z
     .string()
@@ -99,6 +119,9 @@ const inputSchema = {
     .describe(
       'Conversation of the calling project that receives the answer. A chat agent passes the conversation_id from its AGENT_CONTEXT. It must be a conversation of the calling project, owned by your human owner, with your turn running. Ignored when the call already carries its conversation.',
     ),
+  files: handoffFilesSchema(
+    `Your artifacts files to hand over (max ${MAX_HANDOFF_FILES}, 25 MB each, 50 MB total), as artifacts/<path> or the absolute container path; the board copies them to the target project. An uploaded file is artifacts/upload/<conversation-id>/<file>; copy others into artifacts/ first.`,
+  ),
   runtime_selection: z
     .object({
       harnessId: z.string(),
@@ -122,6 +145,13 @@ const inputSchema = {
       "With use_worktree: bind to this branch's worktree (created if missing). Default: a new chat-<conversation id> branch.",
     ),
 };
+
+function attachmentType(mimetype: string): ChatMessageAttachment['type'] {
+  const kind = mimetype.split('/')[0];
+  return kind === 'image' || kind === 'audio' || kind === 'video'
+    ? kind
+    : 'document';
+}
 
 export interface AgentAskCallContext {
   group_folder: string;
@@ -327,6 +357,23 @@ export interface AskProjectAgentDeps {
     groupFolder: string,
     conversationId: string,
   ) => Promise<boolean>;
+  /** Whether the conversation's current turn (run or lease) is `askId`'s own. */
+  isAskTurnRunning: (
+    groupFolder: string,
+    conversationId: string,
+    askId: string,
+  ) => Promise<boolean>;
+  /**
+   * Steer `text` into the running turn that executes `askId`, through the
+   * existing chat steering path. Never targets another turn; false when no
+   * such run is live or the harness refuses.
+   */
+  steerAskTurn: (
+    groupFolder: string,
+    conversationId: string,
+    askId: string,
+    text: string,
+  ) => Promise<boolean>;
 }
 
 // Loaded lazily: the router sits in an import cycle with the tool registry.
@@ -341,6 +388,26 @@ const defaultDeps: AskProjectAgentDeps = {
       groupFolder,
       conversationId,
     ),
+  isAskTurnRunning: async (groupFolder, conversationId, askId) => {
+    const { getConversationExecutionLease } =
+      await import('../chat/conversation-execution-lease.js');
+    const lease = await getConversationExecutionLease(conversationId);
+    if (lease?.ownerId === `ask:${askId}`) return true;
+    const { getActiveChatRunsForConversation } =
+      await import('../../db/active-runs.js');
+    const runs = await getActiveChatRunsForConversation(
+      groupFolder,
+      conversationId,
+    );
+    return runs.some((run) => run.agent_ask_id === askId);
+  },
+  steerAskTurn: async (groupFolder, conversationId, askId, text) =>
+    (await import('../../sandbox/process.js')).steerChatAgentAskProcess(
+      groupFolder,
+      conversationId,
+      askId,
+      text,
+    ),
 };
 
 export function createAskProjectAgentTool(
@@ -349,7 +416,7 @@ export function createAskProjectAgentTool(
   return {
     name: 'ask_project_agent',
     description:
-      "Prompt the chat agent of another project in a NEW conversation of that project (or, with objective_id, the agent of one of its objectives in a new chat of that objective), or in an existing one when conversation_id is given (your human owner must be able to post there; conversations with a turn in progress are refused), and return at once, without waiting for an answer. The conversation is visible to your human owner in the target project's chat list, who can open it and post in it. The prompt is shown as written by you, never as the human. Allowed for a per-user main project (any project its user may post in) and for a parent project (its direct children). Not available to task runs. A chat agent must pass reply_to_conversation_id with the conversation_id from its AGENT_CONTEXT so the answer returns to its chat; reply_to_objective_id is only for calls that have no conversation. An agent that was itself asked cannot ask further. Optional runtime_selection picks the harness and model of a NEW conversation, and use_worktree starts it in a chat worktree of the target repository.",
+      'Prompt another project\'s chat agent in a NEW conversation or continue one with conversation_id (the owner must be able to post there) and return at once; the prompt is never shown as the human. With conversation_id, a pending ask from the same caller is a follow-up: steered into the running ask turn if it accepts (delivery "steered", same ask_id, one answer), else queued as the next turn (delivery "queued", a new ask once the first settles, two answers). Refused: another caller\'s pending ask, a non-ask turn in progress, runtime_selection/use_worktree with conversation_id. Allowed for a per-user main project and a parent project (direct children only); not for task runs. Pass reply_to_conversation_id (your AGENT_CONTEXT conversation_id); reply_to_objective_id only without a conversation; an asked agent cannot ask further. runtime_selection picks the harness/model of a NEW conversation; use_worktree starts a chat worktree; files hands over artifacts.',
     inputSchema,
     requiredPermissions: ['chat:write'],
     authorizesTargetProject: true,
@@ -358,6 +425,9 @@ export function createAskProjectAgentTool(
       const prompt = input.prompt.trim();
       if (!prompt) throw new Error('prompt must not be empty');
       const callerName = input.caller_name?.trim() || ASSISTANT_NAME;
+      // Set by admit() once the owner is known; the steer text and the turn
+      // prompt share it.
+      let header = '';
       // A continued conversation is one section per target, so two callers
       // cannot both pass the pending check and write before one loses the
       // insert.
@@ -374,6 +444,10 @@ export function createAskProjectAgentTool(
           replyToConversationId: input.reply_to_conversation_id,
           isConversationBusy: deps.isConversationBusy,
         });
+        header =
+          `[Message from agent \"${callerName}\" of project \"${caller.folder}\", acting for ${ownerName}. ` +
+          `It was not written by ${ownerName}; ${ownerName} can read and post in this conversation. ` +
+          'Your final reply is sent back to the sending agent.]';
 
         // Refused before anything is written, so a refused runtime
         // leaves no conversation behind.
@@ -432,7 +506,13 @@ export function createAskProjectAgentTool(
         }
         const objectiveId = objective?.id ?? null;
 
+        // Read before anything is written: a refused entry leaves nothing behind.
+        const askFiles = input.files
+          ? await readHandoffFiles(caller.folder, input.files)
+          : [];
+
         let conversation;
+        let followUpAsk: AgentAskRow | null = null;
         if (input.conversation_id) {
           // Same rule as the UI: the human owner must be able to post there.
           conversation = await getConversation(input.conversation_id);
@@ -456,14 +536,45 @@ export function createAskProjectAgentTool(
               `The human owner of this ask has no write access to conversation "${conversation.id}"`,
             );
           }
-          if (await hasPendingAskOnConversation(conversation.id)) {
-            throw new Error(
-              'The target conversation already has a pending ask',
-            );
-          }
-          // The ask must start its own turn: that turn's end is what
-          // settles the ask. A busy conversation is refused, never queued.
-          if (await deps.isConversationBusy(target.folder, conversation.id)) {
+          const pendingAsk = await getPendingAskOnConversation(conversation.id);
+          if (pendingAsk) {
+            // A pending ask from the same caller — the same caller
+            // conversation (or the same caller objective when the call has no
+            // conversation) and the same human owner — makes this call a
+            // follow-up instead of a refusal.
+            const sameCaller =
+              pendingAsk.callerProjectId === caller.folder &&
+              pendingAsk.ownerUserId === ownerUserId &&
+              (callerConversationId
+                ? pendingAsk.callerConversationId === callerConversationId
+                : pendingAsk.callerConversationId === null &&
+                  pendingAsk.callerObjectiveId === callerObjectiveId);
+            if (!sameCaller) {
+              throw new Error(
+                'The target conversation already has a pending ask',
+              );
+            }
+            followUpAsk = pendingAsk;
+            // Only the ask's own turn may take the follow-up: a busy
+            // conversation held by any other turn (e.g. a human's) is still
+            // refused.
+            if (
+              (await deps.isConversationBusy(target.folder, conversation.id)) &&
+              !(await deps.isAskTurnRunning(
+                target.folder,
+                conversation.id,
+                pendingAsk.id,
+              ))
+            ) {
+              throw new Error(
+                `Conversation "${conversation.id}" has a turn in progress; ask again when it has finished`,
+              );
+            }
+          } else if (
+            await deps.isConversationBusy(target.folder, conversation.id)
+          ) {
+            // The ask must start its own turn: that turn's end is what
+            // settles the ask. A busy conversation is refused, never queued.
             throw new Error(
               `Conversation "${conversation.id}" has a turn in progress; ask again when it has finished`,
             );
@@ -505,11 +616,51 @@ export function createAskProjectAgentTool(
           await updateConversationPreview(conversation.id, title);
         }
 
+        // Same storage as a human chat attachment, so the run copies the files
+        // into the asked agent's sandbox from the `[Attached files]` block.
+        const attachments: ChatMessageAttachment[] = [];
+        const stored: StoredUpload[] = [];
+        try {
+          for (const file of askFiles) {
+            const mimetype = mimetypeForPath(file.name, file.buffer);
+            const upload = await storeProjectUpload(target, {
+              filename: file.name,
+              buffer: file.buffer,
+              conversationId: conversation.id,
+              mimetype,
+            });
+            stored.push(upload);
+            attachments.push({
+              type: attachmentType(mimetype),
+              url: upload.browserUrl,
+              mimetype,
+              filename: upload.originalName,
+              path: upload.absolutePath,
+            });
+          }
+        } catch (err) {
+          await discardStoredUploads(target.folder, stored, conversation.id);
+          logger.warn({ err }, 'Could not store files of an agent ask');
+          throw err;
+        }
+        const content = stored.length
+          ? `${prompt}\n\n${attachedFilesBlock(stored)}`
+          : prompt;
+
         const now = new Date(deps.now()).toISOString();
-        const userMessage = await saveChatMessage({
+        // A follow-up's canonical row is written only once its delivery is
+        // known: steered (saved together with the steering receipt below) or
+        // queued (persisted directOwned by its own turn when that turn claims
+        // it). Saving it up front would expose it to the running DirectLLM
+        // turn's steering in the gap before the queued follow-up's receipts
+        // exist, so the running turn could absorb it instead of the queued
+        // turn answering it.
+        const messageDraft: ChatMessage = {
+          id: randomUUID(),
           group_folder: target.folder,
           role: 'user',
-          content: prompt,
+          content,
+          ...(attachments.length ? { attachments } : {}),
           // Composed by the board, and never a human senderUserId: that would
           // make the transcript show the owner's profile name as the author.
           sender_name: `${callerName} (${caller.name}) for ${ownerName}`,
@@ -518,25 +669,90 @@ export function createAskProjectAgentTool(
           created_at: now,
           conversation_id: conversation.id,
           ...(objectiveId ? { objective_id: objectiveId } : {}),
-        });
-        await updateConversation(conversation.id, target.folder, {
-          lastTriggeredByUserId: ownerUserId,
-          lastTriggerSource: 'agent',
-          lastTriggeredAt: now,
-        });
-        broadcast({
-          type: 'chat_message',
-          payload: {
-            ...chatEventScope(target.folder, objectiveId),
-            message: userMessage,
-          },
-        });
-        broadcast({
-          type: 'conversations_changed',
-          payload: chatEventScope(target.folder, objectiveId),
-        });
+        };
+        const saveUserMessage = async (): Promise<ChatMessage> => {
+          const saved = await saveChatMessage(messageDraft);
+          await updateConversation(conversation.id, target.folder, {
+            lastTriggeredByUserId: ownerUserId,
+            lastTriggerSource: 'agent',
+            lastTriggeredAt: now,
+          });
+          broadcast({
+            type: 'chat_message',
+            payload: {
+              ...chatEventScope(target.folder, objectiveId),
+              message: saved,
+            },
+          });
+          broadcast({
+            type: 'conversations_changed',
+            payload: chatEventScope(target.folder, objectiveId),
+          });
+          return saved;
+        };
 
         let ask;
+        let mode: 'new' | 'steered' | 'queued' = 'new';
+        // A queued follow-up is handed to its turn unsaved (deferUserMessage),
+        // so only its own Direct follow-up can run it.
+        let deferUserMessage = false;
+        let userMessage: ChatMessage;
+        if (followUpAsk) {
+          // Same header as the ask, marked as a follow-up to the current ask.
+          const steerText =
+            `${header}\n\n` +
+            `[Follow-up to ask ${followUpAsk.id} from the same caller; your final reply answers both.]\n\n` +
+            messageDraft.content;
+          if (
+            await deps.steerAskTurn(
+              target.folder,
+              conversation.id,
+              followUpAsk.id,
+              steerText,
+            )
+          ) {
+            // Steered into the live turn through the existing chat steering
+            // path: the stored message plus the receipt make the delivery
+            // durable, and the running ask's single final answer covers the
+            // follow-up. No new ask is created.
+            userMessage = await saveUserMessage();
+            beginChatSteeringDelivery(userMessage.id);
+            await completeChatSteeringDelivery(
+              target.folder,
+              conversation.id,
+              userMessage.id,
+              true,
+            );
+            return {
+              caller,
+              target,
+              ownerUserId,
+              ownerName,
+              conversation,
+              objectiveId,
+              userMessage,
+              ask: followUpAsk,
+              mode: 'steered' as const,
+              askFiles,
+              deferUserMessage: false,
+            };
+          }
+          // The steer was not accepted: the follow-up runs as the
+          // conversation's next turn, as a new ask admitted when the first
+          // ask settles (queued, so the one-pending-ask invariant holds). It
+          // stays unsaved until that turn is admitted or claims it, so the
+          // running turn's steering can never absorb it in the gap.
+          mode = 'queued';
+          deferUserMessage = true;
+          userMessage = messageDraft;
+          await updateConversation(conversation.id, target.folder, {
+            lastTriggeredByUserId: ownerUserId,
+            lastTriggerSource: 'agent',
+            lastTriggeredAt: now,
+          });
+        } else {
+          userMessage = await saveUserMessage();
+        }
         try {
           ask = await insertAgentAsk({
             callerProjectId: caller.folder,
@@ -548,7 +764,7 @@ export function createAskProjectAgentTool(
             targetProjectId: target.folder,
             targetConversationId: conversation.id,
             askMessageId: userMessage.id,
-            status: 'pending',
+            status: mode === 'queued' ? 'queued' : 'pending',
             createdAt: now,
           });
         } catch (err) {
@@ -569,6 +785,9 @@ export function createAskProjectAgentTool(
           objectiveId,
           userMessage,
           ask,
+          mode,
+          askFiles,
+          deferUserMessage,
         };
       };
       const admitted = input.conversation_id
@@ -583,20 +802,48 @@ export function createAskProjectAgentTool(
         objectiveId,
         userMessage,
         ask,
+        mode,
+        askFiles,
+        deferUserMessage,
       } = admitted;
 
-      const header =
-        `[Message from agent "${callerName}" of project "${caller.folder}", acting for ${ownerName}. ` +
-        `It was not written by ${ownerName}; ${ownerName} can read and post in this conversation. ` +
-        'Your final reply is sent back to the sending agent.]';
+      const url = objectiveId
+        ? `/objective/${target.folder}/${objectiveId}`
+        : `/chat/${target.folder}?conversationId=${conversation.id}`;
+      const filesResult = askFiles.length
+        ? {
+            files: askFiles.map(({ name, buffer }) => ({
+              name,
+              bytes: buffer.length,
+            })),
+          }
+        : {};
+
+      if (mode === 'steered') {
+        return {
+          ask_id: ask.id,
+          project_id: target.folder,
+          conversation_id: conversation.id,
+          status: ask.status,
+          delivery: 'steered' as const,
+          url,
+          ...filesResult,
+        };
+      }
+
       try {
         const result = await deps.startTurn({
           group_folder: target.folder,
           conversation_id: conversation.id,
-          prompt: `${header}\n\n${prompt}`,
+          prompt: `${header}\n\n${userMessage.content}`,
           userMessage,
+          // A queued follow-up is not saved yet: its own turn persists it
+          // directOwned when it claims or admits the message.
+          deferUserMessage,
           leaseOwnerId: `ask:${ask.id}`,
-          refuseIfBusy: true,
+          // A queued follow-up waits as the conversation's next turn instead
+          // of being refused; a new ask still requires an idle conversation.
+          refuseIfBusy: mode !== 'queued',
           agentAskId: ask.id,
           attribution: {
             senderUserId: null,
@@ -608,7 +855,7 @@ export function createAskProjectAgentTool(
             ? { lifecycleRecipientUserIds: [] }
             : {}),
         });
-        if (result === 'queued') {
+        if (result === 'queued' && mode !== 'queued') {
           throw new Error(
             `Conversation "${conversation.id}" has a turn in progress; ask again when it has finished`,
           );
@@ -618,7 +865,11 @@ export function createAskProjectAgentTool(
         const reason = err instanceof Error ? err.message : String(err);
         await failPendingAgentAsk(ask.id, reason);
         throw new Error(
-          `The message was saved but its turn could not be started: ${reason}`,
+          `${
+            mode === 'queued'
+              ? 'The queued follow-up could not be started'
+              : 'The message was saved but its turn could not be started'
+          }: ${reason}`,
         );
       }
 
@@ -627,9 +878,9 @@ export function createAskProjectAgentTool(
         project_id: target.folder,
         conversation_id: conversation.id,
         status: ask.status,
-        url: objectiveId
-          ? `/objective/${target.folder}/${objectiveId}`
-          : `/chat/${target.folder}?conversationId=${conversation.id}`,
+        ...(mode === 'queued' ? { delivery: 'queued' as const } : {}),
+        url,
+        ...filesResult,
       };
     },
   };

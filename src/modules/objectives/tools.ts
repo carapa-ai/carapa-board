@@ -32,8 +32,9 @@ import { activationRefusalMessage } from './objective-budget.js';
 import { drainQueuesForObjective } from './drain-linked-queues.js';
 import { moveObjective, ObjectiveMoveError } from './move-objective.js';
 import { logger } from '../../logger.js';
+import { dbErrorLogFields, toolErrorMessage } from '../../lib/db-errors.js';
 import { acknowledgeObjectiveTaskEvent } from '../kanban/task/objective-event-holds.js';
-import { broadcast } from './ws-events.js';
+import { broadcast } from '../../ws-events.js';
 import { McpServerDeps, hasPermission } from '../../mcp/auth.js';
 import { rejectUnknownArgs } from '../tools/unknown-args.js';
 import { validateRuntimeSelection } from '../../lib/chat-agents.js';
@@ -68,9 +69,32 @@ function registerStrictTool<S extends z.ZodRawShape>(
       ...config,
       inputSchema: z.object(config.inputSchema).passthrough() as any,
     },
-    async (args: any) =>
-      rejectUnknownArgs(name, config.inputSchema, args, scope?.group_folder) ??
-      handler(args as z.infer<z.ZodObject<S>>),
+    async (args: any) => {
+      const rejected = rejectUnknownArgs(
+        name,
+        config.inputSchema,
+        args,
+        scope?.group_folder,
+      );
+      if (rejected) return rejected;
+      try {
+        return await handler(args as z.infer<z.ZodObject<S>>);
+      } catch (err) {
+        logger.warn(
+          {
+            tool: name,
+            group_folder: scope?.group_folder,
+            err,
+            ...dbErrorLogFields(err),
+          },
+          'Objective tool call failed',
+        );
+        return {
+          isError: true,
+          content: [{ type: 'text' as const, text: toolErrorMessage(err) }],
+        };
+      }
+    },
   );
 }
 

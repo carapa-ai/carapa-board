@@ -52,6 +52,10 @@ import {
 } from '../state-manager.js';
 import type { Task } from '../modules/kanban/types.js';
 import {
+  isTaskPriority,
+  TASK_PRIORITY_ERROR,
+} from '../modules/kanban/task-priority.js';
+import {
   executeTask,
   claimTaskExecution,
   claimTaskReset,
@@ -68,6 +72,7 @@ import {
   endTaskSteeringAdmission,
   isTaskExecutionClaimed,
   isTaskExecutionClaimedByOther,
+  isTaskStageMoveProtected,
   withStageVariantWriteLock,
 } from '../modules/kanban/task-executor.js';
 import {
@@ -90,11 +95,13 @@ import {
   runGitInRepo,
   taskUsesWorktree,
   withProjectGitLock,
+  discardTaskWorktreeCheckout,
   removeWorktreeForTask,
   inspectTaskLinkedRepositories,
   appendUntrackedDiffFromList,
   enrichTrackedDiffSymlinks,
   getDefaultCheckoutBlockers,
+  getBlockersDiff,
   parseGitNumstat,
   type GitStatusEntry,
   type TaskBranchMergeResult,
@@ -109,7 +116,7 @@ import {
   readTaskOutputPage,
 } from '../modules/transcripts/transcript-store.js';
 import { InFlightCoalescer } from '../lib/in-flight-coalescer.js';
-import { broadcast } from '../modules/objectives/ws-events.js';
+import { broadcast } from '../ws-events.js';
 import { logger } from '../logger.js';
 import {
   getProjectStages,
@@ -143,10 +150,13 @@ import {
 import { getObjective } from '../modules/objectives/db-objectives.js';
 import { validateRuntimeSelection } from '../lib/chat-agents.js';
 import { warnOnUncontainedDependencies } from '../modules/kanban/task/dependency-warning.js';
+import { writeBackImportedIssue } from '../modules/kanban/issue-write-back.js';
 import {
   mergeTaskForManualCompletion,
   waitForManualCompletionCheckout,
 } from '../modules/kanban/task/manual-completion.js';
+import { appendMergeConflictReworkPrompt } from '../modules/kanban/task/merge-conflict-resolution.js';
+import { settleMergeRequestEntryHooks } from '../modules/kanban/task/merge-request.js';
 import {
   requestApprovalForHeldMerge,
   type MergeApprovalDetails,
@@ -155,8 +165,10 @@ import {
   AbWinnerError,
   pickAbWinner,
 } from '../modules/kanban/task/ab-winner.js';
-import { publishTaskQuestion } from '../modules/kanban/task/objective-events.js';
-import { publishTaskEventAndNotify } from '../modules/kanban/task/objective-event-holds.js';
+import {
+  publishTaskEventAndNotify,
+  publishTaskQuestionAndSettleReceipt,
+} from '../modules/kanban/task/objective-event-holds.js';
 import {
   acquireSharedCheckoutLease,
   CheckoutBusyError,
@@ -192,6 +204,7 @@ import { adminBypassesProject } from '../lib/project-ownership.js';
 import { sleep } from '../lib/async.js';
 import { COMMIT_SHA_PATTERN } from '../lib/git-commit.js';
 import { isRecord } from '../lib/type-guards.js';
+import { validateQuestionAnswerMetadata } from '../lib/question-answers.js';
 
 const TASK_EXECUTION_STAGE_TYPES = new Set([
   'active',
@@ -241,47 +254,6 @@ function sendTaskWriteError(res: any, error: unknown): boolean {
     return true;
   }
   return false;
-}
-
-/**
- * Start over on a worktree-mode task discards the old checkout instead of
- * resetting it in place: remove the worktree, then delete the local branch so
- * the next `worktree add` cannot re-attach the old commits. The next start
- * creates a fresh worktree on the same branch name.
- */
-async function discardTaskWorktreeCheckout(
-  task: Task & { branch_name: string },
-  group: RegisteredGroup,
-): Promise<void> {
-  if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(task.branch_name)) {
-    throw new Error(`Invalid task branch name: ${task.branch_name}`);
-  }
-  if (task.worktree_path) {
-    await removeWorktreeForTask(task, group, { throwOnError: true });
-  }
-  await withProjectGitLock(task.project_id, async () => {
-    const result = await runGitInRepo(
-      group,
-      `branch -D ${task.branch_name}`,
-      validatedInstance(task, group),
-      { waitForCompletion: true },
-    );
-    // Only git's own missing-branch diagnostic counts as already deleted;
-    // any other failure (e.g. stack or container not found) must surface.
-    const missingDiagnostic = `branch '${task.branch_name}' not found`;
-    const branchMissing = result.output
-      .split('\n')
-      .some((line) =>
-        [missingDiagnostic, `error: ${missingDiagnostic}`].includes(
-          line.trim().replace(/\.$/, ''),
-        ),
-      );
-    if (!result.ok && !branchMissing) {
-      throw new Error(
-        result.output.trim() || 'Unable to delete task branch on start-over',
-      );
-    }
-  });
 }
 
 async function resolveTaskResetBase(
@@ -694,6 +666,59 @@ function agentTaskUpdateDenial(
 }
 
 const ARCHIVE_RUNNING_ERROR = 'Task is running; stop it before archiving';
+
+type AnyStage = NonNullable<ReturnType<typeof findStage>>;
+
+/** Failure text for a manual completion whose branch merge hit a conflict. */
+function manualCompletionConflictError(reworkStage: AnyStage): string {
+  return (
+    `Task branch conflicted while merging into the default branch; ` +
+    `the card was sent back to "${reworkStage.title}" (${reworkStage.id}) to resolve it`
+  );
+}
+
+/**
+ * A manual completion (button or drag) whose branch merge hit a real content
+ * conflict: append the same "Merge conflict to resolve" stage prompt the
+ * review stage posts and move the card to the first executable stage, through
+ * the normal updateTask path, with the trigger fields a human move into an
+ * active stage records. The response stays a failure (409 / mergeFailures).
+ */
+async function moveConflictedManualCompletionToReworkStage(
+  req: unknown,
+  task: Task,
+  group: RegisteredGroup,
+  reworkStage: AnyStage,
+  mergeResult: TaskBranchMergeResult,
+): Promise<void> {
+  appendMergeConflictReworkPrompt(
+    task,
+    reworkStage.id,
+    group.settings?.defaultBranch || 'develop',
+    mergeResult.output,
+  );
+  const triggeredByUserId = authenticatedUserId(req) ?? null;
+  await updateTask(
+    task.id,
+    {
+      status: reworkStage.id,
+      completed_at: null,
+      merge_pending_at: null,
+      lastTriggeredByUserId: triggeredByUserId,
+      lastTriggerSource: triggeredByUserId ? 'user' : 'system',
+      lastTriggeredAt: new Date().toISOString(),
+    },
+    {
+      failureSource: 'user',
+      // A stage move under a claim that forbids moves is rejected like any
+      // other manual move.
+      isStageMoveClaimed: () => isTaskStageMoveProtected(task.id),
+    },
+  );
+  const updated = await getTask(task.id);
+  if (updated) broadcast({ type: 'task_updated', payload: updated });
+}
+
 const AGENT_DELETE_STOP_ERROR = 'Agents cannot delete or stop tasks via HTTP';
 const AGENT_START_OVER_ERROR = 'Agents cannot bulk start over tasks via HTTP';
 const FORKED_AB_PARENT_ERROR =
@@ -722,7 +747,39 @@ async function appendManualMergeFailure(
   task: Task,
   group: RegisteredGroup,
   result: TaskBranchMergeResult,
+  /** When the completion attempt began, to settle only the visit it parks. */
+  startedAt: string,
 ): Promise<MergeApprovalDetails | undefined> {
+  // PR/MR mode: the branch was published for a merge request, not merged, so
+  // the card is parked like a completion that waits for the host.
+  const parkedStageId =
+    result.failureKind === 'merge_request'
+      ? getInitialStage(getGroupStages(group))?.id
+      : undefined;
+  if (parkedStageId && task.status !== parkedStageId) {
+    await updateTask(
+      task.id,
+      { status: parkedStageId, completed_at: null },
+      { suppressStageEntryEvent: true },
+    );
+  }
+  if (parkedStageId) {
+    // A card already idle in the initial stage keeps the receipt its move
+    // there created; it must not start a hook once the project resumes.
+    await settleMergeRequestEntryHooks(task, group, startedAt);
+  }
+  // Flag the card as parked for a merge retry, except for the failure kinds
+  // that wait on the host (merge request) or a person (approval), and the
+  // conflict kind, which the caller reworks in the first executable stage.
+  if (
+    result.failureKind !== 'conflict' &&
+    result.failureKind !== 'merge_request' &&
+    result.failureKind !== 'approval_required'
+  ) {
+    await updateTask(task.id, { merge_pending_at: new Date().toISOString() });
+    const flagged = await getTask(task.id);
+    if (flagged) broadcast({ type: 'task_updated', payload: flagged });
+  }
   const held =
     result.failureKind === 'approval_required'
       ? await requestApprovalForHeldMerge(task, group, result, {
@@ -735,7 +792,9 @@ async function appendManualMergeFailure(
     entry_type: 'system_notice',
     content:
       held?.notice ??
-      `**Manual completion merge failed** — the task status was left unchanged because branch \`${task.branch_name}\` could not be merged into the default branch.\n\n\`\`\`\n${result.output}\n\`\`\``,
+      (result.failureKind === 'merge_request'
+        ? result.output
+        : `**Manual completion merge failed** — the task status was left unchanged because branch \`${task.branch_name}\` could not be merged into the default branch.\n\n\`\`\`\n${result.output}\n\`\`\``),
     created_at: new Date().toISOString(),
   });
   broadcast({
@@ -746,6 +805,10 @@ async function appendManualMergeFailure(
       message,
     },
   });
+  if (parkedStageId) {
+    const parked = await getTask(task.id);
+    if (parked) broadcast({ type: 'task_updated', payload: parked });
+  }
   return held?.approval;
 }
 
@@ -994,8 +1057,8 @@ router.post('/projects/:pid/tasks', async (req, res) => {
     }
   }
 
-  if (priority !== undefined && typeof priority !== 'number') {
-    return res.status(400).json({ error: 'priority must be a number' });
+  if (priority !== undefined && !isTaskPriority(priority)) {
+    return res.status(400).json({ error: TASK_PRIORITY_ERROR });
   }
 
   const objectiveError = await objectiveTagError(
@@ -1292,13 +1355,13 @@ router.patch('/projects/:pid/tasks/bulk', async (req, res) => {
     }
 
     const updates: Record<string, unknown> = {};
+    let manuallyMergedToDone = false;
     let stopRunForStageMove = false;
     let questionRetryRestartCap: boolean | undefined;
     if (status !== undefined) {
       const targetStage = findStage(stages, status);
       const currentStage = findStage(stages, task.status);
       const taskRunning = await isTaskRunning(id);
-      let manuallyMergedToDone = false;
       if (isManualDoneTransition(status, stages)) {
         if (taskRunning) {
           const error =
@@ -1306,6 +1369,7 @@ router.patch('/projects/:pid/tasks/bulk', async (req, res) => {
           mergeFailures.push({ task_id: task.id, error });
           continue;
         }
+        const mergeStartedAt = new Date().toISOString();
         let mergeResult: Awaited<
           ReturnType<typeof mergeTaskForManualCompletion>
         >;
@@ -1324,10 +1388,40 @@ router.patch('/projects/:pid/tasks/bulk', async (req, res) => {
         }
         earlierCardWroteState = true;
         if (!mergeResult.mergeOk) {
+          const reworkStage =
+            mergeResult.failureKind === 'conflict'
+              ? getFirstExecutableStage(stages)
+              : undefined;
+          if (reworkStage) {
+            // A real content conflict goes back to the first executable stage
+            // with the same rework prompt the review stage posts; the response
+            // still reports this card as a failure.
+            try {
+              await moveConflictedManualCompletionToReworkStage(
+                req,
+                task,
+                group,
+                reworkStage,
+                mergeResult,
+              );
+              triggerDrain = true;
+              mergeFailures.push({
+                task_id: task.id,
+                error: manualCompletionConflictError(reworkStage),
+              });
+            } catch (err) {
+              mergeFailures.push({
+                task_id: task.id,
+                error: err instanceof Error ? err.message : String(err),
+              });
+            }
+            continue;
+          }
           const approval = await appendManualMergeFailure(
             task,
             group,
             mergeResult,
+            mergeStartedAt,
           );
           mergeFailures.push({
             task_id: task.id,
@@ -1430,16 +1524,47 @@ router.patch('/projects/:pid/tasks/bulk', async (req, res) => {
       }
     }
 
-    const stageEntryEvent = await updateTask(id, updates, {
-      failureSource: 'user',
-      ...(questionRetryRestartCap !== undefined
-        ? {
-            manualQuestionRetry: {
-              restartRejectionCap: questionRetryRestartCap,
-            },
-          }
-        : {}),
-    });
+    let stageEntryEvent: Awaited<ReturnType<typeof updateTask>>;
+    try {
+      stageEntryEvent = await updateTask(id, updates, {
+        failureSource: 'user',
+        // task_question / task_failed is published below.
+        awaitObjectiveEvent:
+          status !== undefined &&
+          task.status !== status &&
+          (isQuestionStage(stages, status) || isFailedStage(stages, status)),
+        ...(questionRetryRestartCap !== undefined
+          ? {
+              manualQuestionRetry: {
+                restartRejectionCap: questionRetryRestartCap,
+              },
+            }
+          : {}),
+        // A stage move under a claim that forbids moves (e.g. a parked-merge
+        // attempt) is rejected instead of persisting a status the claim holder
+        // would race.
+        ...(updates.status !== undefined
+          ? { isStageMoveClaimed: () => isTaskStageMoveProtected(id) }
+          : {}),
+      });
+    } catch (err) {
+      // A refused stage move is a per-card failure like the denials above:
+      // earlier cards stay persisted and the queue drain after the loop still
+      // dispatches the accepted ones.
+      if (
+        err instanceof Error &&
+        err.message.includes('Cannot change status')
+      ) {
+        // The refused card keeps no side effect queued earlier in this
+        // iteration (a deploy queued for the requested stage merges its
+        // branch, which the claim exists to prevent).
+        const deployIndex = deployTasks.indexOf(task);
+        if (deployIndex !== -1) deployTasks.splice(deployIndex, 1);
+        mergeFailures.push({ task_id: id, error: err.message });
+        continue;
+      }
+      throw err;
+    }
     // The new execution stage is persisted: stop the old stage's run without
     // returning the card to backlog. Awaited so the drain below can claim it.
     if (stopRunForStageMove) {
@@ -1452,13 +1577,14 @@ router.patch('/projects/:pid/tasks/bulk', async (req, res) => {
     const updated = await getTask(id);
     if (updated) {
       broadcast({ type: 'task_updated', payload: updated });
+      if (manuallyMergedToDone) void writeBackImportedIssue(updated.id);
       await advanceDatasetAfterManualCompletion(task, updated, stages);
       if (
         status !== undefined &&
         task.status !== status &&
         isQuestionStage(stages, status)
       ) {
-        publishTaskQuestion(updated, group, 'bulk_update');
+        void publishTaskQuestionAndSettleReceipt(updated, group, 'bulk_update');
         // Manual moves are user-initiated: no owner push.
       }
       if (
@@ -1678,8 +1804,8 @@ router.patch('/projects/:pid/tasks/:fid', async (req, res) => {
     });
   }
 
-  if (priority !== undefined && typeof priority !== 'number') {
-    return res.status(400).json({ error: 'priority must be a number' });
+  if (priority !== undefined && !isTaskPriority(priority)) {
+    return res.status(400).json({ error: TASK_PRIORITY_ERROR });
   }
   if (
     archived !== undefined &&
@@ -1844,6 +1970,13 @@ router.patch('/projects/:pid/tasks/:fid', async (req, res) => {
   let manualCompletionClaim: AbortController | null = null;
   let manualCompletionWritten = false;
   let stageEntryEventId: string | undefined;
+  // task_question / task_failed is published after the write.
+  const attentionStages = getGroupStages(getGroupByFolder(req.params.pid));
+  const publishesAttentionEvent =
+    status !== undefined &&
+    task.status !== status &&
+    (isQuestionStage(attentionStages, status) ||
+      isFailedStage(attentionStages, status));
   try {
     if (status !== undefined) {
       const group = getGroupByFolder(req.params.pid);
@@ -1890,6 +2023,7 @@ router.patch('/projects/:pid/tasks/:fid', async (req, res) => {
               'Task is still running; stop it before completing and merging',
           });
         }
+        const mergeStartedAt = new Date().toISOString();
         let mergeResult: Awaited<
           ReturnType<typeof mergeTaskForManualCompletion>
         >;
@@ -1902,13 +2036,44 @@ router.patch('/projects/:pid/tasks/:fid', async (req, res) => {
           throw err;
         }
         if (!mergeResult.mergeOk) {
+          const reworkStage =
+            mergeResult.failureKind === 'conflict'
+              ? getFirstExecutableStage(stages)
+              : undefined;
+          if (reworkStage) {
+            // A real content conflict goes back to the first executable stage
+            // with the same rework prompt the review stage posts. Release the
+            // completion claim before the move and drain so the rework run is
+            // not blocked by it; the response still reports a failure.
+            if (manualCompletionClaim) {
+              releaseTaskExecutionClaim(task.id, manualCompletionClaim);
+              manualCompletionClaim = null;
+            }
+            await moveConflictedManualCompletionToReworkStage(
+              req,
+              task,
+              group,
+              reworkStage,
+              mergeResult,
+            );
+            resetProjectFailures(req.params.pid);
+            taskQueueDrainRunner(req.params.pid, group);
+            return res.status(409).json({
+              error: manualCompletionConflictError(reworkStage),
+              details: mergeResult.output,
+            });
+          }
           const approval = await appendManualMergeFailure(
             task,
             group,
             mergeResult,
+            mergeStartedAt,
           );
           return res.status(409).json({
-            error: 'Task branch could not be merged; status was not changed',
+            error:
+              mergeResult.failureKind === 'merge_request'
+                ? 'Task was not marked done: its branch goes to a merge request instead of being merged; see the card notice'
+                : 'Task branch could not be merged; status was not changed',
             details: mergeResult.output,
             blockers: mergeResult.blockers,
             ...(approval && callerKind(req) === 'human' ? { approval } : {}),
@@ -1958,6 +2123,7 @@ router.patch('/projects/:pid/tasks/:fid', async (req, res) => {
       const doUpdate = () =>
         updateTask(req.params.fid, updates, {
           failureSource: 'user',
+          awaitObjectiveEvent: publishesAttentionEvent,
           ...(custom_values !== undefined
             ? {
                 preservePipelineOwnedValues: !!req.tokenScope?.task_id,
@@ -1983,6 +2149,15 @@ router.patch('/projects/:pid/tasks/:fid', async (req, res) => {
                         manualCompletionClaim,
                       )
                     : isTaskExecutionClaimed(req.params.fid),
+              }
+            : {}),
+          // A stage move under a claim that forbids moves (e.g. a parked-merge
+          // attempt) is rejected instead of persisting a status the claim
+          // holder would race.
+          ...(updates.status !== undefined
+            ? {
+                isStageMoveClaimed: () =>
+                  isTaskStageMoveProtected(req.params.fid),
               }
             : {}),
         });
@@ -2078,7 +2253,7 @@ router.patch('/projects/:pid/tasks/:fid', async (req, res) => {
       task.status !== status &&
       isQuestionStage(getGroupStages(group), status)
     ) {
-      publishTaskQuestion(updated, group, 'manual_update');
+      void publishTaskQuestionAndSettleReceipt(updated, group, 'manual_update');
       // Manual moves are user-initiated: no owner push.
     }
     if (
@@ -2173,6 +2348,7 @@ router.patch('/projects/:pid/tasks/:fid', async (req, res) => {
           commitBranchOnStageLeave(task, group);
         }
       }
+      if (manuallyMergedToDone) void writeBackImportedIssue(task.id);
       // A card entering a done stage releases dependents gated on it; drain
       // so they start now rather than waiting for an unrelated trigger.
       if (targetStage?.type === 'done' && task.status !== status) {
@@ -2338,6 +2514,13 @@ router.post('/projects/:pid/tasks/:fid/messages', async (req, res) => {
     endTaskSteeringAdmission(admission);
     return res.status(400).json({ error: msgErr });
   }
+  const questionAnswer = validateQuestionAnswerMetadata(
+    req.body?.questionAnswer,
+  );
+  if (questionAnswer.error) {
+    endTaskSteeringAdmission(admission);
+    return res.status(400).json({ error: questionAnswer.error });
+  }
 
   // Preserve the existing idle follow-up contract. The client always sends
   // steering intent so a claim that appears between render and submission can
@@ -2370,6 +2553,11 @@ router.post('/projects/:pid/tasks/:fid/messages', async (req, res) => {
         role: 'user',
         content: content.trim(),
         created_at: new Date().toISOString(),
+        // The run that asked has ended: keep the structured answers with the
+        // message so the question form restores by question id.
+        ...(questionAnswer.value
+          ? { questionAnswer: questionAnswer.value }
+          : {}),
       });
       broadcast({
         type: 'task_message',
@@ -2399,6 +2587,7 @@ router.post('/projects/:pid/tasks/:fid/messages', async (req, res) => {
         );
       },
       admission,
+      questionAnswer.value ? { questionAnswer: questionAnswer.value } : {},
     );
   } finally {
     endTaskSteeringAdmission(admission);
@@ -2455,11 +2644,17 @@ router.post(
     }
     const msgErr = lenError(content, MAX_LEN.message, 'content');
     if (msgErr) return res.status(400).json({ error: msgErr });
+    const questionAnswer = validateQuestionAnswerMetadata({
+      codexRequestId: requestId,
+      answers,
+    });
+    if (!questionAnswer.value)
+      return res.status(400).json({ error: questionAnswer.error });
 
     const accepted = await answerTaskAgentUserInput(
       req.params.fid,
       requestId,
-      answers,
+      questionAnswer.value.answers,
     );
     if (!accepted) return res.status(409).json({ ok: false });
 
@@ -2473,6 +2668,7 @@ router.post(
       role: 'user',
       content,
       created_at: new Date().toISOString(),
+      questionAnswer: questionAnswer.value,
     });
     broadcast({
       type: 'task_message',
@@ -3536,7 +3732,7 @@ router.get('/projects/:pid/tasks/:fid/diff', async (req, res) => {
           patch,
           uncommitted: true,
           repositories: linked.repositories,
-          blockers,
+          ...(await getBlockersDiff(group, instance, blockers)),
         });
       } catch (err) {
         logger.warn(
@@ -3642,7 +3838,7 @@ router.get('/projects/:pid/tasks/:fid/diff', async (req, res) => {
           ...(ownsCurrentCheckout && statusRes.ok
             ? { uncommitted: statusRes.output.length > 0 }
             : {}),
-          blockers,
+          ...(await getBlockersDiff(group, instance, blockers)),
         });
       } catch (err) {
         logger.warn(
@@ -3690,7 +3886,7 @@ router.get('/projects/:pid/tasks/:fid/diff', async (req, res) => {
         branch,
         files,
         patch: patchRes.output,
-        blockers,
+        ...(await getBlockersDiff(group, instance, blockers)),
       });
     } catch (err) {
       logger.warn(
@@ -4047,12 +4243,14 @@ router.post('/projects/:pid/tasks/:fid/move', async (req: any, res) => {
       targetInitial.id,
       filteredDeps,
       req.params.pid,
+      // A cross-project move under a claim that forbids moves (e.g. a
+      // parked-merge attempt) is rejected inside the row-locked transaction
+      // instead of persisting a row the claim holder would race.
+      { isStageMoveClaimed: () => isTaskStageMoveProtected(req.params.fid) },
     );
   } catch (error) {
-    if (
-      error instanceof TaskStageWriteConflictError ||
-      error instanceof TaskSourceProjectMismatchError
-    ) {
+    if (sendTaskWriteError(res, error)) return;
+    if (error instanceof TaskSourceProjectMismatchError) {
       return res
         .status(error.statusCode)
         .json({ error: (error as Error).message });
@@ -4224,11 +4422,22 @@ router.post('/projects/:pid/tasks/:fid/execute', async (req, res) => {
         .status(400)
         .json({ error: 'No active stage available to re-run task.' });
     }
-    await updateTask(
-      task.id,
-      { status: targetStage.id },
-      { suppressStageEntryEvent: true },
-    );
+    try {
+      await updateTask(
+        task.id,
+        { status: targetStage.id },
+        {
+          suppressStageEntryEvent: true,
+          // A stage move under a claim that forbids moves (e.g. a parked-merge
+          // attempt) is rejected inside the row-locked transaction instead of
+          // persisting a status the claim holder would race.
+          isStageMoveClaimed: () => isTaskStageMoveProtected(req.params.fid),
+        },
+      );
+    } catch (error) {
+      if (sendTaskWriteError(res, error)) return;
+      throw error;
+    }
     task = (await getTask(req.params.fid)) ?? task;
     broadcast({ type: 'task_updated', payload: task });
   }

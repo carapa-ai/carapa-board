@@ -6,9 +6,12 @@ import { getSandboxClient } from '../lib/mcp-client.js';
 import { logger } from '../logger.js';
 import type { RegisteredGroup } from '../types.js';
 import { resolveEffectiveSandbox } from './effective-settings.js';
-import type { PersistentBrowser } from './browser-sessions.js';
+import { lstatAtSync, readdirAtSync, removeAtSync } from '../lib/group-fs.js';
+import { readIpcTextSync } from '../lib/ipc-fs.js';
+import { openBrowserDir, type PersistentBrowser } from './browser-sessions.js';
 
 const DAY = 86_400_000;
+const MAX_DESCRIPTOR_BYTES = 16 * 1024;
 const safe = /^[A-Za-z0-9][A-Za-z0-9_-]{0,119}$/;
 type Target = { stack: string; service: string; instance: string };
 type Dependencies = {
@@ -126,56 +129,63 @@ export async function maintainIpc(
         path.join(ipc, 'recordings'),
         deps.now - DAY,
       );
-      for (const descriptor of await entries(
+      // The agent can write this folder: it is pinned and every entry is
+      // handled through the pinned descriptor, so a link or FIFO is skipped.
+      const dir = openBrowserDir(
+        deps.dataDir,
         path.join(ipc, 'browser-sessions'),
-      )) {
-        if (
-          !descriptor.isFile() ||
-          !/^browser-[a-f0-9]{40}\.json$/.test(descriptor.name)
-        )
-          continue;
-        try {
-          const file = path.join(ipc, 'browser-sessions', descriptor.name);
-          const stat = await fs.lstat(file);
-          if (
-            !stat.isFile() ||
-            stat.size > 16 * 1024 ||
-            stat.mtimeMs >= deps.now - DAY
-          )
-            continue;
-          const contents = await fs.readFile(file, 'utf8');
-          const browser = JSON.parse(contents) as PersistentBrowser;
-          if (
-            ![
-              browser.stack,
-              browser.instance,
-              browser.service,
-              browser.id,
-            ].every((value) => typeof value === 'string' && safe.test(value)) ||
-            `${browser.stack}-${browser.instance}` !== entry.name ||
-            `${browser.id}.json` !== descriptor.name
-          )
-            continue;
-          const orphan =
-            !projects.has(browser.projectId) ||
-            (typeof browser.conversationId === 'string' &&
-              !(await deps.conversationExists(browser.conversationId)));
-          if (!orphan || (await deps.activeIpc()).has(entry.name)) continue;
-          // Close through CarapaBox before removing discovery. Failure retains
-          // the descriptor so a later pass can retry instead of losing ownership.
-          await deps.exec(browser, `browser-close ${browser.id}`);
-          if (
-            (await deps.activeIpc()).has(entry.name) ||
-            (await fs.readFile(file, 'utf8')) !== contents
-          )
-            continue;
-          await fs.unlink(file);
-          result.browserDescriptors++;
-        } catch (error) {
-          result.errors.push(
-            `${entry.name}/browser-sessions/${descriptor.name}: ${String(error)}`,
-          );
+      );
+      if (!dir) continue;
+      try {
+        for (const name of readdirAtSync(dir) ?? []) {
+          if (!/^browser-[a-f0-9]{40}\.json$/.test(name)) continue;
+          try {
+            const stat = lstatAtSync(dir, name);
+            if (
+              !stat?.isFile() ||
+              stat.size > MAX_DESCRIPTOR_BYTES ||
+              stat.mtimeMs >= deps.now - DAY
+            )
+              continue;
+            const contents = readIpcTextSync(dir, name, MAX_DESCRIPTOR_BYTES);
+            if (contents === null) continue;
+            const browser = JSON.parse(contents) as PersistentBrowser;
+            if (
+              ![
+                browser.stack,
+                browser.instance,
+                browser.service,
+                browser.id,
+              ].every(
+                (value) => typeof value === 'string' && safe.test(value),
+              ) ||
+              `${browser.stack}-${browser.instance}` !== entry.name ||
+              `${browser.id}.json` !== name
+            )
+              continue;
+            const orphan =
+              !projects.has(browser.projectId) ||
+              (typeof browser.conversationId === 'string' &&
+                !(await deps.conversationExists(browser.conversationId)));
+            if (!orphan || (await deps.activeIpc()).has(entry.name)) continue;
+            // Close through CarapaBox before removing discovery. Failure retains
+            // the descriptor so a later pass can retry instead of losing ownership.
+            await deps.exec(browser, `browser-close ${browser.id}`);
+            if (
+              (await deps.activeIpc()).has(entry.name) ||
+              readIpcTextSync(dir, name, MAX_DESCRIPTOR_BYTES) !== contents
+            )
+              continue;
+            removeAtSync(dir, name);
+            result.browserDescriptors++;
+          } catch (error) {
+            result.errors.push(
+              `${entry.name}/browser-sessions/${name}: ${String(error)}`,
+            );
+          }
         }
+      } finally {
+        dir.closeSync();
       }
     } catch (error) {
       result.errors.push(`${entry.name}: ${String(error)}`);

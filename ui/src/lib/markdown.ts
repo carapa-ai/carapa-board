@@ -23,7 +23,7 @@ export function hasCompleteBacktickFence(markdown: string): boolean {
 /** Remove Board-owned display provenance without altering authored comments. */
 export function stripToolActivityMarkers(markdown: string): string {
   return markdown.replace(
-    /^[\t ]*<!--\s*carapa-tool:(?:request|result|error)(?:\s+tool-id="[^"]+")?\s*-->[\t ]*(?:\r?\n|$)/gim,
+    /^[\t ]*<!--\s*carapa-tool:(?:request|result|error)(?:\s+tool-id="[^"]+")?(?:\s+mcp-app="1")?\s*-->[\t ]*(?:\r?\n|$)/gim,
     '',
   );
 }

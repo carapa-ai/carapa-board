@@ -35,6 +35,8 @@ export function buildCorsOptions(value: string | undefined): CorsOptions {
   return {
     origin,
     credentials: true,
+    // The preview pane reads the file validator from cross-origin app origins.
+    exposedHeaders: ['ETag'],
     allowedHeaders: [
       'Content-Type',
       'Authorization',
@@ -42,6 +44,7 @@ export function buildCorsOptions(value: string | undefined): CorsOptions {
       'X-Carapa-Signature',
       'X-Carapa-Device-ID',
       'X-Carapa-Timestamp',
+      'If-None-Match',
     ],
   };
 }

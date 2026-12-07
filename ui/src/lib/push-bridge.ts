@@ -207,6 +207,24 @@ function rememberCutNativeSpeech(messageId: string): void {
   }
 }
 
+// Replies whose native playback ended (`completed`/`failed`), so a later repeat
+// enqueue of the same reply is not mistaken for audio about to play.
+const FINISHED_NATIVE_SPEECH_MAX = 50;
+const finishedNativeSpeech = new Set<string>();
+
+function nativeSpeechKey(sessionId: string, messageId: string): string {
+  return `${sessionId}:${messageId}`;
+}
+
+function rememberFinishedNativeSpeech(key: string): void {
+  finishedNativeSpeech.delete(key);
+  finishedNativeSpeech.add(key);
+  if (finishedNativeSpeech.size > FINISHED_NATIVE_SPEECH_MAX) {
+    const oldest = finishedNativeSpeech.values().next().value;
+    if (oldest !== undefined) finishedNativeSpeech.delete(oldest);
+  }
+}
+
 export async function enqueueNativeSpeech(
   conversationId: string,
   messageId: string,
@@ -226,11 +244,19 @@ export async function enqueueNativeSpeech(
       messageId,
       sessionId,
     });
-    nativeSpeechPlayback.set(messageId, {
-      sessionId,
-      at: Date.now(),
-      started: false,
-    });
+    // The native service accepts a repeat enqueue of a reply it already played
+    // without queueing audio, and sends no event for it. Do not track those.
+    const key = nativeSpeechKey(sessionId, messageId);
+    if (
+      !finishedNativeSpeech.has(key) &&
+      !nativeSpeechPlayback.get(messageId)?.started
+    ) {
+      nativeSpeechPlayback.set(messageId, {
+        sessionId,
+        at: Date.now(),
+        started: false,
+      });
+    }
     return true;
   } catch (error) {
     console.warn('[speech-bridge] enqueue failed', error);
@@ -391,6 +417,31 @@ export async function nativeCanVerifyUser(): Promise<boolean> {
   }
 }
 
+/**
+ * Releases the app lock through the system BiometricPrompt, accepting a
+ * biometric OR the screen-lock PIN/pattern/password (same authenticators
+ * as `nativeCanVerifyUser`). Resolves `true` only on `{ ok: true }`;
+ * rejects on cancel or failure. Resolves `null` when the bridge or the
+ * `verifyUser` method is unavailable (not Android, or an older native
+ * shell) so the caller can fall back to another unlock path.
+ */
+export async function nativeVerifyUser(args: {
+  title?: string;
+  subtitle?: string;
+}): Promise<true | null> {
+  if (!isBridgeSupported()) return null;
+  try {
+    const { ok } = await CarapaBridge.verifyUser(args);
+    if (ok !== true) throw new Error('Authentication failed');
+    return true;
+  } catch (err) {
+    if ((err as { code?: unknown } | null)?.code === 'UNIMPLEMENTED') {
+      return null;
+    }
+    throw err;
+  }
+}
+
 let tapListenerHandle: PluginListenerHandle | null = null;
 let speechListenerHandle: PluginListenerHandle | null = null;
 
@@ -407,7 +458,9 @@ export async function attachNativeSpeechPlaybackListener(
     speechListenerHandle = await CarapaBridge.addListener(
       'speechPlayback',
       (event) => {
+        const key = nativeSpeechKey(event.sessionId, event.messageId);
         if (event.phase === 'started') {
+          finishedNativeSpeech.delete(key);
           nativeSpeechPlayback.set(event.messageId, {
             sessionId: event.sessionId,
             at: Date.now(),
@@ -415,6 +468,7 @@ export async function attachNativeSpeechPlaybackListener(
           });
         } else {
           nativeSpeechPlayback.delete(event.messageId);
+          rememberFinishedNativeSpeech(key);
         }
         listener(event);
       },

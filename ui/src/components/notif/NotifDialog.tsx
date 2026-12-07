@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
+import i18next from 'i18next';
+import { useTranslation } from 'react-i18next';
 import { CircleHelp, Folder, Loader2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
@@ -38,13 +40,14 @@ import type { Project } from '@/types';
 
 interface NotifPayload {
   id: string;
-  kind: 'text' | 'json_form' | 'html_form';
+  kind: 'text' | 'json_form' | 'html_form' | 'mcp_elicitation';
   summary: string;
   content: string;
   action_url?: string | null;
   created_at?: string | null;
   respond_to_kind?: string | null;
   respond_to_id?: string | null;
+  form_response?: { status?: string; source?: string } | null;
 }
 
 async function fetchPayload(id: string): Promise<NotifPayload | null> {
@@ -56,15 +59,15 @@ async function fetchPayload(id: string): Promise<NotifPayload | null> {
   return (data?.item as NotifPayload) ?? null;
 }
 
-function ackRequest(id: string, formResponse?: object) {
+function ackRequest(id: string, formResponse?: object, action?: string) {
   // Only attach a body when there are values to send, so the shared
   // notification acknowledgement request uses the signed-request convention.
   const init: RequestInit = {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
   };
-  if (formResponse !== undefined) {
-    init.body = JSON.stringify({ form_response: formResponse });
+  if (formResponse !== undefined || action !== undefined) {
+    init.body = JSON.stringify({ form_response: formResponse, action });
   }
   return {
     url:
@@ -77,8 +80,9 @@ function ackRequest(id: string, formResponse?: object) {
 async function ackPayload(
   id: string,
   formResponse?: object,
+  action?: string,
 ): Promise<Response> {
-  const { url, init } = ackRequest(id, formResponse);
+  const { url, init } = ackRequest(id, formResponse, action);
   return apiFetch(url, init);
 }
 
@@ -90,7 +94,10 @@ async function ackFailure(
   const error = typeof body?.error === 'string' ? body.error : '';
   const details = typeof body?.details === 'string' ? body.details : '';
   return parseSubmitFailure(
-    error || `Submit failed (${res.status})`,
+    error ||
+      i18next.t('misc:notifications.submitFailedStatus', {
+        status: res.status,
+      }),
     details,
     fieldNames,
   );
@@ -100,7 +107,7 @@ async function ackPayloadForOpen(id: string): Promise<void> {
   const { url, init } = ackRequest(id);
   const response = await apiFetch(url, init);
   if (!response.ok) {
-    throw new Error('Notification acknowledgement failed');
+    throw new Error(i18next.t('misc:notifications.ackFailedError'));
   }
 }
 
@@ -110,6 +117,7 @@ interface NotifDialogProps {
 }
 
 export function NotifDialog({ payloadId, onClose }: NotifDialogProps) {
+  const { t } = useTranslation('misc');
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [submitting, setSubmitting] = useState(false);
@@ -136,9 +144,11 @@ export function NotifDialog({ payloadId, onClose }: NotifDialogProps) {
 
   // A form payload whose content is not valid JSON must not crash the dialog.
   const formSchema = useMemo(() => {
-    if (data?.kind !== 'json_form') return null;
+    if (data?.kind !== 'json_form' && data?.kind !== 'mcp_elicitation')
+      return null;
     try {
-      return JSON.parse(data.content);
+      const parsed = JSON.parse(data.content);
+      return data.kind === 'mcp_elicitation' ? parsed.requestedSchema : parsed;
     } catch {
       return null;
     }
@@ -153,12 +163,12 @@ export function NotifDialog({ payloadId, onClose }: NotifDialogProps) {
       const res = await ackPayload(data.id, values);
       if (res.status === 410) {
         // The server rejected the answer; keep the dialog open to explain why.
-        setError('This form has expired');
+        setError(t('notifications.expired'));
         return;
       }
       // 409: another device already answered this form — nothing left to do.
       if (res.status === 409) {
-        toast.info('Already answered');
+        toast.info(t('notifications.alreadyAnswered'));
       } else if (!res.ok) {
         // Not delivered: keep the dialog open so the typed values aren't lost.
         const failure = await ackFailure(
@@ -173,24 +183,26 @@ export function NotifDialog({ payloadId, onClose }: NotifDialogProps) {
         );
         return;
       } else {
-        toast.success('Answer sent');
+        toast.success(t('notifications.answerSent'));
       }
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Submit failed');
+      setError(
+        err instanceof Error ? err.message : t('notifications.submitFailed'),
+      );
     } finally {
       setSubmitting(false);
     }
   }
 
-  async function handleDismiss() {
+  async function handleDismiss(action?: 'declined') {
     if (!data) return onClose();
     if (submitting || dismissingRef.current) return;
     dismissingRef.current = true;
     setSubmitting(true);
     try {
-      const res = await ackPayload(data.id);
-      if (!res.ok) toast.error('Could not acknowledge notification');
+      const res = await ackPayload(data.id, undefined, action);
+      if (!res.ok) toast.error(t('notifications.ackFailed'));
     } catch {
       /* ignore — closing anyway */
     }
@@ -221,7 +233,9 @@ export function NotifDialog({ payloadId, onClose }: NotifDialogProps) {
       );
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Open failed');
+      setError(
+        err instanceof Error ? err.message : t('notifications.openFailed'),
+      );
     } finally {
       setSubmitting(false);
     }
@@ -246,9 +260,7 @@ export function NotifDialog({ payloadId, onClose }: NotifDialogProps) {
         await ackPayloadForOpen(data.id);
       } catch (err) {
         toast.error(
-          err instanceof Error
-            ? err.message
-            : 'Could not acknowledge notification',
+          err instanceof Error ? err.message : t('notifications.ackFailed'),
         );
       }
       if (!mountedRef.current) return;
@@ -270,7 +282,8 @@ export function NotifDialog({ payloadId, onClose }: NotifDialogProps) {
         : navigate({ to: '/chat/$projectId', params: { projectId } }));
       onClose();
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Reply failed';
+      const message =
+        err instanceof Error ? err.message : t('notifications.replyFailed');
       toast.error(message);
       setError(message);
     } finally {
@@ -280,7 +293,13 @@ export function NotifDialog({ payloadId, onClose }: NotifDialogProps) {
 
   const canReply =
     data?.kind === 'text' && !!parseNotificationReplyTarget(data.action_url);
-  const isForm = data?.kind === 'json_form';
+  const isConfirmation = data?.kind === 'mcp_elicitation';
+  const confirmation = isConfirmation ? JSON.parse(data.content) : null;
+  const isForm = data?.kind === 'json_form' || isConfirmation;
+  const cancelledByRelay =
+    isConfirmation &&
+    data.form_response?.status === 'cancelled' &&
+    data.form_response.source === 'relay';
   const projectName = useNotificationProject(data ?? null);
 
   return (
@@ -288,7 +307,10 @@ export function NotifDialog({ payloadId, onClose }: NotifDialogProps) {
       open={!!payloadId}
       onOpenChange={(o) => {
         // Escape/overlay/X must not dismiss while an action is pending.
-        if (!o && !submitting) onClose();
+        if (!o && !submitting) {
+          if (isConfirmation) void handleDismiss();
+          else onClose();
+        }
       }}
     >
       <DialogContent
@@ -300,9 +322,13 @@ export function NotifDialog({ payloadId, onClose }: NotifDialogProps) {
         <div className="flex shrink-0 items-start gap-3">
           <DialogHeader className="min-w-0 flex-1 text-left">
             <DialogTitle className="break-words">
-              {isLoading || isError || !data ? 'Notification' : data.summary}
+              {isLoading || isError || !data
+                ? t('notifications.title')
+                : isConfirmation
+                  ? t('notifications.confirmationTitle')
+                  : data.summary}
             </DialogTitle>
-            {data && !isLoading ? (
+            {data && !isLoading && !isConfirmation ? (
               <NotificationMeta
                 needsAnswer={isForm}
                 projectName={projectName}
@@ -311,10 +337,10 @@ export function NotifDialog({ payloadId, onClose }: NotifDialogProps) {
             ) : null}
             <DialogDescription className="sr-only">
               {isLoading
-                ? 'Loading notification details'
+                ? t('notifications.loadingDetails')
                 : data
-                  ? 'Notification details'
-                  : 'Notification unavailable'}
+                  ? t('notifications.details')
+                  : t('notifications.unavailable')}
             </DialogDescription>
           </DialogHeader>
           <DialogClose
@@ -322,7 +348,7 @@ export function NotifDialog({ payloadId, onClose }: NotifDialogProps) {
             className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-80 transition-opacity hover:opacity-100 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40 max-md:size-11"
           >
             <X className="size-4" />
-            <span className="sr-only">Close</span>
+            <span className="sr-only">{t('common:close')}</span>
           </DialogClose>
         </div>
 
@@ -332,18 +358,18 @@ export function NotifDialog({ payloadId, onClose }: NotifDialogProps) {
             className="flex min-h-32 flex-col items-center justify-center gap-2 text-sm text-muted-foreground"
           >
             <Loader2 aria-hidden="true" className="animate-spin" />
-            Loading notification…
+            {t('notifications.loading')}
           </div>
         )}
 
         {!isLoading && (isError || !data) && (
           <>
             <p role="alert" className="text-sm text-muted-foreground">
-              Notification not found or expired.
+              {t('notifications.notFound')}
             </p>
             <DialogFooter>
               <Button onClick={onClose} className="max-md:h-11">
-                Close
+                {t('common:close')}
               </Button>
             </DialogFooter>
           </>
@@ -353,7 +379,7 @@ export function NotifDialog({ payloadId, onClose }: NotifDialogProps) {
           <>
             <div
               role="region"
-              aria-label="Message"
+              aria-label={t('notifications.message')}
               tabIndex={0}
               data-ui="notification-body"
               className="markdown-output markdown-output--inline prose prose-base prose-invert -mx-1 min-h-0 max-w-none flex-1 overflow-y-auto overflow-x-hidden break-words rounded-md px-1 text-sm focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none [&>*:first-child]:mt-0 [&>*:last-child]:mb-0 [&_pre]:max-w-full [&_pre]:overflow-x-auto"
@@ -370,11 +396,11 @@ export function NotifDialog({ payloadId, onClose }: NotifDialogProps) {
             <DialogFooter>
               <Button
                 variant={data.action_url ? 'outline' : 'default'}
-                onClick={handleDismiss}
+                onClick={() => void handleDismiss()}
                 disabled={submitting}
                 className="max-md:h-11"
               >
-                Dismiss
+                {t('notifications.dismiss')}
               </Button>
               {canReply ? (
                 <Button
@@ -383,7 +409,7 @@ export function NotifDialog({ payloadId, onClose }: NotifDialogProps) {
                   disabled={submitting}
                   className="max-md:h-11"
                 >
-                  Reply
+                  {t('notifications.reply')}
                 </Button>
               ) : null}
               {data.action_url ? (
@@ -392,39 +418,69 @@ export function NotifDialog({ payloadId, onClose }: NotifDialogProps) {
                   disabled={submitting}
                   className="max-md:h-11"
                 >
-                  Open
+                  {t('notifications.open')}
                 </Button>
               ) : null}
             </DialogFooter>
           </>
         )}
 
-        {!isLoading && data && data.kind === 'json_form' && (
+        {!isLoading && data && isForm && cancelledByRelay && (
+          <p role="alert" className="text-sm text-destructive">
+            {t('notifications.expired')}
+          </p>
+        )}
+        {!isLoading && data && isForm && !cancelledByRelay && (
           <>
             {formSchema ? (
               <JsonForm
                 schema={formSchema}
+                bodyPrefix={
+                  isConfirmation ? (
+                    <div className="flex shrink-0 flex-col gap-4">
+                      <p className="text-sm">
+                        {t('notifications.confirmationService', {
+                          service: confirmation.service,
+                          tool: confirmation.tool,
+                        })}
+                      </p>
+                      <p className="whitespace-pre-wrap break-words text-sm">
+                        {confirmation.message}
+                      </p>
+                    </div>
+                  ) : undefined
+                }
                 onSubmit={handleSubmit}
                 submitting={submitting}
                 fieldErrors={fieldErrors}
                 error={error}
                 dialogTitle={data.summary}
                 autoFocusFirstField
+                requireValid={isConfirmation}
+                submitLabel={
+                  isConfirmation ? t('notifications.confirm') : undefined
+                }
                 secondaryAction={
                   <Button
                     type="button"
                     variant="ghost"
-                    onClick={handleDismiss}
+                    onClick={() =>
+                      void handleDismiss(
+                        isConfirmation ? 'declined' : undefined,
+                      )
+                    }
                     disabled={submitting}
                     className="text-muted-foreground max-md:h-11"
                   >
-                    Cancel
+                    {isConfirmation
+                      ? t('notifications.decline')
+                      : t('common:cancel')}
                   </Button>
                 }
               />
             ) : (
               <p role="alert" className="text-sm text-destructive">
-                This form could not be displayed.
+                {t('notifications.formUnavailable')}
               </p>
             )}
           </>
@@ -444,6 +500,7 @@ function NotificationMeta({
   projectName?: string;
   createdAt?: string | null;
 }) {
+  const { t } = useTranslation('misc');
   return (
     <div
       data-ui="notification-meta"
@@ -455,10 +512,10 @@ function NotificationMeta({
           className="border-amber-500/60 text-amber-800 dark:text-amber-300"
         >
           <CircleHelp aria-hidden="true" />
-          Needs your answer
+          {t('notifications.needsAnswer')}
         </Badge>
       ) : (
-        <Badge variant="secondary">Update</Badge>
+        <Badge variant="secondary">{t('notifications.update')}</Badge>
       )}
       {projectName ? (
         <span className="inline-flex min-w-0 items-center gap-1">

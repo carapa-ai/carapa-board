@@ -2,6 +2,10 @@ import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueuedPromptList } from './queued-prompt-list';
 import type { QueuedPrompt } from '@/store';
+import { initI18n } from '@/lib/i18n';
+
+// The harness bypasses main.tsx, so pin the English translations here.
+initI18n('en');
 
 declare global {
   interface Window {

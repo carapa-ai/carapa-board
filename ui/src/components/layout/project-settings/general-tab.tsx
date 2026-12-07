@@ -1,3 +1,4 @@
+import { Trans, useTranslation } from 'react-i18next';
 import { Select, SelectItem } from '@/components/ui/select';
 import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -13,29 +14,10 @@ import {
   type ProjectSandbox,
 } from './shared';
 
-const PRIVACY_MODE_OPTIONS: {
-  value: PrivacyMode;
-  label: string;
-  description: string;
-}[] = [
-  {
-    value: 'off',
-    label: 'Off',
-    description:
-      'No restriction. Any configured model or endpoint may be used.',
-  },
-  {
-    value: 'local_memory',
-    label: 'Local memory pipeline',
-    description:
-      'Memory, Jev, embeddings and knowledge verification use local endpoints only. Agents and chats may still use cloud models, so this is not a privacy guarantee.',
-  },
-  {
-    value: 'strict',
-    label: 'Strict',
-    description:
-      'Every gated LLM, Jev, embedding, web and image call must be local. Tasks with no local runtime park in Question. A project’s parent and the main project become private too: the effective mode is the strictest of a project and its descendants. The agent’s own network access inside its sandbox is NOT sealed until the carapa-box strict egress profile ships, which is not live yet.',
-  },
+const PRIVACY_MODE_OPTIONS: { value: PrivacyMode; key: string }[] = [
+  { value: 'off', key: 'off' },
+  { value: 'local_memory', key: 'localMemory' },
+  { value: 'strict', key: 'strict' },
 ];
 
 interface GeneralTabProps extends FormProps {
@@ -73,14 +55,20 @@ export function GeneralTab({
   privacyModeError,
   clearPrivacyModeError,
 }: GeneralTabProps) {
+  const { t } = useTranslation('project-settings');
+  const privacyLabel = (option: (typeof PRIVACY_MODE_OPTIONS)[number]) =>
+    t(`general.privacy.options.${option.key}.label`);
   const privacyMode = normalizePrivacyMode(form.privacyMode);
   const privacyOption =
     PRIVACY_MODE_OPTIONS.find((option) => option.value === privacyMode) ??
     PRIVACY_MODE_OPTIONS[0];
+  const effectivePrivacyMode = project?.settings?.effectivePrivacyMode;
+  const effectiveOption = PRIVACY_MODE_OPTIONS.find(
+    (option) => option.value === effectivePrivacyMode,
+  );
   const formModes = { settings: form };
   const lastMode = lastAvailableMode(formModes, config);
   const noModeSelected = hasNoSelectedMode(formModes, config);
-  const effectivePrivacyMode = project?.settings?.effectivePrivacyMode;
   const inheritedFrom = project?.settings?.privacyModeInheritedFrom;
   return (
     <TabsContent
@@ -89,18 +77,18 @@ export function GeneralTab({
       className={TAB_CONTENT_CLASS}
     >
       <div className="space-y-4">
-        <SettingsSection name="identity" title="Identity">
+        <SettingsSection name="identity" title={t('general.identity.title')}>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="space-y-2">
               <label
                 className="text-sm font-medium"
                 htmlFor="settings-project-name"
               >
-                Project Name
+                {t('general.identity.projectName')}
               </label>
               <Input
                 id="settings-project-name"
-                placeholder="My Project"
+                placeholder={t('general.identity.projectNamePlaceholder')}
                 value={projectName}
                 onChange={(e) => setProjectName(e.target.value)}
               />
@@ -110,17 +98,16 @@ export function GeneralTab({
                 className="text-sm font-medium"
                 htmlFor="settings-project-folder"
               >
-                Folder Slug
+                {t('general.identity.folderSlug')}
               </label>
               <Input
                 id="settings-project-folder"
-                placeholder="my-project"
+                placeholder={t('general.identity.folderSlugPlaceholder')}
                 value={group_folder}
                 onChange={(e) => setProjectFolder(e.target.value)}
               />
               <p className="text-xs text-muted-foreground">
-                Lowercase alphanumeric and hyphens only. Renaming moves the
-                project directory.
+                {t('general.identity.folderSlugHint')}
               </p>
             </div>
           </div>
@@ -137,18 +124,16 @@ export function GeneralTab({
                 htmlFor="settings-code-enabled"
                 className="text-sm font-medium leading-none"
               >
-                Code project
+                {t('general.identity.codeProject')}
               </label>
               <p className="text-xs text-muted-foreground mt-1">
-                Turn on when building an app or website. Turn off for chats and
-                saved files that do not need a code repository. Off by default
-                for your main agent.
+                {t('general.identity.codeProjectHint')}
               </p>
             </div>
           </div>
         </SettingsSection>
 
-        <SettingsSection name="hierarchy" title="Hierarchy">
+        <SettingsSection name="hierarchy" title={t('general.hierarchy.title')}>
           <div className="flex items-start space-x-2 pt-1">
             <Checkbox
               id="settings-is-parent"
@@ -168,11 +153,10 @@ export function GeneralTab({
                 htmlFor="settings-is-parent"
                 className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70"
               >
-                Parent Project
+                {t('general.hierarchy.parentCoordinator')}
               </label>
               <p className="text-xs text-muted-foreground mt-1">
-                Coordinator project. Can access memories and tasks from all
-                child projects.
+                {t('general.hierarchy.parentCoordinatorHint')}
               </p>
             </div>
           </div>
@@ -183,7 +167,7 @@ export function GeneralTab({
                 className="text-sm font-medium"
                 htmlFor="settings-parent-project"
               >
-                Parent Project
+                {t('general.hierarchy.parentProject')}
               </label>
               <Select
                 id="settings-parent-project"
@@ -191,12 +175,14 @@ export function GeneralTab({
                 value={parentId ?? ''}
                 onValueChange={(nextValue) => setParentId(nextValue || null)}
               >
-                <SelectItem value="">— None —</SelectItem>
+                <SelectItem value="">{t('general.hierarchy.none')}</SelectItem>
                 {parentId &&
                   !(projects ?? []).some((p) => p.id === parentId) && (
                     <SelectItem value={parentId}>
-                      {inheritedEffectiveSandbox?.ownerProjectId ?? parentId}{' '}
-                      (not visible)
+                      {t('general.hierarchy.notVisible', {
+                        name:
+                          inheritedEffectiveSandbox?.ownerProjectId ?? parentId,
+                      })}
                     </SelectItem>
                   )}
                 {(projects ?? [])
@@ -208,7 +194,7 @@ export function GeneralTab({
                   ))}
               </Select>
               <p className="text-xs text-muted-foreground">
-                Assign this project as a child of a parent/coordinator project.
+                {t('general.hierarchy.assignParentHint')}
               </p>
             </div>
           )}
@@ -216,15 +202,15 @@ export function GeneralTab({
 
         <SettingsSection
           name="privacy"
-          title="Privacy"
-          description="Restrict which model and network endpoints this project may use."
+          title={t('general.privacy.title')}
+          description={t('general.privacy.description')}
         >
           <div className="space-y-2">
             <label
               className="text-sm font-medium"
               htmlFor="settings-privacy-mode"
             >
-              Privacy mode
+              {t('general.privacy.mode')}
             </label>
             {canEditPrivacyMode ? (
               <Select
@@ -242,7 +228,7 @@ export function GeneralTab({
               >
                 {PRIVACY_MODE_OPTIONS.map((option) => (
                   <SelectItem key={option.value} value={option.value}>
-                    {option.label}
+                    {privacyLabel(option)}
                   </SelectItem>
                 ))}
               </Select>
@@ -252,15 +238,15 @@ export function GeneralTab({
                 data-ui="project-settings-privacy-mode-readonly"
                 className="text-sm"
               >
-                {privacyOption.label}
+                {privacyLabel(privacyOption)}
               </p>
             )}
             <p className="text-xs text-muted-foreground">
-              {privacyOption.description}
+              {t(`general.privacy.options.${privacyOption.key}.description`)}
             </p>
             {!canEditPrivacyMode && (
               <p className="text-xs text-muted-foreground">
-                Only a board admin can change the privacy mode.
+                {t('general.privacy.adminOnly')}
               </p>
             )}
             {effectivePrivacyMode &&
@@ -270,11 +256,12 @@ export function GeneralTab({
                   data-ui="project-settings-privacy-mode-effective"
                   className="text-xs text-muted-foreground"
                 >
-                  Effective mode:{' '}
-                  {PRIVACY_MODE_OPTIONS.find(
-                    (option) => option.value === effectivePrivacyMode,
-                  )?.label ?? effectivePrivacyMode}
-                  , inherited from {inheritedFrom}.
+                  {t('general.privacy.effective', {
+                    mode: effectiveOption
+                      ? privacyLabel(effectiveOption)
+                      : effectivePrivacyMode,
+                    source: inheritedFrom,
+                  })}
                 </p>
               )}
             {privacyModeError && (
@@ -297,10 +284,10 @@ export function GeneralTab({
           config?.enableObjectives) && (
           <div className="border border-border p-4 rounded-md space-y-2 mt-2 bg-muted/20">
             <label className="text-sm font-semibold text-foreground">
-              Enabled Modes
+              {t('general.modes.title')}
             </label>
             <p className="text-xs text-muted-foreground">
-              Select the modes optionally enabled for this project.
+              {t('general.modes.description')}
             </p>
             {(lastMode || noModeSelected) && (
               <p
@@ -308,8 +295,8 @@ export function GeneralTab({
                 className="text-xs text-muted-foreground"
               >
                 {noModeSelected
-                  ? 'Select at least one mode to save.'
-                  : 'At least one mode must stay enabled.'}
+                  ? t('dialog.saveBlocked.noMode')
+                  : t('general.modes.minimumHint')}
               </p>
             )}
             <div className="flex flex-wrap gap-4 pt-1">
@@ -333,7 +320,7 @@ export function GeneralTab({
                     htmlFor="mode-chat"
                     className="text-sm font-medium leading-none"
                   >
-                    Chat
+                    {t('layout:modes.chat')}
                   </label>
                 </div>
               )}
@@ -357,7 +344,7 @@ export function GeneralTab({
                     htmlFor="mode-kanban"
                     className="text-sm font-medium leading-none"
                   >
-                    Kanban
+                    {t('layout:modes.kanban')}
                   </label>
                 </div>
               )}
@@ -381,7 +368,7 @@ export function GeneralTab({
                     htmlFor="mode-objectives"
                     className="text-sm font-medium leading-none"
                   >
-                    Objectives
+                    {t('layout:modes.objectives')}
                   </label>
                 </div>
               )}
@@ -391,11 +378,15 @@ export function GeneralTab({
                 'objectives',
               ) && (
                 <p className="text-xs text-amber-700 dark:text-amber-400 mt-1">
-                  ⚠ Objectives requires a{' '}
-                  <code className="font-mono text-[11px] bg-muted px-1 rounded">
-                    carapa-brain
-                  </code>{' '}
-                  agent to be running to function properly.
+                  <Trans
+                    i18nKey="general.modes.objectivesWarning"
+                    ns="project-settings"
+                    components={{
+                      code: (
+                        <code className="font-mono text-[11px] bg-muted px-1 rounded" />
+                      ),
+                    }}
+                  />
                 </p>
               )}
           </div>

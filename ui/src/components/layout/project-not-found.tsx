@@ -5,9 +5,11 @@
 
 import { Link } from '@tanstack/react-router';
 import { AlertTriangle } from 'lucide-react';
+import { Trans, useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 
 export function ProjectNotFound({ projectId }: { projectId: string }) {
+  const { t } = useTranslation('misc');
   return (
     <div
       data-ui="project-not-found"
@@ -17,17 +19,22 @@ export function ProjectNotFound({ projectId }: { projectId: string }) {
       <div className="max-w-md text-center space-y-3">
         <AlertTriangle className="size-10 mx-auto opacity-60" />
         <h2 className="text-lg font-semibold text-foreground">
-          Project not found
+          {t('projectNotFound.title')}
         </h2>
         <p className="text-sm">
-          There is no project named{' '}
-          <code className="font-mono text-xs bg-muted px-1 rounded break-all">
-            {projectId}
-          </code>
-          . It may have been deleted or renamed.
+          <Trans
+            i18nKey="projectNotFound.body"
+            ns="misc"
+            values={{ projectId }}
+            components={{
+              code: (
+                <code className="font-mono text-xs bg-muted px-1 rounded break-all" />
+              ),
+            }}
+          />
         </p>
         <Button asChild variant="outline" size="sm">
-          <Link to="/">Back to projects</Link>
+          <Link to="/">{t('projectNotFound.back')}</Link>
         </Button>
       </div>
     </div>

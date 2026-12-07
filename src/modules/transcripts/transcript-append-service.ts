@@ -7,7 +7,16 @@ import { logger } from '../../logger.js';
 import { sleep } from '../../lib/async.js';
 import { isRecord } from '../../lib/type-guards.js';
 import {
+  existsIpcEntrySync,
+  ipcRoot,
+  openIpcDirSync,
+  readIpcTextSync,
+} from '../../lib/ipc-fs.js';
+import { isPathInside } from '../../lib/path-containment.js';
+import {
+  GroupFsError,
   type PinnedDir,
+  createFileAtSync,
   lstatAtSync,
   openFileAtSync,
   openParentDir,
@@ -27,6 +36,7 @@ const SPOOL_ID_SUFFIX = '.spool-identity.json';
 const LOCK_POLL_MS = 10;
 const LOCK_TIMEOUT_MS = 30_000;
 const MAX_INDEX_BYTES = 64 * 1024 * 1024;
+const MAX_SIDECAR_BYTES = 1024 * 1024;
 /** Largest transcript read into one string (V8's string length limit). */
 export const TRANSCRIPT_READ_LIMIT_BYTES = 0x1fffffe8;
 
@@ -127,11 +137,101 @@ function spoolIdentityPath(spoolPath: string): string {
   return `${spoolPath}${SPOOL_ID_SUFFIX}`;
 }
 
-/** Create the immutable spool identity before a harness can write its first byte. */
-export function initializeTranscriptSpoolSync(spoolPath: string): string {
-  const identityPath = spoolIdentityPath(spoolPath);
+/**
+ * Text of a spool sidecar. A sidecar below the IPC root sits in an
+ * agent-writable run directory, so it is read pinned and capped: a link,
+ * FIFO/device, hard link or oversized file is `refused` (never followed, never
+ * blocked on). Elsewhere it is read by path. `missing` when it does not exist.
+ */
+function readSidecarText(
+  sidecarPath: string,
+): { text: string } | 'missing' | 'refused' {
+  if (!isPathInside(ipcRoot(), sidecarPath, { allowRoot: false })) {
+    try {
+      return { text: fs.readFileSync(sidecarPath, 'utf8') };
+    } catch {
+      return 'missing';
+    }
+  }
   try {
-    const existing = JSON.parse(fs.readFileSync(identityPath, 'utf8')) as {
+    const dir = openIpcDirSync(path.dirname(sidecarPath));
+    if (!dir) return 'missing';
+    try {
+      const name = path.basename(sidecarPath);
+      const text = readIpcTextSync(dir, name, MAX_SIDECAR_BYTES, {
+        rejectHardLinks: true,
+      });
+      if (text !== null) return { text };
+      return existsIpcEntrySync(dir, name) ? 'refused' : 'missing';
+    } finally {
+      dir.closeSync();
+    }
+  } catch (error) {
+    if (error instanceof GroupFsError) return 'refused';
+    throw error;
+  }
+}
+
+function refusedSidecar(sidecarPath: string): Error {
+  return new Error(`Refusing unsafe transcript spool sidecar: ${sidecarPath}`);
+}
+
+/**
+ * Pinned run directory of a sidecar below the IPC root; null when the sidecar
+ * lives outside the IPC root, where path-based sidecar handling applies. A
+ * swapped or non-directory run dir is refused (logged) and thrown as a
+ * refused sidecar, so a write fails closed instead of following the swap.
+ * The caller closes the result.
+ */
+function openSidecarDirSync(
+  sidecarPath: string,
+  opts: { create?: boolean } = {},
+): PinnedDir | null {
+  if (!isPathInside(ipcRoot(), sidecarPath, { allowRoot: false })) return null;
+  try {
+    const dir = openIpcDirSync(path.dirname(sidecarPath), opts);
+    // An IPC sidecar whose run dir cannot be pinned open fails closed too.
+    if (!dir) throw refusedSidecar(sidecarPath);
+    return dir;
+  } catch (error) {
+    if (!(error instanceof GroupFsError)) throw error;
+    logger.warn(
+      { hostDir: path.dirname(sidecarPath), code: error.code },
+      'Refusing unsafe transcript spool sidecar directory',
+    );
+    throw refusedSidecar(sidecarPath);
+  }
+}
+
+/** The identity another writer created between the read and the O_EXCL create. */
+function racedSpoolIdentity(identityPath: string, cause: unknown): string {
+  const raced = readSidecarText(identityPath);
+  if (raced === 'refused') throw refusedSidecar(identityPath);
+  if (raced === 'missing') throw cause;
+  const existing = JSON.parse(raced.text) as {
+    id?: unknown;
+  };
+  if (typeof existing.id !== 'string') {
+    throw new Error(`Invalid transcript spool identity: ${identityPath}`);
+  }
+  return existing.id;
+}
+
+/**
+ * The immutable identity of a spool, or null when it has none yet or the
+ * sidecar is unparseable. A refused sidecar throws.
+ */
+export function readTranscriptSpoolIdentitySync(
+  spoolPath: string,
+): string | null {
+  const identityPath = spoolIdentityPath(spoolPath);
+  const current = readSidecarText(identityPath);
+  // A refused identity must not be re-keyed: that would orphan the checkpoint
+  // and re-ingest the spool.
+  if (current === 'refused') throw refusedSidecar(identityPath);
+  if (current === 'missing') return null;
+  try {
+    const existing = JSON.parse(current.text) as {
       version?: unknown;
       id?: unknown;
     };
@@ -139,14 +239,34 @@ export function initializeTranscriptSpoolSync(spoolPath: string): string {
       return existing.id;
     }
   } catch {
-    // Create it below.
+    // Not an identity; the caller creates one.
   }
+  return null;
+}
+
+/** Create the immutable spool identity before a harness can write its first byte. */
+export function initializeTranscriptSpoolSync(spoolPath: string): string {
+  const identityPath = spoolIdentityPath(spoolPath);
+  const existing = readTranscriptSpoolIdentitySync(spoolPath);
+  if (existing) return existing;
   const id = randomUUID();
+  const content = `${JSON.stringify({ version: 1, id })}\n`;
+  const dir = openSidecarDirSync(identityPath, { create: true });
   try {
+    if (dir) {
+      // IPC run dir: create the identity through the pinned directory
+      // (`O_EXCL`), so a swapped run dir fails closed instead of writing
+      // into the link target. An EEXIST race is handled by the catch below.
+      createFileAtSync(dir, path.basename(identityPath), content, {
+        mode: 0o600,
+      });
+      fsyncPinnedDirSync(dir);
+      return id;
+    }
     fs.mkdirSync(path.dirname(identityPath), { recursive: true });
     const fd = fs.openSync(identityPath, 'wx', 0o600);
     try {
-      fs.writeFileSync(fd, `${JSON.stringify({ version: 1, id })}\n`);
+      fs.writeFileSync(fd, content);
       fs.fsyncSync(fd);
     } finally {
       fs.closeSync(fd);
@@ -155,13 +275,9 @@ export function initializeTranscriptSpoolSync(spoolPath: string): string {
     return id;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-    const existing = JSON.parse(fs.readFileSync(identityPath, 'utf8')) as {
-      id?: unknown;
-    };
-    if (typeof existing.id !== 'string') {
-      throw new Error(`Invalid transcript spool identity: ${identityPath}`);
-    }
-    return existing.id;
+    return racedSpoolIdentity(identityPath, error);
+  } finally {
+    dir?.closeSync();
   }
 }
 
@@ -1142,10 +1258,12 @@ export function moveTranscriptSync(
 }
 
 function readCheckpoint(checkpointPath: string): SpoolCheckpoint | null {
+  const read = readSidecarText(checkpointPath);
+  if (read === 'missing') return null;
+  // Reading a refused checkpoint as "none" could re-append ingested events.
+  if (read === 'refused') throw refusedSidecar(checkpointPath);
   try {
-    const value = JSON.parse(
-      fs.readFileSync(checkpointPath, 'utf8'),
-    ) as SpoolCheckpoint;
+    const value = JSON.parse(read.text) as SpoolCheckpoint;
     return value.version === 1 ? value : null;
   } catch {
     return null;
@@ -1179,7 +1297,20 @@ function writeCheckpoint(
   checkpointPath: string,
   checkpoint: SpoolCheckpoint,
 ): void {
-  atomicWriteSync(checkpointPath, `${JSON.stringify(checkpoint)}\n`);
+  const content = `${JSON.stringify(checkpoint)}\n`;
+  const dir = openSidecarDirSync(checkpointPath, { create: true });
+  if (!dir) {
+    atomicWriteSync(checkpointPath, content);
+    return;
+  }
+  try {
+    // IPC run dir: durable temp + rename inside the pinned directory, so a
+    // swapped run dir fails closed instead of writing the checkpoint
+    // elsewhere (and a host crash cannot lose an acknowledged checkpoint).
+    atomicWriteAtSync(dir, path.basename(checkpointPath), content);
+  } finally {
+    dir.closeSync();
+  }
 }
 
 function recoverPendingTransactionUnderLock(

@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   useInfiniteQuery,
   useQuery,
@@ -23,6 +24,7 @@ import {
   mergeObjectivePages,
   nextObjectiveOffset,
 } from './pagination';
+import { uiLocale } from '@/lib/i18n';
 
 interface Props {
   project_id: string;
@@ -30,6 +32,7 @@ interface Props {
 }
 
 export function EventsTab({ project_id, objective_id }: Props) {
+  const { t } = useTranslation('objectives');
   const [typeFilter, setTypeFilter] = useState('');
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -142,7 +145,7 @@ export function EventsTab({ project_id, objective_id }: Props) {
 
   const formatTime = (ts: string) => {
     const d = new Date(ts);
-    return d.toLocaleString('en-GB', {
+    return d.toLocaleString(uiLocale(), {
       month: 'short',
       day: 'numeric',
       hour: '2-digit',
@@ -172,9 +175,9 @@ export function EventsTab({ project_id, objective_id }: Props) {
         <span
           data-ui="objective-event-delivery-failed"
           className="rounded bg-red-500/10 px-1.5 py-0.5 text-[10px] font-medium text-red-700 dark:bg-red-500/15 dark:text-red-400"
-          title="Brain could not resolve or persist delivery for this event"
+          title={t('events.badge.deliveryFailedTitle')}
         >
-          Delivery failed
+          {t('events.badge.deliveryFailed')}
         </span>
       );
     }
@@ -183,9 +186,9 @@ export function EventsTab({ project_id, objective_id }: Props) {
         <span
           data-ui="objective-event-delivery-unmatched"
           className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground"
-          title="No active objective subscribes to this event"
+          title={t('events.badge.unmatchedTitle')}
         >
-          No subscribers
+          {t('events.badge.unmatched')}
         </span>
       );
     }
@@ -197,11 +200,14 @@ export function EventsTab({ project_id, objective_id }: Props) {
           className="rounded bg-blue-500/10 px-1.5 py-0.5 text-[10px] font-medium text-blue-600 dark:bg-blue-500/15 dark:text-blue-400"
           title={
             event.delivery?.targetObjectiveIds.length
-              ? `Enqueued for ${event.delivery.targetObjectiveIds.join(', ')}`
-              : 'Enqueued for subscribing objectives'
+              ? t('events.badge.enqueuedFor', {
+                  targets: event.delivery.targetObjectiveIds.join(', '),
+                })
+              : t('events.badge.enqueuedForSubscribers')
           }
         >
-          Delivered{targetCount > 1 ? ` · ${targetCount}` : ''}
+          {t('events.badge.delivered')}
+          {targetCount > 1 ? ` · ${targetCount}` : ''}
         </span>
       );
     }
@@ -210,9 +216,9 @@ export function EventsTab({ project_id, objective_id }: Props) {
         <span
           data-ui="objective-event-delivery-unknown"
           className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground"
-          title="This legacy source event has no persisted routing outcome"
+          title={t('events.badge.unknownTitle')}
         >
-          Unknown
+          {t('events.badge.unknown')}
         </span>
       );
     }
@@ -221,12 +227,9 @@ export function EventsTab({ project_id, objective_id }: Props) {
         <span
           data-ui="objective-event-queued"
           className="rounded bg-violet-500/10 px-1.5 py-0.5 text-[10px] font-medium text-violet-600 dark:bg-violet-500/15 dark:text-violet-400"
-          title={
-            event.runRationale ??
-            'In the brain queue; runs when the objective is free'
-          }
+          title={event.runRationale ?? t('events.badge.queuedTitle')}
         >
-          Queued
+          {t('events.badge.queued')}
         </span>
       );
     }
@@ -236,11 +239,11 @@ export function EventsTab({ project_id, objective_id }: Props) {
           className="rounded bg-green-500/10 px-1.5 py-0.5 text-[10px] font-medium text-green-700 dark:bg-green-500/15 dark:text-green-400"
           title={
             event.linkedRunId
-              ? `Produced run ${event.linkedRunId}`
-              : 'Produced an agent run'
+              ? t('events.badge.runProduced', { id: event.linkedRunId })
+              : t('events.badge.runProducedGeneric')
           }
         >
-          Run
+          {t('events.badge.run')}
         </span>
       );
     }
@@ -248,9 +251,9 @@ export function EventsTab({ project_id, objective_id }: Props) {
       return (
         <span
           className="rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-500/15 dark:text-amber-400"
-          title={event.runRationale ?? 'No agent run was produced'}
+          title={event.runRationale ?? t('events.badge.skippedTitle')}
         >
-          No run
+          {t('events.badge.skipped')}
         </span>
       );
     }
@@ -258,9 +261,9 @@ export function EventsTab({ project_id, objective_id }: Props) {
       return (
         <span
           className="rounded bg-red-500/10 px-1.5 py-0.5 text-[10px] font-medium text-red-700 dark:bg-red-500/15 dark:text-red-400"
-          title={event.runRationale ?? 'Agent invocation did not complete'}
+          title={event.runRationale ?? t('events.badge.failedTitle')}
         >
-          Failed
+          {t('events.badge.failed')}
         </span>
       );
     }
@@ -268,18 +271,18 @@ export function EventsTab({ project_id, objective_id }: Props) {
       return (
         <span
           className="rounded bg-blue-500/10 px-1.5 py-0.5 text-[10px] font-medium text-blue-600 dark:bg-blue-500/15 dark:text-blue-400"
-          title={`Run ${event.linkedRunId} is still in progress`}
+          title={t('events.badge.runningTitle', { id: event.linkedRunId })}
         >
-          Running
+          {t('events.badge.running')}
         </span>
       );
     }
     return (
       <span
         className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground"
-        title="Waiting for an agent invocation outcome"
+        title={t('events.badge.waitingTitle')}
       >
-        Waiting
+        {t('events.badge.waiting')}
       </span>
     );
   };
@@ -296,7 +299,7 @@ export function EventsTab({ project_id, objective_id }: Props) {
       const types = new Set(triggers.map((event) => event.type));
       return types.size === 1
         ? `${triggers.length} ${triggers[0]!.type}`
-        : `${triggers.length} events`;
+        : t('events.count', { count: triggers.length });
     }
     if (triggers.length === 0) return 'agent_invoked';
     if (triggers.length === 1) return `${triggers[0]!.type} → agent_invoked`;
@@ -304,7 +307,7 @@ export function EventsTab({ project_id, objective_id }: Props) {
     const triggerLabel =
       types.size === 1
         ? `${triggers.length} ${triggers[0]!.type}`
-        : `${triggers.length} events`;
+        : t('events.count', { count: triggers.length });
     return `${triggerLabel} → agent_invoked`;
   };
 
@@ -315,9 +318,9 @@ export function EventsTab({ project_id, objective_id }: Props) {
         <WorkspaceToolbarRow className="flex-nowrap">
           <SearchInput
             compact
-            aria-label="Search events"
+            aria-label={t('events.searchLabel')}
             wrapperClassName="flex-1"
-            placeholder="Search events…"
+            placeholder={t('events.searchPlaceholder')}
             value={search}
             onChange={(e) => {
               setSearch(e.target.value);
@@ -332,10 +335,10 @@ export function EventsTab({ project_id, objective_id }: Props) {
               setExpandedGroup(null);
             }}
           >
-            <SelectItem value="">All types</SelectItem>
-            {distinctTypes.map((t) => (
-              <SelectItem key={t} value={t}>
-                {t}
+            <SelectItem value="">{t('events.allTypes')}</SelectItem>
+            {distinctTypes.map((type) => (
+              <SelectItem key={type} value={type}>
+                {type}
               </SelectItem>
             ))}
           </Select>
@@ -344,19 +347,21 @@ export function EventsTab({ project_id, objective_id }: Props) {
 
       {isLoading && (
         <div className="text-muted-foreground text-sm py-2">
-          Loading events...
+          {t('events.loading')}
         </div>
       )}
 
       {isError && (
         <div className="text-destructive text-sm py-2">
-          Error loading events: {(error as Error)?.message || 'Unknown error'}
+          {t('events.loadError', {
+            message: (error as Error)?.message || t('events.unknownError'),
+          })}
         </div>
       )}
 
       {!isLoading && !isError && !groups.length && (
         <div className="text-muted-foreground text-sm py-2">
-          No events found
+          {t('events.empty')}
         </div>
       )}
 
@@ -428,7 +433,7 @@ export function EventsTab({ project_id, objective_id }: Props) {
                     </div>
                   ))}
                   {group.runRationale
-                    ? `\n\nOutcome: ${group.runRationale}`
+                    ? `\n\n${t('events.outcome', { text: group.runRationale })}`
                     : ''}
                 </div>
               )}
@@ -443,7 +448,7 @@ export function EventsTab({ project_id, objective_id }: Props) {
           disabled={isFetchingNextPage}
           onClick={() => void fetchNextPage()}
         >
-          Load more ({remaining} remaining)
+          {t('events.loadMore', { count: remaining })}
         </button>
       )}
     </div>

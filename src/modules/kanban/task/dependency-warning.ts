@@ -10,7 +10,7 @@ import { getTask } from '../../../db.js';
 import { logger } from '../../../logger.js';
 import { runGitInRepo, taskUsesBranch } from '../../../lib/git-ops.js';
 import { appendTaskMessage } from '../../transcripts/transcript-store.js';
-import { broadcast } from '../../objectives/ws-events.js';
+import { broadcast } from '../../../ws-events.js';
 import { findStage, getGroupStages } from '../stages.js';
 import { taskSandboxGitRunner } from './pipeline.js';
 

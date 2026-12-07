@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Star } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { formatDuration, formatRelativeTime } from '@/lib/utils';
@@ -42,7 +43,7 @@ function statusDotClass(status: string) {
   }
   if (status === 'blocked') return 'bg-amber-600 dark:bg-amber-500';
   if (status === 'running' || status === 'finalizing') {
-    return 'bg-blue-600 dark:bg-blue-500 animate-pulse';
+    return 'bg-blue-600 dark:bg-blue-500';
   }
   if (status === 'stopped') return 'bg-yellow-700 dark:bg-yellow-500';
   return 'bg-red-600 dark:bg-red-500';
@@ -57,6 +58,7 @@ export function RunHistoryEntryPresentation({
   details?: ReactNode;
   metrics?: ReactNode;
 }) {
+  const { t } = useTranslation('task-detail');
   const model = run.modelName || run.model;
   return (
     <>
@@ -64,7 +66,9 @@ export function RunHistoryEntryPresentation({
       <div className="flex flex-col gap-1 text-[11px] text-muted-foreground">
         {model && (
           <div className="flex items-center gap-1 min-w-0">
-            <span className="font-semibold shrink-0">Model:</span>
+            <span className="font-semibold shrink-0">
+              {t('runHistoryEntry.model')}
+            </span>
             <span
               className="font-mono text-[10px] text-foreground/80 truncate"
               title={model}
@@ -77,7 +81,10 @@ export function RunHistoryEntryPresentation({
         {metrics ??
           (run.tokenTotal != null && (
             <div className="tabular-nums">
-              ~{run.tokenTotal.toLocaleString()} tokens
+              {t('runHistoryEntry.tokens', {
+                count: run.tokenTotal,
+                tokens: run.tokenTotal.toLocaleString(),
+              })}
             </div>
           ))}
         {run.error && (
@@ -112,13 +119,18 @@ export function RunHistoryEntryHeader({
   /** The run id is secondary: callers may show it on a lower line instead. */
   showId?: boolean;
 }) {
+  const { t } = useTranslation('task-detail');
   return (
     <div className="mb-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
         <span
           className={`size-2 rounded-full shrink-0 ${statusDotClass(run.status)}`}
         />
-        <span className="text-xs font-medium capitalize">{run.status}</span>
+        <span className="text-xs font-medium capitalize">
+          {t(`runHistoryEntry.status.${run.status}`, {
+            defaultValue: run.status,
+          })}
+        </span>
         {lead}
         {detail}
         <span className="shrink-0 text-xs text-muted-foreground">
@@ -127,7 +139,7 @@ export function RunHistoryEntryHeader({
         {showId && (
           <span
             className="ml-1 max-w-[140px] truncate font-mono text-[11px] text-muted-foreground"
-            title={`Run id: ${run.id}`}
+            title={t('runHistoryEntry.runIdTitle', { id: run.id })}
           >
             {run.id}
           </span>
@@ -136,7 +148,10 @@ export function RunHistoryEntryHeader({
       <div className="flex shrink-0 items-center gap-2 text-xs tabular-nums">
         {trailing}
         {run.costUsd != null && (
-          <span className={COST_TEXT_CLASS} title="Measured cost for this run">
+          <span
+            className={COST_TEXT_CLASS}
+            title={t('runHistoryEntry.costTitle')}
+          >
             ${run.costUsd.toFixed(4)}
           </span>
         )}
@@ -159,13 +174,14 @@ export function TaskRunHistoryEntryFrame({
   onJump: (runId: string) => void;
   children: ReactNode;
 }) {
+  const { t } = useTranslation('task-detail');
   return (
     <div
       data-ui="task-run-history-entry"
       data-run-id={run.id}
       role="button"
       tabIndex={0}
-      title="Jump to this run in chat"
+      title={t('runHistoryEntry.jumpTitle')}
       onClick={() => onJump(run.id)}
       onKeyDown={(event) => {
         if (event.key === 'Enter' || event.key === ' ') {
@@ -181,13 +197,14 @@ export function TaskRunHistoryEntryFrame({
 }
 
 export function TaskRunReviewScore({ score }: { score: number | null }) {
+  const { t } = useTranslation('task-detail');
   if (score == null) return null;
   return (
     <Badge
       data-ui="task-run-review-score"
       variant="outline"
       className="text-[11px] h-4 px-1 gap-0.5 text-amber-700 border-amber-600 dark:text-amber-500 dark:border-amber-500/30"
-      title="Review score"
+      title={t('runHistoryEntry.reviewScoreTitle')}
     >
       <Star className="size-2.5" />
       {score}

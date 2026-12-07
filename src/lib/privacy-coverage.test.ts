@@ -71,7 +71,6 @@ const EGRESS_ALLOWLIST: Record<string, string> = {
     'exempt: CarapaBox admin API provider-account listing (local service, no project content)',
   'src/service-watcher.ts': 'exempt: local service health checks',
   'src/modules/build-info/tools.ts': 'exempt: local service version lookup',
-  'src/modules/gitnexus/tools.ts': 'exempt: local gitnexus-hub service',
   'src/modules/tts/synthesizer.ts': 'exempt: local TTS service',
   'src/modules/tts/voice-styles.ts': 'exempt: local TTS service',
   'src/modules/push/fcm-sender.ts':

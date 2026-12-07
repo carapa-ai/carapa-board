@@ -2,7 +2,7 @@
  * authenticated WebSocket; browser-detected phrases go directly to the warm
  * GPU transcription endpoint and return as stable finals. */
 import type { CarapaModule } from '../types.js';
-import { WHISPER_CONFIGURED, WHISPER_MODEL } from '../whisper/config.js';
+import { WHISPER_CONFIGURED, WHISPER_MODEL } from '../../lib/whisper-config.js';
 import { getLiveVoiceRouter } from './routes.js';
 import { LIVE_STT_API_URL, LIVE_STT_MODEL } from './config.js';
 import { closeLiveVoiceWebSocketServer } from './streaming.js';

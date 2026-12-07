@@ -20,7 +20,6 @@ function Harness() {
           setForm,
           project_id: 'p',
           config: undefined,
-          gitNexusRepos: undefined,
           savedProjectSettings: undefined,
           pushSettingsChanged: false,
           isPushing: false,

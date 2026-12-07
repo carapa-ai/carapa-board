@@ -5,7 +5,7 @@ import {
   getConversation,
 } from '../db.js';
 import { chatEventScope } from '../modules/chat/conversation-scope.js';
-import { broadcast } from '../modules/objectives/ws-events.js';
+import { broadcast } from '../ws-events.js';
 import { logger } from '../logger.js';
 import { abortChatAgentWatcher } from './process.js';
 import { interruptRun } from './stall-registry.js';

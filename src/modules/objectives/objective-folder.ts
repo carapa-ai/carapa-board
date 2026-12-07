@@ -150,11 +150,7 @@ export async function writeObjectiveContext(
  * Awaits the brain response so the caller can broadcast only after the dashboard exists.
  * Returns the outcome with a human-readable reason on failure (never throws).
  *
- * project_id is sent to the brain only when the brain's GROUP_DIR is a superset
- * of this project's folder (i.e. the brain serves multiple projects):
- *   - Main brain (serves all groups) → send project_id
- *   - Parent brain where this project is a child → send project_id
- *   - Project's own brain (GROUP_DIR = project folder) → omit project_id
+ * Always send project_id so the brain can associate the objective with its project.
  */
 export type ObjectiveInitResult = { ok: true } | { ok: false; reason: string };
 
@@ -190,10 +186,7 @@ async function runObjectiveFolderInit(
     headers['Authorization'] = `Bearer ${authToken}`;
   }
 
-  const brainProjectId = parentId ? project_id : undefined;
-
-  const body: Record<string, unknown> = { objective_id };
-  if (brainProjectId) body.project_id = brainProjectId;
+  const body: Record<string, unknown> = { objective_id, project_id };
   if (objective) {
     const eventRuntime = resolveObjectiveAgentRuntime(
       group as RegisteredGroup | undefined,

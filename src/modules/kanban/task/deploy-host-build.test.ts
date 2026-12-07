@@ -1,13 +1,21 @@
 import {
   afterAll,
+  afterEach,
   beforeAll,
   beforeEach,
   describe,
   expect,
   test,
+  spyOn,
 } from 'bun:test';
 import fs from 'fs';
-import { createTask, getTask, initDatabase } from '../../../db.js';
+import {
+  createTask,
+  getTask,
+  initDatabase,
+  setDeployBuildCommit,
+} from '../../../db.js';
+import { getSandboxClient } from '../../../lib/mcp-client.js';
 import { getGroupDir } from '../../../group-dir.js';
 import { taskFixture, truncateTestDb } from '../../../test-helpers.js';
 import type { RegisteredGroup } from '../../../types.js';
@@ -48,6 +56,13 @@ beforeAll(async () => {
 });
 beforeEach(async () => {
   await truncateTestDb();
+  spyOn(getSandboxClient(), 'sandboxGit').mockResolvedValue({
+    isError: true,
+    stdout: '',
+  } as any);
+});
+afterEach(() => {
+  (getSandboxClient().sandboxGit as any).mockRestore?.();
 });
 afterAll(() => {
   fs.rmSync(getGroupDir(project), { recursive: true, force: true });
@@ -237,4 +252,275 @@ describe('host build recovery after restart', () => {
 
 test('deploy_host_build is pipeline-owned', () => {
   expect(isPipelineOwnedValueKey(DEPLOY_HOST_BUILD_KEY)).toBe(true);
+});
+
+describe('commit-aware task deployment', () => {
+  const commit = '0123456789abcdef0123456789abcdef01234567';
+
+  test('shares an in-flight build and skips the commit after success', async () => {
+    const git = spyOn(getSandboxClient(), 'sandboxGit').mockResolvedValue({
+      isError: false,
+      stdout: commit,
+    } as any);
+    try {
+      const tasks = await Promise.all(
+        [0, 1, 2].map(() =>
+          createTask(taskFixture({ project_id: project, status: 'deploy' })),
+        ),
+      );
+      let calls = 0;
+      let release!: () => void;
+      let queued!: () => void;
+      const ready = new Promise<void>((resolve) => {
+        queued = resolve;
+      });
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const callTool = async (name: string) => {
+        if (name === 'build_service') {
+          calls++;
+          return {
+            isError: false,
+            stdout: JSON.stringify({ status: 'queued', requestedAt: 'shared' }),
+          };
+        }
+        queued();
+        await gate;
+        return { isError: false, stdout: succeeded };
+      };
+      const options = {
+        skipMerge: true,
+        notifyLifecycle: async () => {},
+        hostBuild: { callTool, sleep: async () => {} },
+      };
+      const first = triggerDeploy(tasks[0]!, group, options);
+      await ready;
+      const second = triggerDeploy(tasks[1]!, group, options);
+      while (
+        !(await getTask(tasks[1]!.id))?.custom_values?.[DEPLOY_HOST_BUILD_KEY]
+      )
+        await Bun.sleep(1);
+      expect(calls).toBe(1);
+      release();
+      await Promise.all([first, second]);
+      expect((await getTask(tasks[0]!.id))?.completed_at).toBeTruthy();
+      expect((await getTask(tasks[1]!.id))?.completed_at).toBeTruthy();
+      await triggerDeploy(tasks[2]!, group, options);
+      expect(calls).toBe(1);
+      expect((await getTask(tasks[2]!.id))?.completed_at).toBeTruthy();
+      expect(
+        readTaskMessages(project, tasks[2]!.id).some((m) =>
+          m.content.includes('Already built at 0123456; no build needed'),
+        ),
+      ).toBe(true);
+    } finally {
+      git.mockRestore();
+    }
+  });
+
+  test('a failed build is retried at the same commit', async () => {
+    const git = spyOn(getSandboxClient(), 'sandboxGit').mockResolvedValue({
+      isError: false,
+      stdout: commit,
+    } as any);
+    try {
+      let calls = 0;
+      const callTool = async (name: string) => {
+        if (name === 'build_service') {
+          calls++;
+          return {
+            isError: false,
+            stdout: JSON.stringify({
+              status: 'queued',
+              requestedAt: `req-${calls}`,
+            }),
+          };
+        }
+        return {
+          isError: false,
+          stdout: JSON.stringify({
+            state: calls === 1 ? 'failed' : 'succeeded',
+            exitCode: calls === 1 ? 1 : 0,
+          }),
+        };
+      };
+      const options = {
+        skipMerge: true,
+        notifyLifecycle: async () => {},
+        hostBuild: { callTool, sleep: async () => {} },
+      };
+      const first = await createTask(
+        taskFixture({ project_id: project, status: 'deploy' }),
+      );
+      const second = await createTask(
+        taskFixture({ project_id: project, status: 'deploy' }),
+      );
+      await triggerDeploy(first, group, options);
+      await triggerDeploy(second, group, options);
+      expect(calls).toBe(2);
+      expect((await getTask(first.id))?.status).toBe('failed');
+      expect((await getTask(second.id))?.completed_at).toBeTruthy();
+    } finally {
+      git.mockRestore();
+    }
+  });
+
+  test('a failed rebuild of the last successful commit is retried', async () => {
+    const otherCommit = 'abcdefabcdefabcdefabcdefabcdefabcdefabcd';
+    const git = spyOn(getSandboxClient(), 'sandboxGit').mockResolvedValue({
+      isError: false,
+      stdout: otherCommit,
+    } as any);
+    try {
+      await setDeployBuildCommit('carapa-board', commit);
+      let started!: () => void;
+      let finish!: () => void;
+      const ready = new Promise<void>((resolve) => {
+        started = resolve;
+      });
+      const gate = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      const tasks = await Promise.all(
+        [0, 1, 2].map(() =>
+          createTask(taskFixture({ project_id: project, status: 'deploy' })),
+        ),
+      );
+      const other = triggerDeploy(tasks[0]!, group, {
+        skipMerge: true,
+        notifyLifecycle: async () => {},
+        buildService: async () => {
+          started();
+          await gate;
+          return { isError: true, stdout: 'failed' };
+        },
+      });
+      await ready;
+      git.mockResolvedValue({ isError: false, stdout: commit } as any);
+      let calls = 0;
+      const options = {
+        skipMerge: true,
+        notifyLifecycle: async () => {},
+        buildService: async () => {
+          calls++;
+          return { isError: true, stdout: 'failed' };
+        },
+      };
+      await triggerDeploy(tasks[1]!, group, options);
+      finish();
+      await other;
+      await triggerDeploy(tasks[2]!, group, options);
+      expect(calls).toBe(2);
+    } finally {
+      git.mockRestore();
+    }
+  });
+
+  test('recovery settles every card carrying a shared host receipt', async () => {
+    const tasks = await Promise.all(
+      [0, 1].map(() =>
+        createTask(
+          taskFixture({
+            project_id: project,
+            status: 'deploy',
+            custom_values: {
+              [DEPLOY_HOST_BUILD_KEY]: JSON.stringify({
+                ...request,
+                queuedAt: 1000,
+                commit,
+              }),
+            },
+          }),
+        ),
+      ),
+    );
+    let calls = 0;
+    await Promise.all(
+      await recoverPendingHostBuilds({
+        groups: () => [group],
+        now: () => 2000,
+        sleep: async () => {},
+        callTool: async (name) => {
+          expect(name).toBe('build_service_status');
+          calls++;
+          return { isError: false, stdout: succeeded };
+        },
+        notifyLifecycle: async () => {},
+      }),
+    );
+    expect(calls).toBe(1);
+    for (const task of tasks) {
+      expect((await getTask(task.id))?.completed_at).toBeTruthy();
+      expect(
+        (await getTask(task.id))?.custom_values?.[DEPLOY_HOST_BUILD_KEY],
+      ).toBeUndefined();
+    }
+  });
+
+  test('a deploy joins a host build while recovery is polling it', async () => {
+    const git = spyOn(getSandboxClient(), 'sandboxGit').mockResolvedValue({
+      isError: false,
+      stdout: commit,
+    } as any);
+    try {
+      const first = await createTask(
+        taskFixture({
+          project_id: project,
+          status: 'deploy',
+          custom_values: {
+            [DEPLOY_HOST_BUILD_KEY]: JSON.stringify({
+              ...request,
+              queuedAt: Date.now(),
+              commit,
+            }),
+          },
+        }),
+      );
+      const second = await createTask(
+        taskFixture({ project_id: project, status: 'deploy' }),
+      );
+      let release!: () => void;
+      let started!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const ready = new Promise<void>((resolve) => {
+        started = resolve;
+      });
+      let builds = 0;
+      const callTool = async (name: string) => {
+        if (name === 'build_service') {
+          builds++;
+          throw new Error('unexpected build');
+        }
+        started();
+        await gate;
+        return { isError: false, stdout: succeeded };
+      };
+      const resumed = await recoverPendingHostBuilds({
+        groups: () => [group],
+        sleep: async () => {},
+        callTool,
+        notifyLifecycle: async () => {},
+      });
+      await ready;
+      const joined = triggerDeploy(second, group, {
+        skipMerge: true,
+        hostBuild: { callTool, sleep: async () => {} },
+        notifyLifecycle: async () => {},
+      });
+      while (
+        !(await getTask(second.id))?.custom_values?.[DEPLOY_HOST_BUILD_KEY]
+      )
+        await Bun.sleep(1);
+      release();
+      await Promise.all([...resumed, joined]);
+      expect(builds).toBe(0);
+      expect((await getTask(first.id))?.completed_at).toBeTruthy();
+      expect((await getTask(second.id))?.completed_at).toBeTruthy();
+    } finally {
+      git.mockRestore();
+    }
+  });
 });

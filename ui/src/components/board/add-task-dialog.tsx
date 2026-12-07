@@ -1,4 +1,5 @@
 import { useState, useMemo, useRef, useEffect, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Dialog,
   DialogClose,
@@ -68,6 +69,7 @@ interface AddTaskDialogProps {
 }
 
 export function AddTaskDialog({ project_id }: AddTaskDialogProps) {
+  const { t } = useTranslation('board');
   const open = useStore((s) => s.addDialogOpen);
   const setOpen = useStore((s) => s.setAddDialogOpen);
   const createMutation = useCreateTask(project_id);
@@ -292,10 +294,10 @@ export function AddTaskDialog({ project_id }: AddTaskDialogProps) {
       >
         <DialogClose
           className="absolute right-3 top-3 z-20 rounded-xs opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none"
-          title="Close"
+          title={t('common:close')}
         >
           <X className="size-4" />
-          <span className="sr-only">Close</span>
+          <span className="sr-only">{t('common:close')}</span>
         </DialogClose>
 
         {/* Header */}
@@ -305,11 +307,9 @@ export function AddTaskDialog({ project_id }: AddTaskDialogProps) {
             className="order-0 shrink-0 space-y-2 border-b border-border px-4 pt-4 pb-3"
           >
             <div className="flex items-center gap-2 pr-8">
-              <DialogTitle>Add Task</DialogTitle>
+              <DialogTitle>{t('addDialog.title')}</DialogTitle>
             </div>
-            <DialogDescription>
-              Create a new task for this project.
-            </DialogDescription>
+            <DialogDescription>{t('addDialog.description')}</DialogDescription>
           </div>
         </DialogHeader>
 
@@ -322,6 +322,13 @@ export function AddTaskDialog({ project_id }: AddTaskDialogProps) {
               projectId={project_id}
               catalog={runtimeCatalog}
               value={runtimeSelection}
+              runtimeLabel={t('addDialog.runtime.label')}
+              defaultRuntimeLabel={t('addDialog.runtime.default')}
+              modelLabel={t('addDialog.runtime.model')}
+              reasoningLabel={t('addDialog.runtime.reasoning')}
+              reasoningEmptyLabel={t('addDialog.runtime.inheritReasoning')}
+              presetLabel={t('addDialog.runtime.preset')}
+              unavailableSuffix={t('addDialog.runtime.unavailableSuffix')}
               onChange={(next) => {
                 setRuntimeSelection(next);
                 if (!next) setRuntimeSelectionStage(null);
@@ -344,7 +351,7 @@ export function AddTaskDialog({ project_id }: AddTaskDialogProps) {
                 data-ui="add-task-runtime-catalog-loading"
               >
                 <Loader2 className="size-4 animate-spin" />
-                Loading runtimes…
+                {t('addDialog.loadingRuntimes')}
               </p>
             ) : !runtimeCatalog && runtimeCatalogError ? (
               <div
@@ -352,7 +359,7 @@ export function AddTaskDialog({ project_id }: AddTaskDialogProps) {
                 data-ui="add-task-runtime-catalog-error"
               >
                 <p role="alert" className="text-sm text-destructive">
-                  Couldn't load runtimes.
+                  {t('addDialog.loadRuntimesError')}
                 </p>
                 <Button
                   type="button"
@@ -360,13 +367,14 @@ export function AddTaskDialog({ project_id }: AddTaskDialogProps) {
                   size="sm"
                   onClick={() => void refetchRuntimeCatalog()}
                 >
-                  Retry
+                  {t('common:retry')}
                 </Button>
               </div>
             ) : null}
           </div>
           <AbVariantSelect
             suffixes={variantSuffixes}
+            project={project}
             selected={abVariants}
             onChange={setAbVariants}
             stageType={initialStageType}
@@ -375,11 +383,11 @@ export function AddTaskDialog({ project_id }: AddTaskDialogProps) {
           />
           <div className="space-y-2">
             <label className="text-sm font-medium" htmlFor="task-title">
-              Title
+              {t('addDialog.fields.title')}
             </label>
             <Input
               id="task-title"
-              placeholder="Task title"
+              placeholder={t('addDialog.fields.titlePlaceholder')}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && handleCreate(false)}
@@ -389,11 +397,11 @@ export function AddTaskDialog({ project_id }: AddTaskDialogProps) {
 
           <div className="space-y-2">
             <label className="text-sm font-medium" htmlFor="task-desc">
-              Description
+              {t('addDialog.fields.description')}
             </label>
             <Textarea
               id="task-desc"
-              placeholder="Describe what the agent should do… (paste screenshots with Ctrl+V or use the paperclip)"
+              placeholder={t('addDialog.fields.descriptionPlaceholder')}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               onPaste={handlePaste}
@@ -426,7 +434,7 @@ export function AddTaskDialog({ project_id }: AddTaskDialogProps) {
                 type="button"
                 variant="ghost"
                 size="icon-sm"
-                aria-label="Attach files"
+                aria-label={t('addDialog.attachFiles')}
                 data-ui="add-task-attach-button"
                 onClick={() => fileInputRef.current?.click()}
               >
@@ -439,11 +447,11 @@ export function AddTaskDialog({ project_id }: AddTaskDialogProps) {
           {objectivesError && objectives.length === 0 ? (
             <div className="space-y-2" data-ui="add-task-objectives-error">
               <label className="text-sm font-medium">
-                Objective (optional)
+                {t('addDialog.fields.objective')}
               </label>
               <div className="flex items-center gap-3">
                 <p role="alert" className="text-sm text-destructive">
-                  Couldn't load objectives.
+                  {t('addDialog.loadObjectivesError')}
                 </p>
                 <Button
                   type="button"
@@ -451,7 +459,7 @@ export function AddTaskDialog({ project_id }: AddTaskDialogProps) {
                   size="sm"
                   onClick={() => void refetchObjectives()}
                 >
-                  Retry
+                  {t('common:retry')}
                 </Button>
               </div>
             </div>
@@ -459,7 +467,7 @@ export function AddTaskDialog({ project_id }: AddTaskDialogProps) {
             objectives.length > 0 && (
               <div className="space-y-2">
                 <label className="text-sm font-medium">
-                  Objective (optional)
+                  {t('addDialog.fields.objective')}
                 </label>
                 <div className="flex items-center gap-1.5 flex-wrap">
                   <Button
@@ -469,7 +477,7 @@ export function AddTaskDialog({ project_id }: AddTaskDialogProps) {
                     onClick={() => setObjectiveId(null)}
                   >
                     <Target className="size-3" />
-                    None
+                    {t('addDialog.objectiveNone')}
                   </Button>
                   {objectives.map((obj) => (
                     <Button
@@ -489,7 +497,9 @@ export function AddTaskDialog({ project_id }: AddTaskDialogProps) {
           )}
 
           <div className="space-y-2">
-            <label className="text-sm font-medium">Depends on (optional)</label>
+            <label className="text-sm font-medium">
+              {t('addDialog.fields.dependsOn')}
+            </label>
             <div className="flex flex-col gap-2">
               <DropdownMenu
                 onOpenChange={(open) => {
@@ -501,8 +511,8 @@ export function AddTaskDialog({ project_id }: AddTaskDialogProps) {
                     <span className="flex items-center gap-1.5 text-muted-foreground">
                       <LinkIcon className="size-3.5 shrink-0" />
                       {dependsOnIds.length > 0
-                        ? 'Add another dependency…'
-                        : 'Select dependency…'}
+                        ? t('addDialog.dependencies.addAnother')
+                        : t('addDialog.dependencies.select')}
                     </span>
                   </FieldTrigger>
                 </DropdownMenuTrigger>
@@ -518,7 +528,7 @@ export function AddTaskDialog({ project_id }: AddTaskDialogProps) {
                   }}
                 >
                   <DropdownMenuLabel className="flex items-center justify-between pb-1">
-                    <span>Project Tasks</span>
+                    <span>{t('addDialog.dependencies.projectTasks')}</span>
                     <Button
                       variant="ghost"
                       size="icon-xs"
@@ -532,8 +542,8 @@ export function AddTaskDialog({ project_id }: AddTaskDialogProps) {
                       }}
                       title={
                         showOnlyActive
-                          ? 'Showing only current tasks'
-                          : 'Showing all tasks'
+                          ? t('addDialog.dependencies.showingCurrent')
+                          : t('addDialog.dependencies.showingAll')
                       }
                     >
                       <Filter className="size-3" />
@@ -543,7 +553,8 @@ export function AddTaskDialog({ project_id }: AddTaskDialogProps) {
                     <SearchInput
                       compact
                       ref={searchInputRef}
-                      placeholder="Search tasks..."
+                      placeholder={t('search.placeholder')}
+                      clearLabel={t('search.clear')}
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
                       onKeyDown={(e) => {
@@ -572,7 +583,7 @@ export function AddTaskDialog({ project_id }: AddTaskDialogProps) {
                         className="text-muted-foreground italic"
                       >
                         <X className="size-3 mr-1.5" />
-                        Clear all
+                        {t('addDialog.dependencies.clearAll')}
                       </DropdownMenuItem>
                     )}
                     {filteredTasks.map((f) => (
@@ -597,10 +608,12 @@ export function AddTaskDialog({ project_id }: AddTaskDialogProps) {
                     ))}
                     {filteredTasks.length === 0 && (
                       <div className="px-2 py-3 text-xs text-muted-foreground text-center italic">
-                        No tasks found matching "{searchQuery}"
+                        {t('addDialog.dependencies.noMatches', {
+                          query: searchQuery,
+                        })}
                         {showOnlyActive && (
                           <p className="mt-1 text-[10px]">
-                            Try disabling "Current Only" filter
+                            {t('addDialog.dependencies.tryDisablingFilter')}
                           </p>
                         )}
                       </div>
@@ -627,7 +640,9 @@ export function AddTaskDialog({ project_id }: AddTaskDialogProps) {
                         type="button"
                         onClick={() => removeDependency(dep.id)}
                         className="shrink-0 inline-flex min-h-6 min-w-6 items-center justify-center"
-                        aria-label={`Remove dependency ${dep.title}`}
+                        aria-label={t('addDialog.dependencies.remove', {
+                          title: dep.title,
+                        })}
                       >
                         <X className="size-2.5 hover:text-destructive" />
                       </button>
@@ -644,7 +659,7 @@ export function AddTaskDialog({ project_id }: AddTaskDialogProps) {
                 className="text-sm font-medium"
                 htmlFor="task-execute-stage"
               >
-                Execute in stage
+                {t('addDialog.fields.executeStage')}
               </label>
               <Select
                 id="task-execute-stage"
@@ -665,7 +680,7 @@ export function AddTaskDialog({ project_id }: AddTaskDialogProps) {
 
           <div className="space-y-2">
             <label className="text-sm font-medium" htmlFor="task-priority">
-              Priority
+              {t('addDialog.fields.priority')}
             </label>
             <Select
               id="task-priority"
@@ -673,8 +688,10 @@ export function AddTaskDialog({ project_id }: AddTaskDialogProps) {
               onValueChange={(nextValue) => setPriorityMode(nextValue)}
               className="w-full"
             >
-              <SelectItem value="next">Next in line</SelectItem>
-              <SelectItem value="top">Top priority</SelectItem>
+              <SelectItem value="next">
+                {t('addDialog.priority.next')}
+              </SelectItem>
+              <SelectItem value="top">{t('addDialog.priority.top')}</SelectItem>
             </Select>
           </div>
         </div>
@@ -688,20 +705,20 @@ export function AddTaskDialog({ project_id }: AddTaskDialogProps) {
             onClick={() => handleOpenChange(false)}
             disabled={busy}
           >
-            Cancel
+            {t('common:cancel')}
           </Button>
           <Button
             variant="secondary"
             onClick={() => handleCreate(false)}
             disabled={!title.trim() || busy}
           >
-            Create
+            {t('addDialog.create')}
           </Button>
           <Button
             onClick={() => handleCreate(true)}
             disabled={!title.trim() || busy}
           >
-            Create & Execute
+            {t('addDialog.createAndExecute')}
           </Button>
         </DialogFooter>
       </DialogContent>

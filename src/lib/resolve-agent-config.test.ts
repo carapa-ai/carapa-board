@@ -4,6 +4,7 @@ import {
   getResolvedAgentConfig as getResolvedAgentConfigWithDefaults,
   getResolvedRuntimeConfig as getResolvedRuntimeConfigWithDefaults,
   resolveSessionAgentKey as resolveSessionAgentKeyWithDefaults,
+  resolveConversationRuntimeSelection,
   type ResolveAgentConfigDependencies,
 } from './resolve-agent-config.js';
 
@@ -122,6 +123,36 @@ const group: RegisteredGroup = {
     chatRuntimeSelection: { harnessId: 'direct', modelId: 'gemma4-12b' },
   },
 };
+
+describe('personal conversation runtime precedence', () => {
+  test('preserves explicit and project selections ahead of user defaults', () => {
+    const requested = { harnessId: 'direct', modelId: 'requested' };
+    const stored = { harnessId: 'direct', modelId: 'stored' };
+    const project = { harnessId: 'direct', modelId: 'project' };
+    const user = { harnessId: 'direct', modelId: 'user' };
+    expect(
+      resolveConversationRuntimeSelection(
+        requested,
+        stored,
+        null,
+        project,
+        user,
+      ),
+    ).toEqual(requested);
+    expect(
+      resolveConversationRuntimeSelection(null, stored, null, project, user),
+    ).toEqual(stored);
+    expect(
+      resolveConversationRuntimeSelection(null, null, null, project, user),
+    ).toBeUndefined();
+    expect(
+      resolveConversationRuntimeSelection(null, null, null, null, user),
+    ).toEqual(user);
+    expect(
+      resolveConversationRuntimeSelection(null, null, 'legacy', null, user),
+    ).toBeUndefined();
+  });
+});
 
 describe('getResolvedAgentConfig', () => {
   test('resolves an explicit materialized runtime', () => {

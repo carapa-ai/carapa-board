@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import {
   Bell,
   CircleHelp,
@@ -51,6 +52,7 @@ function notificationIcon(it: UnreadNotification) {
 // triggers the server-side `notification_acked` WS event and invalidates the
 // unread query. "Dismiss all" acks just the notifications listed here.
 export function UnreadBell() {
+  const { t } = useTranslation('misc');
   const qc = useQueryClient();
   const { bellNotifications } = useAttentionPartition();
   const { isPending, isError, refetch } = useUnreadNotifications();
@@ -72,12 +74,21 @@ export function UnreadBell() {
   }, [qc]);
 
   const count = items.length;
+  // Confirmations (mcp_elicitation) are answered in the overlay, not dismissed
+  // here, so "Dismiss all" is only meaningful when other items remain.
+  const hasDismissable = items.some((it) => it.kind !== 'mcp_elicitation');
   const badgeText = count > 99 ? '99+' : String(count);
 
   const dismissAll = async () => {
     if (dismissingAll || count === 0) return;
     const previous = qc.getQueryData<UnreadData>(queryKeys.unreadNotifications);
-    const ids = items.map((it) => it.id);
+    const ids = items
+      .filter((it) => it.kind !== 'mcp_elicitation')
+      .map((it) => it.id);
+    if (ids.length === 0) {
+      setDismissingAll(false);
+      return;
+    }
     const idSet = new Set(ids);
     setDismissingAll(true);
     qc.setQueryData<UnreadData>(
@@ -94,7 +105,12 @@ export function UnreadBell() {
     } catch (error) {
       if (previous) qc.setQueryData(queryKeys.unreadNotifications, previous);
       toast.error(
-        `Failed to dismiss notifications: ${error instanceof Error ? error.message : 'unknown error'}`,
+        t('notifications.dismissFailed', {
+          error:
+            error instanceof Error
+              ? error.message
+              : t('notifications.unknownError'),
+        }),
       );
     } finally {
       setDismissingAll(false);
@@ -106,18 +122,18 @@ export function UnreadBell() {
     openNotification(it.id);
   };
 
+  const bellLabel = count
+    ? t('notifications.bellCount', { count })
+    : t('notifications.bellTitle');
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
-        <Tooltip
-          content={`Notifications${count ? `: ${count} items` : ''}`}
-          side="bottom"
-        >
+        <Tooltip content={bellLabel} side="bottom">
           <Button
             variant="ghost"
             size="icon-xs"
-            aria-label={`Notifications${count ? `: ${count} items` : ''}`}
-            className="relative max-md:size-8 md:h-8 md:w-8"
+            aria-label={bellLabel}
+            className="relative max-md:size-9 md:h-8 md:w-8"
           >
             <Bell className="size-4" />
             {count > 0 && (
@@ -138,51 +154,58 @@ export function UnreadBell() {
         className="w-80 max-w-[calc(100vw-1rem)]"
         data-ui="notification-menu"
       >
-        <DropdownMenuLabel>Notifications</DropdownMenuLabel>
-        {(count > 0 || dismissingAll) && (
-          <DropdownMenuItem
-            disabled={dismissingAll}
-            onSelect={(event) => {
-              event.preventDefault();
-              void dismissAll();
-            }}
-          >
-            {dismissingAll ? 'Dismissing…' : 'Dismiss all'}
-          </DropdownMenuItem>
-        )}
+        <div className="flex items-center justify-between gap-2 px-2 py-1.5">
+          <DropdownMenuLabel className="p-0">
+            {t('notifications.bellTitle')}
+          </DropdownMenuLabel>
+          {(hasDismissable || dismissingAll) && (
+            <DropdownMenuItem
+              disabled={dismissingAll}
+              className="h-auto px-1.5 py-0.5 text-xs text-muted-foreground hover:text-foreground"
+              onSelect={(event) => {
+                event.preventDefault();
+                void dismissAll();
+              }}
+            >
+              {dismissingAll
+                ? t('notifications.dismissing')
+                : t('notifications.dismissAll')}
+            </DropdownMenuItem>
+          )}
+        </div>
         <DropdownMenuSeparator />
         {items.length === 0 && isPending ? (
           <div
             role="status"
             className="px-2 py-6 text-center text-xs text-muted-foreground"
           >
-            Loading notifications…
+            {t('notifications.loadingList')}
           </div>
         ) : items.length === 0 && isError ? (
           <div role="alert" className="px-2 py-4 text-center text-xs">
-            <p className="text-destructive">Could not load notifications</p>
+            <p className="text-destructive">{t('notifications.loadError')}</p>
             <Button
               variant="outline"
               size="xs"
               className="mt-2"
               onClick={() => void refetch()}
             >
-              Retry
+              {t('common:retry')}
             </Button>
           </div>
         ) : items.length === 0 ? (
           <div className="px-2 py-6 text-center text-xs text-muted-foreground">
-            No notifications need your attention
+            {t('notifications.empty')}
           </div>
         ) : (
           <div className="max-h-80 overflow-y-auto overscroll-contain">
             <NotificationGroup
-              label="Needs you"
+              label={t('notifications.needsYou')}
               items={forms}
               onOpen={openFromBell}
             />
             <NotificationGroup
-              label="Updates"
+              label={t('notifications.updates')}
               items={updates}
               onOpen={openFromBell}
             />
@@ -202,6 +225,7 @@ function NotificationGroup({
   items: UnreadNotification[];
   onOpen: (it: UnreadNotification) => void;
 }) {
+  const { t } = useTranslation('misc');
   if (items.length === 0) return null;
   return (
     <div role="group" aria-label={label}>
@@ -235,12 +259,14 @@ function NotificationGroup({
                   needsAnswer ? 'font-semibold' : 'font-medium',
                 )}
               >
-                {it.summary}
+                {it.kind === 'mcp_elicitation'
+                  ? t('notifications.confirmationTitle')
+                  : it.summary}
               </div>
               <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
                 {needsAnswer && (
                   <span className="font-medium text-amber-800 dark:text-amber-300">
-                    Needs your answer
+                    {t('notifications.needsAnswer')}
                   </span>
                 )}
                 <time dateTime={it.created_at}>

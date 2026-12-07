@@ -1,10 +1,17 @@
-import { beforeAll, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { count, eq } from 'drizzle-orm';
 import express from 'express';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
+import { DATA_DIR } from '../../config.js';
 import * as db from '../../db.js';
+import { getGroupDir, readChatTranscriptAsync } from '../../group-dir.js';
+import { effectiveProjectUploadDir } from '../../sandbox/effective-settings.js';
+import { containerArtifactsDir } from '../image-generation/artifact-path.js';
 import {
   ConversationWorktreeTransitionInProgressError,
   createConversation,
@@ -14,7 +21,10 @@ import {
   initDatabase,
   saveChatMessage,
 } from '../../db.js';
-import { insertActiveRun } from '../../db/active-runs.js';
+import {
+  getActiveChatRunsForConversation,
+  insertActiveRun,
+} from '../../db/active-runs.js';
 import { getDefaultRuntimeSelection } from '../../lib/chat-agents.js';
 import { drizzleDbRef } from '../../db/drizzle-client.js';
 import { agentAsks } from '../../db/schema.js';
@@ -36,11 +46,26 @@ import type { McpServerDeps } from '../../mcp/auth.js';
 import * as router from '../push/form-response-router.js';
 import type { StartConversationTurnInput } from '../push/form-response-router.js';
 import {
+  absorbDirectSteeringCandidate,
+  getPendingChatMessages,
+} from '../chat/db-chats.js';
+import {
+  enqueuePersistedDirectFollowup,
+  stopClaimedDirectFollowups,
+} from '../chat/direct-followups.js';
+import {
+  acquireConversationExecutionLease,
+  releaseConversationExecutionLease,
+} from '../chat/conversation-execution-lease.js';
+import {
   failPendingAgentAsk,
   getAgentAsk,
   insertAgentAsk,
 } from './db-agent-asks.js';
-import { settleAgentAsksAfterTurn } from './delivery.js';
+import {
+  settleAgentAsksAfterTurn,
+  type AgentAskDeliveryDeps,
+} from './delivery.js';
 import { createAskProjectAgentTool } from './tools.js';
 
 const ownerId = 'ask-owner';
@@ -66,6 +91,8 @@ const tool = createAskProjectAgentTool({
   now: () => Date.parse('2026-11-04T12:00:00.000Z'),
   isConversationBusy: async (_folder, conversationId) =>
     busyConversations.has(conversationId),
+  isAskTurnRunning: async () => false,
+  steerAskTurn: async () => false,
 });
 const deps = {} as McpServerDeps;
 
@@ -541,10 +568,21 @@ describe('ask_project_agent', () => {
     expect(message.senderUserId).toBeFalsy();
     expect(started.at(-1)).toMatchObject({ conversation_id: humanChat.id });
 
-    // An ask is pending on it now.
-    await expect(ask(humanChat.id)).rejects.toThrow(/pending ask/);
-    // Settle it so later tests are unaffected.
+    // An ask is pending on it now; the same caller asking again is a
+    // follow-up, queued as the next ask of the conversation.
+    const followUp = await ask(humanChat.id);
+    expect(followUp).toMatchObject({
+      conversation_id: humanChat.id,
+      delivery: 'queued',
+    });
+    expect(followUp.ask_id).not.toBe(result.ask_id);
+    expect(await getAgentAsk(followUp.ask_id)).toMatchObject({
+      status: 'queued',
+      targetConversationId: humanChat.id,
+    });
+    // Settle both so later tests are unaffected.
     await failPendingAgentAsk(result.ask_id, 'test');
+    await failPendingAgentAsk(followUp.ask_id, 'test');
   });
 
   test('routes an ask to an objective chat of the target project only', async () => {
@@ -913,5 +951,791 @@ describe('ask_project_agent', () => {
     expect((await getConversations(targetId, 100)).length).toBe(conversations);
     expect(await countAsks(mainId)).toBe(asks);
     expect(started.length).toBe(startedBefore);
+  });
+
+  describe('files', () => {
+    const callerArtifacts = () => `${getGroupDir(mainId)}/artifacts`;
+    const uploadDir = () =>
+      effectiveProjectUploadDir(getGroupByFolder(targetId)!, DATA_DIR);
+    const uploads = () =>
+      fs.existsSync(uploadDir()) ? fs.readdirSync(uploadDir()) : [];
+    afterEach(() =>
+      fs.rmSync(callerArtifacts(), { recursive: true, force: true }),
+    );
+
+    test('copies files of the caller artifacts into the target upload directory and attaches them', async () => {
+      fs.mkdirSync(`${callerArtifacts()}/reports`, { recursive: true });
+      fs.writeFileSync(`${callerArtifacts()}/reports/notes.txt`, 'hello');
+      fs.writeFileSync(`${callerArtifacts()}/chart.png`, 'png-bytes');
+      const callerConversation = await conversationOf(mainId);
+      const before = uploads();
+      const startedBefore = started.length;
+
+      const result = await tool.handler(
+        {
+          project_id: targetId,
+          prompt: 'Read these.',
+          files: [
+            'artifacts/reports/notes.txt',
+            `${containerArtifactsDir(mainId)}/chart.png`,
+          ],
+        },
+        deps,
+        {
+          group_folder: mainId,
+          conversation_id: callerConversation.id,
+          permissions: chatWrite(targetId),
+        },
+      );
+
+      expect(result.files).toEqual([
+        { name: 'notes.txt', bytes: 5 },
+        { name: 'chart.png', bytes: 9 },
+      ]);
+      const stored = uploads().filter((name) => !before.includes(name));
+      expect(stored).toHaveLength(2);
+      const storedNotes = stored.find((name) => name.endsWith('-notes.txt'))!;
+      expect(fs.readFileSync(path.join(uploadDir(), storedNotes), 'utf8')).toBe(
+        'hello',
+      );
+      expect(
+        fs.existsSync(
+          `${getGroupDir(targetId)}/artifacts/upload/${result.conversation_id}/${storedNotes}`,
+        ),
+      ).toBe(true);
+
+      const [message] = await getChatMessages(
+        targetId,
+        10,
+        result.conversation_id,
+      );
+      expect(message.attachments).toMatchObject([
+        {
+          type: 'document',
+          mimetype: 'text/plain',
+          filename: 'notes.txt',
+          url: `/uploads/${targetId}/${storedNotes}`,
+          path: path.join(uploadDir(), storedNotes),
+        },
+        { type: 'image', filename: 'chart.png' },
+      ]);
+      const block = message.content.split('\n\n[Attached files]\n')[1]!;
+      expect(
+        message.content.startsWith('Read these.\n\n[Attached files]'),
+      ).toBe(true);
+      expect(block.split('\n')[0]).toBe(
+        `- notes.txt: /workspace/ipc/uploads/${storedNotes}`,
+      );
+      expect(started).toHaveLength(startedBefore + 1);
+      expect(started.at(-1)!.prompt).toEndWith(block);
+    });
+
+    test('refuses an unusable entry and creates nothing', async () => {
+      const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'ask-files-'));
+      try {
+        fs.mkdirSync(`${callerArtifacts()}/topic`, { recursive: true });
+        fs.writeFileSync(`${callerArtifacts()}/ok.txt`, 'ok');
+        fs.writeFileSync(path.join(outside, 'secret.txt'), 'secret');
+        fs.symlinkSync(
+          path.join(outside, 'secret.txt'),
+          `${callerArtifacts()}/link.txt`,
+        );
+        fs.symlinkSync(outside, `${callerArtifacts()}/linked-topic`);
+        const context = {
+          group_folder: mainId,
+          conversation_id: (await conversationOf(mainId)).id,
+          permissions: chatWrite(targetId),
+        };
+        const rows: [string, RegExp][] = [
+          ['/workspace/ipc/uploads/x.txt', /not a file of the calling project/],
+          ['artifacts/../ok.txt', /invalid path/],
+          ['artifacts/link.txt', /symlink/],
+          ['artifacts/linked-topic/secret.txt', /symlink/],
+          ['artifacts/missing.txt', /not found/],
+          ['artifacts/topic', /not a regular file/],
+        ];
+        const conversations = (await getConversations(targetId, 100)).length;
+        const asks = await countAsks(mainId);
+        const before = uploads();
+        const startedBefore = started.length;
+        for (const [entry, message] of rows) {
+          await expect(
+            tool.handler(
+              {
+                project_id: targetId,
+                prompt: 'Read.',
+                files: ['artifacts/ok.txt', entry],
+              },
+              deps,
+              context,
+            ),
+          ).rejects.toThrow(
+            new RegExp(
+              `files entry "${entry.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}".*${message.source}`,
+            ),
+          );
+        }
+        expect((await getConversations(targetId, 100)).length).toBe(
+          conversations,
+        );
+        expect(await countAsks(mainId)).toBe(asks);
+        expect(uploads()).toEqual(before);
+        expect(started.length).toBe(startedBefore);
+      } finally {
+        fs.rmSync(outside, { recursive: true, force: true });
+      }
+    });
+  });
+
+  describe('follow-ups on a pending ask', () => {
+    const steered: { askId: string; text: string }[] = [];
+    let steerAccepted = false;
+    let askTurnRunning = false;
+    /** Runs inside the steer attempt, while admission holds the target lock. */
+    let onSteer: (() => void) | undefined;
+    const followUpTool = createAskProjectAgentTool({
+      startTurn: async (input) => {
+        started.push(input);
+        return 'started';
+      },
+      now: () => Date.parse('2026-11-04T12:00:00.000Z'),
+      isConversationBusy: async (_folder, conversationId) =>
+        busyConversations.has(conversationId),
+      isAskTurnRunning: async () => askTurnRunning,
+      steerAskTurn: async (_folder, _conversationId, askId, text) => {
+        steered.push({ askId, text });
+        onSteer?.();
+        return steerAccepted;
+      },
+    });
+
+    /** A target conversation with a pending ask from the given caller. */
+    async function pendingAskOn(
+      callerConversationId: string | null,
+      opts: {
+        callerProjectId?: string;
+        callerObjectiveId?: string | null;
+        ownerUserId?: string;
+      } = {},
+    ) {
+      const target = await conversationOf(targetId);
+      await upsertConversationMember(ownerId, target.id, 'editor');
+      const askMessage = await saveChatMessage({
+        group_folder: targetId,
+        role: 'user',
+        content: 'Original ask',
+        senderUserId: null,
+        source: 'agent',
+        created_at: new Date().toISOString(),
+        conversation_id: target.id,
+      });
+      const ask = await insertAgentAsk({
+        callerProjectId: opts.callerProjectId ?? mainId,
+        callerConversationId,
+        callerObjectiveId: opts.callerObjectiveId ?? null,
+        callerName: 'Capa',
+        ownerUserId: opts.ownerUserId ?? ownerId,
+        targetProjectId: targetId,
+        targetConversationId: target.id,
+        askMessageId: askMessage.id,
+        status: 'pending',
+      });
+      return { target, ask };
+    }
+
+    const followUpContext = (callerConversationId: string) => ({
+      group_folder: mainId,
+      conversation_id: callerConversationId,
+      permissions: chatWrite(targetId),
+    });
+
+    const answerDeps = () => {
+      const answers: StartConversationTurnInput[] = [];
+      const deps: AgentAskDeliveryDeps = {
+        isConversationBusy: async () => false,
+        startTurn: async (input) => {
+          answers.push(input);
+          return 'started';
+        },
+        publishEvent: async () => 'delivered',
+      };
+      return { answers, deps };
+    };
+
+    test('a same-caller follow-up whose running ask turn accepts the steer is steered', async () => {
+      const callerConversation = await conversationOf(mainId);
+      const { target, ask } = await pendingAskOn(callerConversation.id);
+      busyConversations.add(target.id);
+      askTurnRunning = true;
+      steerAccepted = true;
+      const asksBefore = await countAsks(mainId);
+      const startedBefore = started.length;
+      const steeredBefore = steered.length;
+
+      const result = await followUpTool.handler(
+        {
+          project_id: targetId,
+          prompt: 'One correction: use SQLite.',
+          conversation_id: target.id,
+        },
+        deps,
+        followUpContext(callerConversation.id),
+      );
+
+      expect(result).toMatchObject({
+        ask_id: ask.id,
+        project_id: targetId,
+        conversation_id: target.id,
+        status: 'pending',
+        delivery: 'steered',
+      });
+      // No new ask and no new turn: the running ask's single final answer
+      // covers the follow-up.
+      expect(await countAsks(mainId)).toBe(asksBefore);
+      expect(started.length).toBe(startedBefore);
+      expect(steered.length).toBe(steeredBefore + 1);
+      expect(steered.at(-1)!.askId).toBe(ask.id);
+      // Same header as an ask, marked as a follow-up to the current ask.
+      expect(steered.at(-1)!.text).toContain('not written by');
+      expect(steered.at(-1)!.text).toContain(`Follow-up to ask ${ask.id}`);
+      expect(steered.at(-1)!.text).toContain('One correction: use SQLite.');
+
+      // Stored in the target conversation as an agent-attributed message.
+      const [message] = await getChatMessages(targetId, 10, target.id);
+      expect(message).toMatchObject({
+        role: 'user',
+        source: 'agent',
+        content: 'One correction: use SQLite.',
+        sender_name: `Capa (Name of ${mainId}) for ${ownerId}`,
+      });
+      expect(message!.senderUserId).toBeFalsy();
+
+      // A steering_delivery receipt is written.
+      const entries = (await readChatTranscriptAsync(
+        targetId,
+        target.id,
+      )) as any[];
+      expect(
+        entries.find((entry) => entry?.type === 'steering_delivery'),
+      ).toMatchObject({ messageId: message!.id, delivery: 'steered' });
+
+      // Exactly one answer when the running ask settles.
+      const { answers, deps: deliveryDeps } = answerDeps();
+      await settleAgentAsksAfterTurn(
+        {
+          group_folder: targetId,
+          conversation_id: target.id,
+          event: 'completed',
+          ask_id: ask.id,
+        },
+        deliveryDeps,
+      );
+      expect(answers).toHaveLength(1);
+      expect(answers[0]).toMatchObject({
+        group_folder: mainId,
+        conversation_id: callerConversation.id,
+        leaseOwnerId: `ask-answer:${ask.id}`,
+      });
+      expect(await getAgentAsk(ask.id)).toMatchObject({ status: 'answered' });
+
+      busyConversations.delete(target.id);
+      askTurnRunning = false;
+      steerAccepted = false;
+    });
+
+    test('a refused steer queues the follow-up as the next ask, answered in order', async () => {
+      const callerConversation = await conversationOf(mainId);
+      const { target, ask } = await pendingAskOn(callerConversation.id);
+      busyConversations.add(target.id);
+      askTurnRunning = true;
+      steerAccepted = false;
+
+      const result = await followUpTool.handler(
+        {
+          project_id: targetId,
+          prompt: 'Also check the migrations.',
+          conversation_id: target.id,
+        },
+        deps,
+        followUpContext(callerConversation.id),
+      );
+
+      expect(result).toMatchObject({
+        project_id: targetId,
+        conversation_id: target.id,
+        delivery: 'queued',
+      });
+      expect(result.ask_id).not.toBe(ask.id);
+      expect(await getAgentAsk(result.ask_id)).toMatchObject({
+        status: 'queued',
+        targetConversationId: target.id,
+        callerConversationId: callerConversation.id,
+        ownerUserId: ownerId,
+      });
+      // Handed to the conversation as its next turn, not refused.
+      const start = started.at(-1)!;
+      expect(start).toMatchObject({
+        group_folder: targetId,
+        conversation_id: target.id,
+        agentAskId: result.ask_id,
+        leaseOwnerId: `ask:${result.ask_id}`,
+        refuseIfBusy: false,
+      });
+      expect(start.prompt).toContain('Also check the migrations.');
+
+      // The first ask settles: its answer is delivered and the queued
+      // follow-up is admitted to pending.
+      const { answers, deps: deliveryDeps } = answerDeps();
+      await settleAgentAsksAfterTurn(
+        {
+          group_folder: targetId,
+          conversation_id: target.id,
+          event: 'completed',
+          ask_id: ask.id,
+        },
+        deliveryDeps,
+      );
+      expect(answers.map((a) => a.leaseOwnerId)).toEqual([
+        `ask-answer:${ask.id}`,
+      ]);
+      expect(await getAgentAsk(result.ask_id)).toMatchObject({
+        status: 'pending',
+      });
+
+      // The follow-up's own turn ends: its answer is delivered separately,
+      // second.
+      await settleAgentAsksAfterTurn(
+        {
+          group_folder: targetId,
+          conversation_id: target.id,
+          event: 'completed',
+          ask_id: result.ask_id,
+        },
+        deliveryDeps,
+      );
+      expect(answers.map((a) => a.leaseOwnerId)).toEqual([
+        `ask-answer:${ask.id}`,
+        `ask-answer:${result.ask_id}`,
+      ]);
+      expect(await getAgentAsk(result.ask_id)).toMatchObject({
+        status: 'answered',
+      });
+
+      busyConversations.delete(target.id);
+      askTurnRunning = false;
+    });
+
+    test('a same-caller follow-up on a running DirectLLM turn is never absorbed by its steering', async () => {
+      const callerConversation = await conversationOf(mainId);
+      const { target, ask } = await pendingAskOn(callerConversation.id);
+      busyConversations.add(target.id);
+      askTurnRunning = true;
+      steerAccepted = false; // DirectLLM has no host run dir: the steer is refused
+      // The running turn holds the conversation's execution lease.
+      const lease = await acquireConversationExecutionLease(
+        target.id,
+        'directllm-ask-turn',
+      );
+      expect(lease).not.toBeNull();
+      // checkSteering seeds its seen ids when the turn starts.
+      const seenAtTurnStart = new Set(
+        (await getPendingChatMessages(targetId, target.id, '1970-01-01')).map(
+          (message) => String(message.id),
+        ),
+      );
+      const absorbed: string[] = [];
+      let followUpMessageId = '';
+      const directLlmTool = createAskProjectAgentTool({
+        startTurn: async (input) => {
+          started.push(input);
+          followUpMessageId = input.userMessage.id;
+          // The running turn's checkSteering, interleaved in the window
+          // between the follow-up's admission and its release receipt.
+          const candidates = await getPendingChatMessages(
+            targetId,
+            target.id,
+            '1970-01-01',
+          );
+          for (const candidate of candidates) {
+            if (seenAtTurnStart.has(String(candidate.id))) continue;
+            if (
+              await absorbDirectSteeringCandidate(
+                targetId,
+                target.id,
+                String(candidate.id),
+              )
+            ) {
+              absorbed.push(String(candidate.id));
+            }
+          }
+          // The production router enqueues the deferred follow-up here.
+          expect(input.deferUserMessage).toBe(true);
+          await enqueuePersistedDirectFollowup({
+            message: input.userMessage,
+            deferMessage: input.deferUserMessage,
+            metadata: {
+              conversationId: target.id,
+              executionContent: input.prompt,
+              agentCmd: 'llm:direct:test',
+              ...(input.agentAskId ? { agentAskId: input.agentAskId } : {}),
+              triggeredByUserId: ownerId,
+              triggerSource: 'agent',
+            },
+          });
+          return 'queued';
+        },
+        now: () => Date.parse('2026-11-04T12:00:00.000Z'),
+        isConversationBusy: async (_folder, conversationId) =>
+          busyConversations.has(conversationId),
+        isAskTurnRunning: async () => askTurnRunning,
+        steerAskTurn: async () => false,
+      });
+
+      try {
+        const result = await directLlmTool.handler(
+          {
+            project_id: targetId,
+            prompt: 'Follow-up while your DirectLLM turn runs.',
+            conversation_id: target.id,
+          },
+          deps,
+          followUpContext(callerConversation.id),
+        );
+
+        expect(result).toMatchObject({
+          project_id: targetId,
+          conversation_id: target.id,
+          delivery: 'queued',
+        });
+        expect(result.ask_id).not.toBe(ask.id);
+        // The running turn's steering never saw the follow-up: it is not a
+        // steering candidate in the window, nor after the pending receipt.
+        expect(absorbed).toEqual([]);
+        const candidatesAfter = await getPendingChatMessages(
+          targetId,
+          target.id,
+          '1970-01-01',
+        );
+        expect(
+          candidatesAfter.some(
+            (message) => String(message.id) === followUpMessageId,
+          ),
+        ).toBe(false);
+
+        const entries = (await readChatTranscriptAsync(
+          targetId,
+          target.id,
+        )) as any[];
+        expect(
+          entries.some(
+            (entry) =>
+              entry?.type === 'steering_delivery' &&
+              entry?.messageId === followUpMessageId,
+          ),
+        ).toBe(false);
+        expect(
+          entries.some(
+            (entry) =>
+              entry?.type === 'queued_user_message' &&
+              entry?.id === followUpMessageId &&
+              entry?.directOwned === true,
+          ),
+        ).toBe(true);
+        expect(
+          entries.some(
+            (entry) =>
+              entry?.type === 'queued_user_released' &&
+              entry?.messageId === followUpMessageId,
+          ),
+        ).toBe(true);
+        // Its own queued turn claimed it, carrying the follow-up ask.
+        const claimedRun = (
+          await getActiveChatRunsForConversation(targetId, target.id)
+        ).find((run) => run.agent_ask_id === result.ask_id);
+        expect(claimedRun).toBeDefined();
+
+        // That turn's end settles the follow-up ask completed, with its own
+        // answer delivered to the caller.
+        const { answers, deps: deliveryDeps } = answerDeps();
+        await settleAgentAsksAfterTurn(
+          {
+            group_folder: targetId,
+            conversation_id: target.id,
+            event: 'completed',
+            ask_id: result.ask_id,
+          },
+          deliveryDeps,
+        );
+        expect(await getAgentAsk(result.ask_id)).toMatchObject({
+          status: 'answered',
+        });
+        expect(answers.map((a) => a.leaseOwnerId)).toEqual([
+          `ask-answer:${result.ask_id}`,
+        ]);
+      } finally {
+        await stopClaimedDirectFollowups(targetId, target.id).catch(() => {});
+        await releaseConversationExecutionLease(
+          target.id,
+          'directllm-ask-turn',
+        );
+        busyConversations.delete(target.id);
+        askTurnRunning = false;
+        steerAccepted = false;
+        await failPendingAgentAsk(ask.id, 'test');
+      }
+    });
+
+    test('a pending ask from a different caller or owner is still refused', async () => {
+      const callerConversation = await conversationOf(mainId);
+      const otherConversation = await conversationOf(mainId);
+      // Same project, different caller conversation.
+      const first = await pendingAskOn(otherConversation.id);
+      const messagesBefore = (
+        await getChatMessages(targetId, 100, first.target.id)
+      ).length;
+      const startedBefore = started.length;
+      await expect(
+        followUpTool.handler(
+          {
+            project_id: targetId,
+            prompt: 'Hello',
+            conversation_id: first.target.id,
+          },
+          deps,
+          followUpContext(callerConversation.id),
+        ),
+      ).rejects.toThrow(/already has a pending ask/);
+      expect(
+        (await getChatMessages(targetId, 100, first.target.id)).length,
+      ).toBe(messagesBefore);
+      expect(started.length).toBe(startedBefore);
+      await failPendingAgentAsk(first.ask.id, 'test');
+
+      // Same caller conversation, different human owner.
+      const second = await pendingAskOn(callerConversation.id, {
+        ownerUserId: strangerId,
+      });
+      await expect(
+        followUpTool.handler(
+          {
+            project_id: targetId,
+            prompt: 'Hello',
+            conversation_id: second.target.id,
+          },
+          deps,
+          followUpContext(callerConversation.id),
+        ),
+      ).rejects.toThrow(/already has a pending ask/);
+      await failPendingAgentAsk(second.ask.id, 'test');
+
+      // A different caller project.
+      const third = await pendingAskOn(callerConversation.id, {
+        callerProjectId: viewerProjectId,
+      });
+      await expect(
+        followUpTool.handler(
+          {
+            project_id: targetId,
+            prompt: 'Hello',
+            conversation_id: third.target.id,
+          },
+          deps,
+          followUpContext(callerConversation.id),
+        ),
+      ).rejects.toThrow(/already has a pending ask/);
+      await failPendingAgentAsk(third.ask.id, 'test');
+    });
+
+    test('a busy conversation whose running turn is not the ask turn is refused', async () => {
+      const callerConversation = await conversationOf(mainId);
+      const { target, ask } = await pendingAskOn(callerConversation.id);
+      busyConversations.add(target.id);
+      askTurnRunning = false; // e.g. a human's turn holds the conversation
+      const steeredBefore = steered.length;
+      await expect(
+        followUpTool.handler(
+          { project_id: targetId, prompt: 'Hello', conversation_id: target.id },
+          deps,
+          followUpContext(callerConversation.id),
+        ),
+      ).rejects.toThrow(/turn in progress/);
+      expect(steered.length).toBe(steeredBefore); // never steered into it
+      busyConversations.delete(target.id);
+      await failPendingAgentAsk(ask.id, 'test');
+
+      // Without any pending ask, a busy conversation is refused as before.
+      const plain = await conversationOf(targetId);
+      await upsertConversationMember(ownerId, plain.id, 'editor');
+      busyConversations.add(plain.id);
+      await expect(
+        followUpTool.handler(
+          { project_id: targetId, prompt: 'Hello', conversation_id: plain.id },
+          deps,
+          followUpContext(callerConversation.id),
+        ),
+      ).rejects.toThrow(/turn in progress/);
+      busyConversations.delete(plain.id);
+    });
+
+    test('a follow-up after the asked turn already settled starts a normal new ask', async () => {
+      const callerConversation = await conversationOf(mainId);
+      const { target, ask } = await pendingAskOn(callerConversation.id);
+      // The asked turn ended and settled before the follow-up is admitted:
+      // exactly one outcome — a normal new ask on the idle conversation.
+      await failPendingAgentAsk(ask.id, 'settled');
+      const asksBefore = await countAsks(mainId);
+
+      const result = await followUpTool.handler(
+        {
+          project_id: targetId,
+          prompt: 'Next question',
+          conversation_id: target.id,
+        },
+        deps,
+        followUpContext(callerConversation.id),
+      );
+
+      expect(result.ask_id).not.toBe(ask.id);
+      expect((result as { delivery?: string }).delivery).toBeUndefined();
+      expect(await getAgentAsk(result.ask_id)).toMatchObject({
+        status: 'pending',
+      });
+      expect(await countAsks(mainId)).toBe(asksBefore + 1);
+      expect(started.at(-1)).toMatchObject({
+        conversation_id: target.id,
+        refuseIfBusy: true,
+      });
+      await failPendingAgentAsk(result.ask_id, 'test');
+    });
+
+    test('a steer refused while the asked turn settles queues the follow-up instead of stranding it', async () => {
+      const callerConversation = await conversationOf(mainId);
+      const { target, ask } = await pendingAskOn(callerConversation.id);
+      busyConversations.add(target.id);
+      askTurnRunning = true;
+      steerAccepted = false;
+      // The asked turn settles while the steer attempt is in flight (it was
+      // finishing): the settle starts during steerAskTurn, while admission
+      // still holds the per-target lock.
+      const { answers, deps: deliveryDeps } = answerDeps();
+      let settling!: Promise<void>;
+      onSteer = () => {
+        settling = settleAgentAsksAfterTurn(
+          {
+            group_folder: targetId,
+            conversation_id: target.id,
+            event: 'completed',
+            ask_id: ask.id,
+          },
+          deliveryDeps,
+        );
+      };
+      try {
+        const result = await followUpTool.handler(
+          {
+            project_id: targetId,
+            prompt: 'Late correction.',
+            conversation_id: target.id,
+          },
+          deps,
+          followUpContext(callerConversation.id),
+        );
+        await settling;
+
+        expect(result).toMatchObject({
+          project_id: targetId,
+          conversation_id: target.id,
+          delivery: 'queued',
+        });
+        expect(result.ask_id).not.toBe(ask.id);
+        // The first ask settled and delivered its one answer...
+        expect(await getAgentAsk(ask.id)).toMatchObject({ status: 'answered' });
+        expect(answers).toHaveLength(1);
+        expect(answers[0]).toMatchObject({
+          leaseOwnerId: `ask-answer:${ask.id}`,
+        });
+        // ...and the queued follow-up was promoted to pending, not stranded
+        // in 'queued' after the promotion already ran.
+        const followUpAsk = await getAgentAsk(result.ask_id);
+        expect(followUpAsk).toMatchObject({ status: 'pending' });
+
+        // Its own turn ends later: the second answer is delivered, in order.
+        await settleAgentAsksAfterTurn(
+          {
+            group_folder: targetId,
+            conversation_id: target.id,
+            event: 'completed',
+            ask_id: followUpAsk!.id,
+          },
+          deliveryDeps,
+        );
+        expect(await getAgentAsk(followUpAsk!.id)).toMatchObject({
+          status: 'answered',
+        });
+        expect(answers).toHaveLength(2);
+        expect(answers[1]).toMatchObject({
+          leaseOwnerId: `ask-answer:${followUpAsk!.id}`,
+        });
+      } finally {
+        onSteer = undefined;
+        busyConversations.delete(target.id);
+        askTurnRunning = false;
+        steerAccepted = false;
+        await failPendingAgentAsk(ask.id, 'test');
+      }
+    });
+
+    test('a follow-up hands over files like an ask', async () => {
+      const artifacts = `${getGroupDir(mainId)}/artifacts`;
+      fs.mkdirSync(artifacts, { recursive: true });
+      fs.writeFileSync(`${artifacts}/notes.txt`, 'hello');
+      try {
+        const callerConversation = await conversationOf(mainId);
+        const { target, ask } = await pendingAskOn(callerConversation.id);
+        busyConversations.add(target.id);
+        askTurnRunning = true;
+        steerAccepted = true;
+        const uploadDir = effectiveProjectUploadDir(
+          getGroupByFolder(targetId)!,
+          DATA_DIR,
+        );
+        const before = fs.existsSync(uploadDir)
+          ? fs.readdirSync(uploadDir)
+          : [];
+
+        const result = await followUpTool.handler(
+          {
+            project_id: targetId,
+            prompt: 'Read this.',
+            conversation_id: target.id,
+            files: ['artifacts/notes.txt'],
+          },
+          deps,
+          followUpContext(callerConversation.id),
+        );
+
+        expect(result).toMatchObject({ delivery: 'steered' });
+        expect(result.files).toEqual([{ name: 'notes.txt', bytes: 5 }]);
+        const stored = fs
+          .readdirSync(uploadDir)
+          .filter((name) => !before.includes(name));
+        expect(stored).toHaveLength(1);
+        const [message] = await getChatMessages(targetId, 10, target.id);
+        expect(message!.content).toStartWith('Read this.\n\n[Attached files]');
+        expect(message!.attachments).toMatchObject([
+          { type: 'document', filename: 'notes.txt' },
+        ]);
+        // The steered text carries the [Attached files] block too.
+        expect(steered.at(-1)!.text).toContain('[Attached files]');
+        expect(steered.at(-1)!.text).toContain('notes.txt');
+
+        busyConversations.delete(target.id);
+        askTurnRunning = false;
+        steerAccepted = false;
+        await failPendingAgentAsk(ask.id, 'test');
+      } finally {
+        fs.rmSync(artifacts, { recursive: true, force: true });
+      }
+    });
   });
 });

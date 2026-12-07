@@ -1,3 +1,4 @@
+import i18next from 'i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/query-keys';
 import * as api from '@/lib/api';
@@ -61,7 +62,9 @@ export function useUpdateScheduledTask(project_id: string) {
       });
     },
     onError: (err) =>
-      toast.error(`Failed to update scheduled task: ${err.message}`),
+      toast.error(
+        i18next.t('notices:scheduled.updateFailed', { error: err.message }),
+      ),
   });
 }
 
@@ -101,10 +104,12 @@ export function useDeleteScheduledTask(project_id: string) {
           scheduled_task_id,
         ),
       });
-      toast.success('Scheduled task deleted');
+      toast.success(i18next.t('notices:scheduled.deleted'));
     },
     onError: (err) =>
-      toast.error(`Failed to delete scheduled task: ${err.message}`),
+      toast.error(
+        i18next.t('notices:scheduled.deleteFailed', { error: err.message }),
+      ),
   });
 }
 

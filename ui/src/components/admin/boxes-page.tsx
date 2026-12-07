@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import {
   assignProjectToBox,
@@ -19,6 +20,7 @@ import { Input } from '@/components/ui/input';
 import { PageHeader } from '@/components/layout/page-header';
 import { confirmAction } from '@/components/confirm-dialog';
 import { queryKeys } from '@/lib/query-keys';
+import { uiLocale } from '@/lib/i18n';
 
 const selectClass = 'w-full min-w-0';
 
@@ -31,15 +33,15 @@ function IssuedCredential({
   value: string;
   onDone: () => void;
 }) {
+  const { t } = useTranslation('admin');
   return (
     <Card data-ui="box-credential">
       <CardContent className="space-y-3 p-4">
         <CardTitle className="text-base">
-          Connection secret for {boxId}
+          {t('boxes.credential.title', { boxId })}
         </CardTitle>
         <p className="text-sm text-muted-foreground">
-          Shown once. Configure the box with CARAPA_HUB_URL, CARAPA_BOX_ID=
-          {boxId} and this value as CARAPA_HUB_BOX_SECRET.
+          {t('boxes.credential.help', { boxId })}
         </p>
         <Input readOnly value={value} onFocus={(e) => e.target.select()} />
         <div className="flex gap-2">
@@ -48,12 +50,12 @@ function IssuedCredential({
             onClick={() =>
               navigator.clipboard
                 .writeText(value)
-                .then(() => toast.success('Copied'))
+                .then(() => toast.success(t('boxes.credential.copied')))
             }
           >
-            Copy
+            {t('boxes.credential.copy')}
           </Button>
-          <Button onClick={onDone}>Done</Button>
+          <Button onClick={onDone}>{t('boxes.credential.done')}</Button>
         </div>
       </CardContent>
     </Card>
@@ -71,6 +73,7 @@ function BoxRow({
   onIssued: (boxId: string, value: string) => void;
   refresh: () => void;
 }) {
+  const { t } = useTranslation('admin');
   const [project, setProject] = useState('');
   const onError = (error: Error) => toast.error(error.message);
   const rotate = useMutation({
@@ -97,8 +100,11 @@ function BoxRow({
       if (
         reduced &&
         !(await confirmAction(
-          `${box.label} runs agents without container isolation.`,
-          { title: `Assign ${project} to it?`, confirmLabel: 'Assign' },
+          t('boxes.row.assignConfirm.message', { label: box.label }),
+          {
+            title: t('boxes.row.assignConfirm.title', { project }),
+            confirmLabel: t('boxes.row.assignConfirm.confirm'),
+          },
         ))
       ) {
         return { ok: false };
@@ -117,39 +123,54 @@ function BoxRow({
       <div className="flex flex-wrap items-center gap-2">
         <span
           className={`inline-block size-2 rounded-full ${box.online ? 'bg-emerald-600 dark:bg-emerald-500' : 'bg-muted-foreground'}`}
-          aria-label={box.online ? 'online' : 'offline'}
+          aria-label={
+            box.online ? t('boxes.row.online') : t('boxes.row.offline')
+          }
         />
         <span className="font-medium">{box.label}</span>
         <span className="text-xs text-muted-foreground">
-          {box.id} · {box.kind} · isolation: {box.isolationLevel}
+          {box.id} · {box.kind} ·{' '}
+          {t('boxes.row.isolation', { level: box.isolationLevel })}
           {box.version ? ` · v${box.version}` : ''}
-          {box.revokedAt ? ' · revoked' : ''}
+          {box.revokedAt ? ` · ${t('boxes.row.revokedSuffix')}` : ''}
         </span>
       </div>
       {box.kind === 'native' && (
         <p className="text-xs text-amber-800 dark:text-amber-500">
-          Reduced isolation: agents run natively with the harness sandbox only.
+          {t('boxes.row.reducedIsolation')}
         </p>
       )}
       <p className="text-xs text-muted-foreground">
         {box.online
           ? implicitLocal
-            ? 'Reached over CARAPA_BOX_URL'
-            : `Connected since ${box.connectedAt ? new Date(box.connectedAt).toLocaleString() : '—'}`
-          : `Offline${box.lastSeenAt ? ` · last seen ${new Date(box.lastSeenAt).toLocaleString()}` : ''}`}
+            ? t('boxes.row.reachedOverUrl')
+            : t('boxes.row.connectedSince', {
+                date: box.connectedAt
+                  ? new Date(box.connectedAt).toLocaleString(uiLocale())
+                  : '—',
+              })
+          : box.lastSeenAt
+            ? t('boxes.row.lastSeen', {
+                date: new Date(box.lastSeenAt).toLocaleString(uiLocale()),
+              })
+            : t('boxes.row.offlineStatus')}
       </p>
       <p className="text-xs">
-        Projects: {box.projects.length ? box.projects.join(', ') : 'none'}
+        {t('boxes.row.projects', {
+          list: box.projects.length
+            ? box.projects.join(', ')
+            : t('boxes.row.projectsNone'),
+        })}
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <Select
           compact
-          aria-label={`Assign a project to ${box.id}`}
+          aria-label={t('boxes.row.assignAria', { boxId: box.id })}
           className="sm:w-56"
           value={project}
           onValueChange={(nextValue) => setProject(nextValue)}
         >
-          <SelectItem value="">Move project here…</SelectItem>
+          <SelectItem value="">{t('boxes.row.moveHere')}</SelectItem>
           {projects
             .filter((folder) => !box.projects.includes(folder))
             .map((folder) => (
@@ -164,7 +185,7 @@ function BoxRow({
           disabled={!project || assign.isPending || !!box.revokedAt}
           onClick={() => assign.mutate()}
         >
-          Assign
+          {t('boxes.row.assign')}
         </Button>
         {!implicitLocal && (
           <>
@@ -174,7 +195,7 @@ function BoxRow({
               disabled={rotate.isPending}
               onClick={() => rotate.mutate()}
             >
-              Rotate secret
+              {t('boxes.row.rotate')}
             </Button>
             {!box.revokedAt && (
               <Button
@@ -182,15 +203,20 @@ function BoxRow({
                 variant="outline"
                 disabled={revoke.isPending}
                 onClick={async () => {
-                  const confirmed = await confirmAction('It disconnects now.', {
-                    title: `Revoke ${box.id}?`,
-                    confirmLabel: 'Revoke',
-                    destructive: true,
-                  });
+                  const confirmed = await confirmAction(
+                    t('boxes.row.revokeConfirm.message'),
+                    {
+                      title: t('boxes.row.revokeConfirm.title', {
+                        boxId: box.id,
+                      }),
+                      confirmLabel: t('boxes.row.revokeConfirm.confirm'),
+                      destructive: true,
+                    },
+                  );
                   if (confirmed) revoke.mutate();
                 }}
               >
-                Revoke
+                {t('boxes.row.revoke')}
               </Button>
             )}
             <Button
@@ -199,17 +225,19 @@ function BoxRow({
               disabled={remove.isPending || box.projects.length > 0}
               onClick={async () => {
                 const confirmed = await confirmAction(
-                  'This cannot be undone.',
+                  t('boxes.row.deleteConfirm.message'),
                   {
-                    title: `Delete ${box.id}?`,
-                    confirmLabel: 'Delete',
+                    title: t('boxes.row.deleteConfirm.title', {
+                      boxId: box.id,
+                    }),
+                    confirmLabel: t('boxes.row.deleteConfirm.confirm'),
                     destructive: true,
                   },
                 );
                 if (confirmed) remove.mutate();
               }}
             >
-              Delete
+              {t('boxes.row.delete')}
             </Button>
           </>
         )}
@@ -219,6 +247,7 @@ function BoxRow({
 }
 
 export function BoxesPage() {
+  const { t } = useTranslation('admin');
   const isAdmin = useAuth((s) => s.user?.role === 'admin');
   const { data: projectList } = useProjects();
   const projectFolders = (projectList ?? []).map((p) => p.id).sort();
@@ -248,13 +277,10 @@ export function BoxesPage() {
     },
     onError: (error: Error) => toast.error(error.message),
   });
-  if (!isAdmin) return <div className="p-6">Admin access required.</div>;
+  if (!isAdmin) return <div className="p-6">{t('adminRequired')}</div>;
   return (
     <div className="flex min-w-0 flex-1 flex-col overflow-hidden" id="boxes">
-      <PageHeader
-        title="CarapaBox hosts"
-        subtitle="Machines that run project sandboxes and connect out to this Board."
-      />
+      <PageHeader title={t('boxes.title')} subtitle={t('boxes.subtitle')} />
       <div className="flex-1 overflow-auto p-4 sm:p-6">
         <div className="mx-auto max-w-3xl space-y-4">
           {issued && (
@@ -266,24 +292,26 @@ export function BoxesPage() {
           )}
           <Card data-ui="box-register">
             <CardContent className="space-y-4 p-4">
-              <CardTitle className="text-base">Register a box</CardTitle>
+              <CardTitle className="text-base">
+                {t('boxes.register.title')}
+              </CardTitle>
               <div className="grid gap-3 sm:grid-cols-3">
                 <Input
-                  aria-label="Box id"
-                  placeholder="id (e.g. lab-pc)"
+                  aria-label={t('boxes.register.idLabel')}
+                  placeholder={t('boxes.register.idPlaceholder')}
                   value={id}
                   maxLength={63}
                   onChange={(e) => setId(e.target.value.toLowerCase())}
                 />
                 <Input
-                  aria-label="Label"
-                  placeholder="Label"
+                  aria-label={t('boxes.register.labelLabel')}
+                  placeholder={t('boxes.register.labelPlaceholder')}
                   value={label}
                   maxLength={80}
                   onChange={(e) => setLabel(e.target.value)}
                 />
                 <Select
-                  aria-label="Kind"
+                  aria-label={t('boxes.register.kindLabel')}
                   className={selectClass}
                   value={kind}
                   onValueChange={(nextValue) =>
@@ -291,10 +319,10 @@ export function BoxesPage() {
                   }
                 >
                   <SelectItem value="docker">
-                    Linux CarapaBox (Docker)
+                    {t('boxes.register.kindDocker')}
                   </SelectItem>
                   <SelectItem value="native">
-                    Native runner (reduced isolation)
+                    {t('boxes.register.kindNative')}
                   </SelectItem>
                 </Select>
               </div>
@@ -302,16 +330,16 @@ export function BoxesPage() {
                 disabled={!/^[a-z0-9][a-z0-9-]*$/.test(id) || create.isPending}
                 onClick={() => create.mutate({ id, label, kind })}
               >
-                {create.isPending ? 'Registering…' : 'Register'}
+                {create.isPending
+                  ? t('boxes.register.submitting')
+                  : t('boxes.register.submit')}
               </Button>
               <p className="text-xs text-muted-foreground">
-                A project&apos;s group directory and IPC tree live on the box
-                that runs it. Stop a project&apos;s running work before moving
-                it; files are not copied between boxes.
+                {t('boxes.register.note')}
               </p>
             </CardContent>
           </Card>
-          {query.isLoading && <p role="status">Loading boxes…</p>}
+          {query.isLoading && <p role="status">{t('boxes.loading')}</p>}
           {query.error && (
             <p role="alert" className="text-sm text-destructive">
               {query.error.message}

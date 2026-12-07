@@ -12,8 +12,10 @@ import type { ModelTier, RoutingDecision } from '../../lib/model-router.js';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { DATA_DIR, MAX_REVIEW_REJECTIONS_CAP } from '../../config.js';
+import { logger } from '../../logger.js';
+import { CODING_COMPLETION_LINE } from './task/coding-completion.js';
 import * as idleRestart from '../../sandbox/idle-restart.js';
-import * as wsEvents from '../objectives/ws-events.js';
+import * as wsEvents from '../../ws-events.js';
 
 import type { RegisteredGroup } from '../../types.js';
 import type { Task } from './types.js';
@@ -99,6 +101,7 @@ import {
   registerRecoveredTaskAbort,
   unregisterRecoveredTaskAbort,
   requestTaskStageHandoff,
+  requestDurableTaskStageHandoff,
   scheduleStageHandoffControl,
   interceptAutoDeployExecution,
   executeTask,
@@ -1222,6 +1225,96 @@ describe('Testing evidence and Review Git preparation ordering', () => {
     expect(retryNotice).not.toContain(inspectedHead);
     expect(retryNotice).not.toContain(finalReviewHead);
   });
+  test('keeps the Testing pass when only the default branch moved', async () => {
+    const projectId = 'review-preparation-develop-advance-only';
+    const originalHead = '2222222222222222222222222222222222222222';
+    const inspectedHead = '3333333333333333333333333333333333333333';
+    const observationHead = '4444444444444444444444444444444444444444';
+    const finalReviewHead = '5555555555555555555555555555555555555555';
+    const oldBase = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const newBase = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+    const taskDiff = ':100644 100644 1111111 2222222 M\tsrc/feature.ts';
+    const developChange = 'scripts/verify.test.ts';
+    let currentHead = originalHead;
+    let testingAgentCalls = 0;
+    let reviewStarted = false;
+    const task = await createTask({
+      project_id: projectId,
+      title: 'Keep pass across a develop advance',
+      description: '',
+      status: 'testing',
+      priority: 0,
+      branch_name: 'develop-advance-only',
+      worktree_path: '/repo/.worktrees/develop-advance-only',
+    });
+    const group = reviewLifecycleGroup(projectId, 'running');
+    const baseGit = fakeReviewGit(() => currentHead);
+    const advanceGit = async (g: unknown, command: string) => {
+      if (command.startsWith('merge-base --is-ancestor'))
+        return { ok: true, output: '' };
+      if (command.startsWith('merge-base'))
+        return {
+          ok: true,
+          output: command.includes(originalHead) ? oldBase : newBase,
+        };
+      if (command.startsWith('diff --raw'))
+        return { ok: true, output: taskDiff };
+      if (command.startsWith('diff --name-only'))
+        return { ok: true, output: developChange };
+      return baseGit(g, command);
+    };
+    await executeTask(task, group, {
+      testDependencies: {
+        prepareTaskBranchForReview: async (
+          preparedTask: typeof task,
+          preparedGroup: RegisteredGroup,
+        ) => {
+          await prepareTaskBranchForReview(preparedTask, preparedGroup, {
+            checkpointTaskBranch: async () => true,
+            needsReviewPreparation: async () =>
+              currentHead === originalHead || currentHead === observationHead,
+            prepareReview: async () => {
+              currentHead =
+                currentHead === originalHead ? inspectedHead : finalReviewHead;
+              return { stdout: 'prepared', isError: false };
+            },
+          });
+        },
+        readTaskGitContentIdentity,
+        runGitInRepo: advanceGit,
+        inspectTaskLinkedRepositories: async () => ({ repositories: [] }),
+        runPostExecutionGitOps: async () => {
+          // The default branch advanced while Testing ran: the final
+          // preparation rebases the task onto it.
+          currentHead = observationHead;
+        },
+        drainProjectQueue: async () => {
+          if ((await getTask(task.id))?.status === 'review')
+            reviewStarted = true;
+        },
+        runContainerAgent: async (_group: unknown, input: ContainerInput) => {
+          testingAgentCalls++;
+          await input.onSlotAcquired?.(`${input.stage_id}-run`);
+          return {
+            status: 'success',
+            result:
+              '{"decision":"pass","issues":[],"summary":"inspected state passed"}',
+            newSessionId: 'testing-session',
+          } satisfies ContainerOutput;
+        },
+      },
+    });
+
+    expect((await getTask(task.id))?.status).toBe('review');
+    expect(reviewStarted).toBe(true);
+    expect(testingAgentCalls).toBe(1);
+    const notices = readTaskMessages(projectId, task.id)
+      .map((entry) => entry.content)
+      .join('\n');
+    expect(notices).toContain('Testing pass kept');
+    expect(notices).toContain('scripts/verify.test.ts');
+    expect(notices).not.toContain('tracked content changed after validation');
+  });
   test('surfaces tester tool activity while hiding the structured verdict', async () => {
     const projectId = 'testing-tool-activity-transcript';
     const task = await createTask({
@@ -1346,6 +1439,235 @@ describe('Testing evidence and Review Git preparation ordering', () => {
       expect(
         await runTester('testing-bg-stop-no-verdict', 'Still validating.'),
       ).toEqual([]);
+    });
+  });
+  describe('background tasks of a coding run that reported completion', () => {
+    const twoTasks = [
+      { id: 'bg-1', description: 'bun run build' },
+      {
+        id: 'bg-2',
+        description: 'until grep -q done build.log; do sleep 5; done',
+      },
+    ];
+    const runCoder = async (
+      projectId: string,
+      chunks: Array<{ content: string; entryId?: string }>,
+      accepted = true,
+      listFirst = false,
+    ) => {
+      const task = await createTask({
+        project_id: projectId,
+        title: 'Stop background tasks after the completion line',
+        description: '',
+        status: 'in_progress',
+        priority: 0,
+      });
+      const group = {
+        name: 'Coding completion',
+        folder: projectId,
+        trigger: '@Capa',
+        added_at: new Date().toISOString(),
+        settings: { status: 'paused' as const },
+      };
+      const stopped: string[] = [];
+      let systemPrompt = '';
+      await executeTask(task, group, {
+        testDependencies: {
+          runPostExecutionGitOps: async () => {},
+          mergeBranchForDeploy: async () => true,
+          drainProjectQueue: async () => {},
+          stopTaskBackgroundTask: async (_taskId, backgroundTaskId) => {
+            stopped.push(backgroundTaskId);
+            return accepted;
+          },
+          runContainerAgent: async (_group, input, onChunk) => {
+            systemPrompt = input.systemPrompt ?? '';
+            await input.onSlotAcquired?.(`${projectId}-run`);
+            if (listFirst) {
+              // The runner reports the list only when it changes: here
+              // the watchers started before the final report.
+              onChunk?.({ type: 'background_tasks', tasks: twoTasks });
+              for (const chunk of chunks) onChunk?.({ type: 'text', ...chunk });
+            } else {
+              for (const chunk of chunks) onChunk?.({ type: 'text', ...chunk });
+              onChunk?.({ type: 'background_tasks', tasks: twoTasks });
+              onChunk?.({ type: 'background_tasks', tasks: twoTasks });
+            }
+            return {
+              status: 'success',
+              result: chunks.at(-1)?.content ?? '',
+              newSessionId: 'coding-session',
+            } satisfies ContainerOutput;
+          },
+        },
+      });
+      return { stopped, systemPrompt };
+    };
+
+    test('stops the last listed tasks when the completion line follows the list', async () => {
+      const { stopped } = await runCoder(
+        'coding-bg-stop-list-first',
+        [
+          { content: 'Build started in the background.\n' },
+          { content: `All checks pass.\n\n${CODING_COMPLETION_LINE}\n` },
+        ],
+        true,
+        true,
+      );
+      expect(stopped).toEqual(['bg-1', 'bg-2']);
+    });
+
+    test('stops each background task once after the completion line', async () => {
+      const { stopped, systemPrompt } = await runCoder('coding-bg-stop-done', [
+        {
+          content: `Implemented and validated.\n\n${CODING_COMPLETION_LINE}\n`,
+        },
+      ]);
+      expect(stopped).toEqual(['bg-1', 'bg-2']);
+      expect(systemPrompt).toContain(CODING_COMPLETION_LINE);
+    });
+
+    test('stops nothing when a turn ends without the completion line', async () => {
+      const { stopped } = await runCoder('coding-bg-stop-waiting', [
+        {
+          content:
+            'The build runs in the background; I will continue when it exits.',
+        },
+      ]);
+      expect(stopped).toEqual([]);
+    });
+
+    test('ignores the completion line in tool output', async () => {
+      const { stopped } = await runCoder('coding-bg-stop-tool-output', [
+        { content: `${CODING_COMPLETION_LINE}\n`, entryId: 'tool_call:1' },
+        { content: 'Waiting for the build.', entryId: 'assistant:1' },
+      ]);
+      expect(stopped).toEqual([]);
+    });
+
+    test('logs a refused stop and does not retry it', async () => {
+      const warn = spyOn(logger, 'warn');
+      try {
+        const { stopped } = await runCoder(
+          'coding-bg-stop-refused',
+          [{ content: `Done.\n${CODING_COMPLETION_LINE}` }],
+          false,
+        );
+        expect(stopped).toEqual(['bg-1', 'bg-2']);
+        const refusals = warn.mock.calls.filter(
+          (call) => call[1] === 'Background task stop was not accepted',
+        );
+        expect(
+          refusals.map((call) => (call[0] as any).background_task_id),
+        ).toEqual(['bg-1', 'bg-2']);
+      } finally {
+        warn.mockRestore();
+      }
+    });
+  });
+  describe('verdict given before the final tester turn', () => {
+    const pass = '{"decision":"pass","issues":[],"summary":"all good"}';
+    const fail =
+      '{"decision":"fail","issues":["regression"],"summary":"found a regression"}';
+    const repairedFail =
+      '{"decision":"fail","issues":["repaired"],"summary":"repaired verdict"}';
+    const runTester = async (
+      projectId: string,
+      chunks: { content: string; entryId?: string }[],
+      canonical: string,
+    ) => {
+      const task = await createTask({
+        project_id: projectId,
+        title: 'Take the verdict from earlier assistant text',
+        description: '',
+        status: 'testing',
+        priority: 0,
+        branch_name: projectId,
+        worktree_path: `/repo/.worktrees/${projectId}`,
+      });
+      const stageIds: string[] = [];
+      await executeTask(task, reviewLifecycleGroup(projectId, 'paused'), {
+        testDependencies: {
+          prepareTaskBranchForReview: async () => {},
+          runGitInRepo: fakeReviewGit(
+            () => '1111111111111111111111111111111111111111',
+          ),
+          inspectTaskLinkedRepositories: async () => ({ repositories: [] }),
+          runPostExecutionGitOps: async () => {},
+          drainProjectQueue: async () => {},
+          runContainerAgent: async (_group, input, onChunk) => {
+            stageIds.push(input.stage_id ?? '');
+            await input.onSlotAcquired?.(`${input.stage_id}-run`);
+            if (input.stage_id === 'testing:format-repair-1')
+              return {
+                status: 'success',
+                result: repairedFail,
+                newSessionId: 'testing-session',
+              } satisfies ContainerOutput;
+            for (const chunk of chunks) onChunk?.({ type: 'text', ...chunk });
+            return {
+              status: 'success',
+              result: canonical,
+              newSessionId: 'testing-session',
+            } satisfies ContainerOutput;
+          },
+        },
+      });
+      const feedback = readTaskMessages(projectId, task.id).at(-1)?.content;
+      return { stageIds, feedback };
+    };
+
+    test('accepts an earlier assistant verdict when the final turn is plain prose', async () => {
+      const { stageIds, feedback } = await runTester(
+        'testing-earlier-verdict-prose',
+        [
+          { content: fail, entryId: 'assistant:1' },
+          {
+            content: 'The verdict is already delivered.',
+            entryId: 'assistant:2',
+          },
+        ],
+        'The verdict is already delivered.',
+      );
+      expect(stageIds).toEqual(['testing']);
+      expect(feedback).toContain('found a regression');
+    });
+
+    test('uses the last assistant verdict of the run', async () => {
+      const { stageIds, feedback } = await runTester(
+        'testing-earlier-verdict-last-wins',
+        [
+          { content: pass, entryId: 'assistant:1' },
+          { content: fail, entryId: 'assistant:2' },
+          { content: 'Done.', entryId: 'assistant:3' },
+        ],
+        'Done.',
+      );
+      expect(stageIds).toEqual(['testing']);
+      expect(feedback).toContain('found a regression');
+    });
+
+    test('never takes a verdict from tool output', async () => {
+      const { stageIds, feedback } = await runTester(
+        'testing-earlier-verdict-tool-forgery',
+        [
+          { content: fail, entryId: 'tool_call:x' },
+          { content: 'No verdict here.', entryId: 'assistant:1' },
+        ],
+        'No verdict here.',
+      );
+      expect(stageIds).toEqual(['testing', 'testing:format-repair-1']);
+      expect(feedback).toContain('repaired verdict');
+    });
+
+    test('requests a repair when the final turn holds a malformed verdict', async () => {
+      const { stageIds, feedback } = await runTester(
+        'testing-earlier-verdict-malformed-final',
+        [{ content: pass, entryId: 'assistant:1' }],
+        '{"decision":"pass"',
+      );
+      expect(stageIds).toEqual(['testing', 'testing:format-repair-1']);
+      expect(feedback).toContain('repaired verdict');
     });
   });
   test('persists the original tester response before a format-repair run marker', async () => {
@@ -3624,7 +3946,7 @@ test('update_task defers a live task stage write until run finalization', async 
     } as any,
   );
 
-  expect(response).toContain('current run is ending');
+  expect(response.message).toContain('current run is ending');
   expect((await getTask(task.id))?.status).toBe('backlog');
   unregisterRecoveredTaskAbort(task.id, abort);
 });
@@ -3658,7 +3980,7 @@ test('update_task hands off a running card to a queue stage without caller ids',
     } as any,
   );
 
-  expect(response).toContain('current run is ending');
+  expect(response.message).toContain('current run is ending');
   expect(abort.signal.aborted).toBe(false);
   const moved = await getTask(task.id);
   expect(moved?.status).toBe('in_progress');
@@ -3905,7 +4227,7 @@ test('executeTask applies an agent-selected handoff stage after the runner compl
               run_id: 'handoff-production-run',
             } as any,
           );
-          expect(response).toContain('current run is ending');
+          expect(response.message).toContain('current run is ending');
           expect((await getTask(task.id))?.status).toBe('in_progress');
           await completeActiveRun('handoff-production-run', 'completed');
           return {
@@ -4030,7 +4352,7 @@ test('executeTask ignores a durable handoff from an unsuccessful prior run', asy
             run_id: failedRunId,
           } as any,
         );
-        expect(response).toContain('current run is ending');
+        expect(response.message).toContain('current run is ending');
         await completeActiveRun(failedRunId, 'error');
         return {
           status: 'error',
@@ -4085,6 +4407,153 @@ test('executeTask ignores a durable handoff from an unsuccessful prior run', asy
         message.prompt_id === staleRequest?.id,
     ),
   ).toBe(false);
+});
+
+test('executeTask ignores a leftover in-memory handoff from an earlier delivered run', async () => {
+  await resetPipelineTestDatabase();
+  const projectId = 'project-stale-delivered-handoff';
+  const task = await createTask({
+    project_id: projectId,
+    title: 'Leftover handoff from another run must not steer this run',
+    description: '',
+    status: 'in_progress',
+    priority: 0,
+  });
+  const group = {
+    name: 'Stale delivered handoff',
+    folder: projectId,
+    trigger: '@Capa',
+    added_at: new Date().toISOString(),
+    settings: {
+      status: 'paused' as const,
+      stages: [
+        {
+          id: 'backlog',
+          title: 'Backlog',
+          type: 'queue' as const,
+          color: '#888',
+        },
+        {
+          id: 'in_progress',
+          title: 'In progress',
+          type: 'active' as const,
+          color: '#08f',
+        },
+        {
+          id: 'completed',
+          title: 'Completed',
+          type: 'done' as const,
+          color: '#0a0',
+        },
+      ],
+    },
+  };
+  // Run A requested in_progress -> backlog while claimed. Its execution ended
+  // without the in-process finally (deferred to async recovery), so the
+  // in-memory entry outlives it, and its request was recorded as delivered.
+  const staleRunId = 'stale-handoff-origin-run';
+  await insertActiveRun(
+    runFixture({
+      id: staleRunId,
+      group_folder: projectId,
+      task_id: task.id,
+      stage: 'in_progress',
+    }),
+  );
+  await completeActiveRun(staleRunId, 'completed');
+  const staleClaim = _testOnlyTryClaimTaskExecution(task.id, projectId);
+  expect(staleClaim).not.toBeNull();
+  expect(
+    await requestDurableTaskStageHandoff(
+      task,
+      'in_progress',
+      'backlog',
+      staleRunId,
+      {
+        steerAgentProcess: async () => false,
+        interruptAgentTurn: async () => false,
+        killAgentProcess: async () => false,
+        schedule: (() => 0) as any,
+      },
+    ),
+  ).toBe(true);
+  _testOnlyReleaseTaskExecutionClaim(task.id, staleClaim!);
+  const staleRequest = readTaskMessages(projectId, task.id).find(
+    (message) => message.entry_type === 'stage_handoff_request',
+  );
+  expect(staleRequest).toMatchObject({
+    run_id: staleRunId,
+    source_stage: 'in_progress',
+    target_stage: 'backlog',
+  });
+  // The delivery was recorded by a path that left the in-memory entry behind.
+  await appendTaskMessageAsync(projectId, {
+    task_id: task.id,
+    role: 'system',
+    content: '',
+    entry_type: 'stage_handoff_delivery',
+    prompt_id: staleRequest!.id,
+    source_stage: 'in_progress',
+    target_stage: 'backlog',
+    run_id: staleRunId,
+    created_at: new Date().toISOString(),
+  });
+
+  // Run B of the same card finishes successfully in in_progress: the stale
+  // entry for run A must be ignored and removed, so the card takes the normal
+  // completion path instead of moving back to Backlog.
+  const loggerInfo = spyOn(logger, 'info');
+  const merges: string[] = [];
+  const laterRunId = 'later-successful-run';
+  try {
+    await executeTask((await getTask(task.id))!, group, {
+      testDependencies: {
+        runContainerAgent: async (_group, input) => {
+          await insertActiveRun(
+            runFixture({
+              id: laterRunId,
+              group_folder: projectId,
+              task_id: task.id,
+              stage: 'in_progress',
+            }),
+          );
+          await input.onSlotAcquired?.(laterRunId);
+          await completeActiveRun(laterRunId, 'completed');
+          return {
+            status: 'success',
+            result: 'later run finished without a handoff',
+            newSessionId: 'later-session',
+          } satisfies ContainerOutput;
+        },
+        mergeBranchForDeploy: async () => {
+          merges.push('completion');
+          return true;
+        },
+        runPostExecutionGitOps: async () => {},
+        drainProjectQueue: async () => {},
+      },
+    });
+
+    const updated = await getTask(task.id);
+    expect(updated?.status).toBe('completed');
+    expect(updated?.completed_at).not.toBeNull();
+    expect(merges).toEqual(['completion']);
+    expect(
+      loggerInfo.mock.calls.filter(
+        ([, message]) =>
+          message === 'Stage handoff completed; releasing run for next stage',
+      ),
+    ).toHaveLength(0);
+    expect(
+      readTaskMessages(projectId, task.id).filter(
+        (message) =>
+          message.entry_type === 'stage_handoff_delivery' &&
+          message.prompt_id === staleRequest!.id,
+      ),
+    ).toHaveLength(1);
+  } finally {
+    loggerInfo.mockRestore();
+  }
 });
 
 test('executeTask moves a zero-exit provider failure to failed instead of Testing', async () => {
@@ -6592,7 +7061,7 @@ describe('authoritative waiting projection', () => {
               run_id: 'pre-handoff-steering-run',
             } as any,
           );
-          expect(response).toContain('current run is ending');
+          expect(response.message).toContain('current run is ending');
           expect((await getTask(task.id))?.status).toBe('implementation');
           await completeActiveRun('pre-handoff-steering-run', 'completed');
           return {

@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import path from 'node:path';
 
 import { DATA_DIR } from '../config.js';
@@ -9,7 +11,9 @@ import {
   type PinnedDir,
   forEachLineAtSync,
   lstatAtSync,
+  openDirAt,
   openDirAtSync,
+  openTrustedDir,
   openTrustedDirSync,
   readFileAtSync,
   removeAtSync,
@@ -32,13 +36,8 @@ export function ipcRoot(): string {
   return path.join(DATA_DIR, 'ipc');
 }
 
-/**
- * Open the directory `absPath` below {@link ipcRoot} without following links.
- * Null when it does not exist; a link anywhere below the anchor throws
- * `GroupFsError('symlink')`, a path outside the anchor (or the anchor itself)
- * `invalid_path`. The caller closes the result.
- */
-export function openIpcDirSync(absPath: string): PinnedDir | null {
+/** Segments of `absPath` below {@link ipcRoot}; `invalid_path` outside it or at the anchor itself. */
+function ipcRelSegments(absPath: string): string[] {
   const root = ipcRoot();
   const resolved = path.resolve(absPath);
   if (!isPathInside(root, resolved, { allowRoot: false })) {
@@ -47,15 +46,61 @@ export function openIpcDirSync(absPath: string): PinnedDir | null {
       `Not inside the IPC root: ${absPath}`,
     );
   }
-  const rel = splitRelPath(
-    path.relative(root, resolved).split(path.sep).join('/'),
-  );
-  const anchor = openTrustedDirSync(root);
+  return splitRelPath(path.relative(root, resolved).split(path.sep).join('/'));
+}
+
+/**
+ * Open the directory `absPath` below {@link ipcRoot} without following links.
+ * Null when it does not exist (with `create`, missing segments are created
+ * instead); a link anywhere below the anchor throws `GroupFsError('symlink')`,
+ * a path outside the anchor (or the anchor itself) `invalid_path`. The caller
+ * closes the result.
+ */
+export function openIpcDirSync(
+  absPath: string,
+  opts: { create?: boolean } = {},
+): PinnedDir | null {
+  const rel = ipcRelSegments(absPath);
+  const create = opts.create ?? false;
+  // The anchor is board-owned: a first write may have to create it.
+  if (create) fs.mkdirSync(ipcRoot(), { recursive: true });
+  const anchor = openTrustedDirSync(ipcRoot());
   if (!anchor) return null;
   try {
-    return openDirAtSync(anchor, rel.join('/'));
+    return openDirAtSync(anchor, rel.join('/'), { create });
   } finally {
     anchor.closeSync();
+  }
+}
+
+/**
+ * Create `absPath` below {@link ipcRoot} (anchor and missing segments included,
+ * one O_NOFOLLOW step at a time) and return it pinned. A link or non-directory
+ * on the way throws `GroupFsError`; `not_found` when it is still missing. The
+ * caller closes the result.
+ */
+export function createIpcDirSync(absPath: string): PinnedDir {
+  const dir = openIpcDirSync(absPath, { create: true });
+  if (!dir) {
+    throw new GroupFsError('not_found', `IPC directory missing: ${absPath}`);
+  }
+  return dir;
+}
+
+/** Async twin of {@link openIpcDirSync}. The caller closes the result. */
+export async function openIpcDir(
+  absPath: string,
+  opts: { create?: boolean } = {},
+): Promise<PinnedDir | null> {
+  const rel = ipcRelSegments(absPath);
+  const create = opts.create ?? false;
+  if (create) await fsp.mkdir(ipcRoot(), { recursive: true });
+  const anchor = await openTrustedDir(ipcRoot());
+  if (!anchor) return null;
+  try {
+    return await openDirAt(anchor, rel.join('/'), { create });
+  } finally {
+    await anchor.close();
   }
 }
 
@@ -73,6 +118,21 @@ export function openIpcDirOrNullSync(absPath: string): PinnedDir | null {
       { hostDir: absPath, code: err.code },
       'Refusing unsafe IPC run dir',
     );
+    return null;
+  }
+}
+
+/**
+ * {@link openIpcDirSync} for a directory whose refusal is not an error (an
+ * agent-planted link in an upload dir): null when it is missing or refused; a
+ * refusal is logged once per directory and reason. The caller closes the result.
+ */
+export function openIpcDirRefusingSync(absPath: string): PinnedDir | null {
+  try {
+    return openIpcDirSync(absPath);
+  } catch (err) {
+    if (!(err instanceof GroupFsError)) throw err;
+    warnRefusedOnce(absPath, '', err.code, 'Refusing unsafe IPC directory');
     return null;
   }
 }
@@ -108,21 +168,20 @@ function warnRefusedOnce(
 }
 
 /**
- * Read the regular file `name` of `dir` as UTF-8, at most `maxBytes` (the last
+ * Read the regular file `name` of `dir` as bytes, at most `maxBytes` (the last
  * `maxBytes` of a longer file with `tail`, else it is refused). Null when
  * it is missing or refused (link, FIFO/device, oversized, swapped directory);
  * refusals are logged once per directory, name and reason.
  */
-export function readIpcTextSync(
+export function readIpcFileSync(
   dir: PinnedDir,
   name: string,
   maxBytes: number,
   opts: { rejectHardLinks?: boolean; tail?: boolean } = {},
-): string | null {
+): Buffer | null {
   assertName(name);
   try {
-    const read = readFileAtSync(dir, name, { maxBytes, ...opts });
-    return read ? read.data.toString('utf8') : null;
+    return readFileAtSync(dir, name, { maxBytes, ...opts })?.data ?? null;
   } catch (err) {
     if (err instanceof GroupFsError && REFUSED.has(err.code)) {
       warnRefusedOnce(dir.label, name, err.code);
@@ -130,6 +189,16 @@ export function readIpcTextSync(
     }
     throw err;
   }
+}
+
+/** {@link readIpcFileSync} decoded as UTF-8. */
+export function readIpcTextSync(
+  dir: PinnedDir,
+  name: string,
+  maxBytes: number,
+  opts: { rejectHardLinks?: boolean; tail?: boolean } = {},
+): string | null {
+  return readIpcFileSync(dir, name, maxBytes, opts)?.toString('utf8') ?? null;
 }
 
 /**

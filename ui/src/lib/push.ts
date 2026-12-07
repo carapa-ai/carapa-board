@@ -1,4 +1,5 @@
 import { Capacitor } from '@capacitor/core';
+import i18next from 'i18next';
 import {
   PushNotifications,
   type PushNotificationSchema,
@@ -18,6 +19,7 @@ import {
   isNativePushAvailable,
   resetNativeFcmToken,
 } from './push-bridge';
+import { disposeWebPush, syncWebPush } from './web-push';
 
 // Notification-tap navigations must respect the biometric lock. Notifications
 // come from OUTSIDE the app's interaction flow (lock screen, notification
@@ -126,7 +128,7 @@ export function gatedNavigate(path: string): void {
 interface PendingItem {
   id: string;
   ref?: string;
-  kind?: 'text' | 'json_form' | 'html_form';
+  kind?: 'text' | 'json_form' | 'html_form' | 'mcp_elicitation';
   summary?: string;
   content?: string;
 }
@@ -243,8 +245,12 @@ let nextLocalId = 1;
 async function renderLocalNotifications(items: PendingItem[]) {
   if (items.length === 0) return;
   const notifications = items.map((it) => {
-    const title = it.summary ?? 'CarapaBoard';
-    const rawBody = (it.content ?? '').trim();
+    const title =
+      it.kind === 'mcp_elicitation'
+        ? i18next.t('misc:notifications.confirmationTitle')
+        : (it.summary ?? 'CarapaBoard');
+    const rawBody =
+      it.kind === 'mcp_elicitation' ? '' : (it.content ?? '').trim();
     const body = rawBody && rawBody !== title ? rawBody : '';
     return {
       id: nextLocalId++,
@@ -278,9 +284,11 @@ async function handlePing(notif: PushNotificationSchema) {
 
 /**
  * Request permission, register with FCM, and POST the token to the board.
- * Idempotent — safe to call on every login. No-op on non-native or non-Android.
+ * Idempotent — safe to call on every login. In a browser it only re-syncs an
+ * existing Web Push subscription; on non-Android native platforms it is a no-op.
  */
 export function initPush(): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return syncWebPush();
   if (!isSupported()) return Promise.resolve();
   if (initPromise) return initPromise;
   if (initialized) return Promise.resolve();
@@ -510,6 +518,7 @@ export async function disposePush(): Promise<void> {
   settleTokenWaiters(null);
   pendingExternalIntent = null;
   closeNotification();
+  if (!Capacitor.isNativePlatform()) return disposeWebPush();
   if (!isSupported()) return;
   try {
     await deleteToken();

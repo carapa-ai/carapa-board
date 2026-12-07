@@ -115,6 +115,7 @@ export async function truncateTestDb(): Promise<void> {
       DELETE FROM ai_users;
       DELETE FROM external_issue_imports;
       DELETE FROM external_run_costs;
+      DELETE FROM deploy_build_commits;
       DELETE FROM task_board_events;
       DELETE FROM objective_task_event_holds;
       -- chat_messages was dropped by migration 0002. Chat I/O tests use the

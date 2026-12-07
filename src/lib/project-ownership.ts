@@ -22,11 +22,17 @@ export function isOwnedByOtherUser(
 /**
  * True when `user` is a board admin who skips project membership for `folder`:
  * every project except one owned by another user, where an admin has only
- * their membership level like any user.
+ * their membership level like any user. An unregistered folder never bypasses
+ * (no registered group, no admin shortcut), so a route parameter shaped like
+ * a path traversal cannot reach another project through the bypass.
  */
 export function adminBypassesProject(
   user: { id: string; role?: string } | undefined,
   folder: string,
 ): boolean {
-  return user?.role === 'admin' && !isOwnedByOtherUser(user.id, folder);
+  return (
+    user?.role === 'admin' &&
+    !!getGroupByFolder(folder) &&
+    !isOwnedByOtherUser(user.id, folder)
+  );
 }

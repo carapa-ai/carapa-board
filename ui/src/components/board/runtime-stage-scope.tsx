@@ -1,4 +1,5 @@
 import { useId, useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Select, SelectItem } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
 import { useProjects } from '@/hooks/use-projects';
@@ -30,6 +31,7 @@ export function RuntimeStageScope({
   disabled,
   className,
 }: RuntimeStageScopeProps) {
+  const { t } = useTranslation('task-detail');
   const id = useId();
   const { data: projects } = useProjects();
   const project = projects?.find((p) => p.id === projectId);
@@ -46,7 +48,7 @@ export function RuntimeStageScope({
   return (
     <div className={cn('space-y-1', className)} data-ui={dataUi}>
       <label className="text-sm font-medium" htmlFor={id}>
-        Apply override to
+        {t('runtimeScope.label')}
       </label>
       <Select
         id={id}
@@ -55,7 +57,7 @@ export function RuntimeStageScope({
         disabled={disabled}
         className="w-full"
       >
-        <SelectItem value="">All stages</SelectItem>
+        <SelectItem value="">{t('runtimeScope.allStages')}</SelectItem>
         {stages.map((stage) => (
           <SelectItem key={stage.id} value={stage.id}>
             {stage.title}
@@ -63,13 +65,11 @@ export function RuntimeStageScope({
         ))}
         {missing && (
           <SelectItem value={value} disabled>
-            {value} (stage no longer exists)
+            {t('runtimeScope.missingStage', { stage: value })}
           </SelectItem>
         )}
       </Select>
-      <p className="text-xs text-muted-foreground">
-        Other stages use their configured runtime.
-      </p>
+      <p className="text-xs text-muted-foreground">{t('runtimeScope.hint')}</p>
     </div>
   );
 }

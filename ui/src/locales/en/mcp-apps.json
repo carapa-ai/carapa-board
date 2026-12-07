@@ -1,0 +1,15 @@
+{
+  "openLink": {
+    "title": "Open external link",
+    "message": "The app asks to open this link in a new browser tab:\n{{url}}",
+    "confirm": "Open link"
+  },
+  "view": {
+    "unavailable": "App view unavailable",
+    "openInWorkspace": "Open in workspace",
+    "openedInWorkspace": "Opened in workspace",
+    "showHere": "Show here",
+    "fold": "Fold app view",
+    "unfold": "Unfold app view"
+  }
+}

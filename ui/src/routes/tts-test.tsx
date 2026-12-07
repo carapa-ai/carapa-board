@@ -136,7 +136,7 @@ function TtsTestPage() {
     <div className="flex-1 h-full flex flex-col min-h-0">
       <PageHeader
         icon={
-          <div className="p-2 bg-primary/10 rounded-lg shrink-0">
+          <div className="p-1.5 bg-primary/10 rounded-lg shrink-0">
             <Volume2 className="size-5 text-primary" />
           </div>
         }

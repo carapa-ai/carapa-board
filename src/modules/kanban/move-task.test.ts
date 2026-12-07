@@ -37,7 +37,7 @@ mock.module('../../index.js', () => ({
   getGroupEntryByFolder: mock(() => undefined),
 }));
 
-mock.module('../objectives/ws-events.js', () => ({
+mock.module('../../ws-events.js', () => ({
   broadcast: mock(() => {}),
 }));
 

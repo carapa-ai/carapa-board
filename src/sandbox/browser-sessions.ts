@@ -1,21 +1,19 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
 import { sha256Hex } from '../lib/hash.js';
 import { DATA_DIR } from '../config.js';
+import {
+  GroupFsError,
+  type PinnedDir,
+  openDirAtSync,
+  openTrustedDirSync,
+  removeAtSync,
+  splitRelPath,
+  writeFileAtSync,
+} from '../lib/group-fs.js';
+import { readIpcTextSync } from '../lib/ipc-fs.js';
 import type { SandboxClient } from '../lib/mcp-client.js';
 import type { resolveEffectiveSandbox } from './effective-settings.js';
-
-/** Atomically replace a private (0o600) JSON file via a temp file and rename. */
-export function writeJsonFileAtomic(file: string, value: unknown): void {
-  const temporary = `${file}.${randomUUID()}.tmp`;
-  try {
-    fs.writeFileSync(temporary, JSON.stringify(value), { mode: 0o600 });
-    fs.renameSync(temporary, file);
-  } finally {
-    fs.rmSync(temporary, { force: true });
-  }
-}
 
 /** Box persists host worktree paths; browser and agent execution need sandbox paths. */
 export function resolveBrowserWorkDir(
@@ -68,7 +66,7 @@ function resolveServiceWorkDir(
       const result = await client.sandboxExec(
         sandbox.stack,
         sandbox.service,
-        'pwd',
+        'fs-tool.sh cwd',
         { instance: sandbox.instance, timeout: 15 },
       );
       const cwd = result.stdout.trim();
@@ -193,23 +191,171 @@ export function ensurePersistentBrowser(
     },
   };
   const file = browserSessionFile(value, dataDir);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const name = path.basename(file);
+  // The agent can write this folder: every segment below `<dataDir>/ipc` is
+  // opened O_NOFOLLOW and the leaf is only touched through the pinned folder.
+  const dir = openBrowserDir(dataDir, path.dirname(file), true);
+  if (!dir) throw new Error('Refusing unsafe browser session descriptor');
   try {
-    fs.writeFileSync(file, JSON.stringify(value), { flag: 'wx', mode: 0o600 });
+    try {
+      const fd = fs.openSync(
+        dir.entry(name),
+        fs.constants.O_WRONLY |
+          fs.constants.O_CREAT |
+          fs.constants.O_EXCL |
+          fs.constants.O_NOFOLLOW,
+        0o600,
+      );
+      try {
+        fs.writeFileSync(fd, JSON.stringify(value));
+      } finally {
+        fs.closeSync(fd);
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    }
+    const existing = parseDescriptor(readIpcTextSync(dir, name, MAX_BYTES));
+    if (existing?.id !== id)
+      throw new Error('Refusing unsafe browser session descriptor');
+    if (
+      !!existing.useServiceWorkDir !== !!target.useServiceWorkDir ||
+      existing.env?.CARAPA_BROWSER_WORK_DIR !==
+        value.env.CARAPA_BROWSER_WORK_DIR
+    ) {
+      // Repair older descriptors without changing session identity, cookies or tabs.
+      existing.useServiceWorkDir = target.useServiceWorkDir;
+      existing.env = {
+        ...existing.env,
+        CARAPA_BROWSER_WORK_DIR: value.env.CARAPA_BROWSER_WORK_DIR,
+      };
+      writeFileAtSync(dir, name, JSON.stringify(existing), { mode: 0o600 });
+    }
+    return existing;
+  } finally {
+    dir.closeSync();
+  }
+}
+
+const MAX_BYTES = 16 * 1024;
+
+function parseDescriptor(text: string | null): PersistentBrowser | null {
+  if (text === null) return null;
+  try {
+    const value: unknown = JSON.parse(text);
+    return value && typeof value === 'object'
+      ? (value as PersistentBrowser)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Pin `dir` (below `<dataDir>/ipc`) without following links. Null when it is
+ * missing (and not created) or refused (a link or non-directory on the way).
+ */
+export function openBrowserDir(
+  dataDir: string,
+  dir: string,
+  create = false,
+): PinnedDir | null {
+  const ipc = path.join(dataDir, 'ipc');
+  try {
+    if (create) fs.mkdirSync(ipc, { recursive: true });
+    const anchor = openTrustedDirSync(ipc);
+    if (!anchor) return null;
+    try {
+      const rel = splitRelPath(
+        path.relative(ipc, dir).split(path.sep).join('/'),
+      );
+      return openDirAtSync(anchor, rel.join('/'), { create });
+    } finally {
+      anchor.closeSync();
+    }
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    if (error instanceof GroupFsError) return null;
+    throw error;
   }
-  const existing: PersistentBrowser = JSON.parse(fs.readFileSync(file, 'utf8'));
-  if (
-    !!existing.useServiceWorkDir !== !!target.useServiceWorkDir ||
-    existing.env.CARAPA_BROWSER_WORK_DIR !== value.env.CARAPA_BROWSER_WORK_DIR
-  ) {
-    // Repair older descriptors without changing session identity, cookies or tabs.
-    existing.useServiceWorkDir = target.useServiceWorkDir;
-    existing.env.CARAPA_BROWSER_WORK_DIR = value.env.CARAPA_BROWSER_WORK_DIR;
-    writeJsonFileAtomic(file, existing);
+}
+
+/** Pinned `browser-sessions` folder of `browser`; null when missing or refused. */
+function openSessionDir(
+  browser: Pick<PersistentBrowser, 'stack' | 'instance' | 'id'>,
+  dataDir: string,
+): PinnedDir | null {
+  return openBrowserDir(
+    dataDir,
+    path.dirname(browserSessionFile(browser, dataDir)),
+  );
+}
+
+const activityName = (browser: Pick<PersistentBrowser, 'id'>) =>
+  `${browser.id}.activity.json`;
+
+/** Rewrite the descriptor atomically (0600) through the pinned folder. */
+export function writeBrowserDescriptor(
+  value: PersistentBrowser,
+  dataDir = DATA_DIR,
+): void {
+  const dir = openSessionDir(value, dataDir);
+  if (!dir) throw new Error('Refusing unsafe browser session descriptor');
+  try {
+    writeFileAtSync(dir, `${value.id}.json`, JSON.stringify(value), {
+      mode: 0o600,
+    });
+  } finally {
+    dir.closeSync();
   }
-  return existing;
+}
+
+/** Idle-tracking state; null when missing, refused (link, FIFO) or invalid. */
+export function readBrowserActivity(
+  browser: Pick<PersistentBrowser, 'stack' | 'instance' | 'id'>,
+  dataDir = DATA_DIR,
+): unknown {
+  let dir: PinnedDir | null = null;
+  try {
+    dir = openSessionDir(browser, dataDir);
+    if (!dir) return null;
+    const text = readIpcTextSync(dir, activityName(browser), 4096);
+    return text === null ? null : JSON.parse(text);
+  } catch {
+    return null;
+  } finally {
+    dir?.closeSync();
+  }
+}
+
+/** Replace the activity file atomically (0600); a planted link is replaced, never followed. */
+export function writeBrowserActivity(
+  browser: Pick<PersistentBrowser, 'stack' | 'instance' | 'id'>,
+  state: unknown,
+  dataDir = DATA_DIR,
+): void {
+  const dir = openSessionDir(browser, dataDir);
+  if (!dir) throw new Error('Refusing unsafe browser session folder');
+  try {
+    writeFileAtSync(dir, activityName(browser), JSON.stringify(state), {
+      mode: 0o600,
+    });
+  } finally {
+    dir.closeSync();
+  }
+}
+
+/** Remove descriptor and activity file; a refused folder keeps both. */
+export function removeBrowserFiles(
+  browser: Pick<PersistentBrowser, 'stack' | 'instance' | 'id'>,
+  dataDir = DATA_DIR,
+): void {
+  const dir = openSessionDir(browser, dataDir);
+  if (!dir) return;
+  try {
+    removeAtSync(dir, `${browser.id}.json`);
+    removeAtSync(dir, activityName(browser));
+  } finally {
+    dir.closeSync();
+  }
 }
 
 export function readPersistentBrowsers(
@@ -247,18 +393,21 @@ function readBrowserDirectory(
   dir: string,
   dataDir: string,
 ): PersistentBrowser[] {
+  let pinned: PinnedDir | null = null;
   try {
+    pinned = openBrowserDir(dataDir, dir);
+    if (!pinned) return [];
+    const directory = pinned;
     return fs
-      .readdirSync(dir)
+      .readdirSync(directory.self())
       .filter((name) => /^browser-[a-f0-9]{40}\.json$/.test(name))
       .flatMap((name) => {
         try {
-          const file = path.join(dir, name);
-          if (fs.statSync(file).size > 16 * 1024) return [];
-          const value = JSON.parse(
-            fs.readFileSync(file, 'utf8'),
-          ) as PersistentBrowser;
-          return browserSessionFile(value, dataDir) === file &&
+          const value = parseDescriptor(
+            readIpcTextSync(directory, name, MAX_BYTES),
+          );
+          return value &&
+            browserSessionFile(value, dataDir) === path.join(dir, name) &&
             `${value.id}.json` === name
             ? [value]
             : [];
@@ -268,5 +417,7 @@ function readBrowserDirectory(
       });
   } catch {
     return [];
+  } finally {
+    pinned?.closeSync();
   }
 }

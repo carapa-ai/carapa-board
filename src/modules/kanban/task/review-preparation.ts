@@ -88,6 +88,71 @@ export async function readTaskGitContentIdentity(
   return parseTaskGitContentIdentity(result.output);
 }
 
+const GIT_OBJECT_ID = /^[0-9a-f]{40,64}$/;
+const DEFAULT_BRANCH_REF = /^[\w.][\w./-]*$/;
+
+/**
+ * Whether the content tree Testing inspected differs from the final prepared
+ * tree only because the default branch moved forward. Returns the paths that
+ * advance changed (all of them untouched by the task) or undefined when any
+ * check, or any Git call, fails: the caller then retests as before.
+ */
+export async function readDefaultBranchAdvanceOnly(
+  task: Task,
+  group: RegisteredGroup,
+  inspected: TaskGitContentIdentity,
+  final: TaskGitContentIdentity,
+  runGit: typeof runGitInRepo = runGitInRepo,
+): Promise<string[] | undefined> {
+  const defaultBranch = group.settings?.defaultBranch || 'develop';
+  if (!DEFAULT_BRANCH_REF.test(defaultBranch)) return undefined;
+  const instance = validatedInstance(task, group);
+  const read = async (args: string) => {
+    const result = await runGit(group, args, instance);
+    return result.ok ? result.output.trim() : undefined;
+  };
+  const oldBase = await read(
+    `merge-base ${inspected.headSha} ${final.headSha}`,
+  );
+  const newBase = await read(`merge-base ${final.headSha} ${defaultBranch}`);
+  if (
+    !oldBase ||
+    !newBase ||
+    !GIT_OBJECT_ID.test(oldBase) ||
+    !GIT_OBJECT_ID.test(newBase) ||
+    oldBase === newBase
+  ) {
+    return undefined;
+  }
+  const forward = await runGit(
+    group,
+    `merge-base --is-ancestor ${oldBase} ${newBase}`,
+    instance,
+    { logFailure: false },
+  );
+  if (!forward.ok) return undefined;
+  const [oldTaskDiff, newTaskDiff, advance] = await Promise.all([
+    read(`diff --raw --no-abbrev --no-renames ${oldBase} ${inspected.headSha}`),
+    read(`diff --raw --no-abbrev --no-renames ${newBase} ${final.headSha}`),
+    read(`diff --name-only --no-renames ${oldBase} ${newBase}`),
+  ]);
+  if (oldTaskDiff === undefined || oldTaskDiff !== newTaskDiff) {
+    return undefined;
+  }
+  if (!advance) return undefined;
+  // Without rename detection a moved file is listed under both its paths.
+  const taskPaths = new Set(
+    oldTaskDiff
+      .split('\n')
+      .map((line) => line.slice(line.indexOf('\t') + 1))
+      .filter(Boolean),
+  );
+  const advancePaths = advance.split('\n').filter(Boolean);
+  return advancePaths.some((path) => taskPaths.has(path))
+    ? undefined
+    : advancePaths;
+}
+
 interface ReviewPreparationDependencies {
   checkpointTaskBranch: typeof commitTaskBranch;
   checkpointDefaultCheckout: typeof commitWorkingTree;

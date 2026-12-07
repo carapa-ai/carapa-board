@@ -1,0 +1,32 @@
+{
+  "empty": "Alles erledigt",
+  "groups": {
+    "running": "Läuft",
+    "needs-you": "Du bist dran",
+    "unread": "Antworten",
+    "completed": "Abgeschlossen"
+  },
+  "item": {
+    "openNotification": "Benachrichtigung öffnen",
+    "openNotificationFor": "Benachrichtigung öffnen: {{title}}",
+    "dismiss": "Ausblenden",
+    "dismissItem": "{{title}} ausblenden"
+  },
+  "group": {
+    "checkOffAllCount_one": "Alle {{count}} abhaken",
+    "checkOffAllCount_other": "Alle {{count}} abhaken",
+    "checkOffAllLabel": "Alle abhaken: {{group}}",
+    "checkAll": "Alle abhaken",
+    "showLess": "Weniger anzeigen",
+    "showLessOlderNotListed_one": "Weniger anzeigen · {{count}} ältere nicht aufgelistet",
+    "showLessOlderNotListed_other": "Weniger anzeigen · {{count}} ältere nicht aufgelistet",
+    "more_one": "+{{count}} weitere",
+    "more_other": "+{{count}} weitere"
+  },
+  "errors": {
+    "dismissFailed": "Ausblenden fehlgeschlagen",
+    "checkOffFailed": "Abhaken fehlgeschlagen: {{group}}",
+    "unknown": "unbekannter Fehler",
+    "withReason": "{{message}}: {{reason}}"
+  }
+}

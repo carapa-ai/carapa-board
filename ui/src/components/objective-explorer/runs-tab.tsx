@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import {
   fetchLiveObjectiveRunTranscript,
   fetchObjectiveRuns,
@@ -20,6 +21,7 @@ import {
   mergeObjectivePages,
   nextObjectiveOffset,
 } from './pagination';
+import { uiLocale } from '@/lib/i18n';
 
 interface Props {
   project_id: string;
@@ -65,6 +67,7 @@ export function runsRefetchInterval(query: {
 }
 
 export function RunsTab({ project_id, objective_id }: Props) {
+  const { t } = useTranslation('objectives');
   const { data: project } = useProject(project_id);
   const toolCallDisplay = resolveToolCallDisplay(
     project?.settings?.toolCallDisplay,
@@ -159,19 +162,21 @@ export function RunsTab({ project_id, objective_id }: Props) {
 
   if (isLoading)
     return (
-      <div className="text-muted-foreground text-sm p-4">Loading runs...</div>
+      <div className="text-muted-foreground text-sm p-4">
+        {t('runs.loading')}
+      </div>
     );
   if (isError)
     return (
       <div className="text-destructive text-sm py-2">
-        Error loading runs: {(error as Error)?.message || 'Unknown error'}
+        {t('runs.loadError', {
+          message: (error as Error)?.message || t('runs.unknownError'),
+        })}
       </div>
     );
   if (!runs.length)
     return (
-      <div className="text-muted-foreground text-sm p-4">
-        No runs recorded yet
-      </div>
+      <div className="text-muted-foreground text-sm p-4">{t('runs.empty')}</div>
     );
 
   const formatDuration = (ms: number | null) => {
@@ -186,7 +191,7 @@ export function RunsTab({ project_id, objective_id }: Props) {
   const formatTime = (ts: string | null) => {
     if (!ts) return '-';
     const d = new Date(ts);
-    return d.toLocaleString('en-GB', {
+    return d.toLocaleString(uiLocale(), {
       month: 'short',
       day: 'numeric',
       hour: '2-digit',
@@ -199,14 +204,30 @@ export function RunsTab({ project_id, objective_id }: Props) {
       <table className="w-full">
         <thead>
           <tr className="text-xs text-muted-foreground border-b border-border">
-            <th className="text-left py-1.5 px-1 font-medium">Run</th>
-            <th className="text-left py-1.5 px-1 font-medium">Time</th>
-            <th className="text-left py-1.5 px-1 font-medium">Trigger</th>
-            <th className="text-right py-1.5 px-1 font-medium">Duration</th>
-            <th className="text-right py-1.5 px-1 font-medium">Cost</th>
-            <th className="text-right py-1.5 px-1 font-medium">Steps</th>
-            <th className="text-right py-1.5 px-1 font-medium">Status</th>
-            <th className="text-center py-1.5 px-1 font-medium">Links</th>
+            <th className="text-left py-1.5 px-1 font-medium">
+              {t('runs.columns.run')}
+            </th>
+            <th className="text-left py-1.5 px-1 font-medium">
+              {t('runs.columns.time')}
+            </th>
+            <th className="text-left py-1.5 px-1 font-medium">
+              {t('runs.columns.trigger')}
+            </th>
+            <th className="text-right py-1.5 px-1 font-medium">
+              {t('runs.columns.duration')}
+            </th>
+            <th className="text-right py-1.5 px-1 font-medium">
+              {t('runs.columns.cost')}
+            </th>
+            <th className="text-right py-1.5 px-1 font-medium">
+              {t('runs.columns.steps')}
+            </th>
+            <th className="text-right py-1.5 px-1 font-medium">
+              {t('runs.columns.status')}
+            </th>
+            <th className="text-center py-1.5 px-1 font-medium">
+              {t('runs.columns.links')}
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -259,8 +280,8 @@ export function RunsTab({ project_id, objective_id }: Props) {
                   className="py-1.5 px-1 text-right"
                   title={
                     run.numSteps != null
-                      ? 'Completed Codex stream items'
-                      : 'Harness-reported turns'
+                      ? t('runs.stepsCodex')
+                      : t('runs.stepsTurns')
                   }
                 >
                   {run.numSteps ?? run.numTurns ?? '-'}
@@ -270,16 +291,20 @@ export function RunsTab({ project_id, objective_id }: Props) {
                   data-ui={run.running ? 'objective-run-running' : undefined}
                 >
                   {run.running
-                    ? 'Running'
+                    ? t('runs.status.running')
                     : run.exitCode === 0
-                      ? 'OK'
+                      ? t('runs.status.ok')
                       : run.exitCode == null
                         ? '-'
-                        : `Failed (${run.exitCode})`}
+                        : t('runs.status.failedCode', { code: run.exitCode })}
                 </td>
                 <td className="py-1.5 px-1 text-center space-x-1">
-                  {run.hasTranscript && <span title="Has transcript">📄</span>}
-                  {run.hasReflection && <span title="Has reflection">🧠</span>}
+                  {run.hasTranscript && (
+                    <span title={t('runs.hasTranscript')}>📄</span>
+                  )}
+                  {run.hasReflection && (
+                    <span title={t('runs.hasReflection')}>🧠</span>
+                  )}
                 </td>
               </tr>
               {run.llmSteps.map((step) => (
@@ -302,7 +327,8 @@ export function RunsTab({ project_id, objective_id }: Props) {
                         className="font-mono text-[11px] text-muted-foreground"
                         title={step.baseUrl}
                       >
-                        {step.model} · {step.reasoningEffort ?? 'default'}
+                        {step.model} ·{' '}
+                        {step.reasoningEffort ?? t('runs.defaultReasoning')}
                       </div>
                     </td>
                     <td className="py-1.5 px-1 font-mono">
@@ -318,7 +344,7 @@ export function RunsTab({ project_id, objective_id }: Props) {
                       className={`py-1.5 px-1 text-right ${step.costUsd != null ? COST_TEXT_CLASS : 'text-muted-foreground'}`}
                       title={
                         step.costUsd != null
-                          ? 'Estimated from model and token usage; not included in parent run cost'
+                          ? t('runs.stepCostEstimate')
                           : undefined
                       }
                     >
@@ -326,24 +352,31 @@ export function RunsTab({ project_id, objective_id }: Props) {
                     </td>
                     <td
                       className="py-1.5 px-1 text-right"
-                      title={`${step.inputTokens ?? 0} input + ${step.outputTokens ?? 0} output tokens`}
+                      title={t('runs.stepTokensTitle', {
+                        input: step.inputTokens ?? 0,
+                        count: step.outputTokens ?? 0,
+                      })}
                     >
                       {step.totalTokens != null
-                        ? `${step.totalTokens.toLocaleString()} tok`
+                        ? t('runs.stepTokens', {
+                            tokens: step.totalTokens.toLocaleString(),
+                          })
                         : '-'}
                     </td>
                     <td
                       className={`py-1.5 px-1 text-right ${step.status === 'completed' ? 'text-green-700 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}
                       title={step.error ?? undefined}
                     >
-                      {step.status === 'completed' ? 'OK' : 'Failed'}
+                      {step.status === 'completed'
+                        ? t('runs.status.ok')
+                        : t('runs.status.failed')}
                     </td>
                     <td
                       className="py-1.5 px-1 text-center"
                       title={step.error ?? undefined}
                     >
                       {step.output ? (
-                        <span title="View output">📄</span>
+                        <span title={t('runs.viewOutput')}>📄</span>
                       ) : step.error ? (
                         '⚠️'
                       ) : (
@@ -357,8 +390,8 @@ export function RunsTab({ project_id, objective_id }: Props) {
                         <div className="max-h-96 overflow-auto whitespace-pre-wrap border-b border-border bg-muted/30 p-3 text-xs">
                           <div className="mb-2 font-medium text-muted-foreground">
                             {step.kind === 'curator'
-                              ? 'Curator brief'
-                              : 'Reflection output'}
+                              ? t('runs.curatorBrief')
+                              : t('runs.reflectionOutput')}
                           </div>
                           {step.output}
                         </div>
@@ -393,7 +426,7 @@ export function RunsTab({ project_id, objective_id }: Props) {
                               setExpandedView('transcript');
                             }}
                           >
-                            📄 Transcript
+                            📄 {t('runs.transcript')}
                           </button>
                         )}
                         {run.hasReflection && (
@@ -404,12 +437,12 @@ export function RunsTab({ project_id, objective_id }: Props) {
                               setExpandedView('reflection');
                             }}
                           >
-                            🧠 Reflection
+                            🧠 {t('runs.reflection')}
                           </button>
                         )}
                         {run.rationale && (
                           <span className="text-xs text-muted-foreground ml-auto">
-                            Rationale: {run.rationale}
+                            {t('runs.rationale', { text: run.rationale })}
                           </span>
                         )}
                       </div>
@@ -426,7 +459,7 @@ export function RunsTab({ project_id, objective_id }: Props) {
                         {expandedView === 'transcript' &&
                           (transcriptLoading ? (
                             <span className="text-muted-foreground">
-                              Loading transcript...
+                              {t('runs.loadingTranscript')}
                             </span>
                           ) : transcript &&
                             (transcript.prompt || transcript.entries.length) ? (
@@ -466,19 +499,19 @@ export function RunsTab({ project_id, objective_id }: Props) {
                             </div>
                           ) : (
                             <span className="text-muted-foreground">
-                              No transcript data
+                              {t('runs.noTranscript')}
                             </span>
                           ))}
                         {expandedView === 'reflection' &&
                           (reflectionLoading ? (
                             <span className="text-muted-foreground">
-                              Loading reflection...
+                              {t('runs.loadingReflection')}
                             </span>
                           ) : reflection?.content ? (
                             reflection.content
                           ) : (
                             <span className="text-muted-foreground">
-                              No reflection data
+                              {t('runs.noReflection')}
                             </span>
                           ))}
                       </div>
@@ -497,7 +530,7 @@ export function RunsTab({ project_id, objective_id }: Props) {
           disabled={isFetchingNextPage}
           onClick={() => void fetchNextPage()}
         >
-          Load more ({remaining} remaining)
+          {t('runs.loadMore', { count: remaining })}
         </button>
       )}
     </div>

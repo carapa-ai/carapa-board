@@ -1796,6 +1796,143 @@ describeBrowser('mounted ChatPage persona handoff ownership', () => {
     expect(samples.at(-1).prompts).toBe(1);
   }, 20_000);
 
+  it('shows the fork first message exactly once while the fork run is active', async () => {
+    const output = await cli(
+      'run-code',
+      `async page => {
+      try {
+        await page.unrouteAll({ behavior: 'ignoreErrors' });
+        await page.unroute('**/api/projects/handoff-browser-project/messages');
+        // Desktop width so the bubble's fork action (md:inline-flex) is rendered.
+        await page.setViewportSize({ width: 1280, height: 900 });
+        await page.setContent('<div id="root" style="height:100vh"></div>');
+        await page.evaluate(() => new Promise((resolve, reject) => { delete window.chatPageHandoffHarness;
+            const script = document.createElement('script'); script.type = 'module'; script.textContent = "import { mountChatPageHandoffHarness } from '/src/components/chat/chat-page-handoff-browser-harness.tsx'; window.chatPageHandoffHarness = await mountChatPageHandoffHarness(document.getElementById('root'), { ordinaryFollowUp: true }); window.dispatchEvent(new Event('chatPageHandoffReady'));"; script.onerror = reject; window.addEventListener('chatPageHandoffReady', () => resolve(), { once: true }); document.head.append(script); }));
+        await page.locator('[data-ui="chat-canonical-main-transcript-message"][data-message-id="main-1"]').waitFor();
+        const forkConvId = 'fork-browser-conversation';
+        const forkCreatedAt = new Date().toISOString();
+        const canonicalCreatedAt = new Date(Date.now() + 1000).toISOString();
+        let clientSubmissionId;
+        let acknowledge;
+        const messagesSeen = Promise.withResolvers();
+        await page.route('**/api/projects/handoff-browser-project/conversations/handoff-browser-conversation/fork', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ id: forkConvId, conversation: { id: forkConvId, group_folder: 'handoff-browser-project', preview: null, created_at: forkCreatedAt, forked_from: 'handoff-browser-conversation', status: 'idle' } }) }));
+        await page.route('**/api/projects/handoff-browser-project/conversations/' + forkConvId, route => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ id: forkConvId, group_folder: 'handoff-browser-project', preview: null, title: 'Fork', created_at: forkCreatedAt, forked_from: 'handoff-browser-conversation', status: 'idle' }) }));
+        await page.route('**/api/projects/handoff-browser-project/conversations/' + forkConvId + '/transcript*', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ entries: [ { id: 'prompt-1', type: 'message', role: 'user', content: 'Ask everyone', created_at: '2026-01-01T00:00:00.000Z', source: 'web' }, { id: clientSubmissionId, type: 'message', role: 'user', content: 'Write the cards', created_at: canonicalCreatedAt, source: 'web' } ], total: 2, hasMore: false, nextOffset: 2 }) }));
+        await page.route('**/api/projects/handoff-browser-project/messages', async route => { const body = route.request().postDataJSON(); clientSubmissionId = body.clientSubmissionId; messagesSeen.resolve(); await new Promise(resolve => { acknowledge = resolve; }); await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ conversation_id: forkConvId, userMessage: { id: clientSubmissionId, role: 'user', content: 'Write the cards', created_at: canonicalCreatedAt } }) }); });
+        await page.evaluate(() => { const promptNodes = () => [...document.querySelectorAll('[data-message-id]')].filter(node => node.getAttribute('data-ui') !== 'chat-message-content' && (node.textContent || '').includes('Write the cards')); window.__forkSamples = []; window.__forkRefetched = false; const sample = () => { window.__forkSamples.push({ phase: window.__forkRefetched ? 'after' : 'before', prompts: promptNodes().length }); }; sample(); window.__forkObserver = new MutationObserver(sample); window.__forkObserver.observe(document.getElementById('root'), { childList: true, subtree: true, attributes: true, characterData: true }); });
+        await page.locator('[data-message-id="prompt-1"] button[aria-label="Fork conversation from this message"]').first().click();
+        // Selecting a fork point switches the composer placeholder to the fork prompt wording.
+        await page.locator('textarea').first().fill('Write the cards');
+        await page.locator('[data-ui="chat-send-message"]').click();
+        await messagesSeen.promise;
+        if (!clientSubmissionId) throw new Error('fork send did not carry a clientSubmissionId');
+        await page.evaluate(id => { window.__forkClientId = id; }, clientSubmissionId);
+        // Keep the run active, then deliver the canonical transcript refetch.
+        await page.evaluate(() => window.chatPageHandoffHarness.dispatch('chat_started', { folder: 'handoff-browser-project', conversation_id: 'fork-browser-conversation', streamKey: 'fork-stream', personaDriven: false, virtualSender: null }));
+        const transcriptResponse = page.waitForResponse(response => response.url().includes('/conversations/fork-browser-conversation/transcript') && response.status() === 200);
+        await page.evaluate(() => window.chatPageHandoffHarness.refetchTranscript('fork-browser-conversation'));
+        await transcriptResponse;
+        await page.waitForFunction(() => window.chatPageHandoffHarness.transcriptEntriesFor('fork-browser-conversation').some(entry => entry && entry.id === window.__forkClientId));
+        await page.evaluate(() => { window.__forkRefetched = true; });
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        await page.waitForTimeout(300);
+        const duringRun = await page.evaluate(() => [...document.querySelectorAll('[data-message-id]')].filter(node => node.getAttribute('data-ui') !== 'chat-message-content' && (node.textContent || '').includes('Write the cards')).length);
+        // End the run: acknowledge the POST, then complete the stream.
+        const completedTranscript = page.waitForResponse(response => response.url().includes('/conversations/fork-browser-conversation/transcript') && response.status() === 200);
+        const sendResponse = page.waitForResponse(response => response.url().endsWith('/api/projects/handoff-browser-project/messages') && response.status() === 200);
+        acknowledge();
+        await sendResponse;
+        await page.evaluate(() => window.chatPageHandoffHarness.dispatch('chat_completed', { folder: 'handoff-browser-project', conversation_id: 'fork-browser-conversation', streamKey: 'fork-stream' }));
+        await completedTranscript;
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        await page.waitForTimeout(300);
+        return await page.evaluate((runCount) => { window.__forkObserver.disconnect(); const promptNodes = () => [...document.querySelectorAll('[data-message-id]')].filter(node => node.getAttribute('data-ui') !== 'chat-message-content' && (node.textContent || '').includes('Write the cards')); const order = [...document.querySelectorAll('[data-ui="chat-fork-divider"], [data-message-id]')].filter(node => node.getAttribute('data-ui') !== 'chat-message-content').map(node => node.getAttribute('data-ui') === 'chat-fork-divider' ? 'divider' : (node.textContent || '').includes('Write the cards') ? 'prompt' : 'other'); return { clientSubmissionId: window.__forkClientId, samples: window.__forkSamples, duringRun: runCount, finalCount: promptNodes().length, promptOwners: promptNodes().map(node => node.getAttribute('data-message-id')), dividerCount: document.querySelectorAll('[data-ui="chat-fork-divider"]').length, dividerBeforePrompt: order.indexOf('divider') >= 0 && order.indexOf('divider') < order.indexOf('prompt') }; }, duringRun);
+      } finally {
+        await page.setViewportSize({ width: 390, height: 844 });
+      } }`,
+    );
+    const result = JSON.parse(output.match(/### Result\n(.*)\n/)![1]);
+    // While the run is active and after the canonical refetch landed, the fork
+    // prompt renders exactly once, owned by the canonical clientSubmissionId row.
+    expect(result.duringRun, JSON.stringify(result.samples)).toBe(1);
+    expect(result.promptOwners).toEqual([result.clientSubmissionId]);
+    for (const sample of result.samples) {
+      if (sample.phase === 'after') {
+        expect(sample.prompts, JSON.stringify(sample)).toBe(1);
+      }
+    }
+    // Still exactly one after the run completes.
+    expect(result.finalCount).toBe(1);
+    // The "Forked from" divider still sits above the fork prompt.
+    expect(result.dividerCount).toBe(1);
+    expect(result.dividerBeforePrompt).toBe(true);
+  }, 30_000);
+
+  it('restores the composer prompt when the fork first send is rejected', async () => {
+    const output = await cli(
+      'run-code',
+      `async page => {
+      try {
+        await page.unrouteAll({ behavior: 'ignoreErrors' });
+        await page.unroute('**/api/projects/handoff-browser-project/messages');
+        // Desktop width so the bubble's fork action (md:inline-flex) is rendered.
+        await page.setViewportSize({ width: 1280, height: 900 });
+        await page.setContent('<div id="root" style="height:100vh"></div>');
+        await page.evaluate(() => new Promise((resolve, reject) => { delete window.chatPageHandoffHarness;
+            const script = document.createElement('script'); script.type = 'module'; script.textContent = "import { mountChatPageHandoffHarness } from '/src/components/chat/chat-page-handoff-browser-harness.tsx'; window.chatPageHandoffHarness = await mountChatPageHandoffHarness(document.getElementById('root'), { ordinaryFollowUp: true }); window.dispatchEvent(new Event('chatPageHandoffReady'));"; script.onerror = reject; window.addEventListener('chatPageHandoffReady', () => resolve(), { once: true }); document.head.append(script); }));
+        await page.locator('[data-ui="chat-canonical-main-transcript-message"][data-message-id="main-1"]').waitFor();
+        const forkConvId = 'fork-browser-conversation';
+        const forkCreatedAt = new Date().toISOString();
+        await page.route('**/api/projects/handoff-browser-project/conversations/handoff-browser-conversation/fork', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ id: forkConvId, conversation: { id: forkConvId, group_folder: 'handoff-browser-project', preview: null, created_at: forkCreatedAt, forked_from: 'handoff-browser-conversation', status: 'idle' } }) }));
+        await page.route('**/api/projects/handoff-browser-project/conversations/' + forkConvId, route => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ id: forkConvId, group_folder: 'handoff-browser-project', preview: null, title: 'Fork', created_at: forkCreatedAt, forked_from: 'handoff-browser-conversation', status: 'idle' }) }));
+        // The rejected send never persists a row, so the refetch shows only the inherited history.
+        await page.route('**/api/projects/handoff-browser-project/conversations/' + forkConvId + '/transcript*', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ entries: [ { id: 'prompt-1', type: 'message', role: 'user', content: 'Ask everyone', created_at: '2026-01-01T00:00:00.000Z', source: 'web' } ], total: 1, hasMore: false, nextOffset: 1 }) }));
+        const sendResponse = page.waitForResponse(response => response.url().endsWith('/api/projects/handoff-browser-project/messages'));
+        await page.route('**/api/projects/handoff-browser-project/messages', route => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Send failed' }) }));
+        await page.locator('[data-message-id="prompt-1"] button[aria-label="Fork conversation from this message"]').first().click();
+        // Select a non-off memory level for the fork prompt (slider index 2 = 'standard').
+        await page.locator('[data-ui="memory-context-trigger"]').click();
+        await page.locator('[data-ui="memory-context-slider"] input').waitFor();
+        await page.evaluate(() => {
+          const slider = document.querySelector('[data-ui="memory-context-slider"] input');
+          const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+          setter.call(slider, '2');
+          slider.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        await page.waitForFunction(() => document.querySelector('[data-ui="memory-context-trigger"]')?.getAttribute('data-memory-level') === 'standard');
+        await page.keyboard.press('Escape');
+        await page.locator('textarea').first().fill('Write the cards');
+        await page.locator('[data-ui="chat-send-message"]').click();
+        await sendResponse;
+        // The failed send discards the optimistic bubble; wait for that to settle.
+        await page.waitForFunction(() => ![...document.querySelectorAll('[data-message-id]')].some(node => node.getAttribute('data-ui') !== 'chat-message-content' && (node.textContent || '').includes('Write the cards')));
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        await page.waitForTimeout(500);
+        return await page.evaluate(() => ({ promptBubbles: [...document.querySelectorAll('[data-message-id]')].filter(node => node.getAttribute('data-ui') !== 'chat-message-content' && (node.textContent || '').includes('Write the cards')).length, transcriptHasPrompt: window.chatPageHandoffHarness.transcriptEntriesFor('fork-browser-conversation').some(entry => entry && (entry.content || '').includes('Write the cards')), composerValue: document.querySelector('textarea')?.value ?? null, memoryLevels: window.chatPageHandoffHarness.memoryLevels(), composerMemoryLevel: document.querySelector('[data-ui="memory-context-trigger"]')?.getAttribute('data-memory-level') ?? null }));
+      } finally {
+        await page.setViewportSize({ width: 390, height: 844 });
+      } }`,
+    );
+    const result = JSON.parse(output.match(/### Result\n(.*)\n/)![1]);
+    // The failed send discards the optimistic bubble (like a normal failed send)...
+    expect(result.promptBubbles).toBe(0);
+    expect(result.transcriptHasPrompt).toBe(false);
+    // ...and restores the typed prompt to the composer for a retry.
+    expect(result.composerValue).toContain('Write the cards');
+    // The selected memory level returns to the fork's composer key — the
+    // composer now showing — not the source conversation's, so a retry sends
+    // with memory on, like the normal send path.
+    expect(
+      result.memoryLevels['handoff-browser-project:fork-browser-conversation'],
+    ).toBe('standard');
+    expect(
+      result.memoryLevels[
+        'handoff-browser-project:handoff-browser-conversation'
+      ],
+    ).toBe('off');
+    expect(result.composerMemoryLevel).toBe('standard');
+  }, 30_000);
+
   it('transfers a backend-queued prompt out of transcript ownership', async () => {
     const output = await cli(
       'run-code',
@@ -1893,8 +2030,11 @@ describeBrowser('mounted ChatPage persona handoff ownership', () => {
     const result = JSON.parse(output.match(/### Result\n(.*)\n/)![1]);
     expect(result.appliedText).toContain('Applied to current turn');
     expect(result.pendingCount).toBe(0);
+    // The user bubble's footer row: steering status, then the prompt's relative
+    // age, then the action buttons.
     expect(result.steeringOrder).toEqual([
       'chat-steering-acknowledgement',
+      'chat-message-time',
       'chat-message-actions',
     ]);
   }, 20_000);

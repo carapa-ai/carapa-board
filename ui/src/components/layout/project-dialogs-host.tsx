@@ -10,6 +10,9 @@ import { toast } from 'sonner';
 import { ShareDialog } from '@/components/share-dialog';
 import { useProject } from '@/hooks/use-projects';
 import { useStore } from '@/store';
+import { useAuth } from '@/lib/auth';
+import { canEditRepositoryConnection } from '@/lib/sandbox-settings';
+import { SandboxInfoDialog } from './sandbox-info-dialog';
 
 // Lazy: the settings dialog is large and only needed once someone opens it.
 // Menus call this on open so the chunk is usually loaded before it is needed.
@@ -66,6 +69,30 @@ function ProjectShareDialog({ projectId }: { projectId: string }) {
   );
 }
 
+function ProjectSandboxInfoDialog({ projectId }: { projectId: string }) {
+  const setSandboxInfoProjectId = useStore((s) => s.setSandboxInfoProjectId);
+  const { data: project } = useProject(projectId);
+  const user = useAuth((s) => s.user);
+  const [open, setOpen] = useState(true);
+  useEffect(() => {
+    if (open) return;
+    const timer = setTimeout(() => {
+      if (useStore.getState().sandboxInfoProjectId === projectId) {
+        setSandboxInfoProjectId(null);
+      }
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [open, projectId, setSandboxInfoProjectId]);
+  return (
+    <SandboxInfoDialog
+      open={open}
+      onOpenChange={setOpen}
+      projectId={projectId}
+      canStop={canEditRepositoryConnection(project, user)}
+    />
+  );
+}
+
 /**
  * The project Share and Settings dialogs, mounted once for the whole app. They
  * are driven by `shareProjectId` / `settingsProjectId` in the store, so the
@@ -73,10 +100,17 @@ function ProjectShareDialog({ projectId }: { projectId: string }) {
  */
 export function ProjectDialogsHost() {
   const shareProjectId = useStore((s) => s.shareProjectId);
+  const sandboxInfoProjectId = useStore((s) => s.sandboxInfoProjectId);
   const settingsProjectId = useStore((s) => s.settingsProjectId);
   const setSettingsProjectId = useStore((s) => s.setSettingsProjectId);
   return (
     <>
+      {sandboxInfoProjectId && (
+        <ProjectSandboxInfoDialog
+          key={sandboxInfoProjectId}
+          projectId={sandboxInfoProjectId}
+        />
+      )}
       {shareProjectId && (
         <ProjectShareDialog key={shareProjectId} projectId={shareProjectId} />
       )}

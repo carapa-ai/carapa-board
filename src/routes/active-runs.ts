@@ -16,7 +16,7 @@ import { buildSandboxEnv } from '../sandbox/sandbox-env.js';
 import { generateAgentToken, revokeAgentToken } from '../mcp/auth-tokens.js';
 import { revokePendingShellTokens } from '../lib/pending-shell-tokens.js';
 import { getAgentPermissionsResolved } from '../mcp/auth.js';
-import { broadcast } from '../modules/objectives/ws-events.js';
+import { broadcast } from '../ws-events.js';
 import { logger } from '../logger.js';
 import { DATA_DIR } from '../config.js';
 import { refreshBrainPortCache } from '../modules/objectives/brain-client.js';
@@ -437,7 +437,7 @@ const postProjectShell = async (req: any, res: any) => {
         const result = await client.sandboxStart(
           stack,
           {
-            ...buildSandboxEnv(effective.owner, stack),
+            ...(await buildSandboxEnv(effective.owner, stack)),
             CARAPA_BOARD_API_TOKEN: token,
           },
           instance,

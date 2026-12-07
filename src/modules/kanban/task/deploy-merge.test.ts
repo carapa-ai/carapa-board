@@ -1,3 +1,5 @@
+import { spyOn, afterEach } from 'bun:test';
+import { getSandboxClient } from '../../../lib/mcp-client.js';
 import { beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { createTask, getTask, initDatabase, updateTask } from '../../../db.js';
 import { taskFixture, truncateTestDb } from '../../../test-helpers.js';
@@ -43,6 +45,10 @@ beforeAll(async () => {
   }
 });
 beforeEach(async () => {
+  spyOn(getSandboxClient(), 'sandboxGit').mockResolvedValue({
+    isError: true,
+    stdout: '',
+  } as any);
   await truncateTestDb();
 });
 
@@ -592,4 +598,8 @@ describe('queued deploy build hold', () => {
     expect(duringBuild).toBeGreaterThanOrEqual(1);
     expect(countActiveServiceBuilds()).toBe(0);
   });
+});
+
+afterEach(() => {
+  (getSandboxClient().sandboxGit as any).mockRestore?.();
 });

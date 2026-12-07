@@ -12,11 +12,16 @@ import {
   hasPermission,
   isBlockedForReadOnlyOAuth,
 } from '../../mcp/auth.js';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type {
+  McpServer,
+  RegisteredTool,
+} from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { TriggerSource } from '../kanban/types.js';
-import { getMcpMailTools } from '../mail/tools.js';
+import { getModuleScopedMcpTools } from '../loader.js';
 import { executeToolHandler } from './tool-execution.js';
+import { getLanesViewHandle } from '../../mcp/apps/index.js';
 import { liveGrants } from '../../lib/folder-identity.js';
+import { toolErrorMessage } from '../../lib/db-errors.js';
 import { assertPrivacyWriteEpoch } from '../memory/privacy-epoch.js';
 import {
   findUnknownArgKeys,
@@ -125,7 +130,9 @@ function toolInputSchemaToJsonSchema(
 }
 
 /**
- * Register all tools from the registry to an MCP server.
+ * Register all tools from the registry to an MCP server. Returns the SDK
+ * handles by tool name so callers can adjust registration metadata (e.g.
+ * `_meta`) per session after initialize.
  */
 export function registerToolsToMcp(
   server: McpServer,
@@ -142,7 +149,7 @@ export function registerToolsToMcp(
     projects: MCP_ALWAYS_LOAD_PROJECTS,
     tools: MCP_ALWAYS_LOAD_TOOLS,
   },
-) {
+): Map<string, RegisteredTool> {
   const preloadTools =
     context?.group_folder && alwaysLoad.projects.includes(context.group_folder)
       ? new Set(alwaysLoad.tools)
@@ -153,7 +160,9 @@ export function registerToolsToMcp(
       )
     : getAllTools();
   // The own-project mail variants replace the mcpExempt direct-LLM definitions.
-  const mcpMailTools = context?.group_folder ? getMcpMailTools(context) : [];
+  const mcpMailTools = context?.group_folder
+    ? getModuleScopedMcpTools(context)
+    : [];
   // A module may export a compatibility alias for an existing definition.
   // MCP rejects duplicate names, so normalize the active-toolset path just as
   // getAllTools() and getOpenAITools() already do.
@@ -163,6 +172,7 @@ export function registerToolsToMcp(
     ).values(),
   );
 
+  const handles = new Map<string, RegisteredTool>();
   for (const tool of tools) {
     // Dynamic filtering: skip tools marked for DirectLLM only
     if (tool.mcpExempt) {
@@ -174,7 +184,7 @@ export function registerToolsToMcp(
       continue;
     }
 
-    server.registerTool(
+    const registered = server.registerTool(
       tool.name,
       {
         description: tool.description,
@@ -186,10 +196,38 @@ export function registerToolsToMcp(
         }),
       },
       async (args: any, extra: any) => {
-        // Enforce authorized context; merge with any optional extra data from transport
+        // Enforce authorized context; merge with any optional extra data from transport.
+        // uiResultMeta / uiResultTexts are per-call out-params: a handler may
+        // set `value` to attach extra `_meta` or extra text content items to
+        // the CallToolResult, forwarded only in MCP Apps UI sessions.
+        const uiResultMeta: { value?: Record<string, unknown> } = {};
+        const uiResultTexts: { value?: string[] } = {};
+        // The 2026-07-28 lane hands handlers the v2 ServerContext, where the
+        // request `_meta` lives at `mcpReq._meta`, related notifications go
+        // through `mcpReq.notify` and the abort signal is `mcpReq.signal`.
+        // Normalize it to the 2025 extra shape; the 2025 lane is untouched.
+        const v2Req = extra?.mcpReq;
+        const normalizedExtra = v2Req
+          ? {
+              ...extra,
+              _meta: v2Req._meta ?? extra._meta,
+              sendNotification:
+                v2Req.notify?.bind(v2Req) ?? extra.sendNotification,
+              signal: v2Req.signal ?? extra.signal,
+            }
+          : extra;
+        const clientName = v2Req
+          ? v2Req.envelope?.['io.modelcontextprotocol/clientInfo']?.name
+          : server.server?.getClientVersion?.()?.name;
         const mergedContext = {
-          ...((extra as any) || {}),
+          ...((normalizedExtra as any) || {}),
           ...context,
+          mcp_client_name:
+            typeof clientName === 'string'
+              ? clientName.slice(0, 64)
+              : undefined,
+          uiResultMeta,
+          uiResultTexts,
         };
 
         // 1. GLOBAL AUTHORIZATION GATE
@@ -227,18 +265,37 @@ export function registerToolsToMcp(
           );
           const textResult =
             typeof result === 'string' ? result : JSON.stringify(result);
-          return {
+          const callResult: {
+            content: Array<{ type: 'text'; text: string }>;
+            _meta?: Record<string, unknown>;
+          } = {
             content: [{ type: 'text' as const, text: textResult }],
           };
+          // MCP Apps UI sessions only: forward handler-provided result meta
+          // (e.g. the list_tasks stage list for the lanes view) and extra text
+          // items (e.g. the hint not to redraw the lanes as a table). Every
+          // other client gets the byte-identical single-text result.
+          const uiSession = getLanesViewHandle(server)?.isUiMode() ?? false;
+          if (uiSession && uiResultMeta.value) {
+            callResult._meta = uiResultMeta.value;
+          }
+          if (uiSession && uiResultTexts.value) {
+            for (const text of uiResultTexts.value) {
+              callResult.content.push({ type: 'text' as const, text });
+            }
+          }
+          return callResult;
         } catch (err: any) {
           return {
             isError: true,
-            content: [{ type: 'text' as const, text: err.message }],
+            content: [{ type: 'text' as const, text: toolErrorMessage(err) }],
           };
         }
       },
     );
+    handles.set(tool.name, registered);
   }
+  return handles;
 }
 
 function getDirectLLMTools(
@@ -283,19 +340,33 @@ export function getOpenAITools(
   },
   allowedToolNames?: readonly string[],
 ) {
-  return getDirectLLMTools(context, allowedToolNames).map((tool) => {
-    const jsonSchema = toolInputSchemaToJsonSchema(tool.inputSchema);
+  return getDirectLLMTools(context, allowedToolNames).flatMap((tool) => {
+    let jsonSchema: Record<string, any>;
+    try {
+      jsonSchema = toolInputSchemaToJsonSchema(tool.inputSchema);
+    } catch (err) {
+      // One tool whose schema cannot be represented in JSON Schema (e.g. a
+      // `.transform()`) must not take down every Direct-LLM request.
+      logger.warn(
+        {
+          tool: tool.name,
+          err: err instanceof Error ? err.message : String(err),
+        },
+        `Skipping tool "${tool.name}" in the Direct-LLM tool list: its input schema cannot be converted to JSON Schema`,
+      );
+      return [];
+    }
 
-    const openaiTool = {
-      type: 'function' as const,
-      function: {
-        name: tool.name,
-        description: tool.description,
-        parameters: jsonSchema,
+    return [
+      {
+        type: 'function' as const,
+        function: {
+          name: tool.name,
+          description: tool.description,
+          parameters: jsonSchema,
+        },
       },
-    };
-
-    return openaiTool;
+    ];
   });
 }
 
@@ -433,6 +504,6 @@ export async function dispatchToolCall(
       err instanceof ReflectorValidationError
         ? ` ${err.correctionGuidance}`
         : '';
-    return `Error: ${err.message}${correction}`;
+    return `Error: ${toolErrorMessage(err)}${correction}`;
   }
 }

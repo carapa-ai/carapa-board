@@ -1,5 +1,6 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
+    <string name="mcp_confirmation_title">Confirmation requested</string>
     <string name="app_name">CarapaBoard</string>
     <string name="title_activity_main">CarapaBoard</string>
     <string name="package_name">ai.carapa.board</string>

@@ -16,6 +16,8 @@ import { initDatabase } from '../../db.js';
 import * as db from './db-kb.js';
 import { drizzleDbRef } from '../../db/drizzle-client.js';
 import { knowledgeDocuments, projects, users } from '../../db/schema.js';
+import { clearDocumentConversionCache } from '../../lib/document-conversion.js';
+import { setDocumentConverter } from '../../lib/document-converter.js';
 import { KnowledgeService } from './knowledge-service.js';
 import * as vectors from '../vector-store/store.js';
 import * as directLlmModule from '../chat/direct-llm.js';
@@ -928,5 +930,50 @@ describe('chat-save titles and metadata', () => {
     const details = await KnowledgeService.readDocumentDetails(kb.id, saved);
     expect(details.metadata.sourceUrl).toBe(arxivUrl);
     expect(details.metadata.title).toBe(arxivTitle);
+  });
+});
+
+describe('knowledge document conversion hook', () => {
+  afterEach(() => {
+    setDocumentConverter(null);
+    clearDocumentConversionCache();
+  });
+
+  test('without a converter .md/.txt read directly and other types are refused', async () => {
+    const kb = await makeKB('conv-none');
+    fs.writeFileSync(path.join(kb.folder, 'a.md'), '# md');
+    fs.writeFileSync(path.join(kb.folder, 'a.docx'), 'docx bytes');
+    expect(await KnowledgeService.readDocument(kb.id, 'a.md')).toBe('# md');
+    const err = await KnowledgeService.readDocument(kb.id, 'a.docx').catch(
+      (e) => e as Error,
+    );
+    expect((err as Error).message).toContain('No document converter module');
+    expect((err as Error).message).not.toMatch(/python/i);
+  });
+
+  test('a converter handles DOCX and PDF, and a failing PDF falls back to pdf-parse', async () => {
+    const kb = await makeKB('conv-fake');
+    fs.writeFileSync(path.join(kb.folder, 'a.docx'), 'docx bytes');
+    fs.writeFileSync(path.join(kb.folder, 'b.pdf'), 'not a pdf');
+    const seen: string[] = [];
+    setDocumentConverter(async ({ filename }) => {
+      seen.push(filename);
+      if (filename === 'b.pdf') throw new Error('converter down');
+      return { markdown: '# converted' };
+    });
+    expect(await KnowledgeService.readDocument(kb.id, 'a.docx')).toBe(
+      '# converted',
+    );
+    const err = await KnowledgeService.readDocument(kb.id, 'b.pdf').catch(
+      (e) => e as Error,
+    );
+    expect(seen).toEqual(['a.docx', 'b.pdf']);
+    expect((err as Error).message).toStartWith('PDF extraction failed');
+
+    fs.writeFileSync(path.join(kb.folder, 'big.docx'), 'big docx bytes');
+    setDocumentConverter(async () => ({ markdown: 'x'.repeat(50_000) }));
+    expect(await KnowledgeService.readDocument(kb.id, 'big.docx')).toEndWith(
+      '[truncated: 40000 of 50000 chars]',
+    );
   });
 });

@@ -19,7 +19,7 @@ test('objective chat completion persists cost metrics under the host objective d
     const { getObjectiveDir } = await import(root + '/src/modules/objectives/objective-folder.ts');
     const { logger } = await import(root + '/src/logger.ts');
     const { default: conversationRouter } = await import(root + '/src/routes/conversations.ts');
-    const ws = await import(root + '/src/modules/objectives/ws-events.ts');
+    const ws = await import(root + '/src/ws-events.ts');
     await db.initDatabase(':memory:');
     const { drizzleDbRef } = await import(root + '/src/db/drizzle-client.ts');
     const client = drizzleDbRef.current.$client;

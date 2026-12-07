@@ -15,7 +15,7 @@ import {
 import { TIMEZONE } from '../config.js';
 import { getGroupByFolder } from '../state-manager.js';
 import { drainProjectQueue } from '../modules/kanban/task-executor.js';
-import { broadcast } from '../modules/objectives/ws-events.js';
+import { broadcast } from '../ws-events.js';
 import { logger } from '../logger.js';
 import {
   getGroupStages,

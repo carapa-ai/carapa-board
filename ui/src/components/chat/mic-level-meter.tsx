@@ -20,15 +20,24 @@ export function MicLevelMeter({
   levelRef,
   startedAt,
   className,
+  dataUi = 'composer-mic-level',
+  dimmed,
+  canvasClassName = 'h-5 w-16 @md:w-24',
 }: {
   /** Latest microphone level (RMS, 0..1), written by the capture loop. */
   levelRef: RefObject<number>;
   /** Wall-clock start of a voice message; shows the elapsed time when set. */
   startedAt?: number | null;
   className?: string;
+  dataUi?: string;
+  /** Draw the bars in the muted colour instead of red; also sets
+   * `data-echo-guard` (on/off). Leave unset for a meter without that state. */
+  dimmed?: boolean;
+  canvasClassName?: string;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [elapsed, setElapsed] = useState(0);
+  const colorRef = useRef('');
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -42,7 +51,7 @@ export function MicLevelMeter({
     context.scale(ratio, ratio);
     const count = Math.floor((width + BAR_GAP) / (BAR_WIDTH + BAR_GAP));
     const bars = new Array<number>(count).fill(0);
-    const color = getComputedStyle(canvas).color;
+    colorRef.current = getComputedStyle(canvas).color;
     let peak = 0;
     let lastBar = performance.now();
     let frame = 0;
@@ -60,7 +69,7 @@ export function MicLevelMeter({
         lastBar = now;
       }
       context.clearRect(0, 0, width, height);
-      context.fillStyle = color;
+      context.fillStyle = colorRef.current;
       bars.forEach((value, index) => {
         const barHeight = Math.max(2, value * height);
         // Older bars fade out towards the left edge.
@@ -81,6 +90,13 @@ export function MicLevelMeter({
     return () => cancelAnimationFrame(frame);
   }, [levelRef]);
 
+  // The bar colour follows the class; the bars themselves keep scrolling.
+  useEffect(() => {
+    if (canvasRef.current) {
+      colorRef.current = getComputedStyle(canvasRef.current).color;
+    }
+  }, [dimmed]);
+
   useEffect(() => {
     if (!startedAt) return;
     const tick = () => setElapsed(Date.now() - startedAt);
@@ -91,14 +107,16 @@ export function MicLevelMeter({
 
   return (
     <div
-      data-ui="composer-mic-level"
+      data-ui={dataUi}
+      data-echo-guard={dimmed === undefined ? undefined : dimmed ? 'on' : 'off'}
       aria-hidden="true"
       className={cn(
-        'flex items-center gap-1.5 text-red-600 dark:text-red-500',
+        'flex items-center gap-1.5',
+        dimmed ? 'text-muted-foreground' : 'text-red-600 dark:text-red-500',
         className,
       )}
     >
-      <canvas ref={canvasRef} className="h-5 w-16 @md:w-24" />
+      <canvas ref={canvasRef} className={canvasClassName} />
       {startedAt ? (
         <span className="text-xs tabular-nums text-muted-foreground">
           {formatElapsed(elapsed)}

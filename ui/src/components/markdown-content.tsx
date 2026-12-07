@@ -25,6 +25,7 @@ import React, {
   useEffect,
   useLayoutEffect,
 } from 'react';
+import { useTranslation } from 'react-i18next';
 import ReactMarkdown, {
   defaultUrlTransform,
   type ExtraProps,
@@ -52,6 +53,7 @@ import {
   isTouchPointerType,
 } from '@/components/image-tap-viewer';
 import { SecureImage } from '@/components/secure-image';
+import { ToolCallAppView } from '@/components/mcp-apps/tool-call-app-view';
 import { cn } from '@/lib/utils';
 import type { ToolCallDisplay } from '@/types';
 // Bundles both highlight.js themes scoped under .light/.dark (see lib/hljs-themes).
@@ -60,7 +62,18 @@ import '@/lib/hljs-themes';
 /** Context to pass a send-message callback into deeply nested markdown renderers */
 export interface QuestionSubmission {
   codexRequestId?: string;
-  answers?: Record<string, { answers: string[] }>;
+  answers?: QuestionAnswers;
+}
+/** Structured answers of a question form, keyed by question id. */
+export type QuestionAnswers = Record<string, { answers: string[] }>;
+/**
+ * The user's answer to a question form: its text, plus the structured answers
+ * when they were stored with it. The structured answers restore the form by
+ * question id; the text is parsed only without them.
+ */
+export interface QuestionAnswerValue {
+  text: string;
+  answers?: QuestionAnswers;
 }
 /** A rejected promise tells the question card the send failed so it can unlock. */
 export type QuestionSendHandler = (
@@ -70,7 +83,17 @@ export type QuestionSendHandler = (
 const MarkdownSendContext = createContext<QuestionSendHandler | null>(null);
 
 /** Context to pass the user's answer text into question cards for highlight restoration */
-const MarkdownAnswerContext = createContext<string | null>(null);
+const MarkdownAnswerContext = createContext<QuestionAnswerValue | null>(null);
+/**
+ * Stored answers of question forms, by the request id of the form. A form
+ * listed here is answered even while its turn is still streaming: the live
+ * bubble has no following user message to restore it from, and its own
+ * "submitted" state is lost whenever the bubble remounts.
+ */
+export const MarkdownAnswersByRequestIdContext = createContext<ReadonlyMap<
+  string,
+  QuestionAnswerValue
+> | null>(null);
 const MarkdownPlanContext = createContext<
   ((artifactPath: string) => void) | null
 >(null);
@@ -84,6 +107,19 @@ const MarkdownPlanKanbanContext = createContext<
 >(null);
 const MarkdownArtifactOpenContext =
   createContext<MarkdownFileOpenHandler | null>(null);
+
+/**
+ * Opens a link to the project's published app in the App workspace tab.
+ *
+ * Provided only by a conversation chat whose project has an App tab. The
+ * handler resolves the href and returns true when its origin equals the
+ * publication origin and the App tab was sent there; the default navigation
+ * is then prevented. Every other link (and every chat without an App tab)
+ * keeps the browser behaviour.
+ */
+export const MarkdownPublishedAppLinkContext = createContext<
+  ((href: string) => boolean) | null
+>(null);
 
 /**
  * Notified when a link to one of the app's own routes is activated.
@@ -115,20 +151,51 @@ function isPromiseLike(value: unknown): value is Promise<unknown> {
   );
 }
 
+/**
+ * Anchor nodes whose href `markdownUrlTransform` rewrote from a `file:///<path>`
+ * URL. Only those may render as inline code when they resolve to no project
+ * file; ordinary links keep their anchor behaviour.
+ */
+const fileUrlAnchorNodes = new WeakSet<object>();
+
+/**
+ * True for a non-empty href that stays on this origin: a plain or root-relative
+ * path, not an absolute URL and not a URL scheme. `markdownUrlTransform`
+ * rewrites a `file:///<path>` link to such a path.
+ */
+function isLocalPathHref(href: string): boolean {
+  if (!href || /^(?:[a-z][a-z\d+.-]*:)?\/\//i.test(href)) return false;
+  const rawPath = href.split(/[?#]/, 1)[0];
+  return !(
+    /^[a-z][a-z\d+.-]*:/i.test(rawPath) && !isBareFileLineReference(rawPath)
+  );
+}
+
 function MarkdownAnchor({
   href = '',
   children,
+  node,
   ...props
-}: React.AnchorHTMLAttributes<HTMLAnchorElement>) {
+}: React.AnchorHTMLAttributes<HTMLAnchorElement> & ExtraProps) {
   const openArtifact = useContext(MarkdownArtifactOpenContext);
   const projectFolder = useContext(MarkdownProjectFolderContext);
   const file = projectFileFromHref(href, projectFolder);
   const composer = useContext(KnowledgeComposerContext);
   const knowledge = parseKnowledgeReference(href);
   const onAppLink = useContext(MarkdownAppLinkContext);
+  const openInPublishedApp = useContext(MarkdownPublishedAppLinkContext);
+  // A `file:///<path>` link that was rewritten to a plain path and resolves to
+  // no project file renders as inline code, never as a same-origin navigation
+  // to that path — even when the path is a server path, an app route or a
+  // knowledge URL.
+  if (!!node && fileUrlAnchorNodes.has(node) && !file && isLocalPathHref(href))
+    return <code>{children}</code>;
   const handleClick = (event: React.MouseEvent<HTMLAnchorElement>) => {
     if (isPlainLeftClick(event, props.download)) {
-      if ((file && openArtifact) || (knowledge && composer)) {
+      if (openInPublishedApp?.(href)) {
+        // A link to the published app opens in the App tab instead.
+        event.preventDefault();
+      } else if ((file && openArtifact) || (knowledge && composer)) {
         event.preventDefault();
         if (knowledge && composer)
           openKnowledgeReference(composer.projectId, knowledge);
@@ -189,6 +256,7 @@ function MarkdownImage({
   node: _node,
   ...props
 }: React.ImgHTMLAttributes<HTMLImageElement> & ExtraProps) {
+  const { t } = useTranslation('chat-parts');
   const linkHref = useContext(MarkdownLinkHrefContext);
   const openArtifact = useContext(MarkdownArtifactOpenContext);
   const projectFolder = useContext(MarkdownProjectFolderContext);
@@ -251,7 +319,9 @@ function MarkdownImage({
           />
           {failed && (
             <span className="text-xs text-muted-foreground">
-              Image unavailable{alt ? `: ${alt}` : ''}
+              {alt
+                ? t('markdown.imageUnavailableAlt', { alt })
+                : t('markdown.imageUnavailable')}
             </span>
           )}
         </span>
@@ -270,6 +340,25 @@ function MarkdownImage({
 const MarkdownProjectFolderContext = createContext<string | undefined>(
   undefined,
 );
+
+/**
+ * Chat context for third-party MCP App views of conversation tool calls:
+ * which project/conversation a flagged tool call belongs to, and how to move
+ * its view into a workspace tab. Absent outside ChatPage conversations (e.g.
+ * task chats), where flagged tool calls render without a view.
+ */
+export interface MarkdownMcpAppViewContextValue {
+  projectId: string;
+  conversationId: string;
+  openInWorkspace: (
+    conversationId: string,
+    toolId: string,
+    title: string,
+  ) => void;
+}
+export const MarkdownMcpAppViewContext =
+  createContext<MarkdownMcpAppViewContextValue | null>(null);
+
 const ToolActivityDisplayContext = createContext<{
   display: ToolCallDisplay;
   running: boolean;
@@ -286,6 +375,7 @@ function PlanAction({
   planTitle?: string;
   planText?: string;
 }) {
+  const { t } = useTranslation('chat-parts');
   const implement = useContext(MarkdownPlanContext);
   const sendToKanban = useContext(MarkdownPlanKanbanContext);
   const openArtifact = useContext(MarkdownArtifactOpenContext);
@@ -310,7 +400,7 @@ function PlanAction({
         data-ui="plan-artifact-open"
         onClick={() => openArtifact?.(artifactPath, planText)}
         disabled={!openArtifact}
-        title={openArtifact ? 'Open artifact in the right pane' : undefined}
+        title={openArtifact ? t('markdown.plan.openArtifact') : undefined}
         className="min-w-0 flex-1 truncate text-left text-xs text-blue-700 enabled:hover:text-blue-700 enabled:hover:underline disabled:cursor-default dark:text-blue-100/70 dark:enabled:hover:text-blue-100"
       >
         <span className="block truncate font-medium text-blue-700 dark:text-blue-100">
@@ -329,7 +419,7 @@ function PlanAction({
           className="inline-flex items-center gap-1.5 rounded-md border border-blue-600/40 bg-blue-500/20 px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-500/30 dark:border-blue-400/35 dark:text-blue-100"
         >
           <Play size={12} />
-          Start implementing
+          {t('markdown.plan.startImplementing')}
         </button>
       )}
       {sendToKanban && (
@@ -348,7 +438,9 @@ function PlanAction({
           ) : (
             <Columns3 size={12} />
           )}
-          {kanbanState === 'sent' ? 'Sent to Kanban' : 'Send to Kanban'}
+          {kanbanState === 'sent'
+            ? t('markdown.plan.sentToKanban')
+            : t('markdown.plan.sendToKanban')}
         </button>
       )}
     </div>
@@ -531,69 +623,239 @@ interface QuestionData {
   codexRequestId?: string;
 }
 
+/**
+ * Restore an answered form from its stored answers. A value equal to an option
+ * label marks that option (single-select) or checkbox (multi-select); any
+ * other value is the typed answer of its question.
+ */
+function restoreStoredAnswers(
+  questions: Question[],
+  stored: QuestionAnswers,
+): { selections: Record<number, string>; picks: Record<number, string[]> } {
+  const selections: Record<number, string> = {};
+  const picks: Record<number, string[]> = {};
+  questions.forEach((question, index) => {
+    const values = question.id ? stored[question.id]?.answers : undefined;
+    if (!Array.isArray(values) || !values.length) return;
+    const labels = new Set((question.options ?? []).map((o) => o.label ?? ''));
+    if (question.multiSelect) {
+      const checked = values.filter((value) => labels.has(value));
+      const typed = values.find((value) => !labels.has(value));
+      if (checked.length) picks[index] = checked;
+      if (typed !== undefined) selections[index] = `__custom__:${typed}`;
+    } else {
+      selections[index] = labels.has(values[0])
+        ? values[0]
+        : `__custom__:${values[0]}`;
+    }
+  });
+  return { selections, picks };
+}
+
 // -- QuestionCard component --
 
 function QuestionCard({ data }: { data: QuestionData }) {
-  const sendMessage = useContext(MarkdownSendContext);
-  const answerText = useContext(MarkdownAnswerContext);
+  const { t } = useTranslation('chat-parts');
+  const outerSend = useContext(MarkdownSendContext);
+  const outerAnswer = useContext(MarkdownAnswerContext);
+  const answersByRequestId = useContext(MarkdownAnswersByRequestIdContext);
+  const storedAnswer = data.codexRequestId
+    ? answersByRequestId?.get(data.codexRequestId)
+    : undefined;
+  // A stored answer closes the form wherever it renders, so it cannot be
+  // submitted a second time while the agent works on with the first answer.
+  const answer = storedAnswer ?? outerAnswer;
+  const sendMessage = storedAnswer ? null : outerSend;
+  const answerText = answer?.text ?? null;
 
-  // Pre-populate selections from the user's answer when the card is already answered (sendMessage is null)
-  const initialSelections = useMemo(() => {
-    if (!answerText || sendMessage) return {};
+  // Restore a card that is already answered (sendMessage is null) from the user's answer.
+  // A line names its question's header, so questions with different headers match
+  // independently of line order. Questions that share a header are told apart by order: the
+  // lines are written in question order (picks line, then the label or typed line; an
+  // unanswered question adds none), so each header group gets the in-order assignment that
+  // explains the most lines. A line is used by at most one question.
+  const { initialSelections, initialPicks } = useMemo(() => {
     const sel: Record<number, string> = {};
-    // Each answer is one line, so match whole lines: `Yes` must not match `Yes, always`.
-    const answerLines = answerText.split('\n').map((l) => l.trimEnd());
-    for (let qi = 0; qi < data.questions.length; qi++) {
-      const q = data.questions[qi];
-      if (!q.options) continue;
-      // Multi-select picks are restored separately in initialPicks.
-      const headerPrefix = q.header ? `${q.header}: ` : '';
-      for (const opt of q.multiSelect ? [] : q.options) {
-        if (!opt.label) continue;
-        if (
-          answerLines.includes(`${headerPrefix}${opt.label}`) ||
-          answerText === opt.label
-        ) {
-          sel[qi] = opt.label;
-          break;
-        }
-      }
-      if (sel[qi] === undefined) {
-        const escapedHeader = q.header
-          ? q.header.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-          : '';
-        const customMatch = q.header
-          ? answerText.match(
-              new RegExp(`\\[${escapedHeader}\\] \\(custom\\): (.+)`),
-            )
-          : answerText.match(/\(custom\): (.+)/);
-        if (customMatch) {
-          sel[qi] = `__custom__:${customMatch[1]}`;
-        }
+    const picked: Record<number, string[]> = {};
+    if (!answerText || sendMessage) {
+      return { initialSelections: sel, initialPicks: picked };
+    }
+    if (answer?.answers) {
+      const stored = restoreStoredAnswers(data.questions, answer.answers);
+      if (
+        Object.keys(stored.selections).length +
+          Object.keys(stored.picks).length >
+        0
+      ) {
+        return {
+          initialSelections: stored.selections,
+          initialPicks: stored.picks,
+        };
       }
     }
-    return sel;
-  }, [answerText, sendMessage, data.questions]);
-
-  // Multi-select answers are sent as one "Header: a, b" line.
-  const initialPicks = useMemo(() => {
-    if (!answerText || sendMessage) return {};
-    const picked: Record<number, string[]> = {};
-    data.questions.forEach((q, qi) => {
-      if (!q.multiSelect || !q.options) return;
+    // Raw lines: a label may end in a space, which the stored picks line keeps.
+    const lines = answerText.split('\n');
+    const qs = data.questions;
+    type Plan = { n: number; apply: () => void };
+    const matchers = (q: Question, shared: boolean) => {
       const prefix = q.header ? `${q.header}: ` : '';
-      const line = prefix
-        ? answerText.split('\n').find((entry) => entry.startsWith(prefix))
-        : answerText;
-      if (!line) return;
-      const listed = `, ${line.slice(prefix.length)}, `;
-      const labels = q.options
-        .map((opt) => opt.label ?? '')
-        .filter((label) => label && listed.includes(`, ${label}, `));
-      if (labels.length) picked[qi] = labels;
-    });
-    return picked;
-  }, [answerText, sendMessage, data.questions]);
+      const customPrefix = q.header ? `[${q.header}] (custom): ` : '(custom): ';
+      const labels = (q.options ?? []).map((opt) => opt.label ?? '');
+      const custom = (line: string) =>
+        line.startsWith(customPrefix) ? line.slice(customPrefix.length) : '';
+      // The whole list must be option labels joined by ", " (a label may contain ", ").
+      // The stored message is end-trimmed, so the final label may have lost a trailing
+      // space: accept it when its end-trimmed form equals the remaining text. A complete
+      // exact parse wins over any trimmed fallback, so a label containing ", " is
+      // preferred over splitting the list and trimming its final item.
+      const parseLabels = (rest: string): string[] | undefined => {
+        const parse = (
+          rest: string,
+          allowTrimmed: boolean,
+        ): string[] | undefined => {
+          if (!rest) return [];
+          for (const label of labels) {
+            if (!label) continue;
+            if (
+              rest === label ||
+              (allowTrimmed && rest.trimEnd() === label.trimEnd())
+            )
+              return [label];
+            if (rest.startsWith(`${label}, `)) {
+              const tail = parse(rest.slice(label.length + 2), allowTrimmed);
+              if (tail) return [label, ...tail];
+            }
+          }
+          return undefined;
+        };
+        return parse(rest, false) ?? parse(rest, true);
+      };
+      // Only whole-label lines count; every label named in the line is checked, so a
+      // label containing ", " keeps marking its parts as before. The stored message
+      // is end-trimmed, so only the final label of the list may have lost a trailing
+      // space: accept a label's trimmed form only when it is that final item.
+      const picks = (line: string) => {
+        if (!q.multiSelect || !line.startsWith(prefix)) return [];
+        const payload = line.slice(prefix.length);
+        const parsed = parseLabels(payload);
+        if (!payload || (shared && !parsed)) return [];
+        const listed = `, ${payload}, `;
+        const finalLabel = parsed?.[parsed.length - 1];
+        return labels.filter(
+          (l) =>
+            l &&
+            (listed.includes(`, ${l}, `) ||
+              (l === finalLabel && payload.endsWith(l.trimEnd()))),
+        );
+      };
+      // Options are checked in their declared order, so the first listed option wins.
+      // Exact matches win over trimmed ones (the message trim may have eaten a final
+      // label's trailing space), so a lookalike label is not preferred.
+      const labelIn = (found: string[]) => {
+        if (q.multiSelect) return undefined;
+        return (
+          labels.find(
+            (l) =>
+              l &&
+              (answerText === l ||
+                found.some((line) => line.trimEnd() === `${prefix}${l}`)),
+          ) ??
+          labels.find(
+            (l) =>
+              l &&
+              (answerText.trimEnd() === l.trimEnd() ||
+                found.some(
+                  (line) => line.trimEnd() === `${prefix}${l}`.trimEnd(),
+                )),
+          )
+        );
+      };
+      const label = (line: string) => labelIn([line]);
+      return { custom, picks, label, labelIn, parseLabels };
+    };
+    const solveGroup = (group: number[]) => {
+      const memo = new Map<number, Plan>();
+      const solve = (k: number, li: number): Plan => {
+        if (k >= group.length || li >= lines.length)
+          return { n: 0, apply: () => {} };
+        const key = k * (lines.length + 1) + li;
+        const cached = memo.get(key);
+        if (cached) return cached;
+        const qi = group[k];
+        const m = matchers(qs[qi], true);
+        let best: Plan | undefined;
+        const take = (n: number, rest: number, apply: () => void) => {
+          const tail = solve(k + 1, rest);
+          if (!best || n + tail.n > best.n) {
+            best = {
+              n: n + tail.n,
+              apply: () => {
+                apply();
+                tail.apply();
+              },
+            };
+          }
+        };
+        for (let j = li; j < lines.length; j++) {
+          const line = lines[j];
+          const picks = m.picks(line);
+          const text = m.custom(line);
+          const label = m.label(line);
+          if (picks.length) {
+            // The typed answer of a multi-select directly follows its picks line; try it
+            // first so it wins the tie against a later question claiming that line.
+            const typed = j + 1 < lines.length ? m.custom(lines[j + 1]) : '';
+            if (typed) {
+              take(2, j + 2, () => {
+                picked[qi] = picks;
+                sel[qi] = `__custom__:${typed}`;
+              });
+            }
+            take(1, j + 1, () => (picked[qi] = picks));
+          }
+          if (label !== undefined) take(1, j + 1, () => (sel[qi] = label));
+          if (text) take(1, j + 1, () => (sel[qi] = `__custom__:${text}`));
+        }
+        // Skipping the question loses ties: the earliest question explains a line first.
+        const skip = solve(k + 1, li);
+        if (!best || skip.n > best.n) best = skip;
+        memo.set(key, best);
+        return best;
+      };
+      if (group.length === 1) {
+        // A header of its own identifies every line: match picks, label and typed text
+        // independently of line order.
+        const qi = group[0];
+        // A missing header identifies nothing, so it keeps the whole-list check.
+        const m = matchers(qs[qi], !qs[qi].header);
+        const find = <T,>(fn: (line: string) => T) =>
+          lines.map(fn).find((r) => (Array.isArray(r) ? r.length : r));
+        // A unique header takes its first prefixed line, even when that line names no option.
+        // A standalone headerless multi-select may answer with one label list spanning
+        // lines (a label can contain a newline): try the whole answer before per-line.
+        const pickedLabels = qs[qi].header
+          ? m.picks(
+              lines.find((line) => line.startsWith(`${qs[qi].header}: `)) ?? '',
+            )
+          : qs[qi].multiSelect && m.parseLabels(answerText)
+            ? m.picks(answerText)
+            : find(m.picks);
+        if (pickedLabels?.length) picked[qi] = pickedLabels;
+        const label = m.labelIn(lines);
+        const text = find(m.custom);
+        if (label) sel[qi] = label;
+        else if (text) sel[qi] = `__custom__:${text}`;
+        return;
+      }
+      solve(0, 0).apply();
+    };
+    const groups = new Map<string, number[]>();
+    qs.forEach((q, qi) =>
+      groups.set(q.header ?? '', [...(groups.get(q.header ?? '') ?? []), qi]),
+    );
+    groups.forEach(solveGroup);
+    return { initialSelections: sel, initialPicks: picked };
+  }, [answerText, answer?.answers, sendMessage, data.questions]);
 
   const [selections, setSelections] =
     useState<Record<number, string>>(initialSelections);
@@ -784,11 +1046,7 @@ function QuestionCard({ data }: { data: QuestionData }) {
                 {q.header}
               </p>
             )}
-            {q.question && (
-              <p className="text-sm text-black/90 mb-2.5 dark:text-white/90">
-                {q.question}
-              </p>
-            )}
+            {q.question && <QuestionMarkdown>{q.question}</QuestionMarkdown>}
             {q.options &&
               q.options.length > 0 &&
               (() => {
@@ -898,7 +1156,7 @@ function QuestionCard({ data }: { data: QuestionData }) {
                               oi !== shownIndex && 'invisible',
                             )}
                           >
-                            {opt.preview || 'No preview for this option.'}
+                            {opt.preview || t('markdown.question.noPreview')}
                           </pre>
                         ))}
                       </div>
@@ -906,6 +1164,15 @@ function QuestionCard({ data }: { data: QuestionData }) {
                   </div>
                 );
               })()}
+            {/* Restored typed answer of an already answered card */}
+            {!sendMessage && selections[qi]?.startsWith('__custom__:') && (
+              <p
+                data-ui="ask-user-question-custom-answer"
+                className="mt-2 text-sm text-blue-700 dark:text-blue-200"
+              >
+                {selections[qi].slice('__custom__:'.length)}
+              </p>
+            )}
             {/* Free-text custom answer */}
             {sendMessage &&
               (() => {
@@ -924,7 +1191,7 @@ function QuestionCard({ data }: { data: QuestionData }) {
                         inputRefs.current[qi] = el;
                       }}
                       type="text"
-                      placeholder="Type a custom answer…"
+                      placeholder={t('markdown.question.customPlaceholder')}
                       disabled={isDisabled}
                       onInput={(e) =>
                         handleCustomInput(
@@ -951,7 +1218,7 @@ function QuestionCard({ data }: { data: QuestionData }) {
                         onClick={() => handleCustomSelect(qi, q.header)}
                         disabled={isDisabled}
                         className="flex size-8 shrink-0 items-center justify-center rounded-md bg-black/5 hover:bg-black/10 text-black/50 hover:text-black/80 transition-colors disabled:cursor-not-allowed dark:bg-white/5 dark:hover:bg-white/10 dark:text-white/50 dark:hover:text-white/80"
-                        aria-label="Send custom answer"
+                        aria-label={t('markdown.question.sendCustom')}
                       >
                         <Send size={12} />
                       </button>
@@ -977,7 +1244,7 @@ function QuestionCard({ data }: { data: QuestionData }) {
           )}
         >
           <Send size={14} />
-          Submit{' '}
+          {t('markdown.question.submit')}{' '}
           {answeredCount > 0 && totalQuestions > 1
             ? `(${answeredCount}/${totalQuestions})`
             : ''}
@@ -992,6 +1259,8 @@ type ToolActivityKind = ToolActivityMarkerKind | 'tool-error';
 interface ToolActivityMarker {
   kind: ToolActivityMarkerKind;
   toolId?: string;
+  /** `mcp-app="1"`: the result marker of a call with an MCP App view. */
+  mcpApp?: boolean;
 }
 
 interface MarkdownAstNode {
@@ -1020,12 +1289,13 @@ function createRemarkToolActivity(groupToolActivity: boolean) {
           const marker = node.value
             .trim()
             .match(
-              /^<!--\s*carapa-tool:(request|result|error)(?:\s+tool-id="([^"]+)")?\s*-->$/,
+              /^<!--\s*carapa-tool:(request|result|error)(?:\s+tool-id="([^"]+)")?(?:\s+mcp-app="(1)")?\s*-->$/,
             );
           if (marker) {
             pendingMarker = {
               kind: marker[1] as ToolActivityMarkerKind,
               toolId: marker[2],
+              mcpApp: marker[1] === 'result' && marker[3] === '1',
             };
             previousAllowsImplicitResult = false;
             return false;
@@ -1083,6 +1353,7 @@ function createRemarkToolActivity(groupToolActivity: boolean) {
               ...(explicitMarker?.toolId
                 ? { 'data-tool-call-id': explicitMarker.toolId }
                 : {}),
+              ...(explicitMarker?.mcpApp ? { 'data-mcp-app': '1' } : {}),
             },
           };
         }
@@ -1143,6 +1414,9 @@ function createRemarkToolActivity(groupToolActivity: boolean) {
               hProperties: {
                 'data-tool-call-failed': String(resultKind === 'tool-error'),
                 ...(toolId ? { 'data-tool-call-id': toolId } : {}),
+                ...(result?.data?.hProperties?.['data-mcp-app'] === '1'
+                  ? { 'data-mcp-app': '1' }
+                  : {}),
               },
             },
           });
@@ -1154,8 +1428,43 @@ function createRemarkToolActivity(groupToolActivity: boolean) {
         pairedChildren.push(request);
       }
 
+      // The app views of the flagged calls, placed after the call (or after its
+      // activity group), outside the collapsible details. ReactMarkdown keys
+      // sibling elements by tag name and occurrence, so a block per call would
+      // swap or remount frames when parallel calls complete out of order. One
+      // container per call/group, emitted even while no call is flagged yet,
+      // keeps its occurrence index fixed; `McpAppBlocks` keys the frames by
+      // tool id.
+      const mcpAppBlocksOf = (nodes: MarkdownAstNode[]): MarkdownAstNode[] => [
+        {
+          type: 'mcpAppBlocks',
+          data: {
+            hName: 'mcp-app-blocks',
+            hProperties: {
+              'data-tool-call-ids': JSON.stringify(
+                nodes.flatMap((node) => {
+                  const props = node.data?.hProperties;
+                  const toolId = props?.['data-tool-call-id'];
+                  return node.type === 'toolCall' &&
+                    props?.['data-mcp-app'] === '1' &&
+                    toolId
+                    ? [toolId]
+                    : [];
+                }),
+              ),
+            },
+          },
+        },
+      ];
+
       if (!groupToolActivity) {
-        tree.children = pairedChildren;
+        tree.children = pairedChildren.flatMap((node) => [
+          node,
+          ...(node.type === 'toolCall' ||
+          node.data?.hProperties?.['data-tool-activity-kind'] === 'request'
+            ? mcpAppBlocksOf([node])
+            : []),
+        ]);
         return;
       }
 
@@ -1227,6 +1536,7 @@ function createRemarkToolActivity(groupToolActivity: boolean) {
             },
           },
         });
+        grouped.push(...mcpAppBlocksOf(activityRun));
         activityRun = [];
       };
 
@@ -1269,9 +1579,11 @@ function summarizeToolNames(names: string | undefined): string {
 interface ToolCallProps extends React.HTMLAttributes<HTMLDivElement> {
   'data-tool-call-failed'?: string;
   'data-tool-call-id'?: string;
+  'data-mcp-app'?: string;
 }
 
 function ToolCall({ children, ...props }: ToolCallProps) {
+  const { t } = useTranslation('chat-parts');
   const toolActivity = useContext(ToolActivityDisplayContext);
   const [expanded, setExpanded] = useState(false);
   const childArray = React.Children.toArray(children);
@@ -1310,13 +1622,16 @@ function ToolCall({ children, ...props }: ToolCallProps) {
       data-ui="tool-call"
       data-tool-call-failed={props['data-tool-call-failed']}
       data-tool-call-id={props['data-tool-call-id']}
+      data-mcp-app={props['data-mcp-app']}
     >
       <div
         role="button"
         tabIndex={0}
         className="group/tool-call relative cursor-pointer rounded-md outline-none transition-colors hover:bg-muted/20 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
         aria-expanded={expanded}
-        aria-label={`${expanded ? 'Collapse' : 'Expand'} ${failed ? 'failed ' : ''}tool result`}
+        aria-label={t(
+          `markdown.tool.${expanded ? 'collapse' : 'expand'}${failed ? 'Failed' : ''}Result`,
+        )}
         onClick={toggle}
         onKeyDown={(event) => {
           if (event.key !== 'Enter' && event.key !== ' ') return;
@@ -1360,7 +1675,9 @@ function ToolCall({ children, ...props }: ToolCallProps) {
             onClick={() => setOutputExpanded((value) => !value)}
             className="mx-2 mb-1.5 rounded px-1.5 py-0.5 text-xs font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            {outputExpanded ? 'Show less' : 'Show more output'}
+            {outputExpanded
+              ? t('markdown.tool.showLess')
+              : t('markdown.tool.showMore')}
           </button>
         )}
       </div>
@@ -1368,7 +1685,46 @@ function ToolCall({ children, ...props }: ToolCallProps) {
   );
 }
 
+/**
+ * The third-party MCP App views of the flagged tool calls of one call or
+ * activity group, each as its own block after it, keyed by tool id so a call
+ * that completes later never remounts the frames already shown. Renders nothing
+ * outside conversation chats (no context) and, inside `ToolCallAppView`, for
+ * calls whose tool has no view.
+ */
+function McpAppBlocks(props: { 'data-tool-call-ids'?: string }) {
+  const mcpAppView = useContext(MarkdownMcpAppViewContext);
+  if (!mcpAppView) return null;
+  let toolIds: unknown;
+  try {
+    toolIds = JSON.parse(props['data-tool-call-ids'] ?? '[]');
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(toolIds)) return null;
+  return (
+    <>
+      {toolIds.map((toolId) => (
+        <div
+          key={String(toolId)}
+          data-ui="mcp-app-block"
+          data-tool-call-id={String(toolId)}
+          className="min-w-0"
+        >
+          <ToolCallAppView
+            project_id={mcpAppView.projectId}
+            conversation_id={mcpAppView.conversationId}
+            toolId={String(toolId)}
+            onOpenInWorkspace={mcpAppView.openInWorkspace}
+          />
+        </div>
+      ))}
+    </>
+  );
+}
+
 function ToolActivityGroup({ children, ...props }: ToolActivityGroupProps) {
+  const { t } = useTranslation('chat-parts');
   const toolActivity = useContext(ToolActivityDisplayContext);
   const [expanded, setExpanded] = useState(false);
   const callCount = Number(props['data-tool-call-count'] ?? 0);
@@ -1387,10 +1743,24 @@ function ToolActivityGroup({ children, ...props }: ToolActivityGroupProps) {
     toolActivity.onDisclosureChange?.();
   }, [expanded, toolActivity.onDisclosureChange]);
 
-  const callLabel = `${callCount.toLocaleString()} tool ${callCount === 1 ? 'call' : 'calls'}`;
-  const failureLabel = `${failedCount.toLocaleString()} failed`;
-  const action = expanded ? 'Collapse' : 'Expand';
-  const accessibleLabel = `${action} ${callLabel}${failedCount > 0 ? `, ${failureLabel}` : ''}`;
+  const callLabel = t('markdown.tool.calls', {
+    count: callCount,
+    formatted: callCount.toLocaleString(),
+  });
+  const failureLabel = t('markdown.tool.failedCount', {
+    count: failedCount,
+    formatted: failedCount.toLocaleString(),
+  });
+  const accessibleLabel = t(
+    expanded ? 'markdown.tool.collapseGroup' : 'markdown.tool.expandGroup',
+    {
+      calls: callLabel,
+      failed:
+        failedCount > 0
+          ? t('markdown.tool.failedSuffix', { failed: failureLabel })
+          : '',
+    },
+  );
 
   const namesSummary = summarizeToolNames(props['data-tool-names']);
   return (
@@ -1449,6 +1819,7 @@ function ToolActivityGroup({ children, ...props }: ToolActivityGroupProps) {
 // -- Styled blockquote for tool calls, bash output, thinking, errors --
 
 function StyledBlockquote({ children, ...props }: StyledBlockquoteProps) {
+  const { t } = useTranslation('chat-parts');
   const toolKind = props['data-tool-activity-kind'];
   const childArray = React.Children.toArray(children);
   let variant: 'tool' | 'error' | 'thinking' | 'output' =
@@ -1576,8 +1947,16 @@ function StyledBlockquote({ children, ...props }: StyledBlockquoteProps) {
             type="button"
             onClick={() => setExpanded(!expanded)}
             className="absolute right-1 top-1 z-10 rounded-md border border-border/50 bg-background/50 p-1 text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            title={expanded ? 'Collapse reasoning' : 'Expand reasoning'}
-            aria-label={expanded ? 'Collapse reasoning' : 'Expand reasoning'}
+            title={
+              expanded
+                ? t('markdown.tool.collapseReasoning')
+                : t('markdown.tool.expandReasoning')
+            }
+            aria-label={
+              expanded
+                ? t('markdown.tool.collapseReasoning')
+                : t('markdown.tool.expandReasoning')
+            }
             aria-expanded={expanded}
           >
             {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
@@ -1591,26 +1970,25 @@ function StyledBlockquote({ children, ...props }: StyledBlockquoteProps) {
     const label =
       strongLabel ||
       (toolKind === 'result'
-        ? 'Tool Result'
+        ? t('markdown.tool.toolResult')
         : variant === 'error'
-          ? 'Error'
-          : 'Tool');
-    const normalizedLabel = label.toLowerCase();
+          ? t('markdown.tool.error')
+          : t('markdown.tool.tool'));
+    const normalizedLabel = strongLabel.toLowerCase();
     const status =
       variant === 'error' || /failed|error/.test(normalizedLabel)
-        ? 'Failed'
+        ? t('markdown.tool.status.failed')
         : toolKind === 'result' ||
             /result|complete|success|done/.test(normalizedLabel)
-          ? 'Completed'
+          ? t('markdown.tool.status.completed')
           : toolActivity.running
-            ? 'Running'
-            : 'Requested';
+            ? t('markdown.tool.status.running')
+            : t('markdown.tool.status.requested');
     const errorSummary = contentText
       .replace(strongLabel, '')
       .replace(/^\s*⚠️?\s*:?\s*/, '')
       .replace(/\s+/g, ' ')
       .trim();
-    const action = expanded ? 'Collapse' : 'Expand';
 
     // During a compact live render, a terminal error can arrive in a later
     // Markdown chunk than the tool activity it belongs to. Do not briefly
@@ -1677,7 +2055,12 @@ function StyledBlockquote({ children, ...props }: StyledBlockquoteProps) {
           type="button"
           className="flex min-h-9 w-full min-w-0 items-center gap-2 px-2.5 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/30 hover:text-foreground"
           aria-expanded={expanded}
-          aria-label={`${action} ${label} tool activity`}
+          aria-label={t(
+            expanded
+              ? 'markdown.tool.collapseActivity'
+              : 'markdown.tool.expandActivity',
+            { label },
+          )}
           onClick={() => setExpanded((value) => !value)}
         >
           <span className="min-w-0 flex-1 truncate font-medium text-foreground/85">
@@ -1743,8 +2126,16 @@ function StyledBlockquote({ children, ...props }: StyledBlockquoteProps) {
           type="button"
           onClick={() => setExpanded(!expanded)}
           className="absolute right-1.5 top-1.5 z-10 rounded-md border border-border/50 bg-background/50 p-1 text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          title={expanded ? 'Collapse result' : 'Expand result'}
-          aria-label={expanded ? 'Collapse result' : 'Expand result'}
+          title={
+            expanded
+              ? t('markdown.tool.collapseResultShort')
+              : t('markdown.tool.expandResultShort')
+          }
+          aria-label={
+            expanded
+              ? t('markdown.tool.collapseResultShort')
+              : t('markdown.tool.expandResultShort')
+          }
           aria-expanded={expanded}
         >
           {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
@@ -1773,8 +2164,13 @@ function StyledBlockquote({ children, ...props }: StyledBlockquoteProps) {
 
 function CopyableCodeBlock({
   children,
+  interactive = true,
   ...props
-}: React.HTMLAttributes<HTMLPreElement>) {
+}: React.HTMLAttributes<HTMLPreElement> & {
+  /** False renders every fence as plain code (no question/plan/proposal/mermaid). */
+  interactive?: boolean;
+}) {
+  const { t } = useTranslation('chat-parts');
   const [copied, setCopied] = useState(false);
   const projectFolder = useContext(MarkdownProjectFolderContext);
 
@@ -1803,12 +2199,14 @@ function CopyableCodeBlock({
         type="button"
         onClick={handleCopy}
         className="absolute top-2 right-2 p-1.5 rounded opacity-0 group-hover/code:opacity-100 focus-visible:opacity-100 transition-opacity bg-black/10 hover:bg-black/20 text-black/70 hover:text-black dark:bg-white/10 dark:hover:bg-white/20 dark:text-white/70 dark:hover:text-white"
-        aria-label="Copy code"
+        aria-label={t('markdown.copyCode')}
       >
         {copied ? <Check size={14} /> : <Copy size={14} />}
       </button>
     </div>
   );
+
+  if (!interactive) return plainCodeBlock;
 
   // Check for askuserquestion code blocks (after all hooks to satisfy Rules of Hooks)
   const codeChild = React.Children.toArray(children).find(
@@ -1954,6 +2352,7 @@ const MERMAID_RENDER_DEBOUNCE_MS = 300;
  * the whole markdown render.
  */
 function MermaidBlock({ code }: { code: string }) {
+  const { t } = useTranslation('chat-parts');
   const preRef = useRef<HTMLPreElement>(null);
   const { resolvedTheme } = useTheme();
   const [status, setStatus] = useState<'pending' | 'rendered' | 'error'>(
@@ -2016,7 +2415,7 @@ function MermaidBlock({ code }: { code: string }) {
       // Translucent yellow fill reads on both themes; only the border tone is theme-swapped.
       <div className="rounded-md border border-yellow-600/40 bg-yellow-500/10 p-3 my-2 dark:border-yellow-500/40">
         <div className="text-[11px] uppercase tracking-wide text-yellow-800 mb-1.5 dark:text-yellow-300/80">
-          Mermaid diagram failed to render
+          {t('markdown.mermaidFailed')}
         </div>
         <pre className="text-[12px] leading-relaxed font-mono whitespace-pre-wrap break-words m-0">
           {code}
@@ -2063,6 +2462,7 @@ function FrontmatterTable({
   raw: string;
   format: 'yaml' | 'toml';
 }) {
+  const { t } = useTranslation('chat-parts');
   const rows =
     format === 'toml' ? parseTomlFrontmatter(raw) : parseYamlFrontmatter(raw);
   if (rows.length === 0) return null;
@@ -2071,8 +2471,8 @@ function FrontmatterTable({
       <table>
         <thead>
           <tr>
-            <th style={{ width: '30%' }}>Key</th>
-            <th>Value</th>
+            <th style={{ width: '30%' }}>{t('markdown.frontmatter.key')}</th>
+            <th>{t('markdown.frontmatter.value')}</th>
           </tr>
         </thead>
         <tbody>
@@ -2092,17 +2492,42 @@ function FrontmatterTable({
 /** react-markdown drops `data:` URLs; allow inline raster images, never links. */
 const inlineImageDataUrl =
   /^data:image\/(?:png|jpe?g|gif|webp|avif|bmp);base64,/i;
+
+/**
+ * Agents write `file:///<path>` links to sandbox files. The empty-host form
+ * (`file://` followed by a single slash) is rewritten to the plain path, so
+ * `projectFileFromHref` resolves it with its usual rules; a `?`/`#` suffix is
+ * part of the path and stays. A host (`file://host/x`) is not rewritten and
+ * keeps the default handling.
+ */
+function fileUrlToPath(url: string): string | null {
+  const rest = /^file:\/\/(.*)$/i.exec(url)?.[1];
+  if (rest === undefined || !rest.startsWith('/') || rest.startsWith('//'))
+    return null;
+  return rest;
+}
+
 const markdownUrlTransform: NonNullable<Options['urlTransform']> = (
   url,
   key,
   node,
-) =>
-  key === 'src' && node.tagName === 'img' && inlineImageDataUrl.test(url)
+) => {
+  if (key === 'href') {
+    const path = fileUrlToPath(url);
+    if (path !== null) {
+      // Remember the node so MarkdownAnchor can tell a rewritten `file://`
+      // link apart from a plain path link.
+      fileUrlAnchorNodes.add(node);
+      url = path;
+    }
+  }
+  return key === 'src' && node.tagName === 'img' && inlineImageDataUrl.test(url)
     ? url
     : // `README.md:10` reads as a URL scheme and would be emptied.
       isBareFileLineReference(url)
       ? url
       : defaultUrlTransform(url);
+};
 
 const markdownComponents = {
   a: MarkdownAnchor,
@@ -2114,7 +2539,44 @@ const markdownComponents = {
   td: tableCell('td'),
   'tool-activity-group': ToolActivityGroup,
   'tool-call': ToolCall,
+  'mcp-app-blocks': McpAppBlocks,
 };
+
+// A question's text is untrusted prose: its fences stay plain code and it has
+// no tool-activity grouping, so a nested ```askuserquestion cannot spawn a card.
+const questionMarkdownComponents = {
+  ...markdownComponents,
+  pre: (props: React.HTMLAttributes<HTMLPreElement>) => (
+    <CopyableCodeBlock {...props} interactive={false} />
+  ),
+  // No wrapper element: the blocks are direct children of the question card.
+  p: ({
+    node: _node,
+    className,
+    ...props
+  }: React.HTMLAttributes<HTMLParagraphElement> & { node?: unknown }) => (
+    <p
+      {...props}
+      className={cn(
+        'text-sm text-black/90 mb-2.5 whitespace-pre-line dark:text-white/90',
+        className,
+      )}
+    />
+  ),
+};
+
+function QuestionMarkdown({ children }: { children: string }) {
+  return (
+    <ReactMarkdown
+      remarkPlugins={[remarkGfm]}
+      rehypePlugins={[rehypeHighlight]}
+      components={questionMarkdownComponents}
+      urlTransform={markdownUrlTransform}
+    >
+      {children}
+    </ReactMarkdown>
+  );
+}
 
 function createLiveRevealPlugin(progress: number, preserveLayout = false) {
   return () => (tree: any) => {
@@ -2195,7 +2657,7 @@ export function MarkdownContent({
   onSendPlanToKanban?: (plan: PlanKanbanAction) => Promise<void>;
   onOpenArtifact?: MarkdownFileOpenHandler;
   projectFolder?: string;
-  questionAnswer?: string;
+  questionAnswer?: string | QuestionAnswerValue;
   liveRevealProgress?: number;
   liveRevealPreserveLayout?: boolean;
   toolCallDisplay?: ToolCallDisplay;
@@ -2212,6 +2674,13 @@ export function MarkdownContent({
       onDisclosureChange: onToolDisclosureChange,
     }),
     [onToolDisclosureChange, toolActivityRunning, toolCallDisplay],
+  );
+  const questionAnswerValue = useMemo<QuestionAnswerValue | null>(
+    () =>
+      typeof questionAnswer === 'string'
+        ? { text: questionAnswer }
+        : (questionAnswer ?? null),
+    [questionAnswer],
   );
   const toolActivityPlugin = useMemo(
     () => createRemarkToolActivity(toolCallDisplay === 'compact'),
@@ -2356,14 +2825,13 @@ export function MarkdownContent({
     withPlanKanban
   );
 
-  const withAnswer =
-    questionAnswer != null ? (
-      <MarkdownAnswerContext.Provider value={questionAnswer}>
-        {withArtifactOpen}
-      </MarkdownAnswerContext.Provider>
-    ) : (
-      withArtifactOpen
-    );
+  const withAnswer = questionAnswerValue ? (
+    <MarkdownAnswerContext.Provider value={questionAnswerValue}>
+      {withArtifactOpen}
+    </MarkdownAnswerContext.Provider>
+  ) : (
+    withArtifactOpen
+  );
 
   return (
     <ToolActivityDisplayContext.Provider value={toolActivityContext}>

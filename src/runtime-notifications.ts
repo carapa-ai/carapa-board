@@ -1,5 +1,5 @@
 import { runtimeChanges } from './lib/runtime-changes.js';
-import { broadcast } from './modules/objectives/ws-events.js';
+import { broadcast } from './ws-events.js';
 import { registeredGroups } from './state-manager.js';
 import { resolveEffectiveSandbox } from './sandbox/effective-settings.js';
 

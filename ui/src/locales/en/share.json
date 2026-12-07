@@ -1,0 +1,153 @@
+{
+  "dialog": {
+    "title": {
+      "project": "Share project",
+      "projectNamed": "Share project \"{{label}}\"",
+      "kb": "Share knowledge base",
+      "kbNamed": "Share knowledge base \"{{label}}\"",
+      "conversation": "Share conversation",
+      "conversationNamed": "Share conversation \"{{label}}\""
+    },
+    "description": {
+      "conversation": "Create a public view-only link or share with an authenticated user.",
+      "other": "Pick a user, choose access level, then click Add."
+    },
+    "done": "Done",
+    "search": {
+      "label": "Find a user by username",
+      "failed": "Search failed",
+      "empty": "No users found",
+      "add": "Add",
+      "alreadyShared": "Already shared"
+    },
+    "access": {
+      "label": "Access level",
+      "labelFor": "Access level for {{username}}",
+      "viewer": "Viewer",
+      "editor": "Editor",
+      "owner": "owner"
+    },
+    "members": {
+      "heading": "People with access",
+      "stale": "List may be out of date",
+      "loadFailed": "Could not load members.",
+      "empty": "No one yet — add a user above.",
+      "remove": "Remove"
+    },
+    "errors": {
+      "loadMembers": "Failed to load members",
+      "share": "Failed to share",
+      "changeLevel": "Failed to change access level",
+      "remove": "Failed to remove",
+      "updatePublicLink": "Failed to update public link",
+      "updateVisitorPrompting": "Failed to update visitor prompting"
+    },
+    "warnings": {
+      "added": "Added {{username}}, but the member list could not be refreshed.",
+      "levelChanged": "Access level changed, but the member list could not be refreshed.",
+      "removed": "Removed, but the member list could not be refreshed."
+    },
+    "public": {
+      "heading": "Public conversation link",
+      "description": "Anyone with this link can watch this conversation and future messages until you revoke it. You can optionally let visitors prompt tool-free personas after safety review. Project files, tools, and telemetry stay private.",
+      "urlLabel": "Public conversation URL",
+      "copy": "Copy public link",
+      "allowPrompts": "Allow visitors to prompt personas",
+      "allowPromptsHelp": "Prompts are safety-reviewed, strictly limited, and sent only to direct-LLM personas with no tools. Persona replies are reviewed and scrubbed before publication.",
+      "promptingUnavailable": "Visitor prompting is unavailable.",
+      "createFirst": "Create a public link first.",
+      "regenerate": "Regenerate",
+      "revoke": "Revoke",
+      "create": "Create public link",
+      "forbidden": "Only the conversation owner or a project owner can create a public link.",
+      "unavailable": "Public link unavailable: {{message}}",
+      "loadFailed": "Failed to load public link"
+    }
+  },
+  "action": {
+    "title": "Share to Carapa",
+    "continueLast": "Continue last conversation",
+    "newConversation": "New conversation",
+    "inProject": "In {{name}}",
+    "selectAnother": "Select another project",
+    "browseAll": "Browse all projects",
+    "selectProject": "Select Project"
+  },
+  "page": {
+    "title": "Shared conversation · CarapaBoard",
+    "loading": "Loading shared conversation…",
+    "label": "Public conversation",
+    "watchingLive": "Watching live",
+    "reconnecting": "Reconnecting",
+    "soundOn": "Sound on",
+    "enableSound": "Enable sound",
+    "sound": "Sound",
+    "replay": "Replay",
+    "liveBanner": "<strong>Live Mode</strong> is active. New persona replies will speak when sound is enabled.",
+    "participant": "Participant",
+    "assistant": "Assistant",
+    "persona": "Persona",
+    "personaLower": "persona",
+    "thisMessage": "this message",
+    "avatarAlt": "{{name}} avatar",
+    "attachment": {
+      "imageAlt": "Attached image",
+      "download": "Download attachment"
+    },
+    "replayControls": {
+      "label": "Conversation replay controls",
+      "reading": "Reading",
+      "phase": {
+        "preparing": "preparing",
+        "playing": "playing",
+        "paused": "paused",
+        "error": "error"
+      },
+      "retryCurrent": "Retry current replay message",
+      "pause": "Pause",
+      "resume": "Resume",
+      "pauseAria": "Pause replay",
+      "resumeAria": "Resume replay",
+      "stop": "Stop replay"
+    },
+    "dismissError": "Dismiss error",
+    "loadEarlier": "Load earlier messages",
+    "replayHelp": "Use the replay icon beside any turn to replay from that point.",
+    "messagesLabel": "Conversation messages",
+    "empty": "This conversation has no public messages yet.",
+    "replayFromHere": "Replay conversation from here",
+    "replayFrom": "Replay conversation from {{name}}",
+    "stopSpeech": "Stop speech",
+    "hear": "Hear {{name}}",
+    "playSpeech": "Play speech by {{name}}",
+    "visitor": {
+      "heading": "Ask the conversation personas",
+      "appearAs": "You’ll appear as {{name}}.",
+      "note": "Prompts and replies are safety-reviewed; personas cannot use tools.",
+      "inputLabel": "Message to the personas",
+      "placeholder": "Write a message to the personas…",
+      "judging": "Reviewing your prompt…",
+      "running": "The personas are responding…",
+      "completed": "Persona replies are ready.",
+      "send": "Send"
+    },
+    "footer": {
+      "interactive": "Public conversation link",
+      "viewOnly": "View-only public link",
+      "sharedFrom": "Shared from CarapaBoard"
+    },
+    "errors": {
+      "unavailable": "This public link is unavailable.",
+      "loadFailed": "Unable to load the conversation.",
+      "revoked": "This public link has been revoked.",
+      "speechUnavailable": "Speech is unavailable for this message.",
+      "speechFailed": "Speech playback failed.",
+      "visitorUnavailable": "Visitor prompting is unavailable.",
+      "promptGone": "This prompt is no longer available. Reload the page to try again.",
+      "promptRejected": "This prompt could not be submitted safely.",
+      "personasFailed": "The personas could not complete this request.",
+      "promptSubmitFailed": "The prompt could not be submitted.",
+      "olderFailed": "Unable to load older messages."
+    }
+  }
+}

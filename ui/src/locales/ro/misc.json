@@ -1,0 +1,329 @@
+{
+  "stageEditor": {
+    "title": "Etape",
+    "reset": "Resetează",
+    "untitled": "(fără titlu)",
+    "inactive": "Inactiv",
+    "mainPersona": "Persona principală",
+    "noPersona": "Fără persona",
+    "addStage": "Adaugă etapă",
+    "colourOf": "Culoarea etapei {{name}}",
+    "moveUp": "Mută {{name}} în sus",
+    "moveDown": "Mută {{name}} în jos",
+    "removeStage": "Elimină etapa {{name}}",
+    "types": {
+      "queue": {
+        "label": "Coadă",
+        "description": "Manual / în așteptare"
+      },
+      "active": {
+        "label": "Activ",
+        "description": "Declanșează execuția"
+      },
+      "testing": {
+        "label": "Testare",
+        "description": "Validare doar în citire, cu tranziții programatice"
+      },
+      "review": {
+        "label": "Revizuire",
+        "description": "Revizuire QA – rulează agentul, urmărește scorul de calitate și respingerile"
+      },
+      "done": {
+        "label": "Finalizat",
+        "description": "Final"
+      }
+    },
+    "typeBadge": {
+      "queue": "coadă",
+      "active": "activ",
+      "testing": "testare",
+      "review": "revizuire",
+      "done": "finalizat"
+    },
+    "occupancy": {
+      "loading": "Se verifică utilizarea etapelor de către sarcini…",
+      "error": "Nu s-a putut verifica utilizarea etapelor de către sarcini. Eliminarea etapelor este dezactivată până când ocuparea poate fi verificată."
+    },
+    "fields": {
+      "title": "Titlu",
+      "titlePlaceholder": "Titlul etapei",
+      "id": "ID (slug)",
+      "idInvalid": "ID-ul etapei este obligatoriu: începe cu o literă, apoi litere mici, cifre sau liniuțe de subliniere",
+      "idDuplicate": "ID-ul etapei este deja folosit",
+      "type": "Tip"
+    },
+    "idLocked": {
+      "checking": "Se verifică sarcinile...",
+      "cards_one": "{{count}} sarcină este în această etapă; mut-o înainte de a redenumi ID-ul.",
+      "cards_other": "{{count}} de sarcini sunt în această etapă; mută-le înainte de a redenumi ID-ul.",
+      "cards_few": "{{count}} sarcini sunt în această etapă; mută-le înainte de a redenumi ID-ul."
+    },
+    "config": {
+      "review": "Configurare revizuire",
+      "testing": "Configurare testare",
+      "worker": "Configurare worker",
+      "entry": "Configurare agent la intrare",
+      "reviewHint": "Scrie mai jos criteriile de revizuire. Sistemul adaugă automat formatul JSON de ieșire necesar și instrucțiunile pentru instrumentele MCP.",
+      "testingHint": "Rulările de testare sunt doar în citire. Sistemul interpretează verdictele reușit/eșuat/blocat și controlează fiecare tranziție între etape."
+    },
+    "persistSession": {
+      "label": "Păstrează sesiunea agentului",
+      "hint": "Reia sesiunea compatibilă a agentului din această etapă când sarcina revine aici. Dezactivează pentru testare sau revizuire cu ochi proaspeți."
+    },
+    "runOnEntry": {
+      "label": "Rulează un agent unic la intrare",
+      "hintExecutable": "Adaugă o rulare unică la intrare, fără a schimba execuția normală a acestei etape. Un prompt de etapă singur nu activează automatizarea la intrare.",
+      "hintQueue": "Când este activat, intrarea în această etapă pornește o rulare a agentului. Un prompt de etapă singur nu activează automatizarea la intrare.",
+      "handoff": "Agentul ar trebui să lase o rezolvare sau o predare concisă, apoi să mute munca rezolvată într-o etapă Activă, de Testare sau de Revizuire."
+    },
+    "prompt": {
+      "reviewLabel": "Criterii de revizuire (prompt worker)",
+      "entryLabel": "Prompt la intrare",
+      "workerLabel": "Prompt worker",
+      "reviewPlaceholder": "Descrie criteriile de revizuire (de ex. corectitudine, domeniu, stil). Formatul de ieșire este adăugat automat.",
+      "entryPlaceholder": "Instrucțiuni pentru agentul unic de la intrare (nu activează automatizarea)",
+      "workerPlaceholder": "Prompt worker specific etapei (altfel se folosește cel implicit al proiectului)"
+    },
+    "recordSession": {
+      "label": "Înregistrează sesiunea",
+      "hint": "Captează un videoclip Playwright al sesiunii de browser a agentului pentru sarcinile din această etapă."
+    },
+    "removal": {
+      "title": "Mută sarcinile înainte de a elimina etapa",
+      "usageFallback": "Sarcinile folosesc această etapă.",
+      "usage_one": "{{count}} sarcină folosește {{name}} ({{active}} active, {{archived}} arhivate). Alege unde să fie mutată.",
+      "usage_other": "{{count}} de sarcini folosesc {{name}} ({{active}} active, {{archived}} arhivate). Alege unde să fie mutate.",
+      "usage_few": "{{count}} sarcini folosesc {{name}} ({{active}} active, {{archived}} arhivate). Alege unde să fie mutate.",
+      "destination": "Etapa de destinație",
+      "choose": "Alege o etapă de destinație",
+      "chooseError": "Alege o etapă de destinație.",
+      "confirm": "Mută sarcinile și elimină"
+    }
+  },
+  "stageAlternatives": {
+    "baseHint": "Setările etapei de bază se editează în rândul etapei de mai sus.",
+    "invalidSuffix": "Sufix nevalid",
+    "remove": "Elimină alternativa",
+    "removeNamed": "Elimină alternativa {{id}}",
+    "overrides": "Suprascrie doar setările de rulare; ce rămâne gol se moștenește de la {{name}}.",
+    "variantSuffix": "Sufixul variantei",
+    "suffixError": {
+      "format": "Folosește 1–8 litere mici sau cifre, începând cu o literă.",
+      "reserved": "„a” este rezervat pentru etapa de bază.",
+      "exists": "{{variant}} există deja pentru această etapă."
+    },
+    "suffixFix": "Corectează-l sau părăsește câmpul pentru a reveni.",
+    "inheritFromBase": "Moștenește de la etapa de bază",
+    "sandbox": "Sandbox",
+    "stallTimeout": "Timeout de blocare (secunde)",
+    "stallGrace": "Toleranță la blocare (secunde)",
+    "inherit": "Moștenește",
+    "record": "Înregistrează",
+    "doNotRecord": "Nu înregistra",
+    "stagePrompt": "Prompt de etapă",
+    "promptPlaceholder": "Salvat ca stage-{{id}}.md; gol folosește promptul din {{name}}",
+    "add": "Adaugă alternativă",
+    "default": "Implicit",
+    "defaultBadge": "Implicit: {{variant}}"
+  },
+  "notifications": {
+    "title": "Notificare",
+    "bellTitle": "Notificări",
+    "bellCount_one": "Notificări: {{count}} element",
+    "bellCount_other": "Notificări: {{count}} de elemente",
+    "bellCount_few": "Notificări: {{count}} elemente",
+    "loadingDetails": "Se încarcă detaliile notificării",
+    "details": "Detaliile notificării",
+    "unavailable": "Notificare indisponibilă",
+    "loading": "Se încarcă notificarea…",
+    "notFound": "Notificarea nu a fost găsită sau a expirat.",
+    "message": "Mesaj",
+    "dismiss": "Respinge",
+    "reply": "Răspunde",
+    "open": "Deschide",
+    "formUnavailable": "Acest formular nu a putut fi afișat.",
+    "needsAnswer": "Necesită răspunsul tău",
+    "update": "Actualizare",
+    "expired": "Acest formular a expirat",
+    "alreadyAnswered": "Deja răspuns",
+    "answerSent": "Răspuns trimis",
+    "ackFailed": "Notificarea nu a putut fi confirmată",
+    "ackFailedError": "Confirmarea notificării a eșuat",
+    "submitFailed": "Trimiterea a eșuat",
+    "submitFailedStatus": "Trimiterea a eșuat ({{status}})",
+    "openFailed": "Deschiderea a eșuat",
+    "replyFailed": "Răspunsul a eșuat",
+    "answersNotAccepted": "Unele răspunsuri nu au fost acceptate. Corectează câmpurile marcate și trimite din nou.",
+    "invalidValue": "Valoare nevalidă",
+    "required": "Obligatoriu",
+    "select": "Selectează…",
+    "submitting": "Se trimite…",
+    "submit": "Trimite",
+    "dismissFailed": "Notificările nu au putut fi respinse: {{error}}",
+    "unknownError": "eroare necunoscută",
+    "dismissing": "Se resping…",
+    "dismissAll": "Respinge toate",
+    "loadingList": "Se încarcă notificările…",
+    "loadError": "Notificările nu au putut fi încărcate",
+    "empty": "Nicio notificare nu necesită atenția ta",
+    "needsYou": "Te necesită",
+    "updates": "Actualizări",
+    "confirmationTitle": "Confirmare solicitată",
+    "confirmationService": "Serviciu MCP {{service}} · instrument {{tool}}",
+    "confirm": "Confirmă",
+    "decline": "Refuză"
+  },
+  "whatsapp": {
+    "connectTitle": "Conectează grup WhatsApp",
+    "connectDescription": "Selectează un grup WhatsApp de legat ca proiect.",
+    "loadingGroups": "Se încarcă grupurile…",
+    "unavailable": "Serviciul WhatsApp nu este disponibil. Verifică dacă serviciul de mesagerie rulează.",
+    "noGroups": "Nu s-au găsit grupuri WhatsApp. Asigură-te că botul s-a alăturat unui grup.",
+    "alreadyConnected": "(deja conectat)",
+    "projectName": "Numele proiectului",
+    "projectNamePlaceholder": "Grupul meu",
+    "triggerWord": "Cuvânt declanșator",
+    "connect": "Conectează",
+    "linkTitle": "Leagă de WhatsApp",
+    "linkDescription": "Selectează un grup WhatsApp de legat de acest proiect.",
+    "unknownGroup": "(Necunoscut)",
+    "disconnect": "Deconectează",
+    "selected": "Selectat",
+    "link": "Leagă",
+    "disconnectConfirm": {
+      "title": "Deconectezi acest grup?",
+      "message": "Proiectul nu va mai primi mesaje din acest grup."
+    }
+  },
+  "addProject": {
+    "title": "Proiect nou",
+    "description": "Creează un proiect nou pentru a urmări sarcinile.",
+    "name": "Nume",
+    "namePlaceholder": "Proiectul meu",
+    "folder": "Slug-ul folderului (opțional)",
+    "folderPlaceholder": "derivat automat din nume",
+    "folderInvalid": "Sunt permise doar litere mici, cifre și cratime.",
+    "folderEmpty": "Alege un nume care produce un slug de folder valid sau introdu unul manual.",
+    "codeProject": "Proiect de cod",
+    "codeProjectHint": "Activ când acest proiect lucrează cu un depozit de cod; dezactivat pentru proiecte doar de chat.",
+    "parent": "Proiect părinte",
+    "parentNone": "— Fără —",
+    "create": "Creează"
+  },
+  "noModes": {
+    "title": "Niciun mod nu este activat",
+    "projectDisabled": "Acest proiect nu are niciun mod activat. Activează Kanban, Chat sau Obiective în setările proiectului.",
+    "openSettings": "Deschide setările proiectului",
+    "serverDisabled": "Kanban, Chat și Obiective sunt toate dezactivate pe server. Cere administratorului să activeze cel puțin una dintre <code>ENABLE_KANBAN</code>, <code>ENABLE_CHAT</code> sau <code>ENABLE_OBJECTIVES</code>."
+  },
+  "projectNotFound": {
+    "title": "Proiectul nu a fost găsit",
+    "body": "Nu există niciun proiect numit <code>{{projectId}}</code>. Este posibil să fi fost șters sau redenumit.",
+    "back": "Înapoi la proiecte"
+  },
+  "projectPicker": {
+    "select": "Selectează proiectul",
+    "empty": "Niciun proiect disponibil"
+  },
+  "oauth": {
+    "unavailable": "Cererea de autentificare nu este disponibilă",
+    "returnToApp": "Revino în aplicația care te-a trimis aici și pornește din nou conectarea.",
+    "expiredOrDecided": "Această cerere a expirat sau a fost deja soluționată.",
+    "connectTitle": "Conectează un client MCP",
+    "client": "Client",
+    "identifiedBy": "Identificat prin {{host}}",
+    "selfDeclared": "(nume declarat de client)",
+    "returnsTo": "Revine la (după decizia ta)",
+    "endpoint": "Endpoint MCP",
+    "allowAccess": "Permite accesul la",
+    "duration": "Durată",
+    "deny": "Refuză",
+    "approve": "Aprobă",
+    "approveNote": "Aprobarea cere acestui dispozitiv să confirme cu o semnătură nouă. Poți revoca accesul sau schimba proiectele oricând din Cont → Clienți MCP.",
+    "missingRequest": "Linkului de autentificare îi lipsește cererea.",
+    "loading": "Se încarcă cererea de autentificare…",
+    "expiredOrMissing": "Această cerere a expirat sau nu există.",
+    "loadFailed": "Cererea nu a putut fi încărcată.",
+    "accessFor": "Acces pentru {{name}}",
+    "selectedCount_one": "{{selected}} din {{count}} selectat",
+    "selectedCount_few": "{{selected}} din {{count}} selectate",
+    "selectedCount_other": "{{selected}} din {{count}} de selectate",
+    "mainReachNote": "Spațiul de lucru principal acoperă și fiecare proiect la care ai acces, inclusiv proiectele la care vei primi acces mai târziu, cu accesul ales pentru el. Un proiect listat separat folosește în schimb propriul acces.",
+    "mainWorkspace": "Spațiu de lucru principal ({{name}})",
+    "accessRead": "Doar citire",
+    "accessWrite": "Citire și scriere",
+    "days_one": "{{count}} zi",
+    "days_other": "{{count}} de zile",
+    "days_few": "{{count}} zile"
+  },
+  "home": {
+    "configError": "Configurația nu a putut fi încărcată",
+    "projectsError": "Proiectele nu au putut fi încărcate",
+    "loading": "Se încarcă proiectele...",
+    "empty": "Nu s-au găsit proiecte",
+    "serverChangeFailed": "Schimbarea serverului nu a putut fi finalizată."
+  },
+  "ota": {
+    "applyFailed": "Actualizarea Android nu a putut fi aplicată: {{error}}",
+    "requiredTitle": "Este necesară actualizarea aplicației Android",
+    "readyTitle": "Actualizarea CarapaBoard este gata",
+    "requiredBody": "Această actualizare necesită o versiune mai nouă a aplicației Android (shell nativ {{required}}; acest dispozitiv are {{installed}}). Actualizează aplicația, apoi aplică actualizările web.",
+    "readyBody": "Actualizarea semnată a fost descărcată și verificată. Repornește CarapaBoard pentru a o folosi.",
+    "download": "Descarcă aplicația nouă",
+    "linkCopied": "Link copiat",
+    "copyFailed": "Linkul nu a putut fi copiat",
+    "copyLink": "Copiază linkul",
+    "later": "Mai târziu",
+    "restarting": "Se repornește…",
+    "restartNow": "Repornește acum"
+  },
+  "serverLink": {
+    "intro": "Un link cere acestei aplicații să se conecteze la:",
+    "home": "Acasă / LAN",
+    "remote": "La distanță",
+    "warning": "Autentificările salvate sunt eliminate. Continuă doar dacă ai încredere în acest server.",
+    "invalid": "Link de server nevalid: {{error}}",
+    "signOutFirst": "Serverul poate fi schimbat doar după deconectare.",
+    "confirmTitle": "Folosești acest server?",
+    "confirmLabel": "Folosește acest server",
+    "credentialsFailed": "Datele de acces salvate ale dispozitivului nu au putut fi eliminate, deci serverul nu a fost schimbat. Încearcă din nou sau repornește aplicația."
+  },
+  "backgroundTasks": {
+    "underMinute": "sub 1 min",
+    "minutes": "{{minutes}} min",
+    "hoursMinutes": "{{hours}} h {{minutes}} min",
+    "stopFailed": "Sarcina nu a putut fi oprită",
+    "waiting_one": "Se așteaptă {{count}} sarcină în fundal",
+    "waiting_other": "Se așteaptă {{count}} de sarcini în fundal",
+    "waiting_few": "Se așteaptă {{count}} sarcini în fundal",
+    "stop": "Oprește"
+  },
+  "buildLog": {
+    "title": "Jurnal de build",
+    "description": "Sfârșitul ieșirii build-ului eșuat.",
+    "copied": "Copiat",
+    "copy": "Copiază"
+  },
+  "mergeApproval": {
+    "title": "Aprobi și faci merge?",
+    "description_one": "Regulile de risc pentru merge rețin acest commit. Aprobarea acoperă exact commitul afișat, apoi merge-ul este repetat.",
+    "description_other": "Regulile de risc pentru merge rețin aceste commituri. Aprobarea acoperă exact commitul afișat, apoi merge-ul este repetat.",
+    "description_few": "Regulile de risc pentru merge rețin aceste commituri. Aprobarea acoperă exact commitul afișat, apoi merge-ul este repetat.",
+    "commit": "Commit <code>{{sha}}</code>",
+    "approvalStatus": "aprobare {{status}}",
+    "approve": "Aprobă și fă merge"
+  },
+  "media": {
+    "image": "Imagine",
+    "audioRecording": "Înregistrare audio",
+    "audioRecordingLower": "înregistrare audio",
+    "attachment": "atașament",
+    "remove": "Elimină",
+    "removeNamed": "Elimină {{name}}"
+  },
+  "knowledgeReader": {
+    "reading": "Citești {{name}}",
+    "back": "Înapoi la documente",
+    "download": "Descarcă"
+  }
+}

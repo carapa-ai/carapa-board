@@ -1,3 +1,4 @@
+import i18next from 'i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/query-keys';
 import * as api from '@/lib/api';
@@ -33,9 +34,12 @@ export function useCreateCronjob(project_id: string) {
     }) => api.createCronjob(project_id, data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: queryKeys.cronjobs.all(project_id) });
-      toast.success('Cronjob created');
+      toast.success(i18next.t('notices:cronjobs.created'));
     },
-    onError: (err) => toast.error(`Failed to create cronjob: ${err.message}`),
+    onError: (err) =>
+      toast.error(
+        i18next.t('notices:cronjobs.createFailed', { error: err.message }),
+      ),
   });
 }
 
@@ -68,7 +72,10 @@ export function useUpdateCronjob(project_id: string) {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: queryKeys.cronjobs.all(project_id) });
     },
-    onError: (err) => toast.error(`Failed to update cronjob: ${err.message}`),
+    onError: (err) =>
+      toast.error(
+        i18next.t('notices:cronjobs.updateFailed', { error: err.message }),
+      ),
   });
 }
 
@@ -79,9 +86,12 @@ export function useDeleteCronjob(project_id: string) {
       api.deleteCronjob(project_id, cronjob_id),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: queryKeys.cronjobs.all(project_id) });
-      toast.success('Cronjob deleted');
+      toast.success(i18next.t('notices:cronjobs.deleted'));
     },
-    onError: (err) => toast.error(`Failed to delete cronjob: ${err.message}`),
+    onError: (err) =>
+      toast.error(
+        i18next.t('notices:cronjobs.deleteFailed', { error: err.message }),
+      ),
   });
 }
 
@@ -99,8 +109,11 @@ export function useRunCronjob(project_id: string) {
       );
       // Reconcile the optimistic cache with the server's running/queued state.
       qc.invalidateQueries({ queryKey: queryKeys.tasks.all(project_id) });
-      toast.success('Cronjob started');
+      toast.success(i18next.t('notices:cronjobs.started'));
     },
-    onError: (err) => toast.error(`Failed to run cronjob: ${err.message}`),
+    onError: (err) =>
+      toast.error(
+        i18next.t('notices:cronjobs.runFailed', { error: err.message }),
+      ),
   });
 }

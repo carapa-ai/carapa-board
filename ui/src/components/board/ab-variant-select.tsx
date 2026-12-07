@@ -1,10 +1,16 @@
+import { useTranslation } from 'react-i18next';
 import { Checkbox } from '@/components/ui/checkbox';
-import { stageVariantPayload, variantLabel } from '@/lib/ab';
-import type { ProjectSettings, StageType } from '@/types';
+import {
+  effectiveStageDefault,
+  stageVariantPayload,
+  variantLabel,
+} from '@/lib/ab';
+import type { Project, ProjectSettings, StageType } from '@/types';
 
 interface AbVariantSelectProps {
   /** Alternative suffixes configured in the project (`['b', 'c']`). */
   suffixes: string[];
+  project?: Project;
   /** Selected variants, lowercase; `a` is the base stages. */
   selected: string[];
   onChange: (selected: string[]) => void;
@@ -20,6 +26,7 @@ interface AbVariantSelectProps {
 /** "Run variants": choose which stage alternatives a task runs side by side. */
 export function AbVariantSelect({
   suffixes,
+  project,
   selected,
   onChange,
   stageType,
@@ -27,6 +34,7 @@ export function AbVariantSelect({
   checkoutMode,
   hasTaskRuntime,
 }: AbVariantSelectProps) {
+  const { t } = useTranslation('board-automations');
   if (suffixes.length === 0 || stageType !== 'queue' || forked) return null;
 
   const worktreeMode = checkoutMode === 'worktree';
@@ -42,7 +50,17 @@ export function AbVariantSelect({
     );
   };
   const singleVariant = stageVariantPayload(selected);
-  const runsVariant = singleVariant !== null || selected.length >= 2;
+  const defaults = (project?.effectiveStages ?? project?.settings?.stages ?? [])
+    .filter((stage) => !stage.id.includes('.'))
+    .map((stage) => ({
+      stage,
+      suffix: effectiveStageDefault(project, stage.id),
+    }))
+    .filter((item) => item.suffix)
+    .map(({ stage, suffix }) => `${stage.title} → ${variantLabel(suffix!)}`)
+    .join(', ');
+  const runsVariant =
+    (singleVariant !== null && singleVariant !== 'a') || selected.length >= 2;
 
   return (
     <div
@@ -50,7 +68,9 @@ export function AbVariantSelect({
       className="space-y-1.5 rounded-md border border-border bg-muted/20 p-2"
     >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-        <span className="text-xs font-medium">Run variants</span>
+        <span className="text-xs font-medium">
+          {t('ab.select.runVariants')}
+        </span>
         {options.map((variant) => (
           <label
             key={variant}
@@ -61,30 +81,39 @@ export function AbVariantSelect({
             <Checkbox
               checked={selected.includes(variant)}
               onCheckedChange={(checked) => toggle(variant, checked === true)}
-              aria-label={`Run variant ${variantLabel(variant)}`}
+              aria-label={t('ab.select.runVariantAria', {
+                variant: variantLabel(variant),
+              })}
             />
             {variantLabel(variant)}
           </label>
         ))}
       </div>
+      {defaults && (
+        <p
+          data-ui="ab-variant-select-defaults-hint"
+          className="text-[11px] text-muted-foreground"
+        >
+          {t('ab.select.defaultsHint', { defaults })}
+        </p>
+      )}
       {!worktreeMode && (
         <p
           data-ui="ab-variant-select-reason"
           className="text-[11px] text-muted-foreground"
         >
-          A/B experiments (two or more variants) need the project&apos;s task
-          checkout mode set to worktree, so each variant gets its own branch.
-          Without it you can run the card on one variant.
+          {t('ab.select.needsWorktree')}
         </p>
       )}
-      {singleVariant && (
+      {singleVariant && singleVariant !== 'a' && (
         <p
           data-ui="ab-variant-select-hint"
           className="text-[11px] text-muted-foreground"
         >
-          This card runs on variant {variantLabel(singleVariant)}&apos;s stage
-          alternatives.
-          {worktreeMode && ' Tick another variant to start an A/B experiment.'}
+          {t('ab.select.singleVariant', {
+            variant: variantLabel(singleVariant),
+          })}
+          {worktreeMode && ` ${t('ab.select.tickAnother')}`}
         </p>
       )}
       {runsVariant && hasTaskRuntime && (
@@ -92,8 +121,7 @@ export function AbVariantSelect({
           data-ui="ab-variant-runtime-warning"
           className="text-[11px] text-amber-700 dark:text-amber-500"
         >
-          A task-level runtime overrides stage alternatives. Clear it so the
-          selected variants run on their own stage runtime.
+          {t('ab.select.runtimeWarning')}
         </p>
       )}
     </div>

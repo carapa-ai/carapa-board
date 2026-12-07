@@ -10,6 +10,7 @@ import {
   getChatAgents,
   getDefaultRuntimeSelection,
   getRuntimeCatalog,
+  directRuntimeBaseUrl,
   isDirectRuntime,
   resolveRuntimeSelection,
 } from '../../lib/chat-agents.js';
@@ -570,6 +571,10 @@ export interface AiUserTurnMessage {
   speechText?: string | null;
   speechProfile?: { voiceId: string; language: string };
   talkingStickDecision?: TalkingStickDecision;
+  /** The turn's run failed; its message is saved as a failed turn. */
+  failed?: boolean;
+  /** The turn ended on a question the user has not answered yet. */
+  awaitingUserAnswer?: boolean;
 }
 
 export type AiUserHandoff = TalkingStickDecision | { kind: 'main' };
@@ -586,7 +591,7 @@ export function forcePublicPersonaRuntime<T extends Record<string, any>>(
   runtime: T,
   id: string,
 ): T {
-  if (!isDirectRuntime(runtime) || !runtime.baseUrl)
+  if (!isDirectRuntime(runtime) || !directRuntimeBaseUrl(runtime))
     throw new Error('Public persona runtime is not direct');
   return {
     ...runtime,
@@ -824,6 +829,12 @@ export function canAdvancePersonaDiscussion(
   );
 }
 
+export interface ContinuousAiUserTurnsResult {
+  outcome: 'stopped' | 'empty' | 'all-skipped';
+  /** The loop ended on a participant message that awaits the human's answer. */
+  awaitingUserAnswer: boolean;
+}
+
 /**
  * Keep handing the conversation to the active after-main roster. The human
  * Stop is the only normal completion condition. A marked skipped round keeps
@@ -846,7 +857,7 @@ export async function runContinuousAiUserTurns(options: {
     coordinatorResponse: string,
     decision: AiUserHandoff,
   ) => Promise<AiUserTurnMessage[] | AiUserRound>;
-}): Promise<'stopped' | 'empty' | 'all-skipped'> {
+}): Promise<ContinuousAiUserTurnsResult> {
   let context = options.initialContext;
   let decision = options.initialDecision;
   let playbackMessageId = options.initialMessageId;
@@ -862,13 +873,13 @@ export async function runContinuousAiUserTurns(options: {
   while (true) {
     if (options.shouldStop()) {
       if (await shouldContinueAtFinish()) continue;
-      return 'stopped';
+      return { outcome: 'stopped', awaitingUserAnswer: false };
     }
     if (playbackMessageId && options.waitForPlayback) {
       await options.waitForPlayback(playbackMessageId);
       if (options.shouldStop()) {
         if (await shouldContinueAtFinish()) continue;
-        return 'stopped';
+        return { outcome: 'stopped', awaitingUserAnswer: false };
       }
       playbackMessageId = undefined;
     }
@@ -885,11 +896,15 @@ export async function runContinuousAiUserTurns(options: {
       : result;
     if (options.shouldStop()) {
       if (await shouldContinueAtFinish()) continue;
-      return 'stopped';
+      return { outcome: 'stopped', awaitingUserAnswer: false };
     }
     if (messages.length === 0 && !skipped) {
       if (await shouldContinueAtFinish()) continue;
-      return 'empty';
+      return { outcome: 'empty', awaitingUserAnswer: false };
+    }
+    // A question waits for the human: no other participant answers past it.
+    if (messages.some((message) => message.awaitingUserAnswer)) {
+      return { outcome: 'stopped', awaitingUserAnswer: true };
     }
     if (messages.length > 0) {
       skippedThisCycle.clear();
@@ -917,7 +932,7 @@ export async function runContinuousAiUserTurns(options: {
         skippedThisCycle.clear();
         continue;
       }
-      return 'all-skipped';
+      return { outcome: 'all-skipped', awaitingUserAnswer: false };
     }
     decision = nextDecision ?? { kind: 'pass' };
     playbackMessageId = messages[messages.length - 1]?.id;
@@ -1182,9 +1197,13 @@ export async function runMainAiUserFollowUp(options: {
       telemetry: result.telemetry,
       emote: selectedEmote.emote,
       speechText,
+      failed: result.failed === true,
+      pending: result.awaitingUserAnswer === true && result.failed !== true,
     })) as AiUserTurnMessage;
     message.speechProfile = speechProfileForAiUser(main.aiUser);
     message.talkingStickDecision = visibleTurn.decision;
+    message.failed = result.failed === true;
+    message.awaitingUserAnswer = result.awaitingUserAnswer === true;
     appendChatTranscriptEntry(options.group.folder, options.conversationId, {
       id: runId,
       type: 'ai_user_attribution',
@@ -1201,11 +1220,12 @@ export async function runMainAiUserFollowUp(options: {
     });
     options.onMessage(message);
     await updateAiTurnRun(runId, {
-      status: 'completed',
+      status: message.failed ? 'failed' : 'completed',
       completedAt: createdAt,
       decision: 'pass',
+      ...(message.failed ? { stopReason: 'agent-failed' } : {}),
     });
-    options.onTurnFinished?.(runId, false, false, message);
+    options.onTurnFinished?.(runId, message.failed === true, false, message);
     return message;
   } catch (error: any) {
     await updateAiTurnRun(runId, {
@@ -1505,6 +1525,9 @@ export async function runAiUserPhase(options: {
         !options.publicVisitor &&
         completion.usedTools &&
         !completion.hasFinalAssistantProse &&
+        // A failed run or an open question is already the turn's outcome.
+        result.failed !== true &&
+        !result.awaitingUserAnswer &&
         !options.shouldStop?.()
       ) {
         let ranCompletionPass = false;
@@ -1519,7 +1542,10 @@ export async function runAiUserPhase(options: {
           configuredCompletionRuntime,
           resolveRuntimeSelection(catalog.defaults.chat),
           ...getChatAgents(),
-        ].find((agent) => agent && isDirectRuntime(agent) && agent.baseUrl);
+        ].find(
+          (agent) =>
+            agent && isDirectRuntime(agent) && directRuntimeBaseUrl(agent),
+        );
         if (!completionBaseRuntime) {
           result = {
             ...result,
@@ -1671,9 +1697,13 @@ export async function runAiUserPhase(options: {
         // The runtime is transcript-silent; this save is the one canonical
         // entry used by both live refetch and page reload.
         speechText: speechContent,
+        failed: result.failed === true,
+        pending: result.awaitingUserAnswer === true && result.failed !== true,
       })) as AiUserTurnMessage;
       message.speechProfile = speechProfileForAiUser(aiUser);
       message.talkingStickDecision = visibleTurn.decision;
+      message.failed = result.failed === true;
+      message.awaitingUserAnswer = result.awaitingUserAnswer === true;
       appendChatTranscriptEntry(options.group.folder, options.conversationId, {
         id: runId,
         type: 'ai_user_attribution',
@@ -1691,12 +1721,15 @@ export async function runAiUserPhase(options: {
       options.onMessage(message);
       emitted.push(message);
       await updateAiTurnRun(runId, {
-        status: 'completed',
+        status: message.failed ? 'failed' : 'completed',
         completedAt: createdAt,
         decision: options.decision?.kind ?? 'pass',
+        ...(message.failed ? { stopReason: 'agent-failed' } : {}),
       });
-      options.onTurnFinished?.(runId, false, false, message);
+      options.onTurnFinished?.(runId, message.failed === true, false, message);
       if (await options.onTurnComplete?.(message)) break;
+      // An open question waits for the human: later participants stay silent.
+      if (message.awaitingUserAnswer) break;
     } catch (error: any) {
       await updateAiTurnRun(runId, {
         status: 'failed',

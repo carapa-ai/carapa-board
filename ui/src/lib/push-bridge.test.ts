@@ -7,7 +7,12 @@ const bridge = {
   enqueueSpeech: mock(async () => undefined),
   stopSpeech: mock(async () => undefined),
   activateSpeechSession: mock(async () => undefined),
+  addListener: mock(async (_name, handler) => {
+    emitSpeechEvent = handler;
+    return { remove: async () => undefined };
+  }),
 };
+let emitSpeechEvent = () => undefined;
 // Stay a non-native platform while modules load so unrelated native helpers
 // (speech cache pruning) do not start; flip to Android before the tests run.
 let android = false;
@@ -21,8 +26,12 @@ mock.module('@capacitor/core', () => ({
   registerPlugin: () => bridge,
 }));
 
-const { enqueueNativeSpeech, isNativeSpeechPlaying, stopActiveNativeSpeech } =
-  await import('./push-bridge');
+const {
+  attachNativeSpeechPlaybackListener,
+  enqueueNativeSpeech,
+  isNativeSpeechPlaying,
+  stopActiveNativeSpeech,
+} = await import('./push-bridge');
 const { cutOffLiveSpeech, cutOffLiveSpeechForServerStop } =
   await import('./use-tts');
 
@@ -67,5 +76,32 @@ describe('barge-in native speech cut', () => {
   it('is a no-op when nothing is playing', async () => {
     await stopActiveNativeSpeech();
     expect(bridge.stopSpeech).not.toHaveBeenCalled();
+  });
+});
+
+describe('native speech tracking of repeated enqueues', () => {
+  const event = (messageId, phase) => ({
+    messageId,
+    conversationId: 'c1',
+    sessionId: 's1',
+    phase,
+  });
+
+  it('ignores a repeat enqueue of a finished reply and keeps a started one', async () => {
+    await attachNativeSpeechPlaybackListener(() => undefined);
+
+    await enqueueNativeSpeech('c1', 'm-done', 's1');
+    emitSpeechEvent(event('m-done', 'started'));
+    emitSpeechEvent(event('m-done', 'completed'));
+    expect(isNativeSpeechPlaying()).toBe(false);
+    expect(await enqueueNativeSpeech('c1', 'm-done', 's1')).toBe(true);
+    expect(isNativeSpeechPlaying()).toBe(false);
+
+    await enqueueNativeSpeech('c1', 'm-long', 's1');
+    emitSpeechEvent(event('m-long', 'started'));
+    const startedAt = Date.now();
+    await enqueueNativeSpeech('c1', 'm-long', 's1');
+    // Still tracked as started: outlives the 30 s pending window.
+    expect(isNativeSpeechPlaying(startedAt + 60_000)).toBe(true);
   });
 });

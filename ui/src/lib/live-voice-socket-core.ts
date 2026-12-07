@@ -1,3 +1,4 @@
+import i18next from 'i18next';
 import { getServerConfigEpoch } from './api-config';
 import { liveVoiceWebSocketBaseUrl } from './websocket-url';
 import type { ApiFetchOptions } from './api';
@@ -49,10 +50,10 @@ export async function authenticatedLiveVoiceWebSocketUrl(
       }
     }
   }
-  if (!response.ok) throw new Error('Voice authentication failed');
+  if (!response.ok) throw new Error(i18next.t('notices:voice.authFailed'));
   const value = (await response.json()) as { ticket?: unknown };
   if (typeof value.ticket !== 'string' || !value.ticket) {
-    throw new Error('Voice authentication returned no ticket');
+    throw new Error(i18next.t('notices:voice.noTicket'));
   }
   return `${base}?ticket=${encodeURIComponent(value.ticket)}`;
 }

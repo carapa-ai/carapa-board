@@ -1,0 +1,383 @@
+{
+  "repository": {
+    "sections": {
+      "source": "Quelle",
+      "worktreesCheckout": "Worktrees & Checkout",
+      "codeIntelligence": "Code-Intelligence & Issues"
+    },
+    "ownerOnly": "Nur der Projektbesitzer kann die Repository-Verbindung ändern.",
+    "url": {
+      "label": "Repository-URL"
+    },
+    "location": {
+      "label": "Repository-Speicherort",
+      "hint": "Absoluter Pfad zum Git-Repository auf dem Host-Rechner"
+    },
+    "defaultBranch": {
+      "label": "Standard-Branch",
+      "hint": "Basis-Branch, zu dem nach jeder Aufgabe zurückgekehrt wird (Standard: develop)"
+    },
+    "checkout": {
+      "label": "Aufgaben-Checkout",
+      "shared": "Gemeinsamer Checkout",
+      "branch": "Eigener Branch",
+      "worktree": "Eigener Worktree",
+      "hint": "Aufgaben mit gemeinsamem Checkout oder eigenem Branch laufen nacheinander mit Unterhaltungen ohne Worktree; sie müssen evtl. auf den gemeinsamen Checkout warten."
+    },
+    "maxParallel": {
+      "label": "Max. parallele Worktrees",
+      "hint": "Wie viele Aufgaben parallel über Worktrees laufen können (Standard: 1)"
+    },
+    "worktreeFiles": {
+      "label": "Per Symlink in Worktrees einbinden",
+      "hint": "Per Git ignorierte Dateien, die aus dem Haupt-Repository per Symlink in jeden Aufgaben-Worktree eingebunden werden (kommagetrennt)"
+    },
+    "autoPush": "Nach dem Merge automatisch pushen",
+    "mergeMode": {
+      "label": "Fertige Karten",
+      "local": "Lokal mergen",
+      "pullRequest": "Pull-/Merge-Request öffnen",
+      "hint": "Beim Pull-/Merge-Request wird der Aufgaben-Branch gepusht und ein Request geöffnet, den eine Person auf dem Host mergt. Erforderlich sind ein eigener Branch oder Worktree-Checkout, eine Repository-URL, kein Deploy-Dienst und keine Deploy-Phase, und ein Token mit GitLab <code>api</code> / GitHub „Pull requests: read & write“."
+    },
+    "push": {
+      "button": "Auf Remote pushen",
+      "success": "Auf Remote gepusht",
+      "failed": "Push fehlgeschlagen: {{error}}",
+      "saveFirst": "Speichere die Repository-Einstellungen vor dem Pushen",
+      "target": "{{branch}} ins gespeicherte Repository pushen"
+    },
+    "issues": {
+      "import": "Issues importieren",
+      "importHint": "Fügt neue, noch nicht gesehene offene GitLab- oder GitHub-Issues automatisch zum Backlog hinzu. Das Repository wird aus der URL oben abgeleitet. Das Token gehört zum Konto für diesen Server, das die Sandbox dieses Projekts verwendet (oder zum gemeinsamen Konto) unter Anbieter-Konten → Code-Hosting im Konto-Menü.",
+      "writeBack": {
+        "label": "In Issues zurückschreiben",
+        "off": "Aus",
+        "comment": "Kommentar beim Mergen",
+        "commentAndClose": "Kommentieren und schließen beim Mergen",
+        "hint": "Wenn eine importierte Karte fertig und lokal gemergt ist, werden Merge-Commit und Branch (und ein Kartenlink, falls öffentliche Origins konfiguriert sind) im Issue gepostet. Erfordert ein Token mit Schreibrecht: GitLab <code>api</code>, GitHub „Issues: read & write“."
+      }
+    },
+    "validation": {
+      "branch": "Kein gültiger Git-Branch-Name.",
+      "url": "Darf keine Leerzeichen oder Steuerzeichen enthalten und nicht mit „-“ beginnen.",
+      "releaseBranchSameAsDefault": "Der Release-Branch muss sich vom Standard-Branch unterscheiden."
+    },
+    "releaseBranch": {
+      "label": "Release-Branch",
+      "hint": "Optionaler Branch (z. B. main), den Promote per Fast-Forward auf den Standard-Branch bringt und pusht; muss sich vom Standard-Branch unterscheiden"
+    }
+  },
+  "integrations": {
+    "configuredPlaceholder": "••••••••  (konfiguriert — zum Ersetzen eingeben)",
+    "whatsapp": {
+      "description": "Verknüpfe dieses Projekt mit einer WhatsApp-Gruppe, um Nachrichten zu empfangen und zu beantworten.",
+      "disconnectTitle": "Diese WhatsApp-Gruppe trennen?",
+      "disconnectBody": "Das Projekt empfängt dann keine Nachrichten mehr aus dieser Gruppe.",
+      "disconnect": "Trennen",
+      "link": "Mit WhatsApp-Gruppe verknüpfen"
+    },
+    "brain": {
+      "container": {
+        "label": "Brain-Container",
+        "hint": "CarapaBrain-Containername für die Objectives-API"
+      },
+      "token": {
+        "label": "Brain-Auth-Token",
+        "placeholder": "Bearer-Token für die CarapaBrain-API",
+        "hint": "CarapaBrain-API-Token (verschlüsselt gespeichert)"
+      },
+      "testing": "Verbindung wird getestet…",
+      "authRejected": "Der Brain hat dieses Token abgelehnt (HTTP {{status}}, {{when}}). Sein CARAPA_BRAIN_AUTH_TOKEN stimmt nicht überein: Gib hier das Token des Brains ein oder aktualisiere die Umgebung des Brain-Containers.",
+      "test": {
+        "accepted": "Der Brain hat dieses Token akzeptiert. Speichere, um es zu behalten.",
+        "rejected": "Der Brain hat dieses Token abgelehnt (HTTP {{status}}).",
+        "error": "Der Brain hat mit HTTP {{status}} geantwortet.",
+        "noContainer": "Gib einen Brain-Containernamen ein, um das Token zu testen.",
+        "noToken": "Gib ein Brain-Token ein, um die Verbindung zu testen.",
+        "notFoundNamed": "In CarapaBox wurde kein laufender Container mit dem Namen „{{name}}“ gefunden. Prüfe den Namen oder starte den Stack des Brains.",
+        "notFound": "In CarapaBox wurde kein laufender Container mit dem konfigurierten Namen gefunden. Prüfe den Namen oder starte den Stack des Brains.",
+        "noEndpoint": "Der Container läuft, hat aber keinen erreichbaren Brain-Endpunkt: Sein Stack veröffentlicht keinen Port und hat dafür keinen HTTP-Ingress. Veröffentliche den Brain-Port (zum Beispiel 3100) oder füge einen Ingress hinzu.",
+        "discoveryFailed": "Die laufenden Container konnten nicht von CarapaBox aufgelistet werden. Prüfe, ob CarapaBox erreichbar ist.",
+        "unreachableCode": "Der Brain-Container wurde gefunden, aber die Verbindung ist fehlgeschlagen ({{code}}). Prüfe, ob der Brain auf seinem veröffentlichten Port oder seiner Ingress-Adresse lauscht.",
+        "unreachable": "Der Brain-Container wurde gefunden, aber die Verbindung ist fehlgeschlagen. Prüfe, ob der Brain auf seinem veröffentlichten Port oder seiner Ingress-Adresse lauscht.",
+        "requestFailed": "Die Anfrage für den Verbindungstest an das Board ist fehlgeschlagen."
+      }
+    },
+    "codeAccess": {
+      "title": "Dienst-Integrationen",
+      "description": "Tokens, die die Sandbox-Container dieses Projekts für andere Dienste verwenden dürfen, nur für die API-Aufrufe, die du auflistest (zum Beispiel Issues aus der Anwendung erstellen). CarapaBox bewahrt jedes Token auf und das api-relay fügt es diesen Aufrufen hinzu; es gelangt nie in die Sandbox. Die Anwendung ruft <code>{{relayUrl}}</code> auf, zum Beispiel <code>{{example}}</code>.",
+      "unavailable": "Integrationen nicht verfügbar",
+      "sandboxInstance": "Sandbox-Instanz: {{stack}}/{{instance}}",
+      "placements": {
+        "bearer": "Authorization: Bearer",
+        "header": "Eigener Header",
+        "basic": "Basic (Benutzername + Token)",
+        "query": "Query-Parameter"
+      },
+      "placementText": {
+        "bearer": "Authorization: Bearer",
+        "header": "Header {{name}}",
+        "basic": "Basic, Benutzer {{username}}",
+        "query": "Query-Parameter {{name}}"
+      },
+      "rules": {
+        "label": "Erlaubte Aufrufe",
+        "invalidLine": "Zeile {{line}}: Schreibe eine Methode und einen Pfad, z. B. POST /api/v4/projects/99/issues",
+        "none": "Füge mindestens einen erlaubten Aufruf hinzu",
+        "issuesTargetGitlab": "Projekt-ID, z. B. 99",
+        "addCreateIssues": "Hinzufügen: Issues erstellen",
+        "hint": "Ein Aufruf pro Zeile: eine Methode und ein Pfad nach der Basis-URL. <code>*</code> steht für ein Pfadsegment. {{other}}",
+        "otherKept": "Jeder andere Aufruf nutzt weiter den normalen Schlüssel der Sandbox.",
+        "otherRefused": "Jeder andere Aufruf wird abgelehnt."
+      },
+      "row": {
+        "rejected": "Der Server hat dieses Token abgelehnt: Speichere ein neues",
+        "tokenSaved": "Token gespeichert",
+        "expires": "läuft ab: {{date}}",
+        "tokenMissing": "Token fehlt: Speichere es erneut",
+        "editCalls": "Aufrufe bearbeiten",
+        "removePresetBody": "Die Sandbox nutzt für diese Aufrufe wieder ihren normalen Schlüssel. Das Token bleibt auf dem Server gültig, bis du es dort widerrufst.",
+        "removeBody": "Die Sandbox kann /{{route}} nicht mehr aufrufen. Das Token bleibt beim Dienst gültig, bis du es dort widerrufst.",
+        "removeTitle": "Integration /{{route}} entfernen?",
+        "remove": "Entfernen",
+        "saveCalls": "Aufrufe speichern",
+        "containers": "Container: {{list}}",
+        "mcpEndpoint": "MCP: <code>{{path}}</code>"
+      },
+      "form": {
+        "replace": "Token für /{{route}} ersetzen",
+        "add": "Integration hinzufügen",
+        "service": "Dienst",
+        "otherService": "Anderer Dienst",
+        "name": "Name",
+        "server": "Server",
+        "baseUrl": "Basis-URL",
+        "baseUrlHint": "Die Anwendung ruft <code>{{relayUrl}}</code> auf und das Relay leitet den Aufruf an diese Adresse weiter. Nur HTTPS.",
+        "mcpPath": "MCP-Server-Pfad",
+        "mcpPathPlaceholder": "/mcp",
+        "mcpPathHint": "Optional. Der Agent erhält diesen Endpunkt als MCP-Server, und der Pfad wird automatisch erlaubt – dafür ist keine Regel unter „Erlaubte Aufrufe“ nötig.",
+        "tokenSentAs": "Token senden als",
+        "headerName": "Header-Name",
+        "userName": "Benutzername",
+        "paramName": "Parametername",
+        "accessToken": "Zugriffstoken",
+        "tokenPlaceholderGitlab": "Projekt-Zugriffstoken (Reporter, Scope api)",
+        "tokenPlaceholderGithub": "Fine-grained Token für dieses Repository (Issues: write)",
+        "tokenPlaceholderCustom": "Das API-Token des Dienstes",
+        "save": "Integration speichern"
+      }
+    }
+  },
+  "sandbox": {
+    "inherited": "Die Einstellungen für Sandbox-Lebenszyklus und Workspace-Mount werden von <owner>{{owner}}</owner> übernommen. Repository-spezifische Einstellungen bleiben bearbeitbar.",
+    "adminOnlyChange": "Nur ein Board-Admin kann das ändern.",
+    "sections": {
+      "selection": "Sandbox-Auswahl",
+      "pathsMounts": "Pfade & Mounts",
+      "webAccess": "Webzugriff",
+      "childProjects": "Unterprojekte"
+    },
+    "selection": {
+      "defaultSandbox": "Standard-Sandbox",
+      "defaultSandboxHint": "Name des Sandbox-Stacks (überschreibt den globalen Standard)",
+      "service": "Sandbox-Dienst",
+      "serviceHint": "Dienst im Stack, in dem die Agents laufen (Standard: agent)",
+      "instance": "Sandbox-Instanz",
+      "instanceHintShared": "Verwaltete Instanz, die dieses Elternprojekt und seine Unterprojekte gemeinsam nutzen.",
+      "instanceHintFixed": "Optionale feste Instanz. Eigenständige feste Instanzen werden weiterhin extern verwaltet.",
+      "adminOnly": "Nur ein Board-Admin kann Sandbox-Stack, Dienst, Instanz und gemeinsame Eigentümerschaft ändern.",
+      "autoStart": "Sandbox-Stack automatisch starten",
+      "autoStartHint": "Startet den Sandbox-Stack beim Start der App (für Projekte nur auf Abruf deaktivieren)"
+    },
+    "paths": {
+      "hostWorkspace": "Workspace-Speicherort auf dem Host",
+      "hostWorkspaceHint": "Host-Verzeichnis mit den Repositories der Unterprojekte.",
+      "hostWorkspaceHintInherited": "Übernommenes Host-Verzeichnis mit den gemeinsamen Repositories der Unterprojekte.",
+      "containerRoot": "Workspace-Wurzel im Container",
+      "containerRootHint": "Container-Pfad, in den der Host-Workspace gemountet wird.",
+      "containerRootHintInherited": "Übernommene Container-Wurzel für den gemeinsamen Workspace-Mount.",
+      "workspacePath": "Workspace-Pfad",
+      "workspacePathHint": "Pfad des primären Repositories im Sandbox-Container. Absolute Pfade (z. B. <code>/srv/my-repo</code>) werden unverändert verwendet; ein einfacher Slug (z. B. <code>my-repo</code>) wird unter <code>/workspace/</code> gemountet. Standard ist der Slug des Projektordners.",
+      "extraRoots": "Zusätzliche Workspace-Wurzeln",
+      "extraRootsHint": "Zusätzliche absolute Pfade, die die Dateisystem-Tools lesen dürfen (kommagetrennt). Sie müssen zu dem passen, was in die Sandbox gebunden ist; die primäre Workspace-Wurzel ist immer implizit erlaubt.",
+      "extraMounts": "Zusätzliche schreibgeschützte Mounts",
+      "extraMountsHint": "Bis zu zwei Host-Ordner (kommagetrennt), schreibgeschützt in der Sandbox unter <code>{{folderPath}}</code> verfügbar (ist der Name schon vergeben, wird ein Suffix <code>-1</code>/<code>-2</code> angehängt). CarapaBox erlaubt nur Ordner aus seiner Mount-Allowlist; starte die Sandbox neu, um Änderungen zu übernehmen."
+    },
+    "web": {
+      "rootPath": "Web-Root-Pfad",
+      "rootPathHint": "Relativ zum Sandbox-Workspace. Für einen gemeinsamen PHP-Workspace nutzt du einen Pfad wie child-repo/public. Eine Änderung erfordert einen Neustart der Sandbox.",
+      "aliases": "Proxy-Hostname-Aliase",
+      "aliasesHint": "Optionale, kommagetrennte öffentliche Hostnamen, die die generierte nginx-Route akzeptiert. DNS- und Cloudflare-Tunnel-Zuordnungen werden weiterhin manuell verwaltet. Änderungen gelten sofort, solange die Sandbox läuft, sonst beim nächsten Start."
+    },
+    "advanced": {
+      "title": "Erweiterte Überschreibungen",
+      "defaultsSummary": "Standardwerte werden verwendet"
+    },
+    "children": {
+      "ownShared": "Gemeinsame Sandbox für Unterprojekte besitzen",
+      "ownSharedHint": "Unterprojekte übernehmen diesen Stack, die Instanz, den Dienst, die Lebenszyklus-Richtlinie und den Workspace-Mount.",
+      "discoveryTitle": "Erkennung von Unterprojekt-Repositories",
+      "discoveryHint": "Durchsucht den konfigurierten gemeinsamen Workspace und fügt Repositories hinzu, die noch nicht als Unterprojekte registriert sind. Die Erkennung entfernt oder trennt nie Projekte und folgt keinen Symlinks.",
+      "maxDepth": "Max. Tiefe",
+      "excluded": "Ausgeschlossene Verzeichnisnamen",
+      "discover": "Jetzt suchen",
+      "categories": {
+        "created": "erstellt",
+        "existing": "vorhanden",
+        "ignored": "ignoriert",
+        "ambiguous": "mehrdeutig",
+        "missing": "fehlend"
+      }
+    },
+    "discovery": {
+      "summary": {
+        "created_one": "{{count}} erstellt",
+        "created_other": "{{count}} erstellt",
+        "existing_one": "{{count}} vorhanden",
+        "existing_other": "{{count}} vorhanden",
+        "ignored_one": "{{count}} ignoriert",
+        "ignored_other": "{{count}} ignoriert",
+        "ambiguous_one": "{{count}} mehrdeutig",
+        "ambiguous_other": "{{count}} mehrdeutig",
+        "missing_one": "{{count}} fehlend",
+        "missing_other": "{{count}} fehlend"
+      },
+      "saveOwnership": "Speichere die Änderungen an Elternprojekt und Sandbox-Eigentümerschaft, bevor du die Erkennung startest.",
+      "saveParent": "Speichere dieses Projekt als Elternprojekt mit gemeinsamer Sandbox, bevor du Repositories erkennst.",
+      "saveLocations": "Speichere beide gemeinsamen Workspace-Speicherorte, bevor du Repositories erkennst.",
+      "saveLocationChanges": "Speichere die Änderungen an den Workspace-Speicherorten, bevor du die Erkennung startest."
+    }
+  },
+  "ssh": {
+    "link": {
+      "titleIngress": "SSH-Befehl kopieren: {{command}}. Verbinde dich von einem erlaubten Gerät in deinem Netzwerk.",
+      "titleDirect": "Befehl für den Docker-Host kopieren: {{command}}. Für den Fernzugriff wird der Docker-Host als SSH-Jump-Host benötigt.",
+      "ariaLabel": "SSH-Verbindungsbefehl für {{address}} kopieren",
+      "copiedIngress": "SSH-Befehl kopiert. Führe ihn von einem erlaubten Gerät in deinem Netzwerk aus.",
+      "copiedDirect": "SSH-Befehl kopiert. Führe ihn auf dem Docker-Host aus oder nutze diesen Host als SSH-Jump-Host.",
+      "copyFailed": "SSH-Befehl konnte nicht kopiert werden"
+    },
+    "enable": "Sandbox-SSH aktivieren",
+    "status": {
+      "applying": "SSH-Einstellung wird angewendet...",
+      "checking": "SSH-Unterstützung wird geprüft...",
+      "notOwner": "Verwalte SSH im Projekt, dem diese Sandbox gehört.",
+      "unsupported": "Dieser Stack braucht verwaltete SSH-Unterstützung, bevor SSH aktiviert werden kann.",
+      "running": "SSH läuft. Beim Deaktivieren werden bestehende SSH-Sitzungen getrennt.",
+      "enabledStopped": "SSH ist aktiviert, aber der Listener ist gestoppt. Eine gestoppte Sandbox wendet diese Einstellung beim nächsten Start an.",
+      "disabled": "SSH ist deaktiviert."
+    },
+    "retryStart": "SSH-Start erneut versuchen",
+    "hint": "Änderungen gelten sofort, unabhängig von „Speichern“. Anmeldung nur per Schlüssel als ubuntu unter runsc. Füge deinen öffentlichen Schlüssel auf dem Host zu AGENT_HOME/.ssh/authorized_keys hinzu. {{connect}} Die Seitenleiste zeigt den aktuellen SSH-Host und -Port.",
+    "hintIngress": "Verbinde dich von einem erlaubten Gerät in deinem Netzwerk über den oben angezeigten Host und Port.",
+    "hintDirect": "Verbinde dich vom Docker-Host direkt mit der IP der Sandbox oder nutze den Docker-Host für den Fernzugriff als SSH-Jump-Host.",
+    "saveFirst": "Speichere die Änderungen an der Sandbox-Konfiguration, bevor du SSH verwaltest."
+  },
+  "endpoints": {
+    "clickToCopy": "Zum Kopieren klicken: {{text}}",
+    "ingressTitle": "HTTP-Ingress zu {{target}}. Nur für freigegebene Clients; öffne die App über den Website-Link.",
+    "proxy": "Proxy · nur freigegebene Clients",
+    "open": "{{url}} öffnen",
+    "worktreeTitle": "Worktree: {{slug}}. Aus dieser Sandbox heraus öffnen.",
+    "sandboxOnly": "Nur Sandbox"
+  },
+  "publishing": {
+    "title": "Externer App-Zugriff",
+    "description": "Öffne diese App über CarapaBox in einem anderen Browser. Starte die App vor dem Veröffentlichen auf dem Port unten.",
+    "port": "App-Port",
+    "hostname": "Hostname (optional)",
+    "hostnamePlaceholder": "Automatisch, wenn konfiguriert",
+    "applying": "Wird angewendet…",
+    "update": "Veröffentlichung aktualisieren",
+    "publish": "App veröffentlichen",
+    "disable": "Zugriff deaktivieren",
+    "refresh": "Aktualisieren",
+    "status": {
+      "checking": "Veröffentlichung wird geprüft…",
+      "ready": "Die Ingress-Route ist bereit. Öffne die App, um sie zu prüfen.",
+      "notReady": "Die Veröffentlichung ist konfiguriert; die Route ist noch nicht bereit.",
+      "disabled": "Externer Zugriff ist deaktiviert."
+    },
+    "hint": "Änderungen gelten sofort, unabhängig von „Speichern“. Der Zugriff folgt den konfigurierten Netzwerkbeschränkungen. Eigene Hostnamen brauchen DNS- und Zertifikatsabdeckung. Das Veröffentlichen startet die App nicht und hält sie nicht am Laufen.",
+    "saveFirst": "Speichere die Sandbox-Änderungen, bevor du veröffentlichst."
+  },
+  "sandboxInfo": {
+    "title": "Sandbox",
+    "statusLabel": "Status:",
+    "projectLabel": "Projekt:",
+    "state": {
+      "running": "läuft",
+      "degraded": "eingeschränkt",
+      "stopped": "gestoppt",
+      "error": "Fehler",
+      "unknown": "unbekannt"
+    },
+    "versions": {
+      "upToDate": "Alle Images sind aktuell",
+      "outdated": "Neuere Images verfügbar",
+      "unknown": "Image-Version unbekannt"
+    },
+    "urls": {
+      "title": "Sandbox-URLs",
+      "open": "{{url}} öffnen",
+      "primary": "Primär:",
+      "additional": "Zusätzlich:"
+    },
+    "services": {
+      "title": "Dienste",
+      "none": "Keine Dienste gemeldet.",
+      "notRunning": "Die Sandbox läuft nicht. Starte sie, um die Dienste zu sehen.",
+      "service": "Dienst",
+      "hostname": "Hostname",
+      "status": "Status",
+      "uptime": "Laufzeit",
+      "image": "Image",
+      "ports": "Ports",
+      "upToDateTitleId": "Aktuell · {{id}}",
+      "upToDateTitle": "Aktuell",
+      "upToDate": "aktuell",
+      "outdatedTitleId": "Neueres Image verfügbar · läuft mit {{id}}",
+      "outdatedTitle": "Neueres Image verfügbar",
+      "outdated": "veraltet",
+      "notVersionable": "Nicht versionierbar"
+    },
+    "worktrees": {
+      "title": "Worktrees",
+      "loading": "Worktrees werden geladen…",
+      "unmergedBadgeTitle": "Dieser Branch ist nicht in den Basis-Branch gemergt — beim Löschen gehen seine Commits verloren",
+      "unmerged": "nicht gemergt",
+      "noPreview": "keine Vorschau",
+      "removeLabel": "Worktree {{branch}} entfernen",
+      "resumeNote": "Unterhaltungen, die ihn nutzen, starten beim Fortsetzen eine neue Sitzung und erstellen den Worktree neu.",
+      "unmergedTitle": "„{{branch}}“ trotzdem löschen?",
+      "unmergedBody": "⚠️ „{{branch}}“ ist NICHT in den Basis-Branch gemergt. Beim Entfernen werden die nicht gemergten Commits dauerhaft verworfen. {{resumeNote}} Das kann nicht rückgängig gemacht werden.",
+      "unmergedConfirm": "Trotzdem löschen",
+      "unknownTitle": "Diesen Worktree entfernen?",
+      "unknownBody": "Es konnte nicht geprüft werden, ob „{{branch}}“ gemergt ist. Falls er nicht gemergte Commits enthält, gehen sie dauerhaft verloren. {{resumeNote}}",
+      "mergedTitle": "Worktree „{{branch}}“ entfernen?",
+      "mergedBody": "Er ist in den Basis-Branch gemergt, daher gehen keine Commits verloren, und seine Vorschau (falls vorhanden) wird ebenfalls entfernt. {{resumeNote}}",
+      "remove": "Entfernen"
+    },
+    "config": {
+      "title": "Sandbox-Konfiguration des Projekts",
+      "host": "Host",
+      "remote": "(entfernte CarapaBox)",
+      "local": "Dieser Server (lokale CarapaBox)",
+      "stack": "Stack",
+      "instance": "Instanz",
+      "service": "Dienst",
+      "workspacePath": "Workspace-Pfad",
+      "owner": "Besitzer",
+      "autoStart": "Autostart",
+      "on": "an",
+      "off": "aus",
+      "editHint": "Bearbeite diese Werte unter Projekteinstellungen → Sandbox; den Host unter CarapaBox-Hosts."
+    },
+    "shutdown": {
+      "button": "Stack herunterfahren",
+      "pending": "Wird heruntergefahren...",
+      "title": "Stack herunterfahren?",
+      "confirm": "Stack <stack>{{stack}}</stack> für Projekt <project>{{project}}</project> herunterfahren? Alle Arbeiten, die gerade in dieser Sandbox laufen, werden unterbrochen."
+    }
+  }
+}

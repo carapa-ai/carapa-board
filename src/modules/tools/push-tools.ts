@@ -12,6 +12,7 @@ import {
   getCurrentStageEntryEvent,
   getStageEntryEventById,
   recordStageEntryLifecycleNotification,
+  deferNotificationPayloadPush,
   type RespondToRef,
 } from '../../db.js';
 import type {
@@ -23,8 +24,11 @@ import {
   getProjectMembersDetailed,
   getProjectOwnerUserId,
   getUserByUsername,
+  getUserQuietHours,
   getUsernamesByIds,
 } from '../knowledge/db-kb.js';
+import { quietWindowEnd, type QuietHours } from '../push/quiet-hours.js';
+import { hasRecentUserWrite } from '../push/user-activity.js';
 import {
   sendPing,
   type SendPingLogContext,
@@ -33,20 +37,21 @@ import {
 } from '../push/fcm-sender.js';
 import { storePayload, type PayloadKind } from '../push/payload-store.js';
 import { MAX_PAYLOAD_TTL_MS } from '../push/payload-constants.js';
-import { broadcast } from '../objectives/ws-events.js';
+import { broadcast } from '../../ws-events.js';
 import {
   awaitFormResponse,
   cancelPending,
   type FormResponseResult,
 } from '../push/pending-responses.js';
-import { PUSH_ENABLED } from '../../config.js';
+import { PUSH_ENABLED, WEB_PUSH_ENABLED } from '../../config.js';
 import { logger } from '../../logger.js';
 import { getGroupByFolder } from '../../state-manager.js';
 import { getGroupStages } from '../kanban/stages.js';
 import {
   getViewingDeviceIds,
   isConversationViewedByUser,
-} from '../objectives/ws-events.js';
+  isUserViewingAnyConversation,
+} from '../../ws-events.js';
 
 type ResolveResult =
   | { kind: 'ok'; user_ids: string[]; diagnostic?: string }
@@ -247,21 +252,41 @@ async function nameSkippedRecipients(
   }));
 }
 
+/**
+ * `deferred` for a notify_user result: recipients whose push is held until the
+ * end of their quiet hours. Not a `skipped` reason, since the push still comes.
+ */
+async function deferredResultFields(
+  deferrals: readonly { userId: string; until: string }[],
+): Promise<{ deferred?: { username: string; until: string }[] }> {
+  if (deferrals.length === 0) return {};
+  const usernames = await getUsernamesByIds(deferrals.map((d) => d.userId));
+  return {
+    deferred: deferrals.map(({ userId, until }) => ({
+      username: usernames[userId] ?? userId,
+      until,
+    })),
+  };
+}
+
 const PUSH_DISABLED_NOTE = 'push notifications are disabled on this server';
+
+/** Push is available when Firebase or Web Push is configured. */
+const pushAvailable = (): boolean => PUSH_ENABLED || WEB_PUSH_ENABLED;
 
 /**
  * `skipped` (and a `note` when nobody is reachable) for a notify_user result.
- * With push disabled server-wide (FCM unconfigured) no recipient is dispatched
+ * With push disabled server-wide (neither Firebase nor Web Push configured) no recipient is dispatched
  * even when eligible; that is not a per-recipient reason, so it goes in `note`.
  */
 function skippedResultFields(
   skipped: SkippedRecipient[],
   recipientCount: number,
 ): { skipped?: typeof skipped; note?: string } {
-  const undispatched = skipped.length === recipientCount || !PUSH_ENABLED;
+  const undispatched = skipped.length === recipientCount || !pushAvailable();
   if (skipped.length === 0 && !undispatched) return {};
   const reasons = skipped.map((entry) => `${entry.username} ${entry.reason}`);
-  if (!PUSH_ENABLED && skipped.length < recipientCount)
+  if (!pushAvailable() && skipped.length < recipientCount)
     reasons.push(PUSH_DISABLED_NOTE);
   return {
     ...(skipped.length > 0 && { skipped }),
@@ -668,19 +693,47 @@ export interface PushDispatchDependencies {
     logContext?: SendPingLogContext,
   ) => Promise<SendPingResult>;
   deleteStaleTokens: (deviceIds: string[]) => Promise<void>;
+  /** The user's quiet window; null when they have none. */
+  loadQuietHours: (userId: string) => Promise<QuietHours | null>;
+  /** Whether the user is looking at or just used the app. */
+  isUserActive: (userId: string) => boolean;
+  /** Hold a payload's push; false when the payload does not exist. */
+  deferPush: typeof deferNotificationPayloadPush;
+  now: () => Date;
 }
 
-const defaultPushDispatchDependencies: PushDispatchDependencies = {
+export const defaultPushDispatchDependencies: PushDispatchDependencies = {
   resolveEligibility: resolvePushTargetUser,
   loadTokens: getPushTokensForUser,
   sendPing,
   deleteStaleTokens: deleteStalePushTokens,
+  loadQuietHours: getUserQuietHours,
+  isUserActive: (userId) =>
+    isUserViewingAnyConversation(userId) || hasRecentUserWrite(userId),
+  deferPush: deferNotificationPayloadPush,
+  now: () => new Date(),
 };
 
 /** What `pushToUsersIfAllowed` decided before any FCM roundtrip. */
 type PushDispatchPlan =
   | { skip: SkippedReason }
-  | { tokens: SendPingTokenInput[] };
+  | { deferred: { until: string } }
+  | {
+      tokens: SendPingTokenInput[];
+      quiet_hours_bypass?: 'active' | 'urgent';
+    };
+
+interface PushDispatchOptions {
+  /** The flush of a deferred push is past the quiet-hours decision. */
+  skipQuietHours?: boolean;
+  /** Payloads this push stands for after a quiet window. */
+  deferredCount?: number;
+  /**
+   * The push is urgent and its project allows urgent pushes: it breaks through
+   * the quiet window of a user who lets urgent notifications through.
+   */
+  urgent?: boolean;
+}
 
 /**
  * The eligibility and device decision for one recipient. It is the only place
@@ -693,6 +746,7 @@ async function planPushDispatch(
   ref: string,
   deps: PushDispatchDependencies,
   excludedDeviceIds: ReadonlySet<string>,
+  options: PushDispatchOptions = {},
 ): Promise<PushDispatchPlan> {
   const base = { ref, group_folder, user_id };
   const eligibility = await deps.resolveEligibility(group_folder, user_id);
@@ -727,7 +781,30 @@ async function planPushDispatch(
     );
     return { skip: 'no_device' };
   }
-  return { tokens };
+  if (options.skipQuietHours) return { tokens };
+
+  const quietHours = await deps.loadQuietHours(user_id);
+  const windowEnd = quietHours ? quietWindowEnd(quietHours, deps.now()) : null;
+  if (!windowEnd) return { tokens };
+  if (options.urgent && quietHours?.allowUrgent !== false)
+    return { tokens, quiet_hours_bypass: 'urgent' };
+  if (deps.isUserActive(user_id))
+    return { tokens, quiet_hours_bypass: 'active' };
+  const until = windowEnd.toISOString();
+  if (!(await deps.deferPush({ id: ref, user_id, until, group_folder })))
+    return { tokens };
+  logger.info(
+    {
+      ...base,
+      outcome: 'deferred',
+      deferred_until: until,
+      token_count: tokens.length,
+      delivered_count: 0,
+      stale_count: 0,
+    },
+    '[push] dispatch',
+  );
+  return { deferred: { until } };
 }
 
 /** Send a planned push; a skipped plan sends nothing. */
@@ -737,8 +814,10 @@ async function sendPlannedPush(
   ref: string,
   plan: PushDispatchPlan,
   deps: PushDispatchDependencies,
+  options: PushDispatchOptions = {},
 ): Promise<{ delivered_count: number; stale_count: number }> {
-  if ('skip' in plan) return { delivered_count: 0, stale_count: 0 };
+  if ('skip' in plan || 'deferred' in plan)
+    return { delivered_count: 0, stale_count: 0 };
   const { tokens } = plan;
   const result = await deps.sendPing(tokens, ref, 'ping', {
     user_id,
@@ -760,6 +839,12 @@ async function sendPlannedPush(
       token_count: tokens.length,
       delivered_count: result.delivered.length,
       stale_count: result.stale.length,
+      ...(plan.quiet_hours_bypass && {
+        quiet_hours_bypass: plan.quiet_hours_bypass,
+      }),
+      ...(options.deferredCount !== undefined && {
+        deferred_count: options.deferredCount,
+      }),
     },
     '[push] dispatch',
   );
@@ -775,6 +860,7 @@ export async function pushToUsersIfAllowed(
   ref: string,
   dependencies: Partial<PushDispatchDependencies> = {},
   excludedDeviceIds: ReadonlySet<string> = new Set(),
+  options: PushDispatchOptions = {},
 ): Promise<{ delivered_count: number; stale_count: number }> {
   const deps = { ...defaultPushDispatchDependencies, ...dependencies };
   const plan = await planPushDispatch(
@@ -783,36 +869,68 @@ export async function pushToUsersIfAllowed(
     ref,
     deps,
     excludedDeviceIds,
+    options,
   );
-  return sendPlannedPush(group_folder, user_id, ref, plan, deps);
+  return sendPlannedPush(group_folder, user_id, ref, plan, deps, options);
 }
 
-/** Whether to dispatch push for a payload; logs the skip when PUSH_ENABLED is off. */
+/** Whether to dispatch push for a payload; logs the skip when no push is configured. */
 function pushDispatchEnabled(payload_id: string): boolean {
-  if (!PUSH_ENABLED)
+  if (!pushAvailable())
     logger.info(
       { ref: payload_id, outcome: 'push_disabled' },
       '[push] dispatch skipped',
     );
-  return PUSH_ENABLED;
+  return pushAvailable();
 }
 
 // IDs are optional in the schema — when omitted, they're auto-filled from the
 // calling agent's execution context (the task/chat the agent is running in).
 // This lets agents fire form notifications without needing to know their own
 // conversation_id or task_id.
-const respondToSchema = z.discriminatedUnion('kind', [
-  z.object({
-    kind: z.literal('chat'),
-    conversation_id: z.string().min(1).optional(),
-  }),
-  z.object({ kind: z.literal('task'), task_id: z.string().min(1).optional() }),
-  z.object({
-    kind: z.literal('objective'),
-    objective_id: z.string().min(1),
-    conversation_id: z.string().min(1).optional(),
-  }),
-]);
+//
+// The advertised schema is one flat object (no oneOf/anyOf: some MCP harnesses
+// silently drop tools that use them). The per-kind rules live in
+// `normalizeRespondTo`, which runs on every call path.
+const respondToSchema = z.object({
+  kind: z
+    .enum(['chat', 'task', 'objective'])
+    .describe(
+      'chat: conversation_id. task: task_id. objective: objective_id (required) + conversation_id.',
+    ),
+  conversation_id: z.string().min(1).optional(),
+  task_id: z.string().min(1).optional(),
+  objective_id: z.string().min(1).optional(),
+});
+
+const RESPOND_TO_FIELDS = {
+  chat: ['conversation_id'],
+  task: ['task_id'],
+  objective: ['objective_id', 'conversation_id'],
+} as const;
+
+/** Rejects an unknown kind or a field that does not belong to the given kind. */
+function assertRespondToShape(raw: z.infer<typeof respondToSchema>): void {
+  const allowed: readonly string[] | undefined = Object.hasOwn(
+    RESPOND_TO_FIELDS,
+    raw.kind,
+  )
+    ? RESPOND_TO_FIELDS[raw.kind]
+    : undefined;
+  if (!allowed) {
+    throw new Error(
+      `respond_to.kind must be one of: ${Object.keys(RESPOND_TO_FIELDS).join(', ')}`,
+    );
+  }
+  const foreign = (
+    ['conversation_id', 'task_id', 'objective_id'] as const
+  ).filter((field) => raw[field] !== undefined && !allowed.includes(field));
+  if (foreign.length > 0) {
+    throw new Error(
+      `respond_to.kind='${raw.kind}' does not accept ${foreign.join(', ')} (allowed: ${allowed.join(', ')})`,
+    );
+  }
+}
 
 function normalizeRespondTo(
   raw: z.infer<typeof respondToSchema> | undefined,
@@ -831,6 +949,7 @@ function normalizeRespondTo(
     return null;
   }
 
+  assertRespondToShape(raw);
   if (raw.kind === 'task') {
     const id = raw.task_id || context.task_id;
     if (!id) {
@@ -850,6 +969,9 @@ function normalizeRespondTo(
     return { kind: 'chat', id };
   }
   // objective
+  if (!raw.objective_id) {
+    throw new Error("respond_to.kind='objective' needs an objective_id");
+  }
   const conv = raw.conversation_id || context.conversation_id;
   if (!conv) {
     throw new Error(
@@ -980,24 +1102,20 @@ export const notifyUserTool: ToolDefinition = {
   // The handler has its own deadline and listens to the caller's abort signal.
   mcpTimeoutMs: null,
   description:
-    "Send a typed notification payload to the user's mobile app. The push " +
-    'itself carries no content — only an opaque ref. The app fetches the ' +
-    'real payload over the signed-request channel and renders it. ' +
-    'Use kind="text" for a simple body, or "json_form" for a structured form ' +
-    'whose content is a JSON Schema (subset). ' +
-    'For form kinds, the call BLOCKS by default until the user submits and ' +
-    'returns the values as the tool result. Set wait=false to fire-and-forget — ' +
-    'the response will land in your current conversation/task as a user-message ' +
-    'when the user submits. You do NOT need to know your own conversation_id or ' +
-    'task_id; respond_to is auto-filled from the calling context if omitted. ' +
-    "Recipients are the entity's owner (else the project owner) and the human " +
-    'who triggered the run, if enabled members of the current project; forms ' +
-    'go to one of them. When none resolves, the result `note` says why. ' +
-    'Non-waiting calls return `status: "queued"`; `push_warning` is added ' +
-    'when a recipient has no registered push device (the payload is then ' +
-    'visible in the app only). `skipped` lists `{ username, reason }` for ' +
-    'each recipient who got no push (`not_opted_in`, `not_member` or ' +
-    '`no_device`); the in-app payload is still stored for them.',
+    "Send a notification to the user's mobile app. The push carries only an " +
+    'opaque ref; the app fetches the payload over a signed channel. ' +
+    'kind="text" is a plain body; kind="json_form" is a form whose content is a ' +
+    'JSON Schema (subset). A form call BLOCKS by default until the user submits ' +
+    'and returns the values; wait=false returns at once and the response lands ' +
+    'in your conversation/task as a user message. respond_to is ' +
+    'auto-filled. Recipients are the entity owner ' +
+    '(else the project owner) and the user who triggered the run, if enabled ' +
+    'members of the project; a form goes to one of them. When none resolves, ' +
+    'the result `note` says why. Non-waiting calls return `status: "queued"`; ' +
+    '`push_warning` means a recipient has no push device (in-app only); ' +
+    '`skipped` lists `{ username, reason }` (`not_opted_in`, `not_member`, ' +
+    '`no_device`) for recipients with no push; their in-app payload is still stored. ' +
+    "Quiet hours defer pushes; `urgent: true` skips that if the project allows it and the user's `allowUrgent` is on. `urgent_ignored: true` = project refusal only.",
   inputSchema: {
     summary: z
       .string()
@@ -1015,16 +1133,11 @@ export const notifyUserTool: ToolDefinition = {
       .string()
       .min(1)
       .describe(
-        'For text: plain text body. ' +
-          'For json_form: a JSON Schema document. Required: `{"type":"object","properties":{...}}`. ' +
-          'Optional top-level: `title`, `description`, `required` (array of property names). ' +
-          'Each property describes one form field. Supported keys per property: ' +
-          '`type` ("string"|"number"|"integer"|"boolean"), ' +
-          '`title` (label), `description` (helper text), `default`, ' +
-          '`enum` (renders as select), `format` ("email"|"uri"|"tel"|"date"|"multiline"), ' +
-          '`minLength`, `maxLength`, `pattern`, `minimum`, `maximum`. ' +
-          'Example: {"type":"object","title":"Quick poll","properties":{"answer":{"type":"string","title":"Pick one","enum":["yes","no"]}},"required":["answer"]}. ' +
-          "The schema is validated server-side at store time, and again against the user's response at submit time — invalid responses are rejected with 400.",
+        'text: plain body. json_form: JSON Schema `{"type":"object","properties":{...}}` with optional `title`, `description`, `required`. ' +
+          'Property keys: `type` (string|number|integer|boolean), `title`, `description`, `default`, `enum` (select), ' +
+          '`format` (email|uri|tel|date|multiline), `minLength`, `maxLength`, `pattern`, `minimum`, `maximum`. ' +
+          'Example: {"type":"object","properties":{"answer":{"type":"string","enum":["yes","no"]}},"required":["answer"]}. ' +
+          "Validated at store time and again against the user's response (invalid responses get 400).",
       ),
     wait: z
       .boolean()
@@ -1046,11 +1159,7 @@ export const notifyUserTool: ToolDefinition = {
     respond_to: respondToSchema
       .optional()
       .describe(
-        'Where the form response should be logged as a markdown user-message. ' +
-          'Independent of `wait` (you can have both: agent gets the values AND a ' +
-          'message lands in the conversation). When omitted, defaults to the calling ' +
-          "agent's context (the task or chat it's running in) — you do NOT need to " +
-          'pass your own task_id or conversation_id, the server fills them in.',
+        'Where the form response is logged as a user message (independent of `wait`). Defaults to the calling task or chat; ids are auto-filled from context.',
       ),
     ttl_ms: z
       .number()
@@ -1065,8 +1174,12 @@ export const notifyUserTool: ToolDefinition = {
       .string()
       .optional()
       .describe(
-        'Optional: notify only this user, by username (text notifications). It is exclusive: the owner and the triggering user are NOT notified unless one of them is this user. The target must be a member of this project AND have opted in to push notifications for it (main-group members are opted in by default); otherwise they get the in-app payload only and are listed in the result `skipped`. If omitted, the entity owner (else the project owner) and the triggering user are notified.',
+        'Notify only this user (exclusive: owner and triggering user are skipped unless it is one of them). Must be a project member who opted in to push (main-group members are by default); otherwise in-app only and listed in `skipped`. Omit for the default recipients.',
       ),
+    urgent: z
+      .boolean()
+      .optional()
+      .describe('Alerts only: skip quiet hours (project and user must allow).'),
     action_path: z
       .string()
       .max(500)
@@ -1106,6 +1219,11 @@ export const notifyUserTool: ToolDefinition = {
     }
 
     const isForm = args.kind === 'json_form';
+    // Urgency only counts in a project that opted in to it.
+    const projectAllowsUrgent =
+      getGroupByFolder(group_folder)?.settings?.allowUrgentPush === true;
+    const urgent = args.urgent === true && projectAllowsUrgent;
+    const urgentIgnored = args.urgent === true && !projectAllowsUrgent;
     // Some LLMs emit booleans as strings/numbers in JSON tool args. Coerce
     // the common forms so wait=false isn't silently treated as wait=true.
     const waitFalse = isExplicitlyFalse(args.wait);
@@ -1263,8 +1381,12 @@ export const notifyUserTool: ToolDefinition = {
       // dispatch, so the result reports exactly those decisions; only the FCM
       // roundtrip itself stays fire-and-forget (errors are swallowed by
       // sendPing's per-token try/catch and logged).
+      type Decision =
+        | { userId: string; reason: SkippedReason }
+        | { userId: string; until: string }
+        | null;
       const decisions = await Promise.all(
-        resolved.user_ids.map(async (user_id, i) => {
+        resolved.user_ids.map(async (user_id, i): Promise<Decision> => {
           const payload_id = payloadIds[i];
           try {
             const plan = await planPushDispatch(
@@ -1273,8 +1395,11 @@ export const notifyUserTool: ToolDefinition = {
               payload_id,
               defaultPushDispatchDependencies,
               new Set(),
+              { urgent },
             );
             if ('skip' in plan) return { userId: user_id, reason: plan.skip };
+            if ('deferred' in plan)
+              return { userId: user_id, until: plan.deferred.until };
             if (!pushDispatchEnabled(payload_id)) return null;
             void sendPlannedPush(
               group_folder,
@@ -1298,7 +1423,10 @@ export const notifyUserTool: ToolDefinition = {
           }
         }),
       );
-      const skips = decisions.filter((d) => d !== null);
+      const skips = decisions.flatMap((d) => (d && 'reason' in d ? [d] : []));
+      const deferrals = decisions.flatMap((d) =>
+        d && 'until' in d ? [d] : [],
+      );
       const noDeviceUsernames = (
         await nameSkippedRecipients(
           skips.filter((s) => s.reason === 'no_device'),
@@ -1314,6 +1442,8 @@ export const notifyUserTool: ToolDefinition = {
           await nameSkippedRecipients(skips),
           resolved.user_ids.length,
         ),
+        ...(await deferredResultFields(deferrals)),
+        ...(urgentIgnored && { urgent_ignored: true }),
       };
     }
 
@@ -1321,9 +1451,11 @@ export const notifyUserTool: ToolDefinition = {
     // blocking, otherwise we'd just hit the wait timeout for nothing.
     let totalDelivered = 0;
     let totalStale = 0;
-    let skippedFields: ReturnType<typeof skippedResultFields> = {};
+    let skippedFields: ReturnType<typeof skippedResultFields> &
+      Awaited<ReturnType<typeof deferredResultFields>> = {};
     try {
       const skips: { userId: string; reason: SkippedReason }[] = [];
+      const deferrals: { userId: string; until: string }[] = [];
       for (let i = 0; i < resolved.user_ids.length; i++) {
         const user_id = resolved.user_ids[i];
         const payload_id = payloadIds[i];
@@ -1333,8 +1465,11 @@ export const notifyUserTool: ToolDefinition = {
           payload_id,
           defaultPushDispatchDependencies,
           new Set(),
+          { urgent },
         );
         if ('skip' in plan) skips.push({ userId: user_id, reason: plan.skip });
+        if ('deferred' in plan)
+          deferrals.push({ userId: user_id, until: plan.deferred.until });
         if (!pushDispatchEnabled(payload_id)) continue;
         const result = await sendPlannedPush(
           group_folder,
@@ -1346,10 +1481,13 @@ export const notifyUserTool: ToolDefinition = {
         totalDelivered += result.delivered_count;
         totalStale += result.stale_count;
       }
-      skippedFields = skippedResultFields(
-        await nameSkippedRecipients(skips),
-        resolved.user_ids.length,
-      );
+      skippedFields = {
+        ...skippedResultFields(
+          await nameSkippedRecipients(skips),
+          resolved.user_ids.length,
+        ),
+        ...(await deferredResultFields(deferrals)),
+      };
     } catch (err) {
       cancelPending(payload_id!, 'cancelled');
       if (abortSignal && abortHandler) {
@@ -1380,6 +1518,7 @@ export const notifyUserTool: ToolDefinition = {
       delivered_count: totalDelivered,
       stale_count: totalStale,
       ...skippedFields,
+      ...(urgentIgnored && { urgent_ignored: true }),
       ...result,
     };
   },

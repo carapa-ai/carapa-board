@@ -192,7 +192,7 @@ const mockClient = {
       sandboxExecObserver?.(stack, service, command);
       if (command.startsWith('browser-close '))
         return { stdout: '', isError: false };
-      if (command === 'pwd')
+      if (command === 'fs-tool.sh cwd')
         return { stdout: '/srv/service\n', isError: false };
       return sandboxExecResults.shift() ?? sandboxExecResult;
     },
@@ -452,6 +452,24 @@ describe('resolvePersistentSessionScope', () => {
     expect(states.at(-1)).not.toBe(states[0]);
   });
 
+  test('gives each compaction of a chat its own stable warm session key', () => {
+    const keyFor = (compactionEpoch?: number, mainPersonaGeneration?: number) =>
+      resolvePersistentSessionScope({
+        enabled: true,
+        agentCmd: 'claude',
+        conversationId: 'conversation-compact',
+        mainPersonaGeneration,
+        compactionEpoch,
+      }).key;
+
+    expect(keyFor(0)).toBe(keyFor(undefined));
+    expect(keyFor(1)).not.toBe(keyFor(0));
+    expect(keyFor(1)).toBe(keyFor(1));
+    expect(keyFor(2)).not.toBe(keyFor(1));
+    expect(keyFor(1, 3)).not.toBe(keyFor(0, 3));
+    expect(keyFor(1, 3)).not.toBe(keyFor(1));
+  });
+
   test('keeps Codex chat sessions warm while their conversation worktree is stable', () => {
     const first = resolvePersistentSessionScope({
       enabled: true,
@@ -653,6 +671,72 @@ describe('runContainerAgent — scheduled DirectLLM transcripts', () => {
       directLlmWait = null;
       directLlmStarted = undefined;
       (fs as any).mkdirSync = () => undefined;
+      fs.rmSync(path.join(GROUPS_DIR, folder), {
+        recursive: true,
+        force: true,
+      });
+    }
+  });
+
+  test('does not append DirectLLM events through a linked events file', async () => {
+    const folder = `scheduled-direct-events-link-${process.pid}`;
+    const directGroup = { ...group, folder };
+    const outsideFile = path.join(
+      fs.mkdtempSync(path.join(DATA_DIR, 'launch-outside-')),
+      'events.jsonl',
+    );
+    fs.writeFileSync(outsideFile, 'outside');
+    let releaseDirectLlm!: () => void;
+    directLlmWait = new Promise<void>((resolve) => {
+      releaseDirectLlm = resolve;
+    });
+    (fs as any).mkdirSync = realMkdirSync;
+    const started = new Promise<void>((resolve) => {
+      directLlmStarted = resolve;
+    });
+    try {
+      const pending = runContainerAgent(
+        directGroup,
+        baseInput({
+          group_folder: folder,
+          agent_cmd: 'llm:test-model',
+          runtimeConfig: {
+            id: 'llm:test-model',
+            model: 'test-model',
+            baseUrl: 'http://direct.invalid/v1',
+          },
+          ephemeral: true,
+          isScheduledTask: true,
+          scheduled_task_id: 'scheduled-direct-events-link-task',
+        }),
+        undefined,
+        { resolveEffectiveSandbox, runDirectLlm: runDirectLlm as any },
+      );
+      const settled = pending.then(
+        () => 'resolved',
+        () => 'rejected',
+      );
+      const { getActiveRunsByStatus } = await import('../db.js');
+      await started;
+      const activeRun = (await getActiveRunsByStatus('running')).find(
+        (run) => run.group_folder === folder,
+      );
+      const events = path.join(
+        resolveHostRunDir(activeRun!)!,
+        'output.v1.jsonl',
+      );
+      fs.rmSync(events);
+      fs.symlinkSync(outsideFile, events);
+
+      releaseDirectLlm();
+      expect(['resolved', 'rejected']).toContain(await settled);
+      expect(fs.readFileSync(outsideFile, 'utf8')).toBe('outside');
+    } finally {
+      releaseDirectLlm?.();
+      directLlmWait = null;
+      directLlmStarted = undefined;
+      (fs as any).mkdirSync = () => undefined;
+      fs.rmSync(path.dirname(outsideFile), { recursive: true, force: true });
       fs.rmSync(path.join(GROUPS_DIR, folder), {
         recursive: true,
         force: true,
@@ -1954,6 +2038,100 @@ describe('runContainerAgent — worktree setup failure', () => {
       expect(captured[0]!.prompt).toContain('/goal tests pass');
     } finally {
       (fs as any).mkdirSync = () => undefined;
+      fs.rmSync(ipc, { recursive: true, force: true });
+      fs.rmSync(path.join(GROUPS_DIR, folder), {
+        recursive: true,
+        force: true,
+      });
+    }
+  });
+
+  test('replaces launch-file links planted in the run directory instead of writing through them', async () => {
+    const folder = `launch-file-links-${process.pid}`;
+    const ipc = path.join(DATA_DIR, 'ipc', `carapa-bot-${folder}`);
+    const outsideDir = fs.mkdtempSync(path.join(DATA_DIR, 'launch-outside-'));
+    const names = ['args.json', 'prompt.txt', 'user-command.txt'];
+    for (const name of names) {
+      fs.writeFileSync(path.join(outsideDir, name), 'outside');
+    }
+    const captured: Record<string, string> = {};
+    (fs as any).mkdirSync = realMkdirSync;
+    sandboxExecResult = { stdout: 'agent launch stopped', isError: true };
+    sandboxExecObserver = (_stack, _service, command) => {
+      if (!command.startsWith('run-agent.sh ')) return;
+      const runDir = path.join(ipc, 'runs', command.trim().split('/').at(-1)!);
+      for (const name of names) {
+        const file = path.join(runDir, name);
+        expect(fs.lstatSync(file).isFile()).toBe(true);
+        captured[name] = fs.readFileSync(file, 'utf8');
+      }
+    };
+    try {
+      fs.mkdirSync(path.join(GROUPS_DIR, folder), { recursive: true });
+      await runContainerAgent(
+        { ...group, folder },
+        baseInput({
+          group_folder: folder,
+          prompt: '/goal tests pass',
+          userCommand: '/goal tests pass',
+          onPromptRunAssigned: async (runId: string) => {
+            const runDir = path.join(ipc, 'runs', runId);
+            for (const name of names) {
+              fs.symlinkSync(
+                path.join(outsideDir, name),
+                path.join(runDir, name),
+              );
+            }
+          },
+        }),
+      );
+      expect(JSON.parse(captured['args.json']!)).toHaveProperty('agentCmd');
+      expect(captured['prompt.txt']).toContain('/goal tests pass');
+      expect(captured['user-command.txt']).toBe('/goal tests pass');
+      for (const name of names) {
+        expect(fs.readFileSync(path.join(outsideDir, name), 'utf8')).toBe(
+          'outside',
+        );
+      }
+    } finally {
+      (fs as any).mkdirSync = () => undefined;
+      fs.rmSync(outsideDir, { recursive: true, force: true });
+      fs.rmSync(ipc, { recursive: true, force: true });
+      fs.rmSync(path.join(GROUPS_DIR, folder), {
+        recursive: true,
+        force: true,
+      });
+    }
+  });
+
+  test('refuses to launch when the runs directory is replaced by a link', async () => {
+    const folder = `launch-runs-link-${process.pid}`;
+    const ipc = path.join(DATA_DIR, 'ipc', `carapa-bot-${folder}`);
+    const outsideDir = fs.mkdtempSync(path.join(DATA_DIR, 'launch-outside-'));
+    let launched = false;
+    (fs as any).mkdirSync = realMkdirSync;
+    sandboxExecResult = { stdout: 'agent launch stopped', isError: true };
+    sandboxExecObserver = (_stack, _service, command) => {
+      if (command.startsWith('run-agent.sh ')) launched = true;
+    };
+    try {
+      fs.mkdirSync(path.join(GROUPS_DIR, folder), { recursive: true });
+      const result = await runContainerAgent(
+        { ...group, folder },
+        baseInput({
+          group_folder: folder,
+          onSlotAcquired: async () => {
+            fs.mkdirSync(ipc, { recursive: true });
+            fs.symlinkSync(outsideDir, path.join(ipc, 'runs'));
+          },
+        }),
+      );
+      expect(result.status).toBe('error');
+      expect(launched).toBe(false);
+      expect(fs.readdirSync(outsideDir)).toEqual([]);
+    } finally {
+      (fs as any).mkdirSync = () => undefined;
+      fs.rmSync(outsideDir, { recursive: true, force: true });
       fs.rmSync(ipc, { recursive: true, force: true });
       fs.rmSync(path.join(GROUPS_DIR, folder), {
         recursive: true,

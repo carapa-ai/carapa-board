@@ -1,4 +1,5 @@
 import { Loader2 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import type { RuntimeCatalog } from '@/lib/api';
 
@@ -26,6 +27,7 @@ export function RuntimeCatalogLoadState({
   dataUi,
   errorHint,
 }: RuntimeCatalogLoadStateProps) {
+  const { t } = useTranslation(['chat-parts', 'common']);
   if (catalog) return null;
   if (isFetching) {
     return (
@@ -34,7 +36,7 @@ export function RuntimeCatalogLoadState({
         data-ui={`${dataUi}-loading`}
       >
         <Loader2 className="size-4 animate-spin" />
-        Loading runtimes…
+        {t('runtimeCatalog.loading')}
       </p>
     );
   }
@@ -43,10 +45,10 @@ export function RuntimeCatalogLoadState({
     <div className="space-y-1" data-ui={`${dataUi}-error`}>
       <div className="flex items-center gap-3">
         <p role="alert" className="text-sm text-destructive">
-          Couldn't load runtimes.
+          {t('runtimeCatalog.loadFailed')}
         </p>
         <Button type="button" variant="outline" size="sm" onClick={onRetry}>
-          Retry
+          {t('common:retry')}
         </Button>
       </div>
       {errorHint && (

@@ -1,4 +1,5 @@
 import { Target } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import type { ObjectiveStatus } from '@/types';
 
 interface ObjectiveMarkerProps {
@@ -13,6 +14,8 @@ export function ObjectiveMarker({
   objectiveTitle,
   objectiveStatus,
 }: ObjectiveMarkerProps) {
+  const { t } = useTranslation('board');
+
   if (!objectiveId) return null;
 
   // The queue only auto-starts tasks of an active objective.
@@ -24,11 +27,13 @@ export function ObjectiveMarker({
       className={`inline-flex flex-shrink-0 ${held ? 'text-amber-600 dark:text-amber-500' : 'text-cyan-600 dark:text-cyan-500'}`}
       title={
         held
-          ? `${label} (${objectiveStatus}) — its work will not start automatically`
+          ? t('card.objective.heldTooltip', { label, status: objectiveStatus })
           : label
       }
       aria-label={
-        held ? `Objective: ${label}, ${objectiveStatus}` : `Objective: ${label}`
+        held
+          ? t('card.objective.ariaHeld', { label, status: objectiveStatus })
+          : t('card.objective.aria', { label })
       }
       data-ui="objective-marker"
       data-objective-held={held ? 'true' : undefined}

@@ -1,0 +1,353 @@
+{
+  "aiUsers": {
+    "pauseNamed": "Pause {{name}}",
+    "resumeNamed": "Resume {{name}}",
+    "removeNamed": "Remove {{name}}",
+    "continueAutomatically": "Continue automatically",
+    "starting": "Starting…",
+    "startNextRound": "Start next round",
+    "mainParticipant": "Main participant",
+    "projectDefault": "Project default",
+    "noPersona": "No persona",
+    "invite": "Invite",
+    "noInviteDefaults": "Use no project invite defaults",
+    "teamAvailable_one": "{{count}} available",
+    "teamAvailable_other": "{{count}} available",
+    "teamAllInvited": "All members already invited",
+    "pause": "Pause",
+    "resume": "Resume",
+    "remove": "Remove",
+    "none": "No AI users configured"
+  },
+  "bubble": {
+    "attachment": {
+      "openFailed": "Could not open file",
+      "loadFailed": "Could not load {{type}}.",
+      "type": {
+        "image": "image",
+        "audio": "audio",
+        "video": "video",
+        "document": "document"
+      },
+      "image": "Image",
+      "openImage": "Open Image",
+      "viewOriginal": "View Original",
+      "pauseAudio": "Pause audio",
+      "playAudio": "Play audio",
+      "audioProgress": "Audio progress",
+      "document": "Document"
+    },
+    "telemetry": {
+      "context": "Ctx: {{used}} / {{size}}k ({{percent}}%)",
+      "total": "Total: ↑{{input}} ↓{{output}}"
+    },
+    "sentWhatsApp": "Sent via WhatsApp",
+    "sentAndroid": "Sent from the Android app",
+    "sentIos": "Sent from the iOS app",
+    "requestFailed": "Request failed ({{status}})",
+    "earlierOutputFailedWithReason": "Could not load earlier output: {{reason}}",
+    "earlierOutputFailed": "Could not load earlier output",
+    "loadingEarlierOutput": "Loading earlier output…",
+    "loadEarlierOutput": "Load earlier output",
+    "copyTitle": "Copy to clipboard",
+    "copyLabel": "Copy message",
+    "stop": "Stop",
+    "replayNarration": "Replay Live narration",
+    "playLabel": "Play message aloud",
+    "playTitle": "Play (text-to-speech)",
+    "forkTitle": "Fork from here",
+    "forkLabel": "Fork conversation from this message",
+    "saveToKbTitle": "Save to Knowledge Base",
+    "saveToKbLabel": "Save message to Knowledge Base",
+    "inspect": "Inspect prompt and transcript",
+    "inspection": {
+      "title": "Persona turn inspection",
+      "description": "The exact captured prompt, handoff metadata, and provider transcript for this turn.",
+      "loading": "Loading turn details…",
+      "loadFailed": "Could not load turn details.",
+      "handoff": "Handoff",
+      "systemPrompt": "System prompt",
+      "turnPrompt": "Turn prompt",
+      "history": "Conversation history supplied to the model",
+      "transcript": "Run transcript (V1 events)",
+      "noTranscript": "No provider transcript was emitted."
+    },
+    "actions": "Message actions",
+    "links": "Message links",
+    "avatar": "{{name}} avatar",
+    "agent": "Agent",
+    "speakingTitle": "Speaking…",
+    "streamingTitle": "Streaming…",
+    "speaking": "Speaking",
+    "streaming": "Streaming",
+    "preparingMemory": "Preparing memory…",
+    "thinking": "Thinking…",
+    "waitingToSpeak": "Waiting to speak…",
+    "preparingVoice": "Preparing voice…",
+    "note": "Note",
+    "you": "You"
+  },
+  "htmlEditorHelp": {
+    "button": "Editor help",
+    "title": "HTML editor help",
+    "description": "Keys and gestures of the Visual editor, and what Source and Visual share."
+  },
+  "liveMode": {
+    "autoDetected": "auto-detected language",
+    "listeningIn": "Listening in {{language}} · {{engine}}",
+    "engine": {
+      "server": "CarapaBoard transcription",
+      "whisper": "Whisper on this device",
+      "system": "Android recognizer"
+    },
+    "echoGuard": "Reply is playing: only clearly louder speech is heard",
+    "stopLabel": "Stop Live Mode",
+    "startLabel": "Start Live Mode",
+    "stop": "Stop",
+    "stopSuffix": " Live Mode",
+    "title": "Live Mode",
+    "policy": "Live Mode speech policy",
+    "personaPolicy": "Persona · full replies",
+    "workPolicy": "Work · short narration",
+    "startsWithFirst": "Starts with the first message",
+    "otherDevice": "Live Mode active on another device",
+    "listeningTitle": "{{description}} · change for this chat",
+    "listeningAria": "{{description}}. Speech language for this chat",
+    "muteMicLabel": "Mute Live Mode microphone",
+    "unmuteMicLabel": "Unmute Live Mode microphone",
+    "muteMic": "Mute microphone",
+    "unmuteMic": "Unmute microphone",
+    "unmuteSpeechLabel": "Unmute Live Mode speech",
+    "muteSpeechLabel": "Mute Live Mode speech",
+    "unmuteSpeech": "Unmute speech",
+    "muteSpeech": "Mute speech",
+    "announceOff": "Disable background completion announcements",
+    "announceOn": "Announce background completion",
+    "enableAudioTitle": "Allow this device to play Live Mode speech",
+    "enableAudio": "Enable audio",
+    "audioState": "Live audio state",
+    "audioSummary": "Microphone {{mic}}{{echo}}. Speech {{speech}}.",
+    "echoNote": " ({{hint}})",
+    "off": "off",
+    "speechError": "error: {{error}}",
+    "voiceStatus": {
+      "idle": "idle",
+      "initializing": "initializing",
+      "ready": "ready",
+      "hearing": "hearing",
+      "transcribing": "transcribing",
+      "no-speech": "no-speech",
+      "empty": "empty",
+      "unavailable": "unavailable",
+      "reconnecting": "reconnecting",
+      "error": "error"
+    },
+    "speechStatus": {
+      "idle": "idle",
+      "synthesizing": "synthesizing",
+      "speaking": "speaking"
+    }
+  },
+  "markdown": {
+    "imageUnavailableAlt": "Image unavailable: {{alt}}",
+    "imageUnavailable": "Image unavailable",
+    "plan": {
+      "openArtifact": "Open artifact in the right pane",
+      "startImplementing": "Start implementing",
+      "sentToKanban": "Sent to Kanban",
+      "sendToKanban": "Send to Kanban"
+    },
+    "question": {
+      "noPreview": "No preview for this option.",
+      "customPlaceholder": "Type a custom answer…",
+      "sendCustom": "Send custom answer",
+      "submit": "Submit"
+    },
+    "tool": {
+      "expandResult": "Expand tool result",
+      "collapseResult": "Collapse tool result",
+      "expandFailedResult": "Expand failed tool result",
+      "collapseFailedResult": "Collapse failed tool result",
+      "showLess": "Show less",
+      "showMore": "Show more output",
+      "calls_one": "{{formatted}} tool call",
+      "calls_other": "{{formatted}} tool calls",
+      "failedCount_one": "{{formatted}} failed",
+      "failedCount_other": "{{formatted}} failed",
+      "failedSuffix": ", {{failed}}",
+      "expandGroup": "Expand {{calls}}{{failed}}",
+      "collapseGroup": "Collapse {{calls}}{{failed}}",
+      "collapseReasoning": "Collapse reasoning",
+      "expandReasoning": "Expand reasoning",
+      "toolResult": "Tool Result",
+      "error": "Error",
+      "tool": "Tool",
+      "status": {
+        "failed": "Failed",
+        "completed": "Completed",
+        "running": "Running",
+        "requested": "Requested"
+      },
+      "collapseActivity": "Collapse {{label}} tool activity",
+      "expandActivity": "Expand {{label}} tool activity",
+      "collapseResultShort": "Collapse result",
+      "expandResultShort": "Expand result"
+    },
+    "copyCode": "Copy code",
+    "mermaidFailed": "Mermaid diagram failed to render",
+    "frontmatter": {
+      "key": "Key",
+      "value": "Value"
+    }
+  },
+  "meetingRecording": {
+    "recording": "Recording… {{duration}}",
+    "stop": "Stop",
+    "transcribing": "transcribing…",
+    "awaiting": "Awaiting transcript…",
+    "noTranscript": "No transcript captured.",
+    "language": "Language: {{language}}",
+    "resume": "Resume",
+    "summarize": "Summarize",
+    "actionItems": "Action items",
+    "askAgent": "Ask agent…",
+    "dismiss": "Dismiss",
+    "openTranscript": "Open transcript file",
+    "openRecordingN": "Open recording {{number}}",
+    "openRecording": "Open recording"
+  },
+  "runtimePicker": {
+    "reasoningLevel": {
+      "off": "off",
+      "none": "none",
+      "minimal": "minimal",
+      "low": "low",
+      "medium": "medium",
+      "high": "high",
+      "xhigh": "xhigh",
+      "max": "max"
+    },
+    "runtime": "Runtime",
+    "defaultRuntime": "Default runtime",
+    "model": "Model",
+    "reasoning": "Reasoning",
+    "inheritReasoning": "Inherit reasoning",
+    "preset": "Preset",
+    "unavailableSuffix": " (unavailable)",
+    "harness": "Harness",
+    "unavailable": "unavailable",
+    "providerMissing": "provider not connected: {{provider}}",
+    "cannotRun": "cannot run",
+    "cacheTitle": "Claude only. Keeps the cached conversation for 1 hour instead of 5 minutes, so replies after a longer pause stay fast and cheap. Each cache write costs more (2× instead of 1.25× the input price).",
+    "cache1h": "1-hour cache",
+    "cache5m": "5-minute cache",
+    "appliesNext": "Applies from the next message.",
+    "presets": "Presets"
+  },
+  "scheduledTasks": {
+    "open": "Open scheduled task: {{prompt}}",
+    "running": "Running",
+    "status": {
+      "active": "active",
+      "paused": "paused",
+      "completed": "completed"
+    },
+    "resume": "Resume scheduled task",
+    "pause": "Pause scheduled task",
+    "delete": "Delete scheduled task",
+    "deleteBody": "This cannot be undone.",
+    "deleteTitle": "Delete this scheduled task?",
+    "title": "Scheduled Tasks",
+    "empty": "No scheduled tasks."
+  },
+  "forkDivider": {
+    "forked": "Forked",
+    "from": "from"
+  },
+  "conversationListEmpty": {
+    "loadFailed": "Could not load conversations.",
+    "empty": "No conversations yet."
+  },
+  "jumpToLatest": {
+    "label": "Jump to latest message",
+    "button": "Jump to latest"
+  },
+  "promptRail": {
+    "label": "Prompt navigator",
+    "loading": "Loading message…",
+    "bookmark": "Bookmark this prompt",
+    "bookmarkFilter": "Show bookmarked prompts only",
+    "bookmarkFailed": "Could not update the bookmark",
+    "bookmarkLimit_one": "At most {{count}} bookmark per conversation",
+    "bookmarkLimit_other": "At most {{count}} bookmarks per conversation"
+  },
+  "queuedPrompts": {
+    "summary_one": "{{count}} queued prompt will be sent next.",
+    "summary_other": "{{count}} queued prompts will be sent next.",
+    "attachments_one": "{{count}} attachment",
+    "attachments_other": "{{count}} attachments",
+    "sendNowTitle": "Use this queued prompt to steer the running turn",
+    "sendNow": "Send now",
+    "editTitle": "Edit this queued prompt",
+    "delete": "Delete queued prompt"
+  },
+  "runtimeCatalog": {
+    "loading": "Loading runtimes…",
+    "loadFailed": "Couldn't load runtimes."
+  },
+  "selectedElement": {
+    "line": "Ln {{line}}",
+    "lines": "Ln {{start}}–{{end}}",
+    "clear": "Clear selected element",
+    "saveError": "The message was not sent: {{file}} could not be saved. Resolve it in the file editor, then send again."
+  },
+  "workspaceViewContext": {
+    "clear": "Clear workspace view context"
+  },
+  "deleteConversation": {
+    "title": "Delete conversation?",
+    "description": "“{{title}}” and its messages will be deleted. This cannot be undone.",
+    "failed": "Failed to delete conversation: {{error}}"
+  },
+  "repositorySetup": {
+    "title": "Set up a home for your app",
+    "notInitialized": "Your code folder is connected, but Git is not initialized yet. Ask the agent to help you prepare it for saving versions and separate working copies.",
+    "noRepo": "This code project has no connected folder for its code and saved versions. Ask the agent to help you set it up.",
+    "setUp": "Set up this project",
+    "chatOnly": "Only chatting and saving files?",
+    "openSettings": "Open Project Settings",
+    "turnOff": "and turn off Code project. No code repository is needed."
+  },
+  "knowledge": {
+    "insertLinkTo": "Insert link to {{filename}}",
+    "insertLink": "Insert link",
+    "projectUnavailable": "Project is not available",
+    "baseUnavailable": "Knowledge base is unavailable",
+    "label": "Knowledge",
+    "pickerTitle": "Add knowledge document",
+    "pickerDescription": "Browse documents shared with this project. Open a document to preview it, or insert its link.",
+    "search": "Search knowledge documents"
+  },
+  "htmlVisual": {
+    "cannotShow": "This file cannot be shown in Visual mode.",
+    "url": "URL",
+    "imageSource": "Image source",
+    "altText": "Alt text",
+    "path": "Selected element path",
+    "editLink": "Edit link",
+    "editImage": "Edit image",
+    "deleteElement": "Delete element",
+    "undo": "Undo",
+    "undoTooltip": "Undo (Ctrl+Z)",
+    "redo": "Redo",
+    "redoTooltip": "Redo (Ctrl+Shift+Z)",
+    "apply": "Apply"
+  },
+  "welcome": {
+    "heading": "Connect a provider account to start chatting",
+    "connectAccount": "Chat needs a provider account: sign in with a subscription or save an API key.",
+    "accountWithoutRuntime": "A provider account is connected, but the runtime catalog has no model that uses it. Add one to board_agents.jsonc.",
+    "connectButton": "Connect a provider account",
+    "contactAdmin": "Ask an administrator to connect a provider account."
+  }
+}

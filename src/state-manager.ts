@@ -30,7 +30,12 @@ import {
   type PinnedDir,
 } from './lib/group-fs.js';
 import { AvailableGroup } from './mcp/mcp-runner.js';
-import { RegisteredGroup, Session, ProjectSettings } from './types.js';
+import {
+  CORE_PROJECT_SETTING_KEYS,
+  RegisteredGroup,
+  Session,
+  ProjectSettings,
+} from './types.js';
 import { loadJson, saveJson } from './utils.js';
 import {
   logger,
@@ -38,6 +43,10 @@ import {
   MAX_STRING_LENGTH,
   sanitizeLogValue,
 } from './logger.js';
+import {
+  getModuleProjectSettingKeys,
+  getSecretProjectSettingKeys,
+} from './modules/loader.js';
 import { isReservedProjectFolder } from './modules/projects/reserved-folders.js';
 
 // WhatsApp connection state exposed for HTTP status endpoint (now proxied via messaging MCP)
@@ -223,10 +232,37 @@ function decryptToken(encrypted: string): string | undefined {
   }
 }
 
-// Settings fields holding secrets that are encrypted at rest. In-memory
-// settings always hold plaintext (see loadState's decrypt step); these are
-// the symmetric write/read sides.
-const ENCRYPTED_SETTING_KEYS = ['brainAuthToken', 'carapaMailToken'] as const;
+// Secret settings fields (core's brainAuthToken plus module-declared ones) are
+// encrypted at rest. In-memory settings always hold plaintext (see loadState's
+// decrypt step); serializeSettingsForDb and loadState are the symmetric
+// write/read sides.
+
+/**
+ * Split settings for an API response: unregistered plugin keys (top-level keys
+ * outside core ProjectSettings and registered modules' projectSettings),
+ * secret keys, and any other top-level `enc:` value are removed; `secretSet`
+ * reports `<key>Set` for each registered secret key.
+ */
+export function redactSecretSettings<T extends object>(
+  settings: T,
+): { safe: Partial<T>; secretSet: Record<string, boolean> } {
+  const secretKeys = getSecretProjectSettingKeys();
+  const moduleKeys = new Set(getModuleProjectSettingKeys());
+  const safe: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(settings)) {
+    if (!CORE_PROJECT_SETTING_KEYS.has(key) && !moduleKeys.has(key)) continue;
+    if (secretKeys.includes(key)) continue;
+    if (typeof value === 'string' && value.startsWith('enc:')) continue;
+    safe[key] = value;
+  }
+  const secretSet = Object.fromEntries(
+    secretKeys.map((key) => [
+      `${key}Set`,
+      !!(settings as Record<string, unknown>)[key],
+    ]),
+  );
+  return { safe: safe as Partial<T>, secretSet };
+}
 
 /**
  * Serialize a group's settings for DB persistence with secret fields
@@ -261,11 +297,11 @@ export function serializeSettingsForDb(
     ...(pending ? { [PENDING_FINALIZATION_KEY]: pending } : {}),
   } as ProjectSettings;
   let out: ProjectSettings | undefined;
-  for (const key of ENCRYPTED_SETTING_KEYS) {
-    const token = persisted[key];
+  for (const key of getSecretProjectSettingKeys()) {
+    const token = (persisted as Record<string, unknown>)[key];
     if (typeof token === 'string' && token && !token.startsWith('enc:')) {
       out = out ?? { ...persisted };
-      out[key] = encryptToken(token);
+      (out as Record<string, unknown>)[key] = encryptToken(token);
     }
   }
   return JSON.stringify(out ?? persisted);
@@ -434,9 +470,13 @@ export async function loadState(): Promise<void> {
             .set({ settings: serializedSettings })
             .where(eq(projects.id, p.id));
         }
-        for (const key of ENCRYPTED_SETTING_KEYS) {
-          const token = settings?.[key];
-          if (settings && token) settings[key] = decryptToken(token);
+        for (const key of getSecretProjectSettingKeys()) {
+          const token = (settings as Record<string, unknown> | undefined)?.[
+            key
+          ];
+          if (settings && typeof token === 'string' && token) {
+            (settings as Record<string, unknown>)[key] = decryptToken(token);
+          }
         }
         if (isReservedProjectFolder(p.folder)) {
           logger.warn(
@@ -516,7 +556,7 @@ function entryResolves(dir: PinnedDir, name: string): boolean {
 }
 
 /**
- * Create cross-agent symlinks so all agents (Claude, Gemini, Codex) read the same config files.
+ * Create cross-agent symlinks so all agents read the same config files.
  * Agents can write the whole group folder and swap any directory in it for a
  * symlink at any moment, so every step runs on a pinned group root and on
  * pinned `.agent`/`.claude`/`.gemini` directories: nothing is decided from a
@@ -571,7 +611,7 @@ function ensureAgentSymlinks(groupDir: string, group: RegisteredGroup): void {
     }
 
     // Prompt file: AGENTS.md is the canonical file.
-    // CLAUDE.md and GEMINI.md are symlinks to AGENTS.md for compat.
+    // CLAUDE.md is a symlink to AGENTS.md for compat.
     // Migration: rename old CLAUDE.md real file → AGENTS.md if needed
     if (
       !entryResolves(groupRoot, 'AGENTS.md') &&
@@ -581,8 +621,6 @@ function ensureAgentSymlinks(groupDir: string, group: RegisteredGroup): void {
         if (lstatAtSync(groupRoot, 'CLAUDE.md')?.isFile()) {
           // CLAUDE.md is a real file (old layout) — rename to AGENTS.md
           renameAtSync(groupRoot, 'CLAUDE.md', groupRoot, 'AGENTS.md');
-          // Remove old GEMINI.md symlink (pointed to CLAUDE.md)
-          unlinkEntry(groupRoot, 'GEMINI.md');
         }
       } catch (err) {
         logger.debug(
@@ -592,24 +630,32 @@ function ensureAgentSymlinks(groupDir: string, group: RegisteredGroup): void {
       }
     }
     const agentsMdExists = entryResolves(groupRoot, 'AGENTS.md');
-    for (const name of ['CLAUDE.md', 'GEMINI.md']) {
-      // lstat doesn't follow symlinks, so it detects dangling links too
-      const entryExists = lstatAtSync(groupRoot, name) !== null;
-      const targetReachable = entryResolves(groupRoot, name);
-      if (agentsMdExists && !targetReachable) {
-        // Missing or dangling — (re)create symlink
-        if (entryExists) unlinkEntry(groupRoot, name);
-        try {
-          fs.symlinkSync('AGENTS.md', groupRoot.entry(name));
-        } catch (err) {
-          logger.warn(
-            { linkPath: path.join(groupDir, name), err: String(err) },
-            'Failed to create agent memory symlink',
-          );
-        }
-      } else if (!agentsMdExists && entryExists && !targetReachable) {
-        // Dangling symlink with no target — remove it
-        unlinkEntry(groupRoot, name);
+    // lstat doesn't follow symlinks, so it detects dangling links too
+    const claudeMdExists = lstatAtSync(groupRoot, 'CLAUDE.md') !== null;
+    const claudeMdReachable = entryResolves(groupRoot, 'CLAUDE.md');
+    if (agentsMdExists && !claudeMdReachable) {
+      // Missing or dangling — (re)create symlink
+      if (claudeMdExists) unlinkEntry(groupRoot, 'CLAUDE.md');
+      try {
+        fs.symlinkSync('AGENTS.md', groupRoot.entry('CLAUDE.md'));
+      } catch (err) {
+        logger.warn(
+          { linkPath: path.join(groupDir, 'CLAUDE.md'), err: String(err) },
+          'Failed to create agent memory symlink',
+        );
+      }
+    } else if (!agentsMdExists && claudeMdExists && !claudeMdReachable) {
+      // Dangling symlink with no target — remove it
+      unlinkEntry(groupRoot, 'CLAUDE.md');
+    }
+
+    // GEMINI.md is not linked: Antigravity reads AGENTS.md itself, and the
+    // agent runtime writes the shared rules into GEMINI.md. Remove the link
+    // earlier versions created; a real file stays.
+    if (lstatAtSync(groupRoot, 'GEMINI.md')?.isSymbolicLink()) {
+      const target = fs.readlinkSync(groupRoot.entry('GEMINI.md'));
+      if (target === 'AGENTS.md' || target === 'CLAUDE.md') {
+        unlinkEntry(groupRoot, 'GEMINI.md');
       }
     }
 
@@ -938,6 +984,14 @@ export async function updateGroup(
         nextSettings.appPublication = currentSettings.appPublication;
         nextSettings.whatsappSelfChatAutoLinkDisabled =
           currentSettings.whatsappSelfChatAutoLinkDisabled;
+        // Only an authorized settings save changes urgent pushes; this write
+        // must not restore a stale in-memory value over it.
+        nextSettings.allowUrgentPush = currentSettings.allowUrgentPush;
+        if (group.settings) {
+          group.settings.allowUrgentPush = currentSettings.allowUrgentPush as
+            | boolean
+            | undefined;
+        }
         if (group.settings) {
           group.settings.whatsappSelfChatAutoLinkDisabled =
             currentSettings.whatsappSelfChatAutoLinkDisabled as

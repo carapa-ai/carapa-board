@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createFileRoute } from '@tanstack/react-router';
+import { Trans, useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Bot,
@@ -65,16 +66,16 @@ You are a thoughtful participant in a multi-user conversation.
 `;
 
 const SUPERTONIC_EXPRESSION_PREVIEWS = [
-  ['Laugh', 'laugh'],
-  ['Breath', 'breath'],
-  ['Surprise', 'surprise'],
-  ['Sigh', 'sigh'],
-  ['Scream', 'scream'],
-  ['Throat clear', 'throatclear'],
-  ['Sad', 'sad'],
-  ['Angry', 'angry'],
-  ['Cough', 'cough'],
-  ['Yawn', 'yawn'],
+  'laugh',
+  'breath',
+  'surprise',
+  'sigh',
+  'scream',
+  'throatclear',
+  'sad',
+  'angry',
+  'cough',
+  'yawn',
 ] as const;
 
 function applyPersonaFrontmatter(
@@ -112,6 +113,7 @@ function emoteGenerationQueryKey(job: ActiveEmoteGeneration | null) {
 }
 
 export function AdminAiUsersPage() {
+  const { t } = useTranslation('admin-ai-users');
   const isAdmin = useAuth((state) => state.user?.role === 'admin');
   const queryClient = useQueryClient();
   const usersQuery = useQuery({
@@ -161,7 +163,9 @@ export function AdminAiUsersPage() {
   const [enabled, setEnabled] = useState(true);
   const [voiceId, setVoiceId] = useState<string | null>(null);
   const [voiceLang, setVoiceLang] = useState<string | null>(null);
-  const [previewText, setPreviewText] = useState('Hello. This is my voice.');
+  const [previewText, setPreviewText] = useState(() =>
+    t('voice.previewDefault'),
+  );
   const [turn, setTurn] = useState<'before' | 'after'>('after');
   const [tools, setTools] = useState<string[]>([]);
   const [draftingInstructions, setDraftingInstructions] = useState('');
@@ -279,20 +283,20 @@ export function AdminAiUsersPage() {
     onSuccess: (team) => {
       void refreshTeams();
       setSelectedTeamId(team.id);
-      toast.success('AI team saved');
+      toast.success(t('toast.teamSaved'));
     },
     onError: (error: any) =>
-      toast.error(error.message || 'Unable to save AI team'),
+      toast.error(error.message || t('toast.teamSaveFailed')),
   });
   const removeTeam = useMutation({
     mutationFn: (id: string) => deleteAiUserTeam(id),
     onSuccess: () => {
       void refreshTeams();
       setSelectedTeamId(null);
-      toast.success('AI team deleted');
+      toast.success(t('toast.teamDeleted'));
     },
     onError: (error: any) =>
-      toast.error(error.message || 'Unable to delete AI team'),
+      toast.error(error.message || t('toast.teamDeleteFailed')),
   });
   const save = useMutation({
     mutationFn: () =>
@@ -316,10 +320,10 @@ export function AdminAiUsersPage() {
     onSuccess: (item) => {
       refresh();
       setSelectedId(item.id);
-      toast.success('AI user saved');
+      toast.success(t('toast.userSaved'));
     },
     onError: (error: any) =>
-      toast.error(error.message || 'Unable to save AI user'),
+      toast.error(error.message || t('toast.userSaveFailed')),
   });
   const remove = useMutation({
     mutationFn: (id: string) => deleteAiUser(id),
@@ -327,10 +331,10 @@ export function AdminAiUsersPage() {
       refresh();
       void refreshTeams();
       setSelectedId(null);
-      toast.success('AI user deleted');
+      toast.success(t('toast.userDeleted'));
     },
     onError: (error: any) =>
-      toast.error(error.message || 'Unable to delete AI user'),
+      toast.error(error.message || t('toast.userDeleteFailed')),
   });
   const draftPersona = useMutation({
     mutationFn: () =>
@@ -343,12 +347,10 @@ export function AdminAiUsersPage() {
       setPrompt(draft.prompt);
       setTurn(draft.turn);
       setTools(draft.tools);
-      toast.success(
-        'Persona draft added to the editor. Review it before saving.',
-      );
+      toast.success(t('toast.personaDrafted'));
     },
     onError: (error: any) =>
-      toast.error(error.message || 'Persona drafting failed'),
+      toast.error(error.message || t('toast.personaDraftFailed')),
   });
   const draftAvatarPrompt = useMutation({
     mutationFn: () =>
@@ -358,10 +360,10 @@ export function AdminAiUsersPage() {
       }),
     onSuccess: (draft) => {
       setAvatarPrompt(draft.prompt);
-      toast.success('Avatar prompt drafted. Review it before generating.');
+      toast.success(t('toast.avatarPromptDrafted'));
     },
     onError: (error: any) =>
-      toast.error(error.message || 'Avatar prompt drafting failed'),
+      toast.error(error.message || t('toast.avatarPromptDraftFailed')),
   });
   const generate = useMutation({
     mutationFn: ({
@@ -377,12 +379,12 @@ export function AdminAiUsersPage() {
       queryClient.setQueryData(generationKey, state);
       toast.success(
         state.status === 'running'
-          ? 'Avatar generation started'
-          : 'Avatar generation is already active',
+          ? t('toast.avatarGenerationStarted')
+          : t('toast.avatarGenerationActive'),
       );
     },
     onError: (error: any) =>
-      toast.error(error.message || 'Avatar generation failed'),
+      toast.error(error.message || t('toast.avatarGenerationFailed')),
   });
   const isGeneratingAvatar =
     generate.isPending || avatarGeneration.data?.status === 'running';
@@ -397,12 +399,12 @@ export function AdminAiUsersPage() {
       );
       toast.success(
         choice === 'candidate'
-          ? 'New avatar selected; the previous image was archived'
-          : 'Current avatar kept',
+          ? t('toast.avatarChosen')
+          : t('toast.avatarKept'),
       );
     },
     onError: (error: any) =>
-      toast.error(error.message || 'Unable to save avatar choice'),
+      toast.error(error.message || t('toast.avatarChoiceFailed')),
   });
   const generateEmote = useMutation({
     mutationFn: (job: ActiveEmoteGeneration & { prompt: string }) =>
@@ -416,23 +418,23 @@ export function AdminAiUsersPage() {
       queryClient.setQueryData(emoteGenerationQueryKey(job), state);
       toast.success(
         state.status === 'running'
-          ? 'Emote generation started'
-          : 'This emote is already being generated',
+          ? t('toast.emoteStarted')
+          : t('toast.emoteActive'),
       );
     },
     onError: (error: any, _job, context) => {
       setActiveEmoteGeneration(context?.previous ?? null);
-      toast.error(error.message || 'Emote generation failed');
+      toast.error(error.message || t('toast.emoteFailed'));
     },
   });
   const removeEmote = useMutation({
     mutationFn: (name: string) => deleteAiUserEmote(selected!.id, name),
     onSuccess: () => {
       void refresh();
-      toast.success('Emote deleted');
+      toast.success(t('toast.emoteDeleted'));
     },
     onError: (error: any) =>
-      toast.error(error.message || 'Unable to delete emote'),
+      toast.error(error.message || t('toast.emoteDeleteFailed')),
   });
   const isGeneratingEmote =
     generateEmote.isPending || emoteGeneration.data?.status === 'running';
@@ -444,10 +446,10 @@ export function AdminAiUsersPage() {
       void queryClient.invalidateQueries({
         queryKey: queryKeys.admin.ttsVoices,
       });
-      toast.success('Custom voice imported');
+      toast.success(t('toast.voiceImported'));
     },
     onError: (error: any) =>
-      toast.error(error.message || 'Voice import failed'),
+      toast.error(error.message || t('toast.voiceImportFailed')),
   });
 
   useEffect(() => {
@@ -512,17 +514,13 @@ export function AdminAiUsersPage() {
     </button>
   );
 
-  if (!isAdmin)
-    return <div className="p-6">Administrator access is required.</div>;
+  if (!isAdmin) return <div className="p-6">{t('page.adminRequired')}</div>;
   return (
     <div
       className="flex flex-1 flex-col overflow-hidden"
       data-ui="admin-ai-users-page"
     >
-      <PageHeader
-        title="AI Users"
-        subtitle="Manage virtual conversation participants, identities, runtimes, and avatars."
-      />
+      <PageHeader title={t('page.title')} subtitle={t('page.subtitle')} />
       <div className="grid flex-1 overflow-hidden md:grid-cols-[20rem_1fr]">
         <aside className="overflow-auto border-r p-4">
           <div className="mb-4 grid grid-cols-2 gap-2">
@@ -534,7 +532,7 @@ export function AdminAiUsersPage() {
               }}
             >
               <Plus className="size-4" />
-              AI user
+              {t('list.newUser')}
             </Button>
             <Button
               variant="outline"
@@ -545,7 +543,7 @@ export function AdminAiUsersPage() {
               }}
             >
               <Plus className="size-4" />
-              Team
+              {t('list.newTeam')}
             </Button>
           </div>
           {(isLoading || teamsLoading) && (
@@ -567,7 +565,7 @@ export function AdminAiUsersPage() {
                   loadErrors.forEach(({ query }) => query.refetch())
                 }
               >
-                Retry
+                {t('common:retry')}
               </Button>
             </div>
           )}
@@ -602,13 +600,13 @@ export function AdminAiUsersPage() {
                     >
                       <Pencil className="mt-0.5 size-3.5 shrink-0" />
                       <span className="line-clamp-2 flex-1">
-                        {team.description || 'Edit team'}
+                        {team.description || t('list.editTeam')}
                       </span>
                     </button>
                     {members.map(personaListItem)}
                     {members.length === 0 && !usersQuery.isError && (
                       <p className="px-2 py-1 text-xs text-muted-foreground">
-                        No members
+                        {t('list.noMembers')}
                       </p>
                     )}
                   </div>
@@ -625,7 +623,7 @@ export function AdminAiUsersPage() {
                 <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 font-medium">
                   <ChevronDown className="size-4" />
                   <Bot className="size-4" />
-                  <span className="flex-1">Ungrouped</span>
+                  <span className="flex-1">{t('list.ungrouped')}</span>
                   <span className="text-xs text-muted-foreground">
                     {ungroupedUsers.length}
                   </span>
@@ -647,15 +645,16 @@ export function AdminAiUsersPage() {
               <CardContent className="space-y-5 p-6">
                 <div>
                   <h2 className="text-lg font-semibold">
-                    {selectedTeam ? 'Edit AI team' : 'New AI team'}
+                    {selectedTeam ? t('team.editTitle') : t('team.newTitle')}
                   </h2>
                   <p className="text-sm text-muted-foreground">
-                    Teams organize reusable sets of personas for bulk
-                    conversation invitations.
+                    {t('team.intro')}
                   </p>
                 </div>
                 <label className="block space-y-1">
-                  <span className="text-sm font-medium">Team name</span>
+                  <span className="text-sm font-medium">
+                    {t('team.nameLabel')}
+                  </span>
                   <Input
                     value={teamName}
                     onChange={(event) => setTeamName(event.target.value)}
@@ -663,7 +662,9 @@ export function AdminAiUsersPage() {
                   />
                 </label>
                 <label className="block space-y-1">
-                  <span className="text-sm font-medium">Description</span>
+                  <span className="text-sm font-medium">
+                    {t('team.descriptionLabel')}
+                  </span>
                   <Textarea
                     className="min-h-24"
                     value={teamDescription}
@@ -672,7 +673,9 @@ export function AdminAiUsersPage() {
                   />
                 </label>
                 <fieldset className="space-y-2">
-                  <legend className="text-sm font-medium">Members</legend>
+                  <legend className="text-sm font-medium">
+                    {t('team.membersLabel')}
+                  </legend>
                   <div className="grid gap-2 sm:grid-cols-2">
                     {users.map((user) => (
                       <label
@@ -711,7 +714,7 @@ export function AdminAiUsersPage() {
                   </div>
                   {users.length === 0 && !usersQuery.isError && (
                     <p className="text-xs text-muted-foreground">
-                      Create an AI user before adding team members.
+                      {t('team.noUsersHint')}
                     </p>
                   )}
                 </fieldset>
@@ -722,10 +725,14 @@ export function AdminAiUsersPage() {
                       disabled={removeTeam.isPending}
                       onClick={async () => {
                         const confirmed = await confirmAction(
-                          'Personas will not be deleted.',
+                          t('team.deleteConfirm.message'),
                           {
-                            title: `Delete team “${selectedTeam.name}”?`,
-                            confirmLabel: 'Delete team',
+                            title: t('team.deleteConfirm.title', {
+                              name: selectedTeam.name,
+                            }),
+                            confirmLabel: t('team.delete'),
+                            cancelLabel: t('common:cancel'),
+                            closeLabel: t('common:close'),
                             destructive: true,
                           },
                         );
@@ -733,7 +740,7 @@ export function AdminAiUsersPage() {
                       }}
                     >
                       <Trash2 className="mr-2 size-4" />
-                      Delete team
+                      {t('team.delete')}
                     </Button>
                   ) : (
                     <span />
@@ -747,7 +754,7 @@ export function AdminAiUsersPage() {
                     ) : (
                       <Save className="mr-2 size-4" />
                     )}
-                    Save team
+                    {t('team.save')}
                   </Button>
                 </div>
               </CardContent>
@@ -755,7 +762,7 @@ export function AdminAiUsersPage() {
           ) : !selectedId ? (
             loadErrors.length === 0 && (
               <p className="text-sm text-muted-foreground">
-                Select an AI user or team, or create one.
+                {t('list.selectPrompt')}
               </p>
             )
           ) : (
@@ -775,6 +782,7 @@ export function AdminAiUsersPage() {
                     {selected && (
                       <Button
                         variant="outline"
+                        className="h-auto min-h-9 max-w-full whitespace-normal"
                         data-ui="ai-user-generate-avatar"
                         aria-busy={
                           generate.isPending &&
@@ -795,12 +803,13 @@ export function AdminAiUsersPage() {
                         ) : (
                           <ImagePlus className="mr-2 size-4" />
                         )}
-                        Generate new avatar
+                        {t('avatar.generate')}
                       </Button>
                     )}
                     {selected?.avatarUrl && (
                       <Button
                         variant="secondary"
+                        className="h-auto min-h-9 max-w-full whitespace-normal"
                         data-ui="ai-user-modify-avatar"
                         aria-busy={
                           generate.isPending &&
@@ -821,12 +830,12 @@ export function AdminAiUsersPage() {
                         ) : (
                           <Sparkles className="mr-2 size-4" />
                         )}
-                        Modify current avatar
+                        {t('avatar.modify')}
                       </Button>
                     )}
                     {selected && (
                       <label className="inline-flex h-9 cursor-pointer items-center rounded-md border px-3 text-sm hover:bg-accent">
-                        Upload avatar
+                        {t('avatar.upload')}
                         <input
                           className="hidden"
                           type="file"
@@ -842,7 +851,7 @@ export function AdminAiUsersPage() {
                               )
                                 .then(() => {
                                   refresh();
-                                  toast.success('Avatar uploaded');
+                                  toast.success(t('toast.avatarUploaded'));
                                 })
                                 .catch((error) => toast.error(error.message));
                             reader.readAsDataURL(file);
@@ -857,25 +866,26 @@ export function AdminAiUsersPage() {
                   data-ui="ai-user-avatar-drafting"
                 >
                   <label className="block space-y-1">
-                    <span className="text-sm font-medium">Avatar prompt</span>
+                    <span className="text-sm font-medium">
+                      {t('avatar.promptLabel')}
+                    </span>
                     <Textarea
                       className="min-h-24"
                       value={avatarPrompt}
                       onChange={(event) => setAvatarPrompt(event.target.value)}
-                      placeholder="Describe the portrait, style, composition, lighting, and background."
+                      placeholder={t('avatar.promptPlaceholder')}
                     />
                   </label>
                   {selected?.avatarUrl && (
                     <p className="text-xs text-muted-foreground">
-                      “Modify current avatar” uses the saved image as its
-                      reference and treats this prompt as edit instructions. The
-                      saved avatar is replaced only after the edit succeeds.
+                      {t('avatar.modifyHint')}
                     </p>
                   )}
                   <div className="flex flex-wrap items-center gap-2">
                     <Button
                       type="button"
                       variant="secondary"
+                      className="h-auto min-h-9 max-w-full whitespace-normal"
                       disabled={draftAvatarPrompt.isPending || !prompt.trim()}
                       onClick={() => draftAvatarPrompt.mutate()}
                     >
@@ -884,12 +894,11 @@ export function AdminAiUsersPage() {
                       ) : (
                         <Sparkles className="mr-2 size-4" />
                       )}
-                      Draft avatar prompt with AI
+                      {t('avatar.draftPrompt')}
                     </Button>
                     {!selected && (
                       <span className="text-xs text-muted-foreground">
-                        Save this AI user first; avatar generation needs a saved
-                        identity.
+                        {t('avatar.saveFirst')}
                       </span>
                     )}
                   </div>
@@ -899,8 +908,7 @@ export function AdminAiUsersPage() {
                       data-ui="ai-user-avatar-generation-status"
                     >
                       <Loader2 className="mr-2 size-3.5 animate-spin" />
-                      Generation continues in the background. You can safely
-                      leave this page.
+                      {t('avatar.generationRunning')}
                     </p>
                   )}
                   {selected &&
@@ -909,7 +917,7 @@ export function AdminAiUsersPage() {
                         className="text-xs text-muted-foreground"
                         data-ui="ai-user-avatar-generation-status"
                       >
-                        Avatar generation completed.
+                        {t('avatar.generationCompleted')}
                       </p>
                     )}
                   {selected && avatarGeneration.data?.status === 'error' && (
@@ -918,7 +926,7 @@ export function AdminAiUsersPage() {
                       data-ui="ai-user-avatar-generation-status"
                     >
                       {avatarGeneration.data.error ||
-                        'Avatar generation failed'}
+                        t('avatar.generationFailed')}
                     </p>
                   )}
                   {selected?.avatarCandidateUrl && (
@@ -927,7 +935,7 @@ export function AdminAiUsersPage() {
                       data-ui="ai-user-avatar-comparison"
                     >
                       <p className="text-sm font-medium">
-                        Choose the base avatar to keep
+                        {t('avatar.chooseTitle')}
                       </p>
                       <div className="grid max-w-xl grid-cols-2 gap-4">
                         {selected.avatarUrl && (
@@ -937,7 +945,7 @@ export function AdminAiUsersPage() {
                           >
                             <SecureImage
                               src={selected.avatarUrl}
-                              alt="Current avatar"
+                              alt={t('avatar.currentAlt')}
                               className="aspect-square w-full rounded-md object-cover"
                             />
                             <Button
@@ -953,7 +961,7 @@ export function AdminAiUsersPage() {
                               chooseAvatar.variables === 'current' ? (
                                 <Loader2 className="mr-2 size-4 animate-spin" />
                               ) : null}
-                              Keep current
+                              {t('avatar.keepCurrent')}
                             </Button>
                           </div>
                         )}
@@ -963,7 +971,7 @@ export function AdminAiUsersPage() {
                         >
                           <SecureImage
                             src={selected.avatarCandidateUrl}
-                            alt="Generated avatar candidate"
+                            alt={t('avatar.candidateAlt')}
                             className="aspect-square w-full rounded-md object-cover"
                           />
                           <Button
@@ -978,13 +986,12 @@ export function AdminAiUsersPage() {
                             chooseAvatar.variables === 'candidate' ? (
                               <Loader2 className="mr-2 size-4 animate-spin" />
                             ) : null}
-                            Use new avatar
+                            {t('avatar.useNew')}
                           </Button>
                         </div>
                       </div>
                       <p className="text-xs text-muted-foreground">
-                        Choosing the new image archives the current avatar under
-                        a timestamped filename instead of deleting it.
+                        {t('avatar.archiveHint')}
                       </p>
                     </div>
                   )}
@@ -994,30 +1001,34 @@ export function AdminAiUsersPage() {
                   data-ui="ai-user-emotes-editor"
                 >
                   <div>
-                    <h2 className="text-sm font-medium">Emotes</h2>
+                    <h2 className="text-sm font-medium">{t('emotes.title')}</h2>
                     <p className="text-xs text-muted-foreground">
-                      Derive expression and pose variants from this persona’s
-                      base avatar. Names become normalized filenames such as{' '}
-                      <code>very-happy.png</code>.
+                      <Trans
+                        t={t}
+                        i18nKey="emotes.intro"
+                        components={{ code: <code /> }}
+                      />
                     </p>
                   </div>
                   <div className="grid gap-3 sm:grid-cols-2">
                     <label className="block space-y-1">
-                      <span className="text-sm font-medium">Emote name</span>
+                      <span className="text-sm font-medium">
+                        {t('emotes.nameLabel')}
+                      </span>
                       <Input
                         value={emoteName}
                         onChange={(event) => setEmoteName(event.target.value)}
-                        placeholder="happy"
+                        placeholder="happy" // i18n-ignore
                       />
                     </label>
                     <label className="block space-y-1">
                       <span className="text-sm font-medium">
-                        Expression or pose direction
+                        {t('emotes.directionLabel')}
                       </span>
                       <Input
                         value={emotePrompt}
                         onChange={(event) => setEmotePrompt(event.target.value)}
-                        placeholder="Optional: delighted, waving with both hands"
+                        placeholder={t('emotes.directionPlaceholder')}
                       />
                     </label>
                   </div>
@@ -1025,6 +1036,7 @@ export function AdminAiUsersPage() {
                     <Button
                       type="button"
                       variant="secondary"
+                      className="h-auto min-h-9 max-w-full whitespace-normal"
                       data-ui="ai-user-generate-emote"
                       aria-busy={isGeneratingEmote}
                       disabled={
@@ -1046,17 +1058,17 @@ export function AdminAiUsersPage() {
                         <ImagePlus className="mr-2 size-4" />
                       )}
                       {isGeneratingEmote
-                        ? 'Generating emote…'
-                        : 'Generate emote'}
+                        ? t('emotes.generating')
+                        : t('emotes.generate')}
                     </Button>
                     {!selected && (
                       <span className="text-xs text-muted-foreground">
-                        Save this AI user first.
+                        {t('emotes.saveFirst')}
                       </span>
                     )}
                     {selected && !selected.avatarUrl && (
                       <span className="text-xs text-muted-foreground">
-                        Generate or upload a base avatar first.
+                        {t('emotes.needAvatar')}
                       </span>
                     )}
                   </div>
@@ -1065,8 +1077,7 @@ export function AdminAiUsersPage() {
                       className="text-xs text-muted-foreground"
                       data-ui="ai-user-emote-generation-status"
                     >
-                      Generation continues in the background. You can safely
-                      leave this page.
+                      {t('emotes.generationRunning')}
                     </p>
                   )}
                   {emoteGeneration.data?.status === 'completed' && (
@@ -1074,7 +1085,7 @@ export function AdminAiUsersPage() {
                       className="text-xs text-muted-foreground"
                       data-ui="ai-user-emote-generation-status"
                     >
-                      Emote generation completed.
+                      {t('emotes.generationCompleted')}
                     </p>
                   )}
                   {emoteGeneration.data?.status === 'error' && (
@@ -1082,7 +1093,8 @@ export function AdminAiUsersPage() {
                       className="text-xs text-destructive"
                       data-ui="ai-user-emote-generation-status"
                     >
-                      {emoteGeneration.data.error || 'Emote generation failed'}
+                      {emoteGeneration.data.error ||
+                        t('emotes.generationFailed')}
                     </p>
                   )}
                   {selected && (selected.emotes?.length ?? 0) > 0 && (
@@ -1107,7 +1119,9 @@ export function AdminAiUsersPage() {
                               type="button"
                               size="icon"
                               variant="ghost"
-                              aria-label={`Delete ${emote.name} emote`}
+                              aria-label={t('emotes.deleteAria', {
+                                name: emote.name,
+                              })}
                               disabled={removeEmote.isPending}
                               onClick={() => removeEmote.mutate(emote.name)}
                             >
@@ -1124,15 +1138,16 @@ export function AdminAiUsersPage() {
                   data-ui="ai-user-voice-editor"
                 >
                   <div>
-                    <h2 className="text-sm font-medium">Voice</h2>
+                    <h2 className="text-sm font-medium">{t('voice.title')}</h2>
                     <p className="text-xs text-muted-foreground">
-                      Choose a Supertonic voice or import a JSON exported by
-                      Voice Builder.
+                      {t('voice.intro')}
                     </p>
                   </div>
                   <div className="grid gap-3 sm:grid-cols-2">
                     <label className="block space-y-1">
-                      <span className="text-sm font-medium">Voice style</span>
+                      <span className="text-sm font-medium">
+                        {t('voice.styleLabel')}
+                      </span>
                       <Select
                         className="w-full"
                         value={voiceId || ''}
@@ -1141,7 +1156,9 @@ export function AdminAiUsersPage() {
                           setVoiceId(nextValue || null)
                         }
                       >
-                        <SelectItem value="">Global default</SelectItem>
+                        <SelectItem value="">
+                          {t('voice.globalDefault')}
+                        </SelectItem>
                         {voiceCatalog?.voices.map((voice) => (
                           <SelectItem key={voice.id} value={voice.id}>
                             {voice.id} · {voice.kind}
@@ -1150,7 +1167,9 @@ export function AdminAiUsersPage() {
                       </Select>
                     </label>
                     <label className="block space-y-1">
-                      <span className="text-sm font-medium">Language</span>
+                      <span className="text-sm font-medium">
+                        {t('voice.languageLabel')}
+                      </span>
                       <Select
                         className="w-full"
                         value={voiceLang || ''}
@@ -1158,7 +1177,9 @@ export function AdminAiUsersPage() {
                           setVoiceLang(nextValue || null)
                         }
                       >
-                        <SelectItem value="">Global default</SelectItem>
+                        <SelectItem value="">
+                          {t('voice.globalDefault')}
+                        </SelectItem>
                         {voiceCatalog?.languages.map((language) => (
                           <SelectItem key={language} value={language}>
                             {language}
@@ -1169,15 +1190,14 @@ export function AdminAiUsersPage() {
                   </div>
                   {!voiceCatalog?.available && config?.ttsEnabled && (
                     <p className="text-xs text-destructive">
-                      Supertonic is unavailable; existing voice settings are
-                      preserved.
+                      {t('voice.unavailable')}
                     </p>
                   )}
                   {selected && (
                     <label className="inline-flex h-9 cursor-pointer items-center rounded-md border px-3 text-sm hover:bg-accent">
                       {importVoice.isPending
-                        ? 'Importing…'
-                        : 'Import Voice Builder JSON'}
+                        ? t('voice.importing')
+                        : t('voice.import')}
                       <input
                         className="hidden"
                         type="file"
@@ -1193,20 +1213,20 @@ export function AdminAiUsersPage() {
                   )}
                   {!selected && (
                     <p className="text-xs text-muted-foreground">
-                      Save this AI user before importing a custom voice.
+                      {t('voice.importSaveFirst')}
                     </p>
                   )}
                   <label className="block space-y-1">
-                    <span className="text-sm font-medium">Preview text</span>
+                    <span className="text-sm font-medium">
+                      {t('voice.previewLabel')}
+                    </span>
                     <Input
                       value={previewText}
                       onChange={(event) => setPreviewText(event.target.value)}
                     />
                   </label>
                   <p className="text-xs text-muted-foreground">
-                    Expression tags are experimental. Supertonic reports the
-                    best results in English, Japanese, and Korean; other
-                    languages may pronounce a tag literally.
+                    {t('voice.expressionNote')}
                   </p>
                   <div
                     className="flex flex-wrap gap-2"
@@ -1226,38 +1246,34 @@ export function AdminAiUsersPage() {
                       }
                     >
                       <Volume2 className="mr-1 size-3" />
-                      Neutral
+                      {t('voice.neutral')}
                     </Button>
-                    {SUPERTONIC_EXPRESSION_PREVIEWS.map(
-                      ([label, expression]) => {
-                        const text = `<${expression}> ${previewText}`;
-                        return (
-                          <Button
-                            key={expression}
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            disabled={
-                              !config?.ttsEnabled || !previewText.trim()
-                            }
-                            onClick={() =>
-                              void tts.toggle(
-                                `voice-preview-${expression}`,
-                                text,
-                                {
-                                  voice: voiceId || undefined,
-                                  lang: voiceLang || undefined,
-                                  engine: 'server',
-                                },
-                              )
-                            }
-                          >
-                            <Volume2 className="mr-1 size-3" />
-                            {label}
-                          </Button>
-                        );
-                      },
-                    )}
+                    {SUPERTONIC_EXPRESSION_PREVIEWS.map((expression) => {
+                      const text = `<${expression}> ${previewText}`;
+                      return (
+                        <Button
+                          key={expression}
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={!config?.ttsEnabled || !previewText.trim()}
+                          onClick={() =>
+                            void tts.toggle(
+                              `voice-preview-${expression}`,
+                              text,
+                              {
+                                voice: voiceId || undefined,
+                                lang: voiceLang || undefined,
+                                engine: 'server',
+                              },
+                            )
+                          }
+                        >
+                          <Volume2 className="mr-1 size-3" />
+                          {t(`voice.expressions.${expression}`)}
+                        </Button>
+                      );
+                    })}
                     {deviceTtsAvailable() && (
                       <Button
                         type="button"
@@ -1271,41 +1287,44 @@ export function AdminAiUsersPage() {
                             engine: 'device',
                             onError: (message) =>
                               toast.error(
-                                `Android voice unavailable: ${message}`,
+                                t('toast.androidVoiceUnavailable', {
+                                  message,
+                                }),
                                 { id: 'voice-preview-device' },
                               ),
                           })
                         }
                       >
                         <Smartphone className="mr-1 size-3" />
-                        Android voice
+                        {t('voice.androidVoice')}
                       </Button>
                     )}
                   </div>
                   {deviceTtsAvailable() && (
                     <p className="text-xs text-muted-foreground">
-                      Android voice previews this device's own text-to-speech in
-                      the persona's language, as replies sound with on-device
-                      text-to-speech turned on. Choose the engine and voice in
-                      Account → Devices → This device.
+                      {t('voice.androidHint')}
                     </p>
                   )}
                 </section>
                 <label className="block space-y-1">
-                  <span className="text-sm font-medium">AI persona name</span>
+                  <span className="text-sm font-medium">
+                    {t('user.nameLabel')}
+                  </span>
                   <Input
                     value={name}
                     onChange={(event) => setName(event.target.value)}
                   />
                 </label>
                 <label className="block space-y-1">
-                  <span className="text-sm font-medium">Runtime preset</span>
+                  <span className="text-sm font-medium">
+                    {t('user.presetLabel')}
+                  </span>
                   <Select
                     className="w-full"
                     value={presetId}
                     onValueChange={(nextValue) => setPresetId(nextValue)}
                   >
-                    <SelectItem value="">Select preset</SelectItem>
+                    <SelectItem value="">{t('user.selectPreset')}</SelectItem>
                     {catalog?.presets.map((preset) => (
                       <SelectItem key={preset.id} value={preset.id}>
                         {preset.label}
@@ -1318,11 +1337,11 @@ export function AdminAiUsersPage() {
                     checked={enabled}
                     onCheckedChange={(checked) => setEnabled(checked === true)}
                   />
-                  Enabled
+                  {t('user.enabled')}
                 </label>
                 <label className="block space-y-1">
                   <span className="text-sm font-medium">
-                    Talking-stick position
+                    {t('user.turnLabel')}
                   </span>
                   <Select
                     className="w-full"
@@ -1331,13 +1350,15 @@ export function AdminAiUsersPage() {
                       setTurn(nextValue as 'before' | 'after')
                     }
                   >
-                    <SelectItem value="before">Before main agent</SelectItem>
-                    <SelectItem value="after">After main agent</SelectItem>
+                    <SelectItem value="before">
+                      {t('user.turnBefore')}
+                    </SelectItem>
+                    <SelectItem value="after">{t('user.turnAfter')}</SelectItem>
                   </Select>
                 </label>
                 <fieldset className="space-y-2">
                   <legend className="text-sm font-medium">
-                    Allowed toolsets
+                    {t('user.toolsetsLabel')}
                   </legend>
                   <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-3">
                     {config?.toolsets?.available
@@ -1368,7 +1389,7 @@ export function AdminAiUsersPage() {
                 >
                   <label className="block space-y-1">
                     <span className="text-sm font-medium">
-                      AI drafting instructions
+                      {t('user.draftingLabel')}
                     </span>
                     <Textarea
                       className="min-h-20"
@@ -1376,12 +1397,13 @@ export function AdminAiUsersPage() {
                       onChange={(event) =>
                         setDraftingInstructions(event.target.value)
                       }
-                      placeholder="Optional: describe the role, expertise, perspective, tone, boundaries, or behavior you want."
+                      placeholder={t('user.draftingPlaceholder')}
                     />
                   </label>
                   <Button
                     type="button"
                     variant="secondary"
+                    className="h-auto min-h-9 max-w-full whitespace-normal"
                     disabled={draftPersona.isPending}
                     onClick={() => draftPersona.mutate()}
                   >
@@ -1390,15 +1412,16 @@ export function AdminAiUsersPage() {
                     ) : (
                       <Sparkles className="mr-2 size-4" />
                     )}
-                    Improve persona with AI
+                    {t('user.improve')}
                   </Button>
                   <p className="text-xs text-muted-foreground">
-                    The default chat model only fills the editor. Review the
-                    result and click Save yourself.
+                    {t('user.draftHint')}
                   </p>
                 </div>
                 <label className="block space-y-1">
-                  <span className="text-sm font-medium">Prompt Markdown</span>
+                  <span className="text-sm font-medium">
+                    {t('user.promptLabel')}
+                  </span>
                   <Textarea
                     data-ui="ai-user-prompt-editor"
                     className="min-h-96 font-mono"
@@ -1407,9 +1430,11 @@ export function AdminAiUsersPage() {
                   />
                 </label>
                 <p className="text-xs text-muted-foreground">
-                  Frontmatter requires <code>identity</code>; <code>turn</code>{' '}
-                  accepts before/after; <code>tools</code> contains toolset
-                  names.
+                  <Trans
+                    t={t}
+                    i18nKey="user.frontmatterHint"
+                    components={{ code: <code /> }}
+                  />
                 </p>
                 <div className="flex justify-between">
                   {selected ? (
@@ -1418,10 +1443,14 @@ export function AdminAiUsersPage() {
                       disabled={remove.isPending}
                       onClick={async () => {
                         const confirmed = await confirmAction(
-                          'The persona prompt, avatar and emotes are deleted with it. This cannot be undone.',
+                          t('user.deleteConfirm.message'),
                           {
-                            title: `Delete AI user “${selected.name}”?`,
-                            confirmLabel: 'Delete AI user',
+                            title: t('user.deleteConfirm.title', {
+                              name: selected.name,
+                            }),
+                            confirmLabel: t('user.deleteConfirm.confirmLabel'),
+                            cancelLabel: t('common:cancel'),
+                            closeLabel: t('common:close'),
                             destructive: true,
                           },
                         );
@@ -1429,7 +1458,7 @@ export function AdminAiUsersPage() {
                       }}
                     >
                       <Trash2 className="mr-2 size-4" />
-                      Delete
+                      {t('common:delete')}
                     </Button>
                   ) : (
                     <span />
@@ -1443,7 +1472,7 @@ export function AdminAiUsersPage() {
                     ) : (
                       <Save className="mr-2 size-4" />
                     )}
-                    Save
+                    {t('common:save')}
                   </Button>
                 </div>
               </CardContent>

@@ -1,4 +1,6 @@
 @import 'tailwindcss';
+/* Plugin UI (plugins/<name>/ui) is compiled in: scan it for classes. A bare directory glob matches nothing, so name the files. */
+@source '../../plugins/*/ui/**/*';
 
 @custom-variant dark (&:is(.dark *));
 
@@ -340,16 +342,17 @@ body {
   display: none;
 }
 
-/* Roomier heading styling scoped to the right-pane file preview
- * (`#file-preview-markdown` in preview-pane.tsx). Chat bubbles use the
- * compact `.markdown-output--inline` treatment above; only a markdown file
- * opened in the preview pane gets these larger, bordered headings. */
-#file-preview-markdown h1,
-#file-preview-markdown h2,
-#file-preview-markdown h3,
-#file-preview-markdown h4,
-#file-preview-markdown h5,
-#file-preview-markdown h6 {
+/* Roomier heading styling for full-document markdown views: the right-pane
+ * file preview and the file editor's live preview (both in preview-pane.tsx).
+ * Chat bubbles use the compact `.markdown-output--inline` treatment above;
+ * only containers carrying `.markdown-output--document` get these larger,
+ * bordered headings. */
+.markdown-output--document h1,
+.markdown-output--document h2,
+.markdown-output--document h3,
+.markdown-output--document h4,
+.markdown-output--document h5,
+.markdown-output--document h6 {
   margin-top: 1rem;
   margin-bottom: 0.375rem;
   font-weight: 600;
@@ -357,29 +360,29 @@ body {
   color: var(--foreground);
 }
 
-#file-preview-markdown h1 {
+.markdown-output--document h1 {
   font-size: 1.75rem; /* ~28px */
   border-bottom: 1px solid var(--border);
   padding-bottom: 0.375rem;
 }
 
-#file-preview-markdown h2 {
+.markdown-output--document h2 {
   font-size: 1.4rem; /* ~22px */
   border-bottom: 1px solid var(--border);
   padding-bottom: 0.25rem;
 }
 
-#file-preview-markdown h3 {
+.markdown-output--document h3 {
   font-size: 1.15rem; /* ~18px */
 }
 
-#file-preview-markdown h4 {
+.markdown-output--document h4 {
   font-size: 1rem;
   font-weight: 600;
 }
 
-#file-preview-markdown h5,
-#file-preview-markdown h6 {
+.markdown-output--document h5,
+.markdown-output--document h6 {
   font-size: 0.875rem;
   color: var(--muted-foreground);
   text-transform: uppercase;
@@ -437,7 +440,8 @@ body {
  * are also keyed on the TableWrapper markup (see the selector lists above and
  * below), so surfaces without a .markdown-output/.prose ancestor (public
  * shares) get them too. The same goes for sizing and wrapping; the frontmatter
- * table keeps its own column layout. Cells wrap instead of widening the table,
+ * table keeps its own column layout and wraps values in its Value column
+ * (see below). Cells wrap instead of widening the table,
  * columns stay between 6rem and 24rem of content, and only tables that still
  * don't fit at the minimum column width scroll inside the wrapper. `max-width`
  * on a cell is ignored once the table stretches, so the cap sits on an inner
@@ -467,12 +471,12 @@ body {
   max-width: 24rem;
 }
 
-/* Under .markdown-output/.prose the frontmatter table keeps its original
- * intrinsic minimum width, so long values scroll in the wrapper instead of
- * wrapping. Surfaces without those ancestors (public shares) never had it. */
-.markdown-output .table-wrapper.frontmatter-table > table,
-.prose .table-wrapper.frontmatter-table > table {
-  min-width: max-content;
+/* The frontmatter table fits its container: values wrap in the Value column,
+ * while key cells keep their min-content width so keys never break mid-word.
+ * `overflow-wrap: anywhere` (unlike the cell's `break-words`) also lowers the
+ * min-content width, so long unbroken values such as URLs wrap too. */
+.table-wrapper.frontmatter-table :is(th, td):last-child {
+  overflow-wrap: anywhere;
 }
 
 .markdown-output th:last-child,

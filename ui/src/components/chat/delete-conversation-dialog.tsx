@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Loader2 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import {
@@ -27,6 +28,7 @@ export function DeleteConversationDialog({
   title: string;
   onConfirm: () => Promise<unknown>;
 }) {
+  const { t } = useTranslation(['chat-parts', 'common']);
   const [pending, setPending] = useState(false);
 
   const confirm = async () => {
@@ -35,9 +37,9 @@ export function DeleteConversationDialog({
       await onConfirm();
     } catch (err) {
       toast.error(
-        `Failed to delete conversation: ${
-          err instanceof Error ? err.message : String(err)
-        }`,
+        t('deleteConversation.failed', {
+          error: err instanceof Error ? err.message : String(err),
+        }),
       );
     } finally {
       setPending(false);
@@ -53,9 +55,9 @@ export function DeleteConversationDialog({
         onClick={(e) => e.stopPropagation()}
       >
         <DialogHeader>
-          <DialogTitle>Delete conversation?</DialogTitle>
+          <DialogTitle>{t('deleteConversation.title')}</DialogTitle>
           <DialogDescription>
-            “{title}” and its messages will be deleted. This cannot be undone.
+            {t('deleteConversation.description', { title })}
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>
@@ -66,7 +68,7 @@ export function DeleteConversationDialog({
             disabled={pending}
             onClick={() => onOpenChange(false)}
           >
-            Cancel
+            {t('common:cancel')}
           </Button>
           <Button
             type="button"
@@ -76,7 +78,7 @@ export function DeleteConversationDialog({
             onClick={() => void confirm()}
           >
             {pending && <Loader2 className="size-3.5 animate-spin" />}
-            Delete
+            {t('common:delete')}
           </Button>
         </DialogFooter>
       </DialogContent>

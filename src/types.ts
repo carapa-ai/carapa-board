@@ -73,6 +73,10 @@ export interface AttentionItem {
    * for callers without a user, whose list holds only unread replies.
    */
   unread?: boolean;
+  /** Runtime harness the item runs on; absent when it cannot be determined. */
+  harnessId?: string;
+  /** Conversations only: true when the user pinned the conversation. */
+  pinned?: boolean;
 }
 
 export interface AttentionResponse {
@@ -128,15 +132,34 @@ export interface ProjectSettings {
   /** Task checkout strategy: shared main checkout, serialized branch checkout, or isolated worktree. */
   taskCheckoutMode?: 'shared' | 'branch' | 'worktree';
   autoPushAfterMerge?: boolean; // automatically push default branch to remote after review merge
+  /** 'pull_request': push the task branch and open a merge request instead of merging locally. Default 'local'. */
+  taskMergeMode?: 'local' | 'pull_request';
   /** Per-task USD limit: once a card's run cost reaches it, automatic runs stop. Null/absent = no limit. */
   kanbanTaskCostLimitUsd?: number | null;
   defaultBranch?: string; // base branch to return to after a task (default: 'develop')
+  /**
+   * Optional release branch (e.g. `main`) that Promote fast-forwards to the
+   * default branch and pushes, for the project and every nested repository
+   * that has both branches locally. Must differ from the effective default
+   * branch. Unset means the Changes tab behaves as without it.
+   */
+  releaseBranch?: string;
   repositoryUrl?: string; // git repo URL
+  /**
+   * User-confirmed remote URLs of nested repositories of the main checkout,
+   * keyed by the repository `path` the inspect hook reports and then by remote
+   * name (e.g. `{ "plugins/mail": { "origin": "git@host:group/mail.git" } }`).
+   * Written only by the confirmation route (signed-in user with project write
+   * access); never accepted from the general settings update or an agent
+   * token. The URL in a nested repository's `.git/config` is never used.
+   */
+  confirmedNestedRepositoryRemotes?: Record<string, Record<string, string>>;
   /** Poll the repository's GitLab issues and import unseen open issues into backlog. */
   issueImportEnabled?: boolean;
+  /** Post the merge result to an imported issue (needs a token with write scope). Default 'off'. */
+  issueWriteBack?: 'off' | 'comment' | 'comment_and_close';
   repositoryLocation?: string; // absolute path to repo on HOST — never accessible from inside containers
   repositoryRelativePath?: string; // path relative to a shared parent workspace
-  relatedRepositories?: string[]; // additional repositories authorized for structural awareness
   /** Project folders whose memories this project may recall. */
   memorySourceProjects?: string[];
   workerPrompt?: string; // API transport for the prompt file; never persisted
@@ -152,6 +175,7 @@ export interface ProjectSettings {
   proxyHostnameAliases?: string[]; // optional public aliases accepted by the generated host-nginx route
   maxParallelWorktrees?: number; // concurrent task slots (1–10, default 1)
   autoStartStack?: boolean; // auto-start sandbox stack at app startup (default true)
+  stageVariantDefaults?: Record<string, string> | null;
   stages?: StageDefinition[]; // kanban stages
   status?: 'running' | 'paused' | 'stopped'; // project execution state (default 'running')
   custom_values?: any[]; // user-defined value fields on tasks (will be CustomValueDefinition[])
@@ -166,15 +190,85 @@ export interface ProjectSettings {
   worktreeFiles?: string[]; // gitignored files to symlink into task worktrees (e.g. ['.env'])
   brainContainer?: string; // carapa-brain container name (from CarapaBox stack instance), e.g. 'carapa-brain-1'
   brainAuthToken?: string; // per-project auth token for the carapa-brain API (encrypted at rest)
-  carapaMailToken?: string; // per-project carapa-mail MCP token (encrypted at rest); injected to the sandbox as CARAPA_MAIL_MCP_TOKEN for relay auth
-  carapaMailEnabled?: boolean; // toggle carapa-mail MCP injection on/off for this project
   gracefulDeploy?: boolean; // deploy uses build_service + deploy_ready event; watcher restarts on health fail
   allowAgentTaskCreation?: boolean; // allow agents to create tasks in this project via MCP (default true); false = only manual UI creation
+  /** Agents may send `notify_user` pushes flagged `urgent` that bypass users' quiet hours. Default off; owner/admin only. */
+  allowUrgentPush?: boolean;
   disabledToolsets?: string[]; // project removals from the global default toolsets
   disabledSkills?: string[]; // shared skills hidden from this project's agents
   disableObservations?: boolean; // disable extraction of observations into .agent/reflections/observations.md (default false)
   enabledModes?: string[]; // optionally enabled modes per project (e.g., ['kanban', 'chat'])
 }
+
+const CORE_PROJECT_SETTING_KEY_MAP: Record<keyof ProjectSettings, true> = {
+  whatsappSelfChatAutoLinkDisabled: true,
+  privacyMode: true,
+  sshEnabled: true,
+  kanbanRuntimeSelection: true,
+  stageVariantDefaults: true,
+  chatRuntimeSelection: true,
+  defaultMainAiUserId: true,
+  defaultInvitedAiUserIds: true,
+  defaultInvitedAiUserTeamIds: true,
+  chatModes: true,
+  chatModePrompts: true,
+  toolCallDisplay: true,
+  systemPrompt: true,
+  mode: true,
+  isParent: true,
+  codeEnabled: true,
+  taskCheckoutMode: true,
+  autoPushAfterMerge: true,
+  taskMergeMode: true,
+  kanbanTaskCostLimitUsd: true,
+  defaultBranch: true,
+  releaseBranch: true,
+  repositoryUrl: true,
+  confirmedNestedRepositoryRemotes: true,
+  issueImportEnabled: true,
+  issueWriteBack: true,
+  repositoryLocation: true,
+  repositoryRelativePath: true,
+  memorySourceProjects: true,
+  workerPrompt: true,
+  defaultSandbox: true,
+  defaultSandboxService: true,
+  defaultSandboxInstance: true,
+  boxId: true,
+  sandboxOwnership: true,
+  sharedWorkspaceHostLocation: true,
+  sharedWorkspaceContainerRoot: true,
+  webRootPath: true,
+  appPublication: true,
+  proxyHostnameAliases: true,
+  maxParallelWorktrees: true,
+  autoStartStack: true,
+  stages: true,
+  status: true,
+  custom_values: true,
+  cardTemplate: true,
+  deployService: true,
+  deployStage: true,
+  workspacePath: true,
+  extraMounts: true,
+  workspaceRoots: true,
+  starterPrompts: true,
+  worktreeFiles: true,
+  brainContainer: true,
+  brainAuthToken: true,
+  gracefulDeploy: true,
+  allowAgentTaskCreation: true,
+  allowUrgentPush: true,
+  disabledToolsets: true,
+  disabledSkills: true,
+  disableObservations: true,
+  enabledModes: true,
+};
+
+/** Top-level settings keys owned by core ProjectSettings. */
+export const CORE_PROJECT_SETTING_KEYS: ReadonlySet<string> = new Set(
+  Object.keys(CORE_PROJECT_SETTING_KEY_MAP),
+);
 
 export type ToolCallDisplay = NonNullable<ProjectSettings['toolCallDisplay']>;
 
@@ -219,7 +313,28 @@ export interface OpenFileContext {
     start: OpenFilePosition;
     end: OpenFilePosition;
   };
+  /** Element selected in the Visual HTML editor; `selection` is its source range. */
+  selectedElement?: { tag: string };
   unsavedChanges?: boolean;
+}
+
+/** One identifier a plugin workspace tab publishes about the view it shows. */
+export type WorkspaceViewContextFieldValue =
+  | string
+  | number
+  | boolean
+  | Array<string | number>;
+
+/** Identifiers of a plugin workspace tab's current view, without its content. */
+export type WorkspaceViewContextFields = Record<
+  string,
+  WorkspaceViewContextFieldValue
+>;
+
+/** Metadata for the plugin workspace tab visibly active beside a chat composer. */
+export interface WorkspaceViewContext {
+  plugin: string;
+  fields: WorkspaceViewContextFields;
 }
 
 export interface RegisteredGroup {
@@ -310,6 +425,26 @@ export interface HistoricalTaskMilestoneTranscriptEntry {
 }
 
 /**
+ * One tick of the conversation chat page's prompt navigator rail
+ * (`GET /api/projects/:pid/conversations/:cid/transcript/prompts`).
+ * `id` matches the entry id the transcript route returns for the same
+ * message, `turn` is the 0-based turn index from the oldest.
+ */
+export interface PromptNavItem {
+  id: string;
+  kind: 'user' | 'persona';
+  turn: number;
+  senderName?: string;
+  preview: string;
+  replyPreview?: string;
+  timestamp?: string;
+}
+
+export interface PromptNavIndexResponse {
+  prompts: PromptNavItem[];
+}
+
+/**
  * Response for `GET /api/projects/:pid/files/group`.
  * A flat list of file paths relative to `groups/<folder>/`, with noisy
  * directories (logs, node_modules, .git, …) skipped.
@@ -321,6 +456,7 @@ export interface FileExplorerEntry {
   ignored?: boolean;
   /** Byte size; present on file entries when the listing could read it. */
   sizeBytes?: number;
+  /** ISO mtime of the entry itself; absent when it could not be stat'ed. */
   modifiedAt?: string;
 }
 
@@ -431,46 +567,4 @@ export interface BrowserSession {
   agentName: string | null;
   startedAt: string;
   availability: 'waiting';
-}
-
-interface MailCapabilities {
-  read: boolean;
-  send: boolean;
-  organize: boolean;
-}
-export interface MailAccount {
-  id: string;
-  email: string;
-  capabilities: MailCapabilities;
-}
-export interface MailFolder {
-  name: string;
-  path: string;
-  total: number;
-  unseen: number;
-  specialUse?: string;
-}
-export interface MailMessage {
-  uid: number;
-  from: string;
-  to: string;
-  subject: string;
-  date: string;
-  seen: boolean;
-  attachmentCount: number;
-}
-export interface MailMessageDetail extends MailMessage {
-  cc: string;
-  bodyText: string;
-  replyTo: string;
-  messageId: string;
-  references: string[];
-  attachments: { name: string; type: string; size: number }[];
-}
-export interface MailPage {
-  items: MailMessage[];
-  total: number;
-  page: number;
-  totalPages: number;
-  hasMore: boolean;
 }

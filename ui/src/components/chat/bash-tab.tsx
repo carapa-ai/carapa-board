@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import { Loader2, Pencil, PlugZap, Plus, X } from 'lucide-react';
 import { Terminal } from '@xterm/xterm';
@@ -184,6 +185,7 @@ export function BashTab({
   onReady,
   onTitleChange,
 }: BashTabProps) {
+  const { t } = useTranslation('workspace-tabs');
   const hasExplicitCoords = !!stackProp && !!serviceProp && !!instanceProp;
 
   // Sandbox coordinates come exclusively from the parent (the on-demand
@@ -325,7 +327,7 @@ export function BashTab({
           const tabId = s.shellTabId || `rehydrated-${s.instance}`;
           // Restore the user's custom label from localStorage if one
           // was saved; otherwise fall back to the default numbering.
-          let label = `Shell ${result.length + 1}`;
+          let label = t('bash.shellName', { number: result.length + 1 });
           let labelCustom = false;
           try {
             const saved = localStorage.getItem(
@@ -361,17 +363,23 @@ export function BashTab({
       if (firstMerge) {
         for (const local of localByTab.values()) {
           if (local.shell.status !== 'ready') continue;
-          result.push({ ...local, label: `Shell ${result.length + 1}` });
+          result.push({
+            ...local,
+            label: t('bash.shellName', { number: result.length + 1 }),
+          });
         }
       }
       for (const local of localByTab.values()) {
         if (local.shell.status !== 'ready') {
-          result.push({ ...local, label: `Shell ${result.length + 1}` });
+          result.push({
+            ...local,
+            label: t('bash.shellName', { number: result.length + 1 }),
+          });
         }
       }
       return result;
     });
-  }, [shellListQuery.data, _project_id]);
+  }, [shellListQuery.data, _project_id, t]);
 
   // Refs for the xterm host div and the Terminal instance. We hold them in
   // refs because xterm.js is imperative — the lifecycle (open, write, fit,
@@ -800,9 +808,7 @@ export function BashTab({
               // screen atomically with respect to prior xterm writes.
               const snapshot = snapshotToTerminalText(payload.chunk);
               term.write(
-                isReconnectReplay
-                  ? `\x1bc\x1b[2J\x1b[H${snapshot}`
-                  : snapshot,
+                isReconnectReplay ? `\x1bc\x1b[2J\x1b[H${snapshot}` : snapshot,
               );
             }
             if (
@@ -1108,14 +1114,18 @@ export function BashTab({
     async (tab: ChatShellTab) => {
       if (tab.shell.status === 'ready') {
         const confirmed = await confirmAction(
-          `Close ${tabText(tab)}? This ends the shell and any running process.`,
-          { title: 'Close shell', confirmLabel: 'Close', destructive: true },
+          t('bash.closeConfirm.message', { name: tabText(tab) }),
+          {
+            title: t('bash.closeConfirm.title'),
+            confirmLabel: t('bash.closeConfirm.confirm'),
+            destructive: true,
+          },
         );
         if (!confirmed) return;
       }
       await handleCloseShell(tab.id);
     },
-    [handleCloseShell],
+    [handleCloseShell, t],
   );
 
   const handleStartRename = useCallback(
@@ -1153,7 +1163,7 @@ export function BashTab({
       ...prev,
       {
         id,
-        label: `Shell ${prev.length + 1}`,
+        label: t('bash.shellName', { number: prev.length + 1 }),
         shell: { status: 'starting' },
       },
     ]);
@@ -1161,7 +1171,7 @@ export function BashTab({
     // Fire and forget — handleStartShell updates the tab's `shell` field
     // when the POST resolves (or rejects).
     void handleStartShell(id);
-  }, [handleStartShell]);
+  }, [handleStartShell, t]);
 
   // Active tab resolution. If no tab is active but the strip is
   // non-empty, surface the first one so the user always sees a body.
@@ -1233,30 +1243,30 @@ export function BashTab({
   const renderShellStrip = () => (
     <div
       role="tablist"
-      aria-label="Conversation shells"
+      aria-label={t('bash.conversationShells')}
       className="flex items-stretch overflow-x-auto border-b border-border bg-muted/30"
     >
-      {shellTabs.map((t) => {
-        const active = t.id === activeTab?.id;
+      {shellTabs.map((tab) => {
+        const active = tab.id === activeTab?.id;
         const indicator =
-          t.shell.status === 'starting'
+          tab.shell.status === 'starting'
             ? '…'
-            : t.shell.status === 'error'
+            : tab.shell.status === 'error'
               ? '!'
               : '';
         return (
           <div
-            key={t.id}
+            key={tab.id}
             data-ui="project-shell-tab"
-            data-shell-tab-id={t.id}
+            data-shell-tab-id={tab.id}
             role="tab"
             aria-selected={active}
             tabIndex={0}
-            onClick={() => setActiveShellTabId(t.id)}
+            onClick={() => setActiveShellTabId(tab.id)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
-                setActiveShellTabId(t.id);
+                setActiveShellTabId(tab.id);
               }
             }}
             className={[
@@ -1266,11 +1276,11 @@ export function BashTab({
                 : 'bg-transparent text-muted-foreground hover:bg-background/60 hover:text-foreground',
               // Widen the tab while renaming so the input has room;
               // otherwise the default cap is 200px.
-              renamingTabId === t.id ? 'max-w-[300px]' : 'max-w-[200px]',
+              renamingTabId === tab.id ? 'max-w-[300px]' : 'max-w-[200px]',
             ].join(' ')}
-            title={`${tabText(t)}${indicator ? ` (${indicator})` : ''}`}
+            title={`${tabText(tab)}${indicator ? ` (${indicator})` : ''}`}
           >
-            {renamingTabId === t.id ? (
+            {renamingTabId === tab.id ? (
               <>
                 <input
                   type="text"
@@ -1311,7 +1321,7 @@ export function BashTab({
                     e.stopPropagation();
                     handleCommitRename();
                   }}
-                  aria-label="Save name"
+                  aria-label={t('bash.saveName')}
                   className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
                 >
                   <X className="size-3" />
@@ -1319,13 +1329,13 @@ export function BashTab({
               </>
             ) : (
               <>
-                <span className="truncate flex-1 pl-1">{tabText(t)}</span>
+                <span className="truncate flex-1 pl-1">{tabText(tab)}</span>
                 <span
                   aria-hidden
                   className={cn(
                     'text-[10px] uppercase tracking-wide',
-                    t.shell.status === 'starting' && 'text-muted-foreground',
-                    t.shell.status === 'error' &&
+                    tab.shell.status === 'starting' && 'text-muted-foreground',
+                    tab.shell.status === 'error' &&
                       'text-red-600 dark:text-red-500',
                   )}
                 >
@@ -1336,9 +1346,9 @@ export function BashTab({
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      handleStartRename(t.id, tabText(t));
+                      handleStartRename(tab.id, tabText(tab));
                     }}
-                    aria-label={`Rename ${tabText(t)}`}
+                    aria-label={t('bash.rename', { name: tabText(tab) })}
                     className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
                   >
                     <Pencil className="size-3" />
@@ -1348,9 +1358,9 @@ export function BashTab({
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
-                    void handleRequestCloseShell(t);
+                    void handleRequestCloseShell(tab);
                   }}
-                  aria-label={`Close ${tabText(t)}`}
+                  aria-label={t('bash.close', { name: tabText(tab) })}
                   className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
                 >
                   <X className="size-3" />
@@ -1366,12 +1376,12 @@ export function BashTab({
       <button
         type="button"
         onClick={handleAddShell}
-        aria-label="Add a new shell"
+        aria-label={t('bash.add')}
         className="flex items-center gap-1 px-2 py-1.5 text-xs border-r border-border shrink-0 text-muted-foreground hover:bg-background/60 hover:text-foreground"
-        title="Open a new shell"
+        title={t('bash.open')}
       >
         <Plus className="size-3.5" />
-        <span>New shell</span>
+        <span>{t('bash.newShell')}</span>
       </button>
     </div>
   );
@@ -1459,9 +1469,13 @@ export function BashTab({
                   }}
                   onTitleChange={(title) =>
                     setShellTabs((prev) =>
-                      prev.some((x) => x.id === t.id && (x.title ?? '') !== title)
+                      prev.some(
+                        (x) => x.id === t.id && (x.title ?? '') !== title,
+                      )
                         ? prev.map((x) =>
-                            x.id === t.id ? { ...x, title: title || undefined } : x,
+                            x.id === t.id
+                              ? { ...x, title: title || undefined }
+                              : x,
                           )
                         : prev,
                     )
@@ -1483,10 +1497,13 @@ export function BashTab({
             <PlugZap className="size-4" />
             {activeTab.shell.status === 'starting' && (
               <>
-                <p>Starting {activeTab.label.toLowerCase()}…</p>
+                <p>
+                  {t('bash.starting', {
+                    label: activeTab.label.toLowerCase(),
+                  })}
+                </p>
                 <p className="text-[11px] text-muted-foreground/80 max-w-[28ch]">
-                  The sandbox spins up; the terminal attaches as soon as tmux is
-                  ready.
+                  {t('bash.startingHint')}
                 </p>
               </>
             )}
@@ -1501,14 +1518,14 @@ export function BashTab({
                     variant="outline"
                     onClick={() => void handleStartShell(activeTab.id)}
                   >
-                    Retry
+                    {t('common:retry')}
                   </Button>
                   <Button
                     size="sm"
                     variant="ghost"
                     onClick={() => void handleCloseShell(activeTab.id)}
                   >
-                    Dismiss
+                    {t('bash.dismiss')}
                   </Button>
                 </div>
               </div>
@@ -1528,11 +1545,13 @@ export function BashTab({
       {!externallyControlled && chatPathWithShell && shellTabs.length === 0 && (
         <div className="flex flex-col items-center justify-center gap-2 text-xs text-muted-foreground py-8 px-4 text-center">
           <PlugZap className="size-4" />
-          <p>No shells open for this project yet.</p>
+          <p>{t('bash.empty.title')}</p>
           <p className="text-[11px] text-muted-foreground/80 max-w-[32ch]">
-            Shells are independent from conversations and tasks — you can open
-            as many as you like and they stay running until you close them. Use{' '}
-            <span className="font-medium">+ New shell</span> above to start one.
+            <Trans
+              i18nKey="bash.empty.hintWithAction"
+              ns="workspace-tabs"
+              components={{ strong: <span className="font-medium" /> }}
+            />
           </p>
         </div>
       )}
@@ -1580,17 +1599,16 @@ export function BashTab({
       {!chatPathWithShell && phase.status === 'no-active-run' && (
         <div className="flex flex-col items-center justify-center gap-2 text-xs text-muted-foreground py-8 px-4 text-center">
           <PlugZap className="size-4" />
-          <p>No shell open for this project yet.</p>
+          <p>{t('bash.empty.titleSingle')}</p>
           <p className="text-[11px] text-muted-foreground/80 max-w-[32ch]">
-            Shells are independent from conversations and tasks — you can open
-            as many as you like and they stay running until you close them.
+            {t('bash.empty.hint')}
           </p>
         </div>
       )}
       {!chatPathWithShell && phase.status === 'loading' && (
         <div className="flex items-center gap-2 text-xs text-muted-foreground py-4 justify-center">
           <Loader2 className="size-3.5 animate-spin" />
-          Attaching tmux session…
+          {t('bash.attaching')}
         </div>
       )}
       {!chatPathWithShell && phase.status === 'error' && (

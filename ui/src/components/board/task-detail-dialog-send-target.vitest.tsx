@@ -175,7 +175,9 @@ function stubTaskRequests() {
 }
 
 const firstPrompt = () =>
-  screen.getByPlaceholderText<HTMLTextAreaElement>(/paste screenshots/);
+  screen.getByPlaceholderText<HTMLTextAreaElement>(
+    /extra instructions|paste screenshots/,
+  );
 
 function pasteScreenshot(target: HTMLElement) {
   fireEvent.paste(target, {

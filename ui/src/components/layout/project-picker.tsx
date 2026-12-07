@@ -1,4 +1,5 @@
 import { Check, Folder, Layers } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { FieldTrigger } from '@/components/ui/select';
 
 import { Badge } from '@/components/ui/badge';
@@ -57,6 +58,38 @@ export function projectTreeOptions(projects: Project[]): ProjectTreeOption[] {
   return result;
 }
 
+/**
+ * Which project `/` should open on app start:
+ * 1. the remembered last project, when it still belongs to the current user
+ *    (`lastProjectUserId` matches) and is still in the accessible list;
+ * 2. otherwise the current user's own main project (`isMain` + `userId`);
+ * 3. otherwise the first running project in sidebar tree order
+ *    (`projectTreeOptions`: roots sorted, each followed by its children — a
+ *    child ranked by its sibling-local `order` never jumps ahead of roots);
+ * 4. otherwise the first project in tree order.
+ */
+export function selectStartProject(
+  projects: Project[],
+  lastProjectId: string | null,
+  lastProjectUserId: string | null,
+  userId: string | null,
+): Project | undefined {
+  if (lastProjectId && lastProjectUserId === userId) {
+    const last = projects.find((project) => project.id === lastProjectId);
+    if (last) return last;
+  }
+  const tree = projectTreeOptions(projects);
+  const ownMain = tree.find(
+    (project) =>
+      project.isMain && (userId == null || project.userId === userId),
+  );
+  if (ownMain) return ownMain;
+  const firstRunning = tree.find(
+    (project) => (project.settings?.status ?? 'running') === 'running',
+  );
+  return firstRunning ?? tree[0];
+}
+
 interface ProjectPickerProps {
   projects: Project[];
   value: string;
@@ -88,7 +121,7 @@ export function ProjectPicker({
   allowedProjectIds,
   excludedProjectIds,
   emptyOption,
-  placeholder = 'Select project',
+  placeholder,
   disabled,
   className,
   contentClassName,
@@ -98,6 +131,7 @@ export function ProjectPicker({
   'data-ui': dataUi = 'project-picker',
   badges,
 }: ProjectPickerProps) {
+  const { t } = useTranslation('misc');
   const options = projectTreeOptions(projects).filter(
     (project) =>
       (!allowedProjectIds || allowedProjectIds.has(project.id)) &&
@@ -107,7 +141,7 @@ export function ProjectPicker({
   const selectedLabel =
     selected?.name ||
     (emptyOption?.value === value ? emptyOption.label : undefined) ||
-    placeholder;
+    (placeholder ?? t('projectPicker.select'));
 
   return (
     <DropdownMenu>
@@ -170,7 +204,9 @@ export function ProjectPicker({
           );
         })}
         {!emptyOption && options.length === 0 && (
-          <DropdownMenuItem disabled>No projects available</DropdownMenuItem>
+          <DropdownMenuItem disabled>
+            {t('projectPicker.empty')}
+          </DropdownMenuItem>
         )}
       </DropdownMenuContent>
     </DropdownMenu>

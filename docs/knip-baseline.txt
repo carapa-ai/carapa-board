@@ -530,7 +530,7 @@ GroundedSource                                      interface  src/modules/web/g
 GroundedSearchFailure                               interface  src/modules/web/grounded-search.ts:31:18                 
 ImageOcrClient                                      interface  src/modules/web/image-ocr.ts:26:18                       
 MediaAttachment                                     type       src/modules/whatsapp/messaging-client.ts:20:3            
-TranscribeOptions                                   type       src/modules/whisper/index.ts:13:13                       
+TranscribeOptions                                   type       src/lib/transcription.ts:6:13                              
 OutdatedSandbox                                     interface  src/sandbox/outdated-restart.ts:31:18                    
 OutdatedRestartDeps                                 interface  src/sandbox/outdated-restart.ts:38:18                    
 DependencyByCommit                                  type       src/sandbox/process.ts:384:13                            

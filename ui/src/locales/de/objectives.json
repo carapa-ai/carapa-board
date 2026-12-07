@@ -1,0 +1,244 @@
+{
+  "status": {
+    "draft": "Entwurf",
+    "active": "Aktiv",
+    "achieved": "Erreicht",
+    "failed": "Gescheitert",
+    "paused": "Pausiert"
+  },
+  "list": {
+    "loading": "Ziele werden geladen...",
+    "loadFailed": "Ziele konnten nicht geladen werden",
+    "new": "Neues Ziel",
+    "creating": "Wird erstellt...",
+    "createFailed": "Ziel konnte nicht erstellt werden: {{message}}",
+    "empty": {
+      "title": "Noch keine Ziele",
+      "hint": "Erstelle dein erstes Ziel, um loszulegen"
+    },
+    "group": {
+      "active": "aktiv ({{count}})",
+      "draft": "Entwurf ({{count}})",
+      "paused": "pausiert ({{count}})",
+      "achieved": "erreicht ({{count}})",
+      "failed": "gescheitert ({{count}})"
+    }
+  },
+  "card": {
+    "agentRunning": "Agent läuft",
+    "agentResponding": "Agent antwortet",
+    "newResponse": "Neue Antwort",
+    "agentFailed": "Ups! Die Antwort des Agents ist fehlgeschlagen",
+    "planPending": "Plan wartet auf Umsetzung",
+    "progress": "Fortschritt",
+    "noDeadline": "Keine Frist",
+    "stats": {
+      "totalCost": "Gesamtkosten",
+      "runCount": "Anzahl der Durchläufe",
+      "lastRun": "Letzter Durchlauf",
+      "avgDuration": "Durchschnittliche Dauer",
+      "successRate": "Erfolgsquote"
+    },
+    "ago": {
+      "minutes": "vor {{n}} Min.",
+      "hours": "vor {{n}} Std.",
+      "days": "vor {{n}} T."
+    }
+  },
+  "detail": {
+    "loading": "Ziel wird geladen...",
+    "notFound": "Ziel nicht gefunden",
+    "loadFailed": "Ziel konnte nicht geladen werden",
+    "unavailable": "Ziel nicht verfügbar",
+    "backToList": "Zurück zu den Zielen",
+    "costTitle": "Kosten des Ziels / vom Nutzer festgelegtes Limit",
+    "editAria": "Ziel bearbeiten",
+    "statusUpdateFailed": "Status des Ziels konnte nicht aktualisiert werden",
+    "progress": {
+      "label": "Fortschritt (%)",
+      "save": "Fortschritt speichern",
+      "invalid": "Gib eine Zahl von 0 bis 100 ein",
+      "edit": "Klicken, um den Fortschritt zu ändern"
+    },
+    "switcher": {
+      "aria": "Ziel wechseln, aktuell: {{title}}",
+      "current": "Aktuell"
+    }
+  },
+  "edit": {
+    "title": "Ziel bearbeiten",
+    "fields": {
+      "title": "Titel",
+      "description": "Beschreibung",
+      "status": "Status",
+      "progress": "Fortschritt (%)",
+      "deadline": "Frist",
+      "costLimit": "Kostenlimit (USD)",
+      "noLimit": "Kein Limit",
+      "costLimitHint": "Leer lassen für kein Limit. Nur Nutzer können diesen Wert ändern."
+    },
+    "runtime": {
+      "label": "Laufzeitumgebung für die Verarbeitung von Zielereignissen überschreiben",
+      "keptHint": "Die aktuelle Überschreibung der Laufzeitumgebung bleibt erhalten und wird unverändert gespeichert, kann aber erst angezeigt werden, wenn die Laufzeitumgebungen geladen sind.",
+      "inheritReasoning": "Reasoning des Projekts übernehmen",
+      "hint": "Gilt nur für autonome Zielereignisse. Standardmäßig werden Harness, Modell und Reasoning des Kanban-Boards im Projekt übernommen; Ziel-Unterhaltungen nutzen die normale Laufzeitumgebung der Unterhaltung."
+    },
+    "updateFailed": "Ziel konnte nicht aktualisiert werden",
+    "deleteFailed": "Ziel konnte nicht gelöscht werden",
+    "deleteConfirm": "Dieses Ziel löschen?",
+    "deleting": "Wird gelöscht...",
+    "saving": "Wird gespeichert...",
+    "no": "Nein"
+  },
+  "runs": {
+    "loading": "Durchläufe werden geladen...",
+    "loadError": "Fehler beim Laden der Durchläufe: {{message}}",
+    "unknownError": "Unbekannter Fehler",
+    "empty": "Noch keine Durchläufe aufgezeichnet",
+    "columns": {
+      "run": "Lauf",
+      "time": "Zeit",
+      "trigger": "Auslöser",
+      "duration": "Dauer",
+      "cost": "Kosten",
+      "steps": "Schritte",
+      "status": "Status",
+      "links": "Links"
+    },
+    "status": {
+      "running": "Läuft",
+      "ok": "OK",
+      "failedCode": "Fehlgeschlagen ({{code}})",
+      "failed": "Fehlgeschlagen"
+    },
+    "stepsCodex": "Abgeschlossene Codex-Stream-Elemente",
+    "stepsTurns": "Vom Harness gemeldete Turns",
+    "hasTranscript": "Hat Transkript",
+    "hasReflection": "Hat Reflexion",
+    "viewOutput": "Ausgabe anzeigen",
+    "defaultReasoning": "Standard",
+    "stepCostEstimate": "Geschätzt aus Modell und Token-Verbrauch; nicht in den Kosten des übergeordneten Durchlaufs enthalten",
+    "stepTokensTitle_one": "$t(objectives:runs.stepInputTokens, {\"count\": {{input}}}) + {{count}} Ausgabe-Token",
+    "stepTokensTitle_other": "$t(objectives:runs.stepInputTokens, {\"count\": {{input}}}) + {{count}} Ausgabe-Tokens",
+    "stepTokens": "{{tokens}} Tok.",
+    "curatorBrief": "Kurator-Briefing",
+    "reflectionOutput": "Reflexionsausgabe",
+    "transcript": "Transkript",
+    "reflection": "Reflexion",
+    "rationale": "Begründung: {{text}}",
+    "loadingTranscript": "Transkript wird geladen...",
+    "noTranscript": "Keine Transkriptdaten",
+    "loadingReflection": "Reflexion wird geladen...",
+    "noReflection": "Keine Reflexionsdaten",
+    "loadMore_one": "Mehr laden ({{count}} verbleibend)",
+    "loadMore_other": "Mehr laden ({{count}} verbleibend)",
+    "stepInputTokens_one": "{{count}} Eingabe-",
+    "stepInputTokens_other": "{{count}} Eingabe-"
+  },
+  "events": {
+    "searchLabel": "Ereignisse durchsuchen",
+    "searchPlaceholder": "Ereignisse durchsuchen…",
+    "allTypes": "Alle Typen",
+    "loading": "Ereignisse werden geladen...",
+    "loadError": "Fehler beim Laden der Ereignisse: {{message}}",
+    "unknownError": "Unbekannter Fehler",
+    "empty": "Keine Ereignisse gefunden",
+    "outcome": "Ergebnis: {{text}}",
+    "count_one": "{{count}} Ereignis",
+    "count_other": "{{count}} Ereignisse",
+    "loadMore_one": "Mehr laden ({{count}} verbleibend)",
+    "loadMore_other": "Mehr laden ({{count}} verbleibend)",
+    "badge": {
+      "deliveryFailed": "Zustellung fehlgeschlagen",
+      "deliveryFailedTitle": "Brain konnte die Zustellung dieses Ereignisses nicht auflösen oder speichern",
+      "unmatched": "Keine Abonnenten",
+      "unmatchedTitle": "Kein aktives Ziel abonniert dieses Ereignis",
+      "delivered": "Zugestellt",
+      "enqueuedFor": "In die Warteschlange gestellt für {{targets}}",
+      "enqueuedForSubscribers": "In die Warteschlange gestellt für abonnierende Ziele",
+      "unknown": "Unbekannt",
+      "unknownTitle": "Dieses ältere Quellereignis hat kein gespeichertes Routing-Ergebnis",
+      "queued": "In Warteschlange",
+      "queuedTitle": "In der Brain-Warteschlange; läuft, sobald das Ziel frei ist",
+      "run": "Lauf",
+      "runProduced": "Hat Lauf {{id}} erzeugt",
+      "runProducedGeneric": "Hat einen Agent-Lauf erzeugt",
+      "skipped": "Kein Lauf",
+      "skippedTitle": "Es wurde kein Agent-Lauf erzeugt",
+      "failed": "Fehlgeschlagen",
+      "failedTitle": "Der Agent-Aufruf wurde nicht abgeschlossen",
+      "running": "Läuft",
+      "runningTitle": "Lauf {{id}} ist noch in Arbeit",
+      "waiting": "Wartet",
+      "waitingTitle": "Wartet auf das Ergebnis eines Agent-Aufrufs"
+    }
+  },
+  "dashboard": {
+    "refresh": "Dashboard aktualisieren",
+    "frameTitle": "Dashboard von {{title}}"
+  },
+  "proposal": {
+    "action": {
+      "replaceSkill": "Den gesamten Skill-Ordner ersetzen",
+      "replaceRule": "Die Regeldatei ersetzen",
+      "deleteSkill": "Den Skill-Ordner löschen",
+      "deleteRule": "Die Regeldatei löschen",
+      "markLocal": "local: true zum Frontmatter hinzufügen",
+      "none": "Nichts ändern",
+      "mergeTask": "Den Branch der Aufgabe mergen",
+      "removePrompt": "Den Prompt entfernen",
+      "replacePrompt": "Den Prompt „{{type}}“ ersetzen"
+    },
+    "status": {
+      "pending": "Wartet auf dich",
+      "applying": "Wird angewendet…",
+      "applied": "Genehmigt und angewendet",
+      "approved": "Genehmigt",
+      "denied": "Abgelehnt",
+      "failed": "Fehlgeschlagen",
+      "stale": "Veraltet — nichts geschrieben"
+    },
+    "decidedBy": "von {{name}}",
+    "more_one": "… und {{count}} weitere",
+    "more_other": "… und {{count}} weitere",
+    "task": "Aufgabe",
+    "commit": "Commit",
+    "commits": "Committet in <code>{{repository}}</code> auf den Branch <code>{{branch}}</code> und ersetzt dabei jede vorhandene Kopie unter:",
+    "previousUnavailable": "Vorheriger Inhalt nicht verfügbar: Die Dateien unten zeigen den vollständigen vorgeschlagenen Inhalt, keinen Diff.",
+    "symlink": "Der aktuelle Eintrag ist ein erzeugter Link; er wird durch eine echte Kopie ersetzt, die freigegebene Datei bleibt unberührt.",
+    "symlinkTo": "Der aktuelle Eintrag ist ein erzeugter Link auf {{target}}; er wird durch eine echte Kopie ersetzt, die freigegebene Datei bleibt unberührt.",
+    "change": {
+      "added": "hinzugefügt",
+      "modified": "geändert",
+      "removed": "entfernt",
+      "unchanged": "unverändert",
+      "unknown": "vorheriger Inhalt nicht verfügbar"
+    },
+    "requestFailed": "Anfrage fehlgeschlagen",
+    "loading": "Vorschlag wird geladen…",
+    "mergeApproval": "Merge-Freigabe · von den Merge-Risikoregeln des Projekts angehalten",
+    "promptLine": "Prompt <code>{{file}}</code> · Projekt <code>{{project}}</code>",
+    "layerLine": "{{kind}} <code>{{name}}</code> · Ebene: {{layer}}",
+    "kind": {
+      "skill": "Skill",
+      "rule": "Regel",
+      "prompt": "Prompt",
+      "merge": "Merge"
+    },
+    "ifApprove": "Wenn du genehmigst",
+    "ifDeny": "Wenn du ablehnst",
+    "dismissText": "Schließt den Vorschlag ohne Änderungen",
+    "targetChanged": "Der Zielort hat sich geändert, nachdem der Vorschlag erstellt wurde, und der Vorschlag kann nicht mehr genehmigt werden. Bitte den Agent um einen neuen Vorschlag.",
+    "unsupported": "Diese Ebene kann noch nicht angewendet werden.",
+    "approve": "Genehmigen",
+    "deny": "Ablehnen",
+    "dismiss": "Verwerfen",
+    "layer": {
+      "project": "Projekt",
+      "objective": "Ziel",
+      "group_template": "Gruppenvorlage",
+      "objective_template": "Zielvorlage",
+      "platform": "Plattform"
+    }
+  }
+}

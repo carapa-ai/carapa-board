@@ -66,10 +66,16 @@ export function resolveConversationRuntimeSelection(
   requestedSelection?: RuntimeSelection | null,
   storedSelection?: RuntimeSelection | null,
   rawAgentCmd?: string | null,
+  projectSelection?: RuntimeSelection | null,
+  userSelection?: RuntimeSelection | null,
 ): RuntimeSelection | undefined {
   return (
     requestedSelection ??
-    (!rawAgentCmd ? (storedSelection ?? undefined) : undefined)
+    (!rawAgentCmd
+      ? (storedSelection ??
+        (!projectSelection ? userSelection : undefined) ??
+        undefined)
+      : undefined)
   );
 }
 

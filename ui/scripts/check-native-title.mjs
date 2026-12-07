@@ -94,6 +94,10 @@ const CONTENT_PROP_COMPONENTS = new Set([
   'PdfPreview',
   'TextPreview',
   'TextPreviewChunked',
+  // components/mcp-apps/third-party-app-frame.tsx: `title` is the third-party
+  // view's outer frame iframe accessible name (iframe is an exempt tag), never
+  // a tooltip.
+  'ThirdPartyAppFrame',
 ]);
 
 const EXEMPT_TAGS = new Set(['iframe']);

@@ -10,9 +10,16 @@ const state = vi.hoisted(() => ({
 vi.mock('@capacitor/core', () => ({
   Capacitor: { isNativePlatform: () => false, getPlatform: () => 'web' },
 }));
+vi.mock('@/hooks/use-sandbox', () => ({
+  usePublishedApp: () => ({ data: undefined }),
+}));
 vi.mock('@/hooks/use-projects', () => ({
   useProject: () => ({ data: state.project }),
 }));
+vi.mock('@/hooks/use-app-config', () => ({
+  useAppConfig: () => ({ data: undefined }),
+}));
+vi.mock('@/lib/plugin-ui', () => ({ getPluginUis: () => [] }));
 vi.mock('@/lib/auth', () => ({
   useAuth: (select: (s: { user: unknown }) => unknown) =>
     select({ user: state.user }),
@@ -21,7 +28,6 @@ vi.mock('./bash-tab', () => ({ BashTab: () => null }));
 vi.mock('./browser-tab', () => ({ BrowserTab: () => null }));
 vi.mock('./changes-tab', () => ({ ChangesTab: () => null }));
 vi.mock('./files-tab', () => ({ FilesTab: () => null }));
-vi.mock('./mail-tab', () => ({ MailTab: () => null }));
 
 function bashTab() {
   const view = render(

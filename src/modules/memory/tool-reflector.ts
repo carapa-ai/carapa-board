@@ -5,12 +5,17 @@ import OpenAI from 'openai';
 import {
   PROMPTS_DIR,
   REFLECTOR_CHUNK_TIMEOUT_MS,
+  REFLECTOR_PENDING_SWEEP_INTERVAL_ADJUSTED,
   REFLECTOR_PENDING_SWEEP_INTERVAL_MS,
+  REFLECTOR_PENDING_SWEEP_INTERVAL_RAW,
 } from '../../config.js';
 import { logger, serializeError } from '../../logger.js';
 import { llmComplete } from '../../lib/llm-client.js';
 import { assembleCacheableSystemPrompt } from '../../prompt-cache.js';
-import type { RuntimeSelection } from '../../lib/chat-agents.js';
+import {
+  unavailableDefaultOf,
+  type RuntimeSelection,
+} from '../../lib/chat-agents.js';
 import { chatTranscriptPath, getGroupDir } from '../../group-dir.js';
 import { getGroupByFolder } from '../../state-manager.js';
 import { getMemoryConfig } from './config.js';
@@ -183,6 +188,31 @@ function classifyLlmErrorCause(error: unknown): string {
   return 'other';
 }
 
+/** LLM failure causes that clear on their own once the endpoint is back. */
+const TRANSIENT_LLM_CAUSE = /^(connection|timeout|http_50[234])$/;
+const TRANSIENT_FAILURE_TEXT = /\bbad gateway\b|econnrefused/i;
+
+/**
+ * Whether a failed reflector chunk was caused by an unreachable or overloaded
+ * model endpoint (connection error, timeout, HTTP 502/503/504, bad gateway)
+ * rather than by the request itself. Accepts the thrown error, a
+ * `classifyReflectorChunkFailure` category or a failure detail string. Tool,
+ * lease and completion failures are never transient.
+ */
+export function isTransientReflectorFailure(failure: unknown): boolean {
+  if (failure instanceof ReflectorChunkFailure) return false;
+  if (typeof failure === 'string') {
+    const category = /^llm_error:(.+)$/.exec(failure);
+    return category
+      ? TRANSIENT_LLM_CAUSE.test(category[1]!)
+      : TRANSIENT_FAILURE_TEXT.test(failure);
+  }
+  return (
+    TRANSIENT_LLM_CAUSE.test(classifyLlmErrorCause(failure)) ||
+    TRANSIENT_FAILURE_TEXT.test(String(serializeError(failure).message))
+  );
+}
+
 /**
  * Categorise why a reflector chunk failed, by the branch that threw rather
  * than by parsing LLM output. Returns a bounded category string only (never
@@ -269,6 +299,8 @@ export interface ProcessTranscriptMemoryResult {
   runId: string;
   completed: boolean;
   error?: string;
+  /** The failure was an unreachable or overloaded model endpoint; retried with backoff. */
+  transient?: boolean;
   processedChunks: number;
   operationCount: number;
   usage: { inputTokens: number; outputTokens: number; totalTokens: number };
@@ -505,7 +537,7 @@ export async function admitTranscriptMemory(
 ): Promise<AdmittedTranscriptReflection | null> {
   if (isTaskReflectionSource(transcriptPath, options.profile)) return null;
   const config = getMemoryConfig();
-  const gateReason = observationGateReason(groupFolder);
+  const gateReason = observationGateReason(groupFolder, options);
   if (gateReason) {
     logChatReflectionSkip(groupFolder, gateReason, options.conversationId);
     return null;
@@ -1529,11 +1561,21 @@ async function runToolDrivenReflectorRangeLeased(
         await publishPreviewProgress(null);
         continue;
       }
-      // Rate limits are transient and never count toward dead-lettering.
+      // Rate limits and endpoint outages are transient: they never count
+      // toward dead-lettering, but an outage that outlasts the age cap does.
+      const transient = isTransientReflectorFailure(error);
       await failReflectorRun(run.id, leaseToken, detail, {
-        countFailure: !isRateLimitedAutomaticReflection(detail),
+        countFailure: !transient && !isRateLimitedAutomaticReflection(detail),
+        transient,
       });
-      if (await deadLetterFailingReflectorRun(run.id, groupFolder, detail)) {
+      if (
+        await deadLetterFailingReflectorRun(
+          run.id,
+          groupFolder,
+          detail,
+          transient,
+        )
+      ) {
         // Retired: report the range as finished so the queue and recovery
         // move on to later ranges instead of retrying it.
         return {
@@ -1549,6 +1591,7 @@ async function runToolDrivenReflectorRangeLeased(
         runId: run.id,
         completed: false,
         error: detail,
+        ...(transient ? { transient } : {}),
         processedChunks,
         operationCount,
         usage,
@@ -1619,28 +1662,40 @@ async function runToolDrivenReflectorRangeLeased(
 const MAX_REFLECTOR_RUN_FAILURES = 3;
 
 /**
+ * Age of a run's first transient failure (since it last made progress) beyond
+ * which a still-failing transient failure is dead-lettered anyway, so a
+ * permanently wrong endpoint cannot park a source forever.
+ */
+const MAX_TRANSIENT_REFLECTOR_RUN_AGE_MS = 24 * 60 * 60 * 1000;
+
+/**
  * Retire a live run that has failed repeatedly so a deterministic failure
- * cannot block every later range of its conversation. Returns whether it
- * was retired.
+ * cannot block every later range of its conversation. A transient failure
+ * does not count, but retires the run once its first transient failure
+ * is older than `MAX_TRANSIENT_REFLECTOR_RUN_AGE_MS`. Returns whether it was retired.
  */
 async function deadLetterFailingReflectorRun(
   runId: string,
   groupFolder: string,
   lastError: string,
+  transient = false,
 ): Promise<boolean> {
   const failed = await getReflectorRun(runId);
-  if (
-    !failed ||
-    failed.mode !== 'live' ||
-    failed.status !== 'error' ||
-    failed.failureCount < MAX_REFLECTOR_RUN_FAILURES
-  ) {
+  if (!failed || failed.mode !== 'live' || failed.status !== 'error') {
+    return false;
+  }
+  const firstTransientAt = Date.parse(failed.firstTransientFailureAt ?? '');
+  const expiredTransient =
+    transient &&
+    Number.isFinite(firstTransientAt) &&
+    Date.now() - firstTransientAt > MAX_TRANSIENT_REFLECTOR_RUN_AGE_MS;
+  if (failed.failureCount < MAX_REFLECTOR_RUN_FAILURES && !expiredTransient) {
     return false;
   }
   if (
     !(await retireReflectorRun(
       runId,
-      `dead_lettered after ${failed.failureCount} failures: ${lastError}`,
+      `dead_lettered after ${failed.failureCount} failures${expiredTransient ? ' (transient for over 24h)' : ''}: ${lastError}`,
     ))
   ) {
     return false;
@@ -1809,17 +1864,45 @@ function isRetiredPropagationRun(run: {
 const PENDING_SWEEP_MIN_AGE_MS = 10 * 60_000;
 const PENDING_SWEEP_LIMIT = 50;
 
-type ObservationGateReason =
+export type ObservationGateReason =
   | 'disabled'
+  | 'reflector_not_configured'
+  | 'reflector_provider_not_connected'
   | 'excluded_group'
   | 'observations_disabled_for_project';
 
-/** Memory disabled, group excluded, or observations disabled for the project. */
-function observationGateReason(
+/** The memory role (reflector first) whose resolved runtime needs a provider account that is not connected. */
+function pausedMemoryRole(): { role: string; provider: string | null } | null {
+  for (const role of ['reflector', 'observer']) {
+    const unavailable = unavailableDefaultOf(role);
+    if (unavailable) return { role, provider: unavailable.provider };
+  }
+  return null;
+}
+
+/**
+ * Memory disabled, no defaults.reflector for an automatic run, a memory role
+ * whose provider is not connected, group excluded, or observations disabled for
+ * the project. An explicit review brings its own runtime, so it is gated on
+ * neither defaults.reflector nor the provider accounts.
+ */
+export function observationGateReason(
   groupFolder: string,
+  options: { explicitReview?: boolean } = {},
 ): ObservationGateReason | null {
   const config = getMemoryConfig();
   if (!config.enabled) return 'disabled';
+  if (
+    !options.explicitReview &&
+    !config.reflector.llm.runtimeSelection &&
+    !config.reflector.llm.agentId
+  )
+    return 'reflector_not_configured';
+  if (!options.explicitReview) {
+    if (pausedMemoryRole()) return 'reflector_provider_not_connected';
+    // Running again: a later outage logs its warning again.
+    providerNotConnectedLogged = false;
+  }
   if (config.observer.excludeGroups.includes(groupFolder))
     return 'excluded_group';
   if (getGroupByFolder(groupFolder)?.settings?.disableObservations)
@@ -1833,6 +1916,9 @@ function isObservationGated(groupFolder: string): boolean {
 
 /** Groups whose `disabled` skip was already logged, so a flag left off logs once. */
 const disabledSkipLoggedGroups = new Set<string>();
+let reflectorNotConfiguredLogged = false;
+/** True while the provider-not-connected warning was logged for the current outage. */
+let providerNotConnectedLogged = false;
 
 /** Log why an automatic chat reflection did nothing; never logs transcript content. */
 function logChatReflectionSkip(
@@ -1843,6 +1929,29 @@ function logChatReflectionSkip(
   if (reason === 'disabled') {
     if (disabledSkipLoggedGroups.has(groupFolder)) return;
     disabledSkipLoggedGroups.add(groupFolder);
+  }
+  if (reason === 'reflector_not_configured') {
+    if (reflectorNotConfiguredLogged) return;
+    reflectorNotConfiguredLogged = true;
+    logger.warn(
+      { skip_reason: reason },
+      'Automatic memory is on but defaults.reflector is not set; skipped',
+    );
+    return;
+  }
+  if (reason === 'reflector_provider_not_connected') {
+    if (providerNotConnectedLogged) return;
+    providerNotConnectedLogged = true;
+    const paused = pausedMemoryRole();
+    logger.warn(
+      {
+        skip_reason: reason,
+        role: paused?.role,
+        provider: paused?.provider ?? null,
+      },
+      'Automatic memory is paused: the provider that serves the memory model is not connected; skipped',
+    );
+    return;
   }
   logger.info(
     {
@@ -2150,6 +2259,15 @@ export function startPendingReflectorSweep(
   intervalMs = REFLECTOR_PENDING_SWEEP_INTERVAL_MS,
 ): () => void {
   if (intervalMs <= 0) return () => {};
+  if (REFLECTOR_PENDING_SWEEP_INTERVAL_ADJUSTED) {
+    logger.warn(
+      {
+        configured: REFLECTOR_PENDING_SWEEP_INTERVAL_RAW,
+        effectiveMs: intervalMs,
+      },
+      'REFLECTOR_PENDING_SWEEP_INTERVAL_MS exceeds the 2147483647 ms setInterval maximum — using the effective value',
+    );
+  }
   let running = false;
   const timer = setInterval(() => {
     if (running) return;
@@ -2315,7 +2433,7 @@ async function runTranscriptMemory(
     ? { ...options, onLiveProcessingStarted: liveConversationNaming }
     : options;
 
-  const gateReason = observationGateReason(groupFolder);
+  const gateReason = observationGateReason(groupFolder, options);
   if (gateReason) {
     if ((options.mode ?? 'live') === 'live' && !options.explicitReview)
       logChatReflectionSkip(groupFolder, gateReason, options.conversationId);

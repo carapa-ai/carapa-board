@@ -1,12 +1,16 @@
 import {
   forwardRef,
+  useCallback,
   useEffect,
   useImperativeHandle,
   useMemo,
   useRef,
+  useState,
 } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Capacitor } from '@capacitor/core';
+import i18next from 'i18next';
+import { useTranslation } from 'react-i18next';
 import {
   Bell,
   BellOff,
@@ -19,6 +23,8 @@ import {
 } from 'lucide-react';
 import { Select, SelectItem } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
+import { Tooltip } from '@/components/ui/tooltip';
+import { MicLevelMeter } from '@/components/chat/mic-level-meter';
 import {
   ListeningLanguagePicker,
   useSpeechLanguageOptions,
@@ -31,7 +37,6 @@ import {
   leavePersonaLiveMode,
   setPersonaLiveMode,
   startPersonaLiveQueueItem,
-  stopChatAgent,
   type PersonaLiveQueueSnapshot,
   type RuntimeSelection,
 } from '@/lib/api';
@@ -40,14 +45,12 @@ import {
   enqueueNativeSpeech,
 } from '@/lib/push-bridge';
 import { queryKeys } from '@/lib/query-keys';
+import { stopChatRun } from '@/lib/stop-chat-run';
 import { useProjects } from '@/hooks/use-projects';
 import { useStore } from '@/store';
 import { cn } from '@/lib/utils';
-import {
-  metadataFromConversation,
-  PERSONA_LIVE_MODE_HINT,
-  resolveLiveModeKind,
-} from '@/lib/live-mode';
+import { uiLocale } from '@/lib/i18n';
+import { metadataFromConversation, resolveLiveModeKind } from '@/lib/live-mode';
 import { patchPersonaLiveModeStatus } from '@/lib/live-mode-query';
 import { useLiveVoice } from '@/hooks/use-live-voice';
 import {
@@ -139,29 +142,26 @@ export interface LiveModePanelHandle {
   start: (kind?: 'personas' | 'work') => void;
 }
 
-const LISTENING_ENGINES = {
-  server: 'CarapaBoard transcription',
-  whisper: 'Whisper on this device',
-  system: 'Android recognizer',
-} as const;
-
 /** "Listening in Romanian · Android recognizer" (or auto-detect). */
 function listeningDescription(listening: {
-  engine: keyof typeof LISTENING_ENGINES;
+  engine: 'server' | 'whisper' | 'system';
   language: string;
 }): string {
-  let language = 'auto-detected language';
+  let language = i18next.t('chat-parts:liveMode.autoDetected');
   if (listening.language !== 'auto') {
     try {
       language =
-        new Intl.DisplayNames(['en'], { type: 'language' }).of(
+        new Intl.DisplayNames([uiLocale()], { type: 'language' }).of(
           listening.language,
         ) ?? listening.language;
     } catch {
       language = listening.language;
     }
   }
-  return `Listening in ${language} · ${LISTENING_ENGINES[listening.engine]}`;
+  return i18next.t('chat-parts:liveMode.listeningIn', {
+    language,
+    engine: i18next.t(`chat-parts:liveMode.engine.${listening.engine}`),
+  });
 }
 
 export const LiveModePanel = forwardRef<
@@ -183,6 +183,7 @@ export const LiveModePanel = forwardRef<
   },
   ref,
 ) {
+  const { t } = useTranslation(['chat-parts', 'chat']);
   const { data: projects = [] } = useProjects();
   const queryClient = useQueryClient();
   const localEnabled = useStore((s) => s.liveModeEnabled);
@@ -234,6 +235,7 @@ export const LiveModePanel = forwardRef<
   const setChosenLanguage = useStore((s) => s.setLiveModeLanguage);
   const languageOptions = useSpeechLanguageOptions();
   const microphoneMuted = !microphoneEnabled;
+  const echoGuardHint = t('liveMode.echoGuard');
   const speech = useLiveSpeech();
   const announceCompletions = speech.announceCompletions;
   useEffect(() => {
@@ -302,11 +304,37 @@ export const LiveModePanel = forwardRef<
       liveModeKind,
     });
   };
+  // Level meter: the level goes through a ref so audio frames do not render
+  // the panel; the echo-guard state is set only when it changes.
+  const micLevelRef = useRef(0);
+  const setMicLevel = useCallback((rms: number) => {
+    micLevelRef.current = rms;
+  }, []);
+  const [echoGuard, setEchoGuard] = useState(false);
   const voice = useLiveVoice(
     (locallyOwned || draftListening) && microphoneEnabled,
     submitTranscript,
-    { suppressReplyEcho: true, reconnect: true, language: chosenLanguage },
+    {
+      suppressReplyEcho: true,
+      reconnect: true,
+      language: chosenLanguage,
+      onLevel: setMicLevel,
+      onEchoGuard: setEchoGuard,
+    },
   );
+  // The capture is running: not starting or retrying, and not dead. Transient
+  // statuses (no-speech, empty, a recoverable error) keep it running.
+  const micMetered =
+    (locallyOwned || draftListening) &&
+    microphoneEnabled &&
+    voice.capturing &&
+    voice.status !== 'initializing' &&
+    voice.status !== 'reconnecting';
+  useEffect(() => {
+    if (micMetered) return;
+    micLevelRef.current = 0;
+    setEchoGuard(false);
+  }, [micMetered]);
   useEffect(() => {
     const playbackConversationId =
       enabled && activeConversationId
@@ -450,7 +478,7 @@ export const LiveModePanel = forwardRef<
         try {
           if (localEnabled && focusedId && focusedProjectId) {
             await Promise.all([
-              stopChatAgent(focusedProjectId, focusedId).catch(() => undefined),
+              stopChatRun(focusedProjectId, focusedId).catch(() => undefined),
               setPersonaLiveMode(
                 focusedProjectId,
                 focusedId,
@@ -484,12 +512,12 @@ export const LiveModePanel = forwardRef<
       void cutOffLiveSpeech();
       if (locallyOwned) {
         try {
-          await stopChatAgent(projectId, activeConversationId);
+          await stopChatRun(projectId, activeConversationId);
         } catch {
           return;
         }
       } else {
-        await stopChatAgent(projectId, activeConversationId).catch(
+        await stopChatRun(projectId, activeConversationId).catch(
           () => undefined,
         );
       }
@@ -506,7 +534,7 @@ export const LiveModePanel = forwardRef<
         focusedProjectId
       ) {
         await Promise.all([
-          stopChatAgent(focusedProjectId, focusedId).catch(() => undefined),
+          stopChatRun(focusedProjectId, focusedId).catch(() => undefined),
           setPersonaLiveMode(
             focusedProjectId,
             focusedId,
@@ -686,7 +714,7 @@ export const LiveModePanel = forwardRef<
   return (
     <div
       data-testid="live-mode-composer-controls"
-      className="rounded-xl border border-border bg-muted/20 px-2 py-1.5 sm:px-3 sm:py-2"
+      className="@container rounded-xl border border-border bg-muted/20 px-2 py-1.5 sm:px-3 sm:py-2"
     >
       <div className="flex flex-row flex-nowrap items-center gap-1.5 sm:flex-wrap sm:gap-2 lg:flex-nowrap">
         <Button
@@ -694,7 +722,9 @@ export const LiveModePanel = forwardRef<
           size="sm"
           variant={enabled ? 'destructive' : 'outline'}
           className="w-auto shrink-0 gap-1.5"
-          aria-label={enabled ? 'Stop Live Mode' : 'Start Live Mode'}
+          aria-label={
+            enabled ? t('liveMode.stopLabel') : t('liveMode.startLabel')
+          }
           disabled={!activeConversationId && !allowDraftStart}
           onClick={() => {
             void toggleLiveMode();
@@ -705,11 +735,18 @@ export const LiveModePanel = forwardRef<
           ) : (
             <Radio className={cn('size-3.5', enabled && 'animate-pulse')} />
           )}{' '}
-          {enabled ? 'Stop Live Mode' : 'Live Mode'}
+          {enabled ? (
+            <>
+              {t('liveMode.stop')}
+              <span className="max-sm:sr-only">{t('liveMode.stopSuffix')}</span>
+            </>
+          ) : (
+            t('liveMode.title')
+          )}
         </Button>
         <Select
           data-ui="live-mode-kind"
-          aria-label="Live Mode speech policy"
+          aria-label={t('liveMode.policy')}
           compact
           className={cn(
             'min-w-0 flex-1 sm:flex-initial',
@@ -725,26 +762,26 @@ export const LiveModePanel = forwardRef<
           }}
         >
           <SelectItem value="personas" disabled={!personaDriven}>
-            Persona · full replies
+            {t('liveMode.personaPolicy')}
           </SelectItem>
-          <SelectItem value="work">Work · short narration</SelectItem>
+          <SelectItem value="work">{t('liveMode.workPolicy')}</SelectItem>
         </Select>
         {!personaDriven && (
           <span
             data-ui="live-mode-persona-hint"
             className="min-w-0 truncate text-xs text-muted-foreground"
           >
-            {PERSONA_LIVE_MODE_HINT}
+            {t('chat:composer.add.liveModePersonaHint')}
           </span>
         )}
         {enabled && !activeConversationId && (
           <span className="min-w-0 truncate text-xs text-muted-foreground">
-            Starts with the first message
+            {t('liveMode.startsWithFirst')}
           </span>
         )}
         {enabled && activeConversationId && !locallyOwned && (
           <span className="min-w-0 truncate text-xs text-muted-foreground">
-            Live Mode active on another device
+            {t('liveMode.otherDevice')}
           </span>
         )}
         {(locallyOwned || draftListening) && (
@@ -755,17 +792,39 @@ export const LiveModePanel = forwardRef<
             {microphoneEnabled && voice.listening && (
               <ListeningLanguagePicker
                 dataUi="live-mode-listening-language"
+                compactBelowMd
                 selectDataUi="live-mode-language-select"
                 data-engine={voice.listening.engine}
                 language={voice.listening.language}
                 value={chosenLanguage ?? ''}
                 options={languageOptions}
-                title={`${listeningDescription(voice.listening)} · change for this chat`}
-                ariaLabel={`${listeningDescription(voice.listening)}. Speech language for this chat`}
+                title={t('liveMode.listeningTitle', {
+                  description: listeningDescription(voice.listening),
+                })}
+                ariaLabel={t('liveMode.listeningAria', {
+                  description: listeningDescription(voice.listening),
+                })}
                 onChange={(code) =>
                   setChosenLanguage(microphoneKey, code || null)
                 }
               />
+            )}
+            {micMetered && (
+              // A function keeps the tooltip mounted (the meter canvas must not
+              // remount, which would clear its bars) while it is empty.
+              <Tooltip
+                content={() => (echoGuard ? echoGuardHint : null)}
+                redundant={false}
+              >
+                <span className="inline-flex">
+                  <MicLevelMeter
+                    levelRef={micLevelRef}
+                    dataUi="live-mode-mic-level"
+                    dimmed={echoGuard}
+                    canvasClassName="h-5 w-8 min-w-8 sm:w-12"
+                  />
+                </span>
+              </Tooltip>
             )}
             <Button
               type="button"
@@ -779,12 +838,14 @@ export const LiveModePanel = forwardRef<
               )}
               aria-label={
                 microphoneEnabled
-                  ? 'Mute Live Mode microphone'
-                  : 'Unmute Live Mode microphone'
+                  ? t('liveMode.muteMicLabel')
+                  : t('liveMode.unmuteMicLabel')
               }
               aria-pressed={microphoneEnabled}
               title={
-                microphoneEnabled ? 'Mute microphone' : 'Unmute microphone'
+                microphoneEnabled
+                  ? t('liveMode.muteMic')
+                  : t('liveMode.unmuteMic')
               }
               onClick={() =>
                 setMicrophoneEnabled(microphoneKey, !microphoneEnabled)
@@ -810,11 +871,15 @@ export const LiveModePanel = forwardRef<
                   )}
                   aria-label={
                     speech.muted
-                      ? 'Unmute Live Mode speech'
-                      : 'Mute Live Mode speech'
+                      ? t('liveMode.unmuteSpeechLabel')
+                      : t('liveMode.muteSpeechLabel')
                   }
                   aria-pressed={!speech.muted}
-                  title={speech.muted ? 'Unmute speech' : 'Mute speech'}
+                  title={
+                    speech.muted
+                      ? t('liveMode.unmuteSpeech')
+                      : t('liveMode.muteSpeech')
+                  }
                   onClick={() => setLiveSpeechMuted(!speech.muted)}
                 >
                   {speech.muted ? (
@@ -835,14 +900,14 @@ export const LiveModePanel = forwardRef<
                   )}
                   aria-label={
                     announceCompletions
-                      ? 'Disable background completion announcements'
-                      : 'Announce background completion'
+                      ? t('liveMode.announceOff')
+                      : t('liveMode.announceOn')
                   }
                   aria-pressed={announceCompletions}
                   title={
                     announceCompletions
-                      ? 'Disable background completion announcements'
-                      : 'Announce background completion'
+                      ? t('liveMode.announceOff')
+                      : t('liveMode.announceOn')
                   }
                   onClick={() => {
                     setLiveCompletionAnnouncements(!announceCompletions);
@@ -863,17 +928,31 @@ export const LiveModePanel = forwardRef<
             type="button"
             data-ui="live-mode-enable-audio"
             className="text-left text-[11px] text-primary underline"
-            title="Allow this device to play Live Mode speech"
+            title={t('liveMode.enableAudioTitle')}
             onClick={retryBlockedLiveSpeech}
           >
-            Enable audio
+            {t('liveMode.enableAudio')}
           </button>
         )}
       </div>
       {(locallyOwned || draftListening) && (
-        <span role="status" className="sr-only" aria-label="Live audio state">
-          Microphone {microphoneMuted ? 'off' : voice.status}. Speech{' '}
-          {speech.error ? `error: ${speech.error}` : speech.status}.
+        <span
+          role="status"
+          className="sr-only"
+          aria-label={t('liveMode.audioState')}
+        >
+          {t('liveMode.audioSummary', {
+            mic: microphoneMuted
+              ? t('liveMode.off')
+              : t(`liveMode.voiceStatus.${voice.status}`),
+            echo:
+              micMetered && echoGuard
+                ? t('liveMode.echoNote', { hint: echoGuardHint })
+                : '',
+            speech: speech.error
+              ? t('liveMode.speechError', { error: speech.error })
+              : t(`liveMode.speechStatus.${speech.status}`),
+          })}
         </span>
       )}
     </div>

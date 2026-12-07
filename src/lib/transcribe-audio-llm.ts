@@ -1,4 +1,5 @@
-import type { ChatAgentOption } from '../lib/chat-agents.js';
+import { directRuntimeBaseUrl, type ChatAgentOption } from './chat-agents.js';
+import { openAiErrorBodyFetch } from './openai-error-body.js';
 import {
   prepareAudioBufferForLlm,
   ollamaAudioExtraBody,
@@ -38,7 +39,8 @@ export async function transcribeAudioWithAgent(
   agentConfig: ChatAgentOption,
   options?: { prompt?: string; filename?: string },
 ): Promise<string> {
-  if (!agentConfig.baseUrl) {
+  const baseUrl = directRuntimeBaseUrl(agentConfig);
+  if (!baseUrl) {
     throw new Error(
       `Agent "${agentConfig.id}" has no baseUrl for audio transcription`,
     );
@@ -61,16 +63,13 @@ export async function transcribeAudioWithAgent(
 
   const prompt = options?.prompt ?? MEETING_TRANSCRIBE_PROMPT;
   const extra = ollamaAudioExtraBody(
-    agentConfig.baseUrl,
+    baseUrl,
     transcriptionExtraBody(agentConfig),
   );
 
-  if (
-    agentConfig.apiFormat === 'ollama' ||
-    isOllamaBackend(agentConfig.baseUrl)
-  ) {
+  if (agentConfig.apiFormat === 'ollama' || isOllamaBackend(baseUrl)) {
     const text = await ollamaNativeChat({
-      baseUrl: agentConfig.baseUrl,
+      baseUrl,
       model,
       messages: [
         {
@@ -97,7 +96,8 @@ export async function transcribeAudioWithAgent(
   const OpenAI = (await import('openai')).default;
   const openai = new OpenAI({
     apiKey: agentConfig.apiKey || 'sk-no-key-required',
-    baseURL: agentConfig.baseUrl,
+    baseURL: baseUrl,
+    fetch: openAiErrorBodyFetch(),
   });
 
   // Build params as `any` so the OpenAI SDK's strict overload types don't

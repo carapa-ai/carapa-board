@@ -2,7 +2,7 @@ import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
 import { logger } from '../../logger.js';
-import { getTranscriber } from '../whisper/index.js';
+import { getTranscriber } from '../../lib/transcription.js';
 import {
   LIVE_STT_API_URL,
   LIVE_STT_FINAL_TIMEOUT_MS,

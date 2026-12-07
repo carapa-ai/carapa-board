@@ -490,7 +490,12 @@ class ProjectReplica {
     let count = 0;
     let readError = false;
     const walk = (dir: PinnedDir, rel: string, depth: number) => {
-      if (depth > MAX_DEPTH || count >= MAX_FILES) return;
+      if (depth > MAX_DEPTH) {
+        // Truncated: entries below this depth are unknown, not deleted.
+        readError = true;
+        return;
+      }
+      if (count >= MAX_FILES) return;
       let entries: fs.Dirent[];
       try {
         entries = readdirAtSync(dir, undefined, { withFileTypes: true }) ?? [];
@@ -525,7 +530,7 @@ class ProjectReplica {
           }
           continue;
         }
-        if (!entry.isFile() || entry.name.includes('.replica-')) continue;
+        if (!entry.isFile()) continue;
         let st: fs.Stats;
         try {
           const found = lstatAtSync(dir, entry.name);

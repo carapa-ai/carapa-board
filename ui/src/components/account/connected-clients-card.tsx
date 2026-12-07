@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Loader2, PlugZap } from 'lucide-react';
 import { toast } from 'sonner';
@@ -6,35 +8,41 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardTitle } from '@/components/ui/card';
 import { EditGrantDialog } from '@/components/account/edit-grant-dialog';
 import { fetchOAuthGrants, revokeOAuthGrant, type OAuthGrant } from '@/lib/api';
-import {
-  describeOAuthAccess,
-  describeOAuthTarget,
-  oauthResourcePath,
-} from '@/lib/oauth-display';
+import { describeOAuthTarget, oauthResourcePath } from '@/lib/oauth-display';
+import { uiLocale } from '@/lib/i18n';
 
 const GRANTS_KEY = ['oauth', 'grants'] as const;
 
 /** One line: "3 projects, 1 read & write: A, B, C" (full list in the tooltip). */
-function describeGrantTargets(targets: OAuthGrant['targets']): string {
+function describeGrantTargets(
+  t: TFunction<'account-preferences'>,
+  targets: OAuthGrant['targets'],
+): string {
   const writable = targets.filter((target) => target.access === 'write').length;
   const access =
     writable === 0
-      ? 'read-only'
+      ? t('clients.targets.readOnly')
       : writable === targets.length
-        ? 'read & write'
-        : `${writable} read & write`;
-  const names = targets
-    .map((target) => describeOAuthTarget(target, target.name))
-    .join(', ');
-  const count = `${targets.length} project${targets.length === 1 ? '' : 's'}`;
-  return `${count}, ${access}: ${names}`;
+        ? t('clients.targets.readWrite')
+        : t('clients.targets.someReadWrite', { count: writable });
+  const names = targets.map((target) => describeTarget(t, target)).join(', ');
+  const projects = t('clients.targets.projects', { count: targets.length });
+  return t('clients.targets.summary', { projects, access, names });
 }
 
-function formatDate(iso: string | null): string {
-  return iso ? new Date(iso).toLocaleString() : 'Never';
+function describeTarget(
+  t: TFunction<'account-preferences'>,
+  target: OAuthGrant['targets'][number],
+): string {
+  return describeOAuthTarget(target, target.name, (label) =>
+    t('clients.mainWorkspace', { name: label }),
+  );
 }
 
 export function ConnectedClientsCard() {
+  const { t } = useTranslation('account-preferences');
+  const formatDate = (iso: string | null): string =>
+    iso ? new Date(iso).toLocaleString(uiLocale()) : t('clients.never');
   const queryClient = useQueryClient();
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [editing, setEditing] = useState<OAuthGrant | null>(null);
@@ -52,10 +60,10 @@ export function ConnectedClientsCard() {
         current?.filter((grant) => grant.id !== grantId),
       );
       setConfirmingId(null);
-      toast.success('Access revoked');
+      toast.success(t('clients.revoked'));
     },
     onError: (err: any) => {
-      toast.error(err?.message ?? 'Failed to revoke access');
+      toast.error(err?.message ?? t('clients.revokeFailed'));
     },
   });
 
@@ -64,18 +72,19 @@ export function ConnectedClientsCard() {
   return (
     <Card data-ui="connected-mcp-clients">
       <CardContent className="p-6 space-y-4">
-        <CardTitle className="text-base">Connected MCP clients</CardTitle>
+        <CardTitle className="text-base">{t('clients.title')}</CardTitle>
 
         {isLoading ? (
           <p className="flex items-center gap-2 text-sm text-muted-foreground">
             <Loader2 className="size-4 animate-spin" />
-            Loading connected clients…
+            {t('clients.loading')}
           </p>
         ) : error ? (
           <div className="space-y-3">
             <p className="text-sm text-destructive">
-              Failed to load connected clients:{' '}
-              {(error as any)?.message ?? 'Unknown error'}
+              {t('clients.loadFailed', {
+                message: (error as any)?.message ?? t('clients.unknownError'),
+              })}
             </p>
             <Button
               variant="outline"
@@ -83,14 +92,11 @@ export function ConnectedClientsCard() {
               onClick={() => refetch()}
               disabled={isFetching}
             >
-              {isFetching ? 'Retrying…' : 'Retry'}
+              {isFetching ? t('clients.retrying') : t('common:retry')}
             </Button>
           </div>
         ) : grants.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            No remote MCP clients are connected. Clients you approve through the
-            sign-in page appear here.
-          </p>
+          <p className="text-sm text-muted-foreground">{t('clients.empty')}</p>
         ) : (
           grants.map((grant) => (
             <div
@@ -112,19 +118,21 @@ export function ConnectedClientsCard() {
                   title={grant.targets
                     .map(
                       (target) =>
-                        `${describeOAuthTarget(target, target.name)} (${describeOAuthAccess(target.access)})`,
+                        `${describeTarget(t, target)} (${t(`clients.access.${target.access}`)})`,
                     )
                     .join('\n')}
                 >
-                  {describeGrantTargets(grant.targets)}
+                  {describeGrantTargets(t, grant.targets)}
                 </p>
                 <p className="truncate text-xs text-muted-foreground">
                   {oauthResourcePath(grant.resource)}
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  Created {formatDate(grant.createdAt)} · Last used{' '}
-                  {formatDate(grant.lastUsedAt)} · Expires{' '}
-                  {formatDate(grant.expiresAt)}
+                  {t('clients.dates', {
+                    created: formatDate(grant.createdAt),
+                    lastUsed: formatDate(grant.lastUsedAt),
+                    expires: formatDate(grant.expiresAt),
+                  })}
                 </p>
               </div>
 
@@ -136,7 +144,9 @@ export function ConnectedClientsCard() {
                     disabled={revokeMutation.isPending}
                     onClick={() => revokeMutation.mutate(grant.id)}
                   >
-                    {revokeMutation.isPending ? 'Revoking…' : 'Confirm revoke'}
+                    {revokeMutation.isPending
+                      ? t('clients.revoking')
+                      : t('clients.confirmRevoke')}
                   </Button>
                   <Button
                     variant="ghost"
@@ -144,7 +154,7 @@ export function ConnectedClientsCard() {
                     disabled={revokeMutation.isPending}
                     onClick={() => setConfirmingId(null)}
                   >
-                    Cancel
+                    {t('common:cancel')}
                   </Button>
                 </div>
               ) : (
@@ -154,14 +164,14 @@ export function ConnectedClientsCard() {
                     size="sm"
                     onClick={() => setEditing(grant)}
                   >
-                    Edit
+                    {t('common:edit')}
                   </Button>
                   <Button
                     variant="outline"
                     size="sm"
                     onClick={() => setConfirmingId(grant.id)}
                   >
-                    Revoke
+                    {t('clients.revoke')}
                   </Button>
                 </div>
               )}
@@ -170,8 +180,7 @@ export function ConnectedClientsCard() {
         )}
 
         <p className="border-t pt-2 text-xs text-muted-foreground">
-          Revoking signs the client out immediately; it must ask for access
-          again to reconnect.
+          {t('clients.footer')}
         </p>
       </CardContent>
       <EditGrantDialog

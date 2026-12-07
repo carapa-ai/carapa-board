@@ -10,6 +10,10 @@ import {
   getOpenFileContext,
   publishOpenFileContext,
 } from '@/lib/open-file-context';
+import { initI18n } from '@/lib/i18n';
+
+// The harness bypasses main.tsx, so pin the English translations here.
+initI18n('en');
 
 const files: Record<
   string,

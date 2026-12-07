@@ -98,7 +98,10 @@ bun scripts/import-native-conversations.ts \
 
 When a native session contains a trustworthy working directory, the importer
 matches it against registered repositories. It uses an exact match first, then
-the longest matching repository path.
+the longest matching repository path. A parent project without a repository
+location is matched by its shared workspace host directory
+(`sharedWorkspaceHostLocation`, Sandbox tab); sessions under neither need a
+`cwd:` mapping.
 
 Sessions are not guessed into a project. Unresolved or ambiguous sessions are
 skipped and their mapping keys are printed in the dry-run report. Add those
@@ -243,7 +246,7 @@ admitted to the live reflector: the importer only writes a durable pending row
 for the appended byte range (the whole transcript for a first import), and the
 running Board's periodic sweep processes it within minutes. Only the
 conversation's own project is affected, and the project's memory settings
-(`disableObservations`, `observer.excludeGroups`, `ENABLE_MEMORY_REFLECTOR`) and privacy
+(`disableObservations`, `observer.excludeGroups`, `ENABLE_MEMORY_REFLECTOR`, on by default; the row is skipped with one warning per start while `defaults.reflector` is unset) and privacy
 routing still apply when the Board processes the row. Without `--apply`,
 `--reflect` only reports how many sessions would be admitted (`reflect.wouldAdmit`).
 Older history keeps the reviewed path below: after
@@ -605,6 +608,10 @@ changing the stored representation:
   deleting an already existing import or an identical pair recovered from an
   interrupted attempt. Only files created by that attempt are removed, and a
   cleanup error is logged rather than swallowed.
+- Deleting an imported conversation in CarapaBoard erases its transcript
+  (live and archived copies) and the imported V1 pairs of its runs under the
+  project's `session-transcripts/` directory, including their members in the
+  weekly `session-transcripts/archive/*.tar.gz` bundles.
 - One failing session is counted as `failed` and does not stop later sessions.
 - `--reflect` writes admission rows only together with `--apply`, only for the
   imported conversation's own project, and only for a transcript inside that

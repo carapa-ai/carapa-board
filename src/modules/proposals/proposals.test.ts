@@ -662,15 +662,26 @@ describe('merge approvals', () => {
   ) {
     const notices: string[] = [];
     const merged: Array<{ approved: boolean }> = [];
+    const claims = new Map<string, AbortController>();
     const retry = {
       getRuns: async () => [],
       stillParked: async () => true,
+      claimExecution: (t: Task) => {
+        if (claims.has(t.id)) return null;
+        const claim = new AbortController();
+        claims.set(t.id, claim);
+        return claim;
+      },
+      releaseExecution: (t: Task, claim: AbortController) => {
+        if (claims.get(t.id) === claim) claims.delete(t.id);
+      },
       appendNotice: (_task: Task, content: string) => notices.push(content),
       mergeTaskBranchWithResolution: mock(async (t: Task) => {
         merged.push({ approved: await hasAppliedMergeApproval(t.id, HEAD) });
         return mergeResult;
       }),
       completeApprovedMerge: mock(async () => true),
+      drainProjectQueue: async () => {},
       logger: { debug() {}, info() {}, warn() {} },
     } as unknown as MergeRetryDependencies;
     const deps: MergeDecisionDependencies = {

@@ -1,5 +1,5 @@
 import * as mcpClient from './lib/mcp-client.js';
-import * as wsEvents from './modules/objectives/ws-events.js';
+import * as wsEvents from './ws-events.js';
 import * as taskExecutor from './modules/kanban/task-executor.js';
 import * as kanbanDb from './modules/kanban/db-kanban.js';
 import { createTask, getTasksByProject } from './modules/kanban/db-kanban.js';

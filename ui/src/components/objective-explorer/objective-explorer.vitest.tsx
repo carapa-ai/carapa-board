@@ -14,6 +14,10 @@ const projectState = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/api', () => api);
+vi.mock('@/hooks/use-app-config', () => ({
+  useAppConfig: () => ({ data: undefined }),
+}));
+vi.mock('@/lib/plugin-ui', () => ({ getPluginUis: () => [] }));
 vi.mock('@/hooks/use-projects', () => ({
   useProject: () => ({ data: projectState.data }),
 }));

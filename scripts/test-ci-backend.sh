@@ -36,7 +36,8 @@ if (($# == 0)); then
 fi
 
 # Discover once, sort for reproducibility, and then assign by index. Round
-# robin keeps shard file counts within one while batching many files per Bun.
+# robin keeps shard file counts within one while batching many files per Bun;
+# ci_heavy_ordinary_test_files are dealt first to balance shard wall time.
 test_files=()
 while IFS= read -r -d '' test_file; do
   test_file="${test_file#./}"
@@ -66,12 +67,41 @@ else
   mkdir -p "$log_dir"
 fi
 
+# Deal the known heavy suites first in a snake order (0..n-1, n-1..0, ...) so
+# the slowest ones land on different shards and pair with the lightest ones.
+declare -A heavy_index=()
+for heavy_position in "${!ci_heavy_ordinary_test_files[@]}"; do
+  heavy_index["${ci_heavy_ordinary_test_files[$heavy_position]}"]="$heavy_position"
+done
+declare -a shard_assignment=()
+rest_files=()
+for test_file in "${test_files[@]}"; do
+  if [[ -n "${heavy_index[$test_file]:-}" ]]; then
+    heavy_position="${heavy_index[$test_file]}"
+    shard_assignment[heavy_position]="$test_file"
+  else
+    rest_files+=("$test_file")
+  fi
+done
+declare -a shard_members=()
+heavy_dealt=0
+for test_file in "${shard_assignment[@]}"; do
+  round=$((heavy_dealt / shard_count))
+  position=$((heavy_dealt % shard_count))
+  shard=$((round % 2 == 0 ? position : shard_count - 1 - position))
+  shard_members[shard]+="$test_file"$'\n'
+  heavy_dealt=$((heavy_dealt + 1))
+done
+for ((index = 0; index < ${#rest_files[@]}; index++)); do
+  shard_members[index % shard_count]+="${rest_files[$index]}"$'\n'
+done
+
 pids=()
 for ((shard = 0; shard < shard_count; shard++)); do
   shard_files=()
-  for ((index = shard; index < ${#test_files[@]}; index += shard_count)); do
-    shard_files+=("${test_files[$index]}")
-  done
+  while IFS= read -r test_file; do
+    [[ -n "$test_file" ]] && shard_files+=("$test_file")
+  done <<<"${shard_members[$shard]:-}"
   ((${#shard_files[@]} > 0)) || continue
   LOG_LEVEL=silent bun test --no-env-file --timeout 30000 --only-failures "${shard_files[@]}" \
     >"$log_dir/shard-$((shard + 1)).log" 2>&1 &

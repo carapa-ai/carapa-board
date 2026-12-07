@@ -7,17 +7,18 @@ Optional audio transcription module. Converts voice messages (from WhatsApp or o
 ## How it works
 
 - Enabled when `WHISPER_API_KEY` (or its secret file) or an explicit `WHISPER_API_URL` is configured
-- On init, registers a `Transcriber` function via the `transcriber` singleton in `index.ts`
+- On init, registers its `Transcriber` with `setTranscriber()` (and clears it with `setTranscriber(null)` on shutdown). The registry (`getTranscriber()`, `Transcriber`, `TranscribeOptions`) lives in core: `src/lib/transcription.ts`
 - Core code (`src/lib/media-processor.ts`, live voice and `src/routes/meetings.ts`) calls `getTranscriber()` — returns `null` when disabled, the transcription function when enabled
+- The six `WHISPER_*` settings are shared speech settings owned by core (`src/lib/whisper-config.ts`)
+- The module reaches core only through `src/modules/host/transcription.ts`
 - Integration pattern: **singleton getter**
 
 ## Files
 
-| File             | Purpose                                                                      |
-| ---------------- | ---------------------------------------------------------------------------- |
-| `index.ts`       | `CarapaModule` implementation — sets/clears the transcriber singleton        |
-| `config.ts`      | Reads `WHISPER_API_URL`, `WHISPER_MODEL`, `WHISPER_API_KEY` from env/secrets |
-| `transcriber.ts` | Actual HTTP call to the Whisper API endpoint                                 |
+| File             | Purpose                                                                  |
+| ---------------- | ------------------------------------------------------------------------ |
+| `index.ts`       | `CarapaModule` implementation — registers/clears the transcriber in core |
+| `transcriber.ts` | Actual HTTP call to the Whisper API endpoint                             |
 
 ## Environment variables
 

@@ -27,6 +27,7 @@ fs.writeFileSync(
 );
 process.env.FCM_PROJECT_ID = 'test-project';
 process.env.FCM_SERVICE_ACCOUNT_PATH = saPath;
+process.env.WEB_PUSH_SUBJECT = '';
 
 const { sendPing } = await import('./fcm-sender.js');
 
@@ -130,5 +131,21 @@ describe('fcm-sender body deadline', () => {
       stale: ['dev1'],
       failed: [],
     });
+  });
+
+  test('Web Push off: web rows are failed and kept, Firebase rows still sent', async () => {
+    stubFetch((url) =>
+      url.includes('token.test')
+        ? tokenOk()
+        : new Response('{}', { status: 200 }),
+    );
+    expect(
+      await sendPing(
+        [...TOKENS, { device_id: 'web1', token: 'sub', platform: 'web' }],
+        'ref1',
+        'ping',
+        { user_id: 'u1' },
+      ),
+    ).toEqual({ delivered: ['dev1'], stale: [], failed: ['web1'] });
   });
 });

@@ -1,6 +1,16 @@
 import { z } from 'zod';
 import { ToolDefinition } from '../tools/types.js';
 import {
+  LANES_ARCHIVED_TASK_IDS_META_KEY,
+  LANES_STAGES_META_KEY,
+  LANES_STAGE_ORDER_META_KEY,
+  LANES_STAGE_TOTALS_META_KEY,
+  LANES_TASK_PROJECTS_META_KEY,
+  LANES_PROJECT_STAGES_META_KEY,
+  LANES_VIEW_MODEL_HINT,
+} from '../../mcp/apps/lanes-view.js';
+import { INT4_MAX, INT4_MIN, TASK_PRIORITY_ERROR } from './task-priority.js';
+import {
   getTask,
   findTasksByIdSuffix,
   getAllTasks,
@@ -53,17 +63,18 @@ import {
   queueDeploy,
   requestDurableTaskStageHandoff,
   isTaskExecutionClaimed,
+  isTaskStageMoveProtected,
   isTaskRunning,
   stopTask,
   withStageVariantWriteLock,
 } from './task-executor.js';
-import { broadcast } from '../objectives/ws-events.js';
+import { broadcast } from '../../ws-events.js';
 import {
   loadTaskExecutionMarkers,
   presentTaskExecution,
 } from './task-phase.js';
 import { readTaskMessages } from '../transcripts/transcript-store.js';
-import type { TaskMessage } from './types.js';
+import type { StageDefinition, StageType, TaskMessage } from './types.js';
 import type { ActiveRun } from './execution/types.js';
 import { logger } from '../../logger.js';
 import { normalizeTaskId } from '../tools/utils.js';
@@ -76,8 +87,26 @@ import {
   pipelineOwnedValuesDenial,
 } from './pipeline-owned-values.js';
 import { MERGE_APPROVAL_REQUIRED_PREFIX } from './task/merge-risk-gate.js';
+import {
+  MERGE_REQUEST_FAILED_PREFIX,
+  MERGE_REQUEST_WAITING_PREFIX,
+} from './task/merge-request-notices.js';
 import { warnOnUncontainedDependencies } from './task/dependency-warning.js';
 import { agentReviewEntryDenial } from './task/testing.js';
+import { crossProjectReadAllowed } from '../../lib/privacy-policy.js';
+import { mimetypeForPath } from '../../lib/file-content.js';
+import { MAX_LEN } from '../../routes/_helpers.js';
+import {
+  MAX_HANDOFF_FILES,
+  handoffFilesSchema,
+  readHandoffFiles,
+} from '../chat/artifact-handoff.js';
+import {
+  attachedFilesBlock,
+  discardStoredUploads,
+  storeProjectUpload,
+  type StoredUpload,
+} from '../chat/upload-storage.js';
 
 /**
  * Build the "task not found" error. Lists tasks sharing the ID's random suffix
@@ -207,6 +236,103 @@ export const listTasksTool: ToolDefinition = {
     // Keep an explicit limit of zero meaningful; using `limit || 50` would
     // silently turn it into the default page size.
     const limited = tasks.slice(0, limit === undefined ? 50 : limit);
+    // Board column order for the MCP Apps lanes view: the stages of the first
+    // project among the filtered tasks, then each further project's
+    // not-yet-seen stages in first-appearance order. Counted over all
+    // filtered tasks (before the limit), so a stage whose tasks are all cut
+    // by the limit — or every stage when the limit is 0 — still gets its
+    // lane. Forwarded as result `_meta` only in UI sessions (see
+    // registerToolsToMcp); the text content stays unchanged for every client.
+    const stageOrder: string[] = [];
+    const stageDefsById = new Map<string, StageDefinition>();
+    const seenStageIds = new Set<string>();
+    for (const task of tasks) {
+      if (task.archived) continue;
+      for (const stage of stagesFor(task.project_id)) {
+        if (!seenStageIds.has(stage.id)) {
+          seenStageIds.add(stage.id);
+          stageOrder.push(stage.id);
+          stageDefsById.set(stage.id, stage);
+        }
+      }
+    }
+    if (context.uiResultMeta) {
+      // Stage list entry for the lanes view: each stage's configured title,
+      // type (the view needs it for the done-lane drop rule) and color (only
+      // a #rrggbb color).
+      const stageEntry = (stage: StageDefinition) => {
+        const entry: {
+          id: string;
+          title: string;
+          type: StageType;
+          color?: string;
+        } = { id: stage.id, title: stage.title, type: stage.type };
+        if (
+          typeof stage.color === 'string' &&
+          /^#[0-9a-fA-F]{6}$/.test(stage.color)
+        ) {
+          entry.color = stage.color;
+        }
+        return entry;
+      };
+      // Stage list for the lanes view, in the same order as stageOrder.
+      const stagesMeta = stageOrder.map((id) =>
+        stageEntry(stageDefsById.get(id)!),
+      );
+      // Real per-stage counts, taken after the stage filter but before the
+      // limit, so lanes cut by the limit still show their true size. Archived
+      // tasks are never counted: the lanes view hides them even when
+      // include_archived surfaced them. A Map: stage ids may collide with
+      // Object.prototype keys.
+      const totals = new Map<string, number>();
+      for (const task of tasks) {
+        if (task.archived) continue;
+        totals.set(task.status, (totals.get(task.status) ?? 0) + 1);
+      }
+      const meta: Record<string, unknown> = {
+        [LANES_STAGE_ORDER_META_KEY]: stageOrder,
+        [LANES_STAGES_META_KEY]: stagesMeta,
+        [LANES_STAGE_TOTALS_META_KEY]: Object.fromEntries(totals),
+      };
+      // A cross-project listing also maps each task id to its project, so
+      // the view can show the project next to the short task id.
+      if (new Set(limited.map((t) => t.project_id)).size > 1) {
+        meta[LANES_TASK_PROJECTS_META_KEY] = Object.fromEntries(
+          limited.map((t) => [t.id, t.project_id]),
+        );
+      }
+      // Stage ids can be defined with different types per project, so a
+      // listing spanning several projects also carries each project's own
+      // stage list: the view checks the done-lane drop rule against the
+      // dragged task's project, the same way update_task does.
+      const countedProjects = [
+        ...new Set(tasks.filter((t) => !t.archived).map((t) => t.project_id)),
+      ];
+      if (countedProjects.length > 1) {
+        meta[LANES_PROJECT_STAGES_META_KEY] = Object.fromEntries(
+          countedProjects.map((projectId) => [
+            projectId,
+            stagesFor(projectId).map(stageEntry),
+          ]),
+        );
+      }
+      // Archived tasks reach the result only when include_archived was true;
+      // the lanes view never shows them, so it needs their ids. Left out when
+      // there are none.
+      const archivedTaskIds = limited
+        .filter((t) => t.archived)
+        .map((t) => t.id);
+      if (archivedTaskIds.length > 0) {
+        meta[LANES_ARCHIVED_TASK_IDS_META_KEY] = archivedTaskIds;
+      }
+      context.uiResultMeta.value = meta;
+    }
+    // UI sessions only (forwarded by registerToolsToMcp): the tasks are
+    // already rendered as a lane view above the result, so the model must
+    // not redraw them as a table or list.
+    if (context.uiResultTexts) {
+      context.uiResultTexts.value = [LANES_VIEW_MODEL_HINT];
+    }
     const markers = await loadTaskExecutionMarkers([
       ...new Set(limited.map((t) => t.project_id)),
     ]);
@@ -387,6 +513,13 @@ export function findMergePending(
     // A later approval-required park supersedes an earlier merge-pending one:
     // the card waits for a person, so no retry may pick it up.
     if (message.content.startsWith(MERGE_APPROVAL_REQUIRED_PREFIX)) return null;
+    // Likewise a PR/MR-mode park: the card waits on the host (or on a person
+    // after a failed publication), never on a local merge retry.
+    if (
+      message.content.startsWith(MERGE_REQUEST_WAITING_PREFIX) ||
+      message.content.startsWith(MERGE_REQUEST_FAILED_PREFIX)
+    )
+      return null;
     if (
       MERGE_PENDING_NOTICE_PREFIXES.some((prefix) =>
         message.content.startsWith(prefix),
@@ -826,7 +959,7 @@ async function assertObjectiveTaggable(
 
 /**
  * Validate an agent-supplied stage variant against the project's configured
- * suffixes. Unset, '' and 'a' all mean the base stages, stored as null.
+ * suffixes. Unset and '' use project defaults; 'a' selects the base stages.
  */
 function resolveRequestedStageVariant(
   group: RegisteredGroup | undefined,
@@ -860,7 +993,7 @@ const STAGE_VARIANT_SCHEMA = z
   .nullable()
   .optional()
   .describe(
-    'Stage alternative suffix this card runs as (e.g. "b" runs the coding.b and testing.b stages where configured). null clears it to the base stages. Only settable while the task is in a queue stage.',
+    'Stage alternative suffix this card runs as (e.g. "b" runs the coding.b and testing.b stages where configured). null uses project defaults; "a" forces the base stages. Only settable while the task is in a queue stage.',
   );
 
 const AB_VARIANTS_SCHEMA = z
@@ -872,19 +1005,29 @@ const AB_VARIANTS_SCHEMA = z
 
 export const createTaskTool: ToolDefinition = {
   name: 'create_task',
-  description: 'Create a new kanban task card.',
+  description:
+    'Create a new kanban task card. Optional files hands up to 10 files of YOUR project\'s artifacts to the card: the board copies them into the target project and appends them to the description as an [Attached files] block. Sources must be under your own artifacts/ ("artifacts/<path>" or its absolute container path); copy any other file into artifacts/ first.',
   inputSchema: {
     target_project: z
       .string()
       .optional()
       .describe('Target project ID (optional)'),
+    project_id: z
+      .string()
+      .optional()
+      .describe(
+        'Alias of target_project. If both are given they must be equal.',
+      ),
     title: z.string().describe('Task title'),
     description: z.string().optional().describe('Task description'),
     status: z.string().optional().describe('Stage ID (optional)'),
     priority: z
       .number()
+      .int(TASK_PRIORITY_ERROR)
+      .min(INT4_MIN, TASK_PRIORITY_ERROR)
+      .max(INT4_MAX, TASK_PRIORITY_ERROR)
       .optional()
-      .describe('Numeric priority (lower = higher priority; omit to append)'),
+      .describe('Integer priority (lower = higher priority; omit to append)'),
     objective_id: z
       .string()
       .optional()
@@ -900,12 +1043,16 @@ export const createTaskTool: ToolDefinition = {
     stage_variant: STAGE_VARIANT_SCHEMA,
     co_stages: CO_STAGES_SCHEMA,
     ab_variants: AB_VARIANTS_SCHEMA,
+    files: handoffFilesSchema(
+      `Files of YOUR project's artifacts to attach to the card (max ${MAX_HANDOFF_FILES} files, 25 MB each, 50 MB in total), as "artifacts/<path>" or the absolute container path of that file. The board copies them into the target project and appends an [Attached files] block to the description.`,
+    ),
   },
   requiredPermissions: ['tasks:write'],
   authorizesTargetProject: true,
   handler: async (args, deps, context) => {
     const {
       target_project,
+      project_id,
       title,
       description,
       status,
@@ -919,7 +1066,12 @@ export const createTaskTool: ToolDefinition = {
       ...new Set<string>((args.depends_on_ids ?? []).map(normalizeTaskId)),
     ];
     const { group_folder, permissions } = context;
-    const targetProject = target_project || group_folder;
+    if (target_project && project_id && target_project !== project_id) {
+      throw new Error(
+        `target_project ("${target_project}") and project_id ("${project_id}") differ; project_id is an alias of target_project, pass only one or equal values`,
+      );
+    }
+    const targetProject = target_project || project_id || group_folder;
     if (!hasPermission(permissions, targetProject, 'tasks:write')) {
       throw new Error(
         `Unauthorized: missing tasks:write permission for project "${targetProject}"`,
@@ -1007,25 +1159,68 @@ export const createTaskTool: ToolDefinition = {
       group.user_id ??
       null;
 
-    const task = await createTask({
-      project_id: targetProject,
-      title,
-      description: description || '',
-      status: initialStatus,
-      priority,
-      author: 'agent',
-      objective_id: objective_id ?? null,
-      depends_on_ids: dependsOnIds,
-      stageVariant,
-      coStages,
-      ab_variants: abVariants,
-      ownerUserId,
-      lastTriggeredByUserId: inheritedTriggerer,
-      lastTriggerSource: 'agent',
-      lastTriggeredAt: new Date().toISOString(),
-      sourceConversationId: context.conversation_id ?? null,
-      sourceRunId: sourceRun?.id ?? context.run_id ?? null,
-    });
+    // Authorized before any file is read, and read before anything is written:
+    // a refused entry leaves no card or upload.
+    if (
+      args.files &&
+      !crossProjectReadAllowed(group_folder, targetProject, 'agent')
+    ) {
+      throw new Error(
+        `Privacy mode of project "${group_folder}" does not allow attaching its files to a card of project "${targetProject}"`,
+      );
+    }
+    const handoff = args.files
+      ? await readHandoffFiles(group_folder, args.files)
+      : [];
+    // Same storage and description block as the board UI's card attachments.
+    const stored: StoredUpload[] = [];
+    let task: Awaited<ReturnType<typeof createTask>>;
+    let fullDescription = description || '';
+    try {
+      for (const file of handoff) {
+        stored.push(
+          await storeProjectUpload(group, {
+            filename: file.name,
+            buffer: file.buffer,
+            mimetype: mimetypeForPath(file.name, file.buffer),
+          }),
+        );
+      }
+      if (stored.length) {
+        const block = attachedFilesBlock(stored);
+        fullDescription = fullDescription
+          ? `${fullDescription}\n\n${block}`
+          : block;
+        if (fullDescription.length > MAX_LEN.description) {
+          throw new Error(
+            `description with the attached files block exceeds ${MAX_LEN.description} characters`,
+          );
+        }
+      }
+
+      task = await createTask({
+        project_id: targetProject,
+        title,
+        description: fullDescription,
+        status: initialStatus,
+        priority,
+        author: 'agent',
+        objective_id: objective_id ?? null,
+        depends_on_ids: dependsOnIds,
+        stageVariant,
+        coStages,
+        ab_variants: abVariants,
+        ownerUserId,
+        lastTriggeredByUserId: inheritedTriggerer,
+        lastTriggerSource: 'agent',
+        lastTriggeredAt: new Date().toISOString(),
+        sourceConversationId: context.conversation_id ?? null,
+        sourceRunId: sourceRun?.id ?? context.run_id ?? null,
+      });
+    } catch (err) {
+      await discardStoredUploads(targetProject, stored);
+      throw err;
+    }
     broadcast({ type: 'task_created', payload: task });
     if (isActiveStage(stages, initialStatus)) {
       drainProjectQueue(targetProject, group);
@@ -1034,7 +1229,16 @@ export const createTaskTool: ToolDefinition = {
       id: task.id,
       title: task.title,
       status: task.status,
+      stage_variant: task.stageVariant ?? null,
       depends_on_ids: task.depends_on_ids ?? [],
+      ...(handoff.length
+        ? {
+            files: handoff.map(({ name, buffer }) => ({
+              name,
+              bytes: buffer.length,
+            })),
+          }
+        : {}),
     });
   },
 };
@@ -1058,8 +1262,11 @@ export const updateTaskTool: ToolDefinition = {
     description: z.string().optional().describe('New task description'),
     priority: z
       .number()
+      .int(TASK_PRIORITY_ERROR)
+      .min(INT4_MIN, TASK_PRIORITY_ERROR)
+      .max(INT4_MAX, TASK_PRIORITY_ERROR)
       .optional()
-      .describe('New numeric priority (lower = higher priority)'),
+      .describe('New integer priority (lower = higher priority)'),
     depends_on_ids: z
       .array(z.string())
       .optional()
@@ -1320,6 +1527,15 @@ export const updateTaskTool: ToolDefinition = {
         effectiveStatus,
       );
 
+    // The move publishes task_question / task_failed after the write below
+    // (unless a handoff defers it), so an objective settles the hook receipt.
+    const publishesAttentionEvent =
+      changesStage &&
+      !!fallbackGroup &&
+      (isQuestionStage(getGroupStages(fallbackGroup), effectiveStatus) ||
+        ownRunFallbackQuestion ||
+        isFailedStage(getGroupStages(fallbackGroup), effectiveStatus));
+
     let handoffRequested = false;
     // Bound to the card's current run only: a caller-supplied run id may name
     // an older run of the card, and a claim without a run row falls back to
@@ -1366,6 +1582,7 @@ export const updateTaskTool: ToolDefinition = {
     const writeUpdates = () =>
       updateTask(task_id, updates, {
         failureSource: 'user',
+        awaitObjectiveEvent: publishesAttentionEvent && !handoffRequested,
         // The queue precondition is re-checked atomically in updateTask so a
         // concurrently started run cannot receive a variant or experiment
         // change.
@@ -1377,6 +1594,10 @@ export const updateTaskTool: ToolDefinition = {
         // the deferTaskActivation window where the persisted status stays
         // queued.
         isExecutionClaimed: () => isTaskExecutionClaimed(task_id),
+        // A stage move under a claim that forbids moves (e.g. a parked-merge
+        // attempt) is rejected instead of persisting a status the claim holder
+        // would race.
+        isStageMoveClaimed: () => isTaskStageMoveProtected(task_id),
       });
     // Serialize stage_variant, ab_variants and co_stages commits against the execution
     // claim's post-claim re-read: the write holds the per-task chain from its
@@ -1510,9 +1731,13 @@ export const updateTaskTool: ToolDefinition = {
         ? `Task redirected to required stage "${effectiveStatus}". The current run is ending so that stage can start.`
         : 'Task updated. The current run is ending so the new stage can start.'
       : 'Task updated';
-    return dependencyWarnings.length > 0
-      ? { message, warnings: dependencyWarnings }
-      : message;
+    return {
+      message,
+      stage_variant: updated?.stageVariant ?? null,
+      ...(dependencyWarnings.length > 0
+        ? { warnings: dependencyWarnings }
+        : {}),
+    };
   },
 };
 

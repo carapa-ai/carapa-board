@@ -1,4 +1,5 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
+import i18next from 'i18next';
 
 // Android TLS failures as reported by native requests (Conscrypt / OkHttp).
 const CERTIFICATE_FAILURE =
@@ -9,7 +10,10 @@ const UNTRUSTED_SERVER_MESSAGE =
 
 /** A user-facing explanation when `message` is a TLS certificate failure, else null. */
 export function untrustedServerMessage(message: string): string | null {
-  return CERTIFICATE_FAILURE.test(message) ? UNTRUSTED_SERVER_MESSAGE : null;
+  if (!CERTIFICATE_FAILURE.test(message)) return null;
+  return i18next.isInitialized
+    ? i18next.t('auth:connection.untrustedServer')
+    : UNTRUSTED_SERVER_MESSAGE;
 }
 
 /**

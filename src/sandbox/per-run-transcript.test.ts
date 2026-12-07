@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -198,6 +199,98 @@ describe('persistPerRunTranscript', () => {
     expect(fs.existsSync(path.join(groupDir, 'session-transcripts'))).toBe(
       false,
     );
+  });
+
+  test('skips an oversized raw sidecar and keeps the other artifacts', () => {
+    const root = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'carapa-run-transcript-'),
+    );
+    const runDir = path.join(root, 'run-big-raw');
+    fs.mkdirSync(runDir, { recursive: true });
+    fs.writeFileSync(path.join(runDir, 'prompt.txt'), 'prompt');
+    fs.writeFileSync(path.join(runDir, 'output.v1.jsonl'), '{"type":"run"}\n');
+    fs.writeFileSync(path.join(runDir, 'output.v1.meta.json'), '{}\n');
+    fs.writeFileSync(path.join(runDir, 'acp.raw.jsonl'), '');
+    fs.truncateSync(path.join(runDir, 'acp.raw.jsonl'), 128 * 1024 * 1024 + 1);
+    const groupDir = path.join(root, 'groups', 'project');
+
+    expect(
+      persistPerRunTranscript('project', 'run-big-raw', runDir, groupDir),
+    ).toBe(true);
+    const copied = fs.readdirSync(path.join(groupDir, 'session-transcripts'));
+    expect(copied.sort()).toEqual([
+      'run-big-raw.prompt.txt',
+      'run-big-raw.v1.jsonl',
+      'run-big-raw.v1.meta.json',
+    ]);
+  });
+
+  test('copies neither V1 file when the events file is oversized', () => {
+    const root = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'carapa-run-transcript-'),
+    );
+    const runDir = path.join(root, 'run-big-v1');
+    fs.mkdirSync(runDir, { recursive: true });
+    fs.writeFileSync(path.join(runDir, 'output.v1.meta.json'), '{}\n');
+    fs.writeFileSync(path.join(runDir, 'output.v1.jsonl'), '');
+    fs.truncateSync(path.join(runDir, 'output.v1.jsonl'), 64 * 1024 * 1024 + 1);
+    const groupDir = path.join(root, 'groups', 'project');
+
+    expect(
+      persistPerRunTranscript('project', 'run-big-v1', runDir, groupDir),
+    ).toBe(true);
+    const transcriptDir = path.join(groupDir, 'session-transcripts');
+    expect(
+      fs.existsSync(transcriptDir) ? fs.readdirSync(transcriptDir) : [],
+    ).toEqual([]);
+  });
+
+  test('refuses a FIFO prompt without blocking', () => {
+    const root = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'carapa-run-transcript-'),
+    );
+    const runDir = path.join(root, 'run-fifo');
+    fs.mkdirSync(runDir, { recursive: true });
+    try {
+      execFileSync('mkfifo', [path.join(runDir, 'prompt.txt')]);
+    } catch {
+      return; // mkfifo unavailable
+    }
+    const groupDir = path.join(root, 'groups', 'project');
+
+    expect(
+      persistPerRunTranscript('project', 'run-fifo', runDir, groupDir),
+    ).toBe(false);
+  });
+
+  test('refuses a run dir under the IPC root that was swapped for a symlink', () => {
+    const base = path.join(
+      ipcRoot(),
+      `per-run-swap-${process.pid}-${Date.now()}`,
+    );
+    const decoy = `${base}-decoy`;
+    const runDir = path.join(base, 'runs', 'run-swapped');
+    const root = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'carapa-run-transcript-'),
+    );
+    try {
+      fs.mkdirSync(path.join(base, 'runs'), { recursive: true });
+      fs.mkdirSync(decoy, { recursive: true });
+      fs.writeFileSync(path.join(decoy, 'prompt.txt'), 'decoy prompt');
+      fs.symlinkSync(decoy, runDir);
+      const groupDir = path.join(root, 'groups', 'project');
+
+      expect(
+        persistPerRunTranscript('project', 'run-swapped', runDir, groupDir),
+      ).toBe(false);
+      expect(fs.existsSync(path.join(groupDir, 'session-transcripts'))).toBe(
+        false,
+      );
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true });
+      fs.rmSync(decoy, { recursive: true, force: true });
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 

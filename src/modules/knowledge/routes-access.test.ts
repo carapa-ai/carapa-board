@@ -224,12 +224,13 @@ describe('knowledge router access levels', () => {
       name: '  Docs  ',
     });
     expect(created.status).toBe(200);
-    const createdKb = (await created.json()) as {
-      name: string;
-      folder_path: string;
-    };
+    const createdKb = (await created.json()) as { id: string; name: string };
     expect(createdKb.name).toBe('Docs');
-    fs.rmSync(createdKb.folder_path, { recursive: true, force: true });
+    // folder_path is admin-only in API responses; read the stored row to clean up.
+    fs.rmSync((await getKnowledgeBase(createdKb.id))!.folder_path, {
+      recursive: true,
+      force: true,
+    });
 
     const renamed = await call(owner, 'PATCH', `/knowledge/${kb.id}`, {
       name: '  Handbook ',
@@ -277,13 +278,14 @@ describe('knowledge router access levels', () => {
   test('admin without membership and unauthenticated callers keep full access', async () => {
     const admin = { id: 'admin-user', role: 'admin' };
     const kb = await seedKb();
+    // 'any' is not a registered project folder, so it gets no admin bypass.
     expect(
       (
         await call(admin, 'POST', `/knowledge/${kb.id}/share`, {
           group_folder: 'any',
         })
       ).status,
-    ).toBe(200);
+    ).toBe(403);
     expect(
       (
         await call(null, 'POST', `/knowledge/${kb.id}/share`, {

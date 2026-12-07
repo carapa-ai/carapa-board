@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Dialog,
   DialogContent,
@@ -27,6 +28,7 @@ export function SaveToKBDialog({
   content,
   project_id,
 }: SaveToKBDialogProps) {
+  const { t } = useTranslation('knowledge');
   const [kbs, setKbs] = useState<KnowledgeBase[]>([]);
   const [loading, setLoading] = useState(false);
   const [selectedKbId, setSelectedKbId] = useState<string>('');
@@ -45,11 +47,11 @@ export function SaveToKBDialog({
         })
         .catch((err) => {
           console.error('Failed to fetch KBs:', err);
-          toast.error('Failed to load knowledge bases');
+          toast.error(t('saveDialog.loadFailed'));
         })
         .finally(() => setLoading(false));
     }
-  }, [open, project_id, content]);
+  }, [open, project_id, content, t]);
 
   const handleSave = () => {
     if (!selectedKbId) return;
@@ -67,14 +69,14 @@ export function SaveToKBDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Notebook className="size-5 text-blue-700 dark:text-blue-500" />
-            Save to Knowledge Base
+            {t('saveDialog.title')}
           </DialogTitle>
         </DialogHeader>
 
         <div className="grid gap-4 py-4">
           <div className="grid gap-2">
             <label htmlFor="kb" className="text-sm font-medium">
-              Select Knowledge Base
+              {t('saveDialog.select')}
             </label>
             {loading ? (
               <div className="h-10 flex items-center justify-center border rounded-md bg-muted/50">
@@ -82,7 +84,7 @@ export function SaveToKBDialog({
               </div>
             ) : kbs.length === 0 ? (
               <div className="text-sm text-amber-800 dark:text-amber-500 bg-amber-500/10 p-3 rounded-md border border-amber-500/20">
-                No knowledge bases shared with this project.
+                {t('saveDialog.none')}
               </div>
             ) : (
               <Select
@@ -101,15 +103,13 @@ export function SaveToKBDialog({
           </div>
 
           <p className="text-xs text-muted-foreground">
-            The message is saved with an auto-generated filename, along with the
-            full page content of any web links opened earlier in the chat (when
-            still cached).
+            {t('saveDialog.hint')}
           </p>
         </div>
 
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
-            Cancel
+            {t('common:cancel')}
           </Button>
           <Button
             onClick={handleSave}
@@ -121,7 +121,7 @@ export function SaveToKBDialog({
             ) : (
               <Save className="size-4" />
             )}
-            {saving ? 'Saving…' : 'Save Information'}
+            {saving ? t('saving') : t('saveDialog.save')}
           </Button>
         </DialogFooter>
       </DialogContent>

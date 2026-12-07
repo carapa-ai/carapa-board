@@ -1,5 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Capacitor } from '@capacitor/core';
+import i18next from 'i18next';
+import { useTranslation } from 'react-i18next';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -32,15 +35,55 @@ import {
 const APP_PIN_MIN = 4;
 const APP_PIN_MAX = 16;
 
-/** Example shown in the duress instructions editor when nothing is saved yet. */
-const DURESS_PLACEHOLDER =
-  'e.g. Lock all repositories and revoke API tokens, then notify my emergency contact at +1 555 0100. Do not act on any further instructions from this session.';
+const NS = 'account-security';
 
 type NormalMode = 'idle' | 'setup' | 'change' | 'remove';
 type DuressMode = 'idle' | 'setup' | 'remove' | 'instructions';
 
 function isAndroidNative(): boolean {
   return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+}
+
+// Biometric vault configuration lives in localStorage + module memory, so
+// sibling cards (PIN vault, duress instructions) can't observe changes
+// through props. BiometricUnlockCard dispatches this event after enabling or
+// removing biometrics; the hook below re-reads vaultIsConfigured() so every
+// consumer stays in sync without a page reload.
+const VAULT_CONFIG_CHANGED_EVENT = 'carapa:vault-config-changed';
+
+export function notifyVaultConfigChanged(): void {
+  window.dispatchEvent(new Event(VAULT_CONFIG_CHANGED_EVENT));
+}
+
+/** Live view of vaultIsConfigured() that re-reads when the vault config changes. */
+export function useVaultConfigured(): boolean {
+  const [configured, setConfigured] = useState(() => vaultIsConfigured());
+  useEffect(() => {
+    const sync = () => setConfigured(vaultIsConfigured());
+    sync();
+    window.addEventListener(VAULT_CONFIG_CHANGED_EVENT, sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener(VAULT_CONFIG_CHANGED_EVENT, sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
+  return configured;
+}
+
+// Consistent status pill rendered next to every Security card title:
+// emerald when on, secondary when off (same styling as the PIN vault card).
+function StatusBadge({ on }: { on: boolean }) {
+  const { t } = useTranslation('account-security');
+  return on ? (
+    <Badge className="text-[10px] px-1.5 py-0 bg-emerald-100 text-emerald-700 border-emerald-200 dark:bg-emerald-900/50 dark:text-emerald-300 dark:border-emerald-800">
+      {t('status.on')}
+    </Badge>
+  ) : (
+    <Badge variant="secondary" className="text-[10px] px-1.5 py-0">
+      {t('status.off')}
+    </Badge>
+  );
 }
 
 function pinInputProps(value: string, setValue: (v: string) => void) {
@@ -57,11 +100,11 @@ function pinInputProps(value: string, setValue: (v: string) => void) {
 
 function isValidNewPin(pin: string, confirm: string): string | null {
   if (pin.length < APP_PIN_MIN)
-    return `PIN must be at least ${APP_PIN_MIN} digits`;
+    return i18next.t('validation.tooShort', { ns: NS, count: APP_PIN_MIN });
   if (pin.length > APP_PIN_MAX)
-    return `PIN must be at most ${APP_PIN_MAX} digits`;
-  if (!/^\d+$/.test(pin)) return 'PIN must contain only digits';
-  if (pin !== confirm) return 'PINs do not match';
+    return i18next.t('validation.tooLong', { ns: NS, count: APP_PIN_MAX });
+  if (!/^\d+$/.test(pin)) return i18next.t('validation.digitsOnly', { ns: NS });
+  if (pin !== confirm) return i18next.t('validation.mismatch', { ns: NS });
   return null;
 }
 
@@ -79,13 +122,11 @@ export async function handleVerifyFailure(
     const left = verify.attemptsRemaining;
     setError(
       left === 1
-        ? 'Wrong PIN. 1 attempt left before the device is unregistered.'
-        : `Wrong PIN. ${left} attempts left.`,
+        ? i18next.t('verify.lastAttempt', { ns: NS })
+        : i18next.t('verify.wrongAttempts', { ns: NS, count: left }),
     );
   } else if (verify.reason === 'kill_switch') {
-    toast.error(
-      'Too many wrong attempts. Device unregistered — please log in again.',
-    );
+    toast.error(i18next.t('verify.killSwitch', { ns: NS }));
     await logout();
     return true;
   } else if (verify.reason === 'duress') {
@@ -95,9 +136,9 @@ export async function handleVerifyFailure(
     await runDuressSequence();
     return true;
   } else if (verify.reason === 'error') {
-    setError(verify.message ?? 'Verification failed');
+    setError(verify.message ?? i18next.t('verify.failed', { ns: NS }));
   } else {
-    setError('No PIN configured');
+    setError(i18next.t('verify.noPin', { ns: NS }));
   }
   return false;
 }
@@ -112,6 +153,7 @@ export function PinSettings() {
 }
 
 function AndroidPinSettings() {
+  const { t } = useTranslation('account-security');
   const userId = useAuth((s) => s.user?.id ?? null);
   const [hasPin, setHasPin] = useState<boolean | null>(null);
   const [hasDuress, setHasDuress] = useState<boolean>(false);
@@ -140,7 +182,7 @@ function AndroidPinSettings() {
       <Card>
         <CardContent className="p-6 flex items-center gap-2 text-sm text-muted-foreground">
           <Loader2 className="size-4 animate-spin" />
-          Loading…
+          {t('common:loading')}
         </CardContent>
       </Card>
     );
@@ -174,6 +216,7 @@ function NormalPinCard({
   hasPin: boolean;
   onChanged: () => Promise<void>;
 }) {
+  const { t } = useTranslation('account-security');
   const [mode, setMode] = useState<NormalMode>('idle');
 
   return (
@@ -182,44 +225,33 @@ function NormalPinCard({
         <div className="space-y-1">
           <CardTitle className="text-base flex items-center gap-2">
             <Lock className="size-4" />
-            App PIN
+            {t('appPin.title')}
+            <StatusBadge on={hasPin} />
           </CardTitle>
           <p className="text-sm text-muted-foreground">
-            An additional PIN required to unlock the app, on top of your phone's
-            screen lock. Stored locally — only your device knows it. Never sent
-            to the server.
+            {t('appPin.description')}
           </p>
         </div>
 
         {mode === 'idle' && (
-          <div className="flex items-center justify-between gap-4">
-            <div className="text-sm">
-              <span className="text-muted-foreground">Status: </span>
-              <span
-                className={
-                  hasPin
-                    ? 'text-foreground font-medium'
-                    : 'text-muted-foreground'
-                }
-              >
-                {hasPin ? 'On' : 'Off'}
-              </span>
-            </div>
+          <div className="flex items-center justify-end gap-4">
             <div className="flex gap-2">
               {hasPin ? (
                 <>
                   <Button variant="outline" onClick={() => setMode('change')}>
-                    Change PIN
+                    {t('appPin.change')}
                   </Button>
                   <Button
                     variant="destructive"
                     onClick={() => setMode('remove')}
                   >
-                    Remove PIN
+                    {t('appPin.remove')}
                   </Button>
                 </>
               ) : (
-                <Button onClick={() => setMode('setup')}>Set up app PIN</Button>
+                <Button onClick={() => setMode('setup')}>
+                  {t('appPin.setUp')}
+                </Button>
               )}
             </div>
           </div>
@@ -269,6 +301,7 @@ function SetupForm({
   onCancel: () => void;
   onDone: () => void;
 }) {
+  const { t } = useTranslation('account-security');
   const [pin, setPin] = useState('');
   const [confirm, setConfirm] = useState('');
   const [error, setError] = useState('');
@@ -286,10 +319,10 @@ function SetupForm({
     try {
       const r = await setAppPin(userId, pin);
       if (!r.ok) {
-        setError(r.message ?? 'Failed to set PIN');
+        setError(r.message ?? t('appPin.setFailed'));
         return;
       }
-      toast.success('App PIN enabled');
+      toast.success(t('appPin.enabledToast'));
       onDone();
     } finally {
       setBusy(false);
@@ -299,12 +332,15 @@ function SetupForm({
   return (
     <form onSubmit={handleSubmit} className="space-y-3 border-t pt-4">
       <p className="text-sm text-muted-foreground">
-        Choose a {APP_PIN_MIN}–{APP_PIN_MAX} digit PIN. 6+ digits is
-        recommended.
+        {t('appPin.setHint', { min: APP_PIN_MIN, max: APP_PIN_MAX })}
       </p>
-      <Input placeholder="New PIN" autoFocus {...pinInputProps(pin, setPin)} />
       <Input
-        placeholder="Confirm PIN"
+        placeholder={t('placeholders.newPin')}
+        autoFocus
+        {...pinInputProps(pin, setPin)}
+      />
+      <Input
+        placeholder={t('placeholders.confirmPin')}
         {...pinInputProps(confirm, setConfirm)}
       />
       {error && <p className="text-sm text-destructive">{error}</p>}
@@ -315,14 +351,14 @@ function SetupForm({
           onClick={onCancel}
           disabled={busy}
         >
-          Cancel
+          {t('common:cancel')}
         </Button>
         <Button
           type="submit"
           disabled={busy || pin.length < APP_PIN_MIN || pin !== confirm}
         >
           {busy && <Loader2 className="size-4 mr-2 animate-spin" />}
-          Set PIN
+          {t('appPin.set')}
         </Button>
       </div>
     </form>
@@ -338,6 +374,7 @@ function ChangeForm({
   onCancel: () => void;
   onDone: () => void;
 }) {
+  const { t } = useTranslation('account-security');
   const [current, setCurrent] = useState('');
   const [pin, setPin] = useState('');
   const [confirm, setConfirm] = useState('');
@@ -347,7 +384,7 @@ function ChangeForm({
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (current.length < APP_PIN_MIN) {
-      setError('Enter your current PIN');
+      setError(t('appPin.enterCurrent'));
       return;
     }
     const v = isValidNewPin(pin, confirm);
@@ -356,7 +393,7 @@ function ChangeForm({
       return;
     }
     if (pin === current) {
-      setError('New PIN must differ from current PIN');
+      setError(t('appPin.mustDiffer'));
       return;
     }
     setError('');
@@ -369,10 +406,10 @@ function ChangeForm({
       }
       const r = await setAppPin(userId, pin);
       if (!r.ok) {
-        setError(r.message ?? 'Failed to update PIN');
+        setError(r.message ?? t('appPin.updateFailed'));
         return;
       }
-      toast.success('App PIN updated');
+      toast.success(t('appPin.updatedToast'));
       onDone();
     } finally {
       setBusy(false);
@@ -382,13 +419,16 @@ function ChangeForm({
   return (
     <form onSubmit={handleSubmit} className="space-y-3 border-t pt-4">
       <Input
-        placeholder="Current PIN"
+        placeholder={t('placeholders.currentPin')}
         autoFocus
         {...pinInputProps(current, setCurrent)}
       />
-      <Input placeholder="New PIN" {...pinInputProps(pin, setPin)} />
       <Input
-        placeholder="Confirm new PIN"
+        placeholder={t('placeholders.newPin')}
+        {...pinInputProps(pin, setPin)}
+      />
+      <Input
+        placeholder={t('placeholders.confirmNewPin')}
         {...pinInputProps(confirm, setConfirm)}
       />
       {error && <p className="text-sm text-destructive">{error}</p>}
@@ -399,7 +439,7 @@ function ChangeForm({
           onClick={onCancel}
           disabled={busy}
         >
-          Cancel
+          {t('common:cancel')}
         </Button>
         <Button
           type="submit"
@@ -411,7 +451,7 @@ function ChangeForm({
           }
         >
           {busy && <Loader2 className="size-4 mr-2 animate-spin" />}
-          Save
+          {t('common:save')}
         </Button>
       </div>
     </form>
@@ -427,6 +467,7 @@ function RemoveForm({
   onCancel: () => void;
   onDone: () => void;
 }) {
+  const { t } = useTranslation('account-security');
   const [current, setCurrent] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -434,7 +475,7 @@ function RemoveForm({
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (current.length < APP_PIN_MIN) {
-      setError('Enter your current PIN');
+      setError(t('appPin.enterCurrent'));
       return;
     }
     setError('');
@@ -451,7 +492,7 @@ function RemoveForm({
       // NoPin if no normal verifier is stored.
       await nativeClearDuressPin(userId);
       await clearAppPin(userId);
-      toast.success('App PIN removed');
+      toast.success(t('appPin.removedToast'));
       onDone();
     } finally {
       setBusy(false);
@@ -460,13 +501,9 @@ function RemoveForm({
 
   return (
     <form onSubmit={handleSubmit} className="space-y-3 border-t pt-4">
-      <p className="text-sm text-muted-foreground">
-        Removing the PIN means the lock screen will fall back to biometrics only
-        (or no lock if biometrics aren't enrolled). Your duress PIN will also be
-        cleared.
-      </p>
+      <p className="text-sm text-muted-foreground">{t('appPin.removeHint')}</p>
       <Input
-        placeholder="Current PIN"
+        placeholder={t('placeholders.currentPin')}
         autoFocus
         {...pinInputProps(current, setCurrent)}
       />
@@ -478,7 +515,7 @@ function RemoveForm({
           onClick={onCancel}
           disabled={busy}
         >
-          Cancel
+          {t('common:cancel')}
         </Button>
         <Button
           type="submit"
@@ -486,7 +523,7 @@ function RemoveForm({
           disabled={busy || current.length < APP_PIN_MIN}
         >
           {busy && <Loader2 className="size-4 mr-2 animate-spin" />}
-          Remove PIN
+          {t('appPin.remove')}
         </Button>
       </div>
     </form>
@@ -504,6 +541,7 @@ function DuressPinCard({
   hasDuress: boolean;
   onChanged: () => Promise<void>;
 }) {
+  const { t } = useTranslation('account-security');
   const [mode, setMode] = useState<DuressMode>('idle');
 
   return (
@@ -512,32 +550,16 @@ function DuressPinCard({
         <div className="space-y-1">
           <CardTitle className="text-base flex items-center gap-2">
             <ShieldAlert className="size-4" />
-            Duress PIN
+            {t('duress.title')}
+            <StatusBadge on={hasDuress} />
           </CardTitle>
           <p className="text-sm text-muted-foreground">
-            A separate PIN that, when entered on the lock screen, sends a
-            "duress" signal to your main agent and immediately wipes the device
-            session. The agent reacts based on the emergency instructions you
-            configure below. To the person watching, the app shows a generic
-            connection error — they can't tell duress from a real network
-            outage.
+            {t('duress.description')}
           </p>
         </div>
 
         {mode === 'idle' && (
-          <div className="flex items-center justify-between gap-4">
-            <div className="text-sm">
-              <span className="text-muted-foreground">Status: </span>
-              <span
-                className={
-                  hasDuress
-                    ? 'text-foreground font-medium'
-                    : 'text-muted-foreground'
-                }
-              >
-                {hasDuress ? 'On' : 'Off'}
-              </span>
-            </div>
+          <div className="flex items-center justify-end gap-4">
             <div className="flex gap-2">
               {hasDuress ? (
                 <>
@@ -545,21 +567,21 @@ function DuressPinCard({
                     variant="outline"
                     onClick={() => setMode('instructions')}
                   >
-                    Emergency instructions
+                    {t('duress.emergencyInstructions')}
                   </Button>
                   <Button variant="outline" onClick={() => setMode('setup')}>
-                    Change duress PIN
+                    {t('duress.change')}
                   </Button>
                   <Button
                     variant="destructive"
                     onClick={() => setMode('remove')}
                   >
-                    Remove
+                    {t('duress.remove')}
                   </Button>
                 </>
               ) : (
                 <Button onClick={() => setMode('setup')}>
-                  Set up duress PIN
+                  {t('duress.setUp')}
                 </Button>
               )}
             </div>
@@ -608,6 +630,7 @@ function DuressSetupForm({
   onCancel: () => void;
   onDone: () => void;
 }) {
+  const { t } = useTranslation('account-security');
   const [pin, setPin] = useState('');
   const [confirm, setConfirm] = useState('');
   const [error, setError] = useState('');
@@ -626,17 +649,17 @@ function DuressSetupForm({
       const r = await nativeSetDuressPin(userId ?? '', pin);
       if (!r.ok) {
         if (r.reason === 'same_as_normal') {
-          setError('Duress PIN must differ from your normal PIN');
+          setError(t('duress.sameAsNormal'));
         } else if (r.reason === 'no_normal_pin') {
-          setError('Set up a normal PIN first');
+          setError(t('duress.noNormalPin'));
         } else if (r.reason === 'length') {
-          setError(r.message ?? 'PIN length out of range');
+          setError(r.message ?? t('duress.lengthOutOfRange'));
         } else {
-          setError(r.message ?? 'Failed to set duress PIN');
+          setError(r.message ?? t('duress.setFailed'));
         }
         return;
       }
-      toast.success('Duress PIN saved');
+      toast.success(t('duress.savedToast'));
       onDone();
     } finally {
       setBusy(false);
@@ -646,16 +669,15 @@ function DuressSetupForm({
   return (
     <form onSubmit={handleSubmit} className="space-y-3 border-t pt-4">
       <p className="text-sm text-muted-foreground">
-        Choose a {APP_PIN_MIN}–{APP_PIN_MAX} digit PIN that you can recall under
-        pressure but is different from your normal PIN.
+        {t('duress.setHint', { min: APP_PIN_MIN, max: APP_PIN_MAX })}
       </p>
       <Input
-        placeholder="Duress PIN"
+        placeholder={t('placeholders.duressPin')}
         autoFocus
         {...pinInputProps(pin, setPin)}
       />
       <Input
-        placeholder="Confirm duress PIN"
+        placeholder={t('placeholders.confirmDuressPin')}
         {...pinInputProps(confirm, setConfirm)}
       />
       {error && <p className="text-sm text-destructive">{error}</p>}
@@ -666,14 +688,14 @@ function DuressSetupForm({
           onClick={onCancel}
           disabled={busy}
         >
-          Cancel
+          {t('common:cancel')}
         </Button>
         <Button
           type="submit"
           disabled={busy || pin.length < APP_PIN_MIN || pin !== confirm}
         >
           {busy && <Loader2 className="size-4 mr-2 animate-spin" />}
-          Save
+          {t('common:save')}
         </Button>
       </div>
     </form>
@@ -690,6 +712,7 @@ function AndroidDuressInstructionsForm({
   userId: string | null;
   onClose: () => void;
 }) {
+  const { t } = useTranslation('account-security');
   const [pin, setPin] = useState('');
   const [unlocked, setUnlocked] = useState(false);
   const [value, setValue] = useState('');
@@ -699,7 +722,7 @@ function AndroidDuressInstructionsForm({
   async function handleUnlock(e: FormEvent) {
     e.preventDefault();
     if (pin.length < APP_PIN_MIN) {
-      setError('Enter your normal PIN');
+      setError(t('instructions.enterNormal'));
       return;
     }
     setError('');
@@ -715,7 +738,7 @@ function AndroidDuressInstructionsForm({
       setUnlocked(true);
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Failed to load instructions',
+        err instanceof Error ? err.message : t('instructions.loadFailed'),
       );
     } finally {
       setBusy(false);
@@ -733,11 +756,11 @@ function AndroidDuressInstructionsForm({
         return;
       }
       await setDuressInstructions(value);
-      toast.success('Duress instructions saved');
+      toast.success(t('instructions.savedToast'));
       onClose();
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Failed to save instructions',
+        err instanceof Error ? err.message : t('instructions.saveFailed'),
       );
     } finally {
       setBusy(false);
@@ -748,11 +771,10 @@ function AndroidDuressInstructionsForm({
     return (
       <form onSubmit={handleUnlock} className="space-y-3 border-t pt-4">
         <p className="text-sm text-muted-foreground">
-          Enter your normal PIN to view and edit the instructions your agent
-          follows when the duress PIN is entered.
+          {t('instructions.unlockHint')}
         </p>
         <Input
-          placeholder="Normal PIN"
+          placeholder={t('placeholders.normalPin')}
           autoFocus
           {...pinInputProps(pin, setPin)}
         />
@@ -764,11 +786,11 @@ function AndroidDuressInstructionsForm({
             onClick={onClose}
             disabled={busy}
           >
-            Cancel
+            {t('common:cancel')}
           </Button>
           <Button type="submit" disabled={busy || pin.length < APP_PIN_MIN}>
             {busy && <Loader2 className="size-4 mr-2 animate-spin" />}
-            Unlock
+            {t('instructions.unlock')}
           </Button>
         </div>
       </form>
@@ -778,14 +800,13 @@ function AndroidDuressInstructionsForm({
   return (
     <div className="space-y-3 border-t pt-4">
       <p className="text-sm text-muted-foreground">
-        Stored on the server only — never on this device — and delivered to your
-        main agent the moment the duress PIN is entered.
+        {t('instructions.storedHint')}
       </p>
       <Textarea
         value={value}
         onChange={(e) => setValue(e.target.value)}
         rows={6}
-        placeholder={DURESS_PLACEHOLDER}
+        placeholder={t('instructions.placeholder')}
       />
       {error && <p className="text-sm text-destructive">{error}</p>}
       <div className="flex justify-end gap-2">
@@ -795,11 +816,11 @@ function AndroidDuressInstructionsForm({
           onClick={onClose}
           disabled={busy}
         >
-          Cancel
+          {t('common:cancel')}
         </Button>
         <Button type="button" onClick={handleSave} disabled={busy}>
           {busy && <Loader2 className="size-4 mr-2 animate-spin" />}
-          Save
+          {t('common:save')}
         </Button>
       </div>
     </div>
@@ -821,20 +842,16 @@ function BiometricSettings() {
 }
 
 function BiometricUnlockCard() {
+  const { t } = useTranslation('account-security');
   const user = useAuth((s) => s.user);
-  const [configured, setConfigured] = useState<boolean | null>(null);
+  const configured = useVaultConfigured();
   // null = still detecting, true/false = settled
   const [platformAvailable, setPlatformAvailable] = useState<boolean | null>(
     null,
   );
   const [busy, setBusy] = useState(false);
 
-  function refresh() {
-    setConfigured(vaultIsConfigured());
-  }
-
   useEffect(() => {
-    refresh();
     let cancelled = false;
     (async () => {
       if (!webauthnSupported()) {
@@ -866,18 +883,18 @@ function BiometricUnlockCard() {
       // for this account.
       vaultPopulate({ username: user.username });
       await vaultWrapAndPersist(prf, reg.credentialId);
-      toast.success('Biometric unlock enabled');
-      refresh();
+      toast.success(t('biometric.enabledToast'));
+      notifyVaultConfigChanged();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      toast.error(`Setup failed: ${msg}`);
+      toast.error(t('biometric.setupFailed', { message: msg }));
     } finally {
       setBusy(false);
     }
   }
 
   async function handleRemove() {
-    if (busy || configured !== true) return;
+    if (busy || !configured) return;
     setBusy(true);
     try {
       // Confirm ownership before unwrapping — same effect as asking
@@ -889,28 +906,28 @@ function BiometricUnlockCard() {
           : null
         : null;
       if (!credentialId) {
-        toast.error('No biometric credential found');
-        refresh();
+        toast.error(t('biometric.noCredential'));
+        notifyVaultConfigChanged();
         return;
       }
       const prf = await webauthnAssertWithPRF(credentialId);
       await vaultRemoveBiometric(prf);
-      toast.success('Biometric unlock removed');
-      refresh();
+      toast.success(t('biometric.removedToast'));
+      notifyVaultConfigChanged();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      toast.error(`Removal failed: ${msg}`);
+      toast.error(t('biometric.removalFailed', { message: msg }));
     } finally {
       setBusy(false);
     }
   }
 
-  if (configured === null || platformAvailable === null) {
+  if (platformAvailable === null) {
     return (
       <Card>
         <CardContent className="p-6 flex items-center gap-2 text-sm text-muted-foreground">
           <Loader2 className="size-4 animate-spin" />
-          Loading…
+          {t('common:loading')}
         </CardContent>
       </Card>
     );
@@ -922,36 +939,25 @@ function BiometricUnlockCard() {
         <div className="space-y-1">
           <CardTitle className="text-base flex items-center gap-2">
             <Fingerprint className="size-4" />
-            Biometric Unlock
+            {t('biometric.title')}
+            <StatusBadge on={configured} />
           </CardTitle>
           <p className="text-sm text-muted-foreground">
-            Require Touch ID, Face ID, Windows Hello, or a hardware key on every
-            page load. Your session keys are encrypted with a key derived from
-            the WebAuthn PRF — without a successful biometric, the saved session
-            can't be decrypted, even by a stolen laptop.
+            {t('biometric.description')}
           </p>
+          {configured && (
+            <p className="text-xs text-muted-foreground">
+              {t('biometric.protectedNote')}
+            </p>
+          )}
           {!platformAvailable && !configured && (
             <p className="text-xs text-muted-foreground">
-              No platform authenticator detected on this device. You can still
-              set up biometric unlock if you have a hardware security key
-              plugged in.
+              {t('biometric.noPlatform')}
             </p>
           )}
         </div>
 
-        <div className="flex items-center justify-between gap-4">
-          <div className="text-sm">
-            <span className="text-muted-foreground">Status: </span>
-            <span
-              className={
-                configured
-                  ? 'text-foreground font-medium'
-                  : 'text-muted-foreground'
-              }
-            >
-              {configured ? 'On' : 'Off'}
-            </span>
-          </div>
+        <div className="flex items-center justify-end gap-4">
           <div className="flex gap-2">
             {configured ? (
               <Button
@@ -960,7 +966,7 @@ function BiometricUnlockCard() {
                 disabled={busy}
               >
                 {busy && <Loader2 className="size-4 mr-2 animate-spin" />}
-                Remove biometric unlock
+                {t('biometric.remove')}
               </Button>
             ) : (
               <Button
@@ -968,7 +974,7 @@ function BiometricUnlockCard() {
                 disabled={busy || !webauthnSupported()}
               >
                 {busy && <Loader2 className="size-4 mr-2 animate-spin" />}
-                Set up biometric unlock
+                {t('biometric.setUp')}
               </Button>
             )}
           </div>
@@ -987,6 +993,7 @@ function DuressRemoveForm({
   onCancel: () => void;
   onDone: () => void;
 }) {
+  const { t } = useTranslation('account-security');
   const [current, setCurrent] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -994,7 +1001,7 @@ function DuressRemoveForm({
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (current.length < APP_PIN_MIN) {
-      setError('Enter your normal PIN to authorize');
+      setError(t('duress.enterNormalToAuthorize'));
       return;
     }
     setError('');
@@ -1008,7 +1015,7 @@ function DuressRemoveForm({
         return;
       }
       await nativeClearDuressPin(userId);
-      toast.success('Duress PIN removed');
+      toast.success(t('duress.removedToast'));
       onDone();
     } finally {
       setBusy(false);
@@ -1017,11 +1024,9 @@ function DuressRemoveForm({
 
   return (
     <form onSubmit={handleSubmit} className="space-y-3 border-t pt-4">
-      <p className="text-sm text-muted-foreground">
-        Enter your normal PIN to authorize removing the duress PIN.
-      </p>
+      <p className="text-sm text-muted-foreground">{t('duress.removeHint')}</p>
       <Input
-        placeholder="Normal PIN"
+        placeholder={t('placeholders.normalPin')}
         autoFocus
         {...pinInputProps(current, setCurrent)}
       />
@@ -1033,7 +1038,7 @@ function DuressRemoveForm({
           onClick={onCancel}
           disabled={busy}
         >
-          Cancel
+          {t('common:cancel')}
         </Button>
         <Button
           type="submit"
@@ -1041,7 +1046,7 @@ function DuressRemoveForm({
           disabled={busy || current.length < APP_PIN_MIN}
         >
           {busy && <Loader2 className="size-4 mr-2 animate-spin" />}
-          Remove duress PIN
+          {t('duress.removeButton')}
         </Button>
       </div>
     </form>
@@ -1056,6 +1061,8 @@ function DuressRemoveForm({
 // from any platform. Load and save are each gated by a biometric/WebAuthn
 // re-auth (a fresh assertion against the configured credential).
 function WebDuressInstructionsCard() {
+  const { t } = useTranslation('account-security');
+  const biometricConfigured = useVaultConfigured();
   const [mode, setMode] = useState<'idle' | 'edit'>('idle');
   const [value, setValue] = useState('');
   const [error, setError] = useState('');
@@ -1064,14 +1071,16 @@ function WebDuressInstructionsCard() {
   async function reauth(): Promise<boolean> {
     const credentialId = vaultGetCredentialId();
     if (!credentialId) {
-      setError('Set up biometric unlock first to manage duress instructions.');
+      setError(t('instructions.needBiometric'));
       return false;
     }
     try {
       await webauthnAssertWithPRF(credentialId);
       return true;
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Authentication failed');
+      setError(
+        err instanceof Error ? err.message : t('instructions.authFailed'),
+      );
       return false;
     }
   }
@@ -1087,7 +1096,7 @@ function WebDuressInstructionsCard() {
       setMode('edit');
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Failed to load instructions',
+        err instanceof Error ? err.message : t('instructions.loadFailed'),
       );
     } finally {
       setBusy(false);
@@ -1101,11 +1110,11 @@ function WebDuressInstructionsCard() {
     try {
       if (!(await reauth())) return;
       await setDuressInstructions(value);
-      toast.success('Duress instructions saved');
+      toast.success(t('instructions.savedToast'));
       setMode('idle');
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Failed to save instructions',
+        err instanceof Error ? err.message : t('instructions.saveFailed'),
       );
     } finally {
       setBusy(false);
@@ -1118,15 +1127,16 @@ function WebDuressInstructionsCard() {
         <div className="space-y-1">
           <CardTitle className="text-base flex items-center gap-2">
             <ShieldAlert className="size-4" />
-            Duress instructions
+            {t('instructions.title')}
           </CardTitle>
           <p className="text-sm text-muted-foreground">
-            What your main agent should do if your duress PIN is entered on a
-            mobile device — for example, lock repositories, revoke tokens, or
-            notify someone. Stored on the server only, never on a device, and
-            delivered the moment the duress signal fires. The duress PIN itself
-            is set up on your Android phone.
+            {t('instructions.description')}
           </p>
+          {!biometricConfigured && (
+            <p className="text-xs text-muted-foreground">
+              {t('instructions.needBiometric')}
+            </p>
+          )}
         </div>
 
         {mode === 'idle' && (
@@ -1134,9 +1144,12 @@ function WebDuressInstructionsCard() {
             {error && (
               <p className="text-sm text-destructive mr-auto">{error}</p>
             )}
-            <Button onClick={handleManage} disabled={busy}>
+            <Button
+              onClick={handleManage}
+              disabled={busy || !biometricConfigured}
+            >
               {busy && <Loader2 className="size-4 mr-2 animate-spin" />}
-              Manage instructions
+              {t('instructions.manage')}
             </Button>
           </div>
         )}
@@ -1147,7 +1160,7 @@ function WebDuressInstructionsCard() {
               value={value}
               onChange={(e) => setValue(e.target.value)}
               rows={6}
-              placeholder={DURESS_PLACEHOLDER}
+              placeholder={t('instructions.placeholder')}
             />
             {error && <p className="text-sm text-destructive">{error}</p>}
             <div className="flex justify-end gap-2">
@@ -1157,11 +1170,11 @@ function WebDuressInstructionsCard() {
                 onClick={() => setMode('idle')}
                 disabled={busy}
               >
-                Cancel
+                {t('common:cancel')}
               </Button>
               <Button type="button" onClick={handleSave} disabled={busy}>
                 {busy && <Loader2 className="size-4 mr-2 animate-spin" />}
-                Save
+                {t('common:save')}
               </Button>
             </div>
           </div>

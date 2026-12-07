@@ -3,10 +3,12 @@ import { projectChanges } from '../../lib/project-changes.js';
 import { drizzleDbRef, isPostgresDatabase } from '../../db/drizzle-client.js';
 import {
   appendChatTranscriptEntryAsync,
+  chatArchiveLowerBound,
   readChatTranscript,
   removeChatTranscriptEntries,
 } from '../../group-dir.js';
 import { type ChatMessage, type ConversationStatus } from './types.js';
+import type { RuntimeSelection } from '../../lib/chat-agents.js';
 import {
   eq,
   and,
@@ -29,6 +31,7 @@ import {
   conversationAgentSessions as drizzleConversationAgentSessions,
   conversationPublicShares,
   aiUsers,
+  externalRunCosts,
   nowDismissals,
   projects,
   users,
@@ -40,12 +43,22 @@ import {
 } from '../transcripts/transcript-store.js';
 import { logger } from '../../logger.js';
 import { eraseChatTranscript } from '../transcripts/chat-transcript-erase.js';
+import { isNativeImportedConversationId } from '../transcripts/native-session-import.js';
+import { weekStart } from '../transcripts/session-transcript-maintenance.js';
+import {
+  eraseSessionTranscriptArtifacts,
+  findImportedSessionRunIds,
+} from '../transcripts/session-transcript-erase.js';
 import { sanitizePersistedAssistantProse } from './live-activity.js';
 import { presentAccountIdentity } from '../account/profile.js';
 import {
   appendOpenFileContext,
   openFileContextsByMessageId,
 } from '../../lib/open-file-context.js';
+import {
+  appendWorkspaceViewContext,
+  workspaceViewContextsByMessageId,
+} from '../../lib/workspace-view-context.js';
 import type { TriggerSource } from '../kanban/types.js';
 
 // NULL means the session was stored by a caller that did not know the mode. Store an explicit
@@ -1603,6 +1616,8 @@ export async function getPendingChatMessages(
 ): Promise<ChatMessage[]> {
   const transcriptEntries = readChatTranscript(group_folder, conversation_id);
   const openFileContexts = openFileContextsByMessageId(transcriptEntries);
+  const workspaceViewContexts =
+    workspaceViewContextsByMessageId(transcriptEntries);
   const deliveredIds = steeredChatMessageIdsFromTranscript(transcriptEntries);
   const consumedQueuedIds = new Set(
     transcriptEntries.flatMap((entry) => {
@@ -1699,10 +1714,14 @@ export async function getPendingChatMessages(
     .filter((message): message is ChatMessage => message !== null)
     .map((message) => {
       const context = openFileContexts.get(String(message.id));
-      return context
+      const viewContext = workspaceViewContexts.get(String(message.id));
+      return context || viewContext
         ? {
             ...message,
-            executionContent: appendOpenFileContext(message.content, context),
+            executionContent: appendWorkspaceViewContext(
+              appendOpenFileContext(message.content, context),
+              viewContext,
+            ),
           }
         : message;
     });
@@ -1854,6 +1873,21 @@ export async function getConversation(
   return rows[0]
     ? (await attachConversationAttribution([mapConversationRow(rows[0])]))[0]
     : undefined;
+}
+
+/**
+ * The objective a conversation belongs to, or null for a plain chat. A
+ * single-column lookup used for content-free caller classification (telemetry);
+ * it never loads the conversation's messages.
+ */
+export async function getConversationObjectiveId(
+  conversation_id: string,
+): Promise<string | null> {
+  const rows = await drizzleDbRef.current
+    .select({ objective_id: drizzleConversations.objective_id })
+    .from(drizzleConversations)
+    .where(eq(drizzleConversations.id, conversation_id));
+  return rows[0]?.objective_id ?? null;
 }
 
 /**
@@ -2164,6 +2198,44 @@ export const ATTENTION_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
  */
 const CANONICAL_ISO_TIMESTAMP_PATTERN =
   '^[0-9]{4}-((0[1-9]|1[0-2])-(0[1-9]|1[0-9]|2[0-8])|(0[13-9]|1[0-2])-(29|30)|(0[13578]|1[02])-31)T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9][.][0-9]{3}Z$';
+
+/** Runtime columns of the given conversations, for naming the harness they run on. */
+export async function getConversationRuntimeHints(
+  conversationIds: readonly string[],
+): Promise<
+  Map<
+    string,
+    { selection: RuntimeSelection | null; routedHarnessId: string | null }
+  >
+> {
+  if (conversationIds.length === 0) return new Map();
+  const rows = await drizzleDbRef.current
+    .select({
+      id: drizzleConversations.id,
+      harnessId: drizzleConversations.runtimeHarnessId,
+      modelId: drizzleConversations.runtimeModelId,
+      reasoning: drizzleConversations.runtimeReasoning,
+      routedHarnessId: drizzleConversations.routedHarnessId,
+    })
+    .from(drizzleConversations)
+    .where(inArray(drizzleConversations.id, [...conversationIds]));
+  return new Map(
+    rows.map((row) => [
+      row.id,
+      {
+        selection:
+          row.harnessId && row.modelId
+            ? {
+                harnessId: row.harnessId,
+                modelId: row.modelId,
+                ...(row.reasoning ? { reasoning: row.reasoning } : {}),
+              }
+            : null,
+        routedHarnessId: row.routedHarnessId,
+      },
+    ]),
+  );
+}
 
 /** What one user may see in the Now list, applied before the row limit. */
 export interface AttentionConversationScope {
@@ -3130,12 +3202,87 @@ export async function forkConversation(
   }
 }
 
-/** Permanently erase a conversation's transcript (live file and archived copies). */
+/**
+ * The conversation's runs and the group folder each run's
+ * `session-transcripts/` artifacts live in: board runs
+ * (`active_runs.conversation_id`) and imported native runs
+ * (`external_run_costs.conversation_id`, the `external-*` V1 pairs). Both are
+ * still owned by the conversation row until it is deleted. Runs keep the
+ * folder they ran in — an objective move rehomes the conversation row but not
+ * the historical run rows — so the owning folders are preserved here.
+ */
+export async function getConversationRunArtifactOwners(
+  conversation_id: string,
+): Promise<Array<{ id: string; group_folder: string }>> {
+  const [boardRuns, importedRuns] = await Promise.all([
+    drizzleDbRef.current
+      .select({ id: activeRuns.id, group_folder: activeRuns.group_folder })
+      .from(activeRuns)
+      .where(eq(activeRuns.conversation_id, conversation_id)),
+    drizzleDbRef.current
+      .select({
+        id: externalRunCosts.id,
+        group_folder: externalRunCosts.group_folder,
+      })
+      .from(externalRunCosts)
+      .where(eq(externalRunCosts.conversation_id, conversation_id)),
+  ]);
+  return [...boardRuns, ...importedRuns];
+}
+
+/**
+ * Permanently erase a conversation's transcript (live file and archived
+ * copies) plus the `session-transcripts/` artifacts of its runs (imported V1
+ * pairs and board-run copies), which hold the same content. Artifacts are
+ * erased in every project folder that owns a run of this conversation and in
+ * every project at all: a telemetry-free imported run has no ownership rows,
+ * and an objective move rehomes only the conversation row, so its pairs can
+ * sit in a project no row points at anymore. Imported ids require discovery
+ * without a date bound; valid board-native creation dates bound archive scans.
+ * Eligible bundles are listed before extraction safety checks. Throws on any
+ * failure so the caller never reports success while content survives.
+ */
 export async function eraseConversationTranscript(
   group_folder: string,
   conversation_id: string,
 ): Promise<void> {
-  await eraseChatTranscript(group_folder, conversation_id);
+  const [owners, projectRows, conversation] = await Promise.all([
+    getConversationRunArtifactOwners(conversation_id),
+    drizzleDbRef.current.select({ folder: projects.folder }).from(projects),
+    getConversation(conversation_id),
+  ]);
+  const imported = isNativeImportedConversationId(conversation_id);
+  const createdAt = conversation?.created_at;
+  const createdMs = createdAt ? Date.parse(createdAt) : NaN;
+  const bounded =
+    /^conv-\d+-[a-z0-9]+$/.test(conversation_id) && Number.isFinite(createdMs);
+  const minChat = bounded
+    ? chatArchiveLowerBound(conversation_id, createdAt)
+    : null;
+  const minWeek = bounded ? weekStart(createdMs) : null;
+  const runIds = [...new Set(owners.map((row) => row.id))];
+  const folders = [
+    ...new Set([
+      group_folder,
+      ...owners.map((row) => row.group_folder),
+      ...projectRows.map((row) => row.folder),
+    ]),
+  ];
+  for (const folder of folders) {
+    await eraseChatTranscript(folder, conversation_id, minChat);
+    // An imported run without usage/metrics/model telemetry gets no
+    // `external_run_costs` row, so its V1 pair is found through the pair
+    // itself in each folder.
+    const ids = [
+      ...new Set([
+        ...runIds,
+        ...(imported
+          ? await findImportedSessionRunIds(folder, conversation_id)
+          : []),
+      ]),
+    ];
+    await eraseSessionTranscriptArtifacts(folder, ids, minWeek);
+  }
 }
 
 export async function deleteConversation(
@@ -3144,7 +3291,8 @@ export async function deleteConversation(
   options: { transcriptErased?: boolean } = {},
 ): Promise<void> {
   // The transcript under `groups/<folder>/transcripts/` (live file plus any
-  // archived copy) carries the message content and is erased first. If that
+  // archived copy) and the conversation's `session-transcripts/` run
+  // artifacts carry the message content and are erased first. If that
   // fails the row stays and the error propagates, so the user can retry
   // instead of ending up with an orphaned, unreachable transcript. Row deletion
   // then cascades to dependent rows on the FK (active_runs.conversation_id is

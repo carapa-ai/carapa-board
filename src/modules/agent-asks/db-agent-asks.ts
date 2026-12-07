@@ -1,4 +1,13 @@
-import { and, eq, isNotNull, type SQL } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  eq,
+  inArray,
+  isNotNull,
+  notExists,
+  sql,
+  type SQL,
+} from 'drizzle-orm';
 import { drizzleDbRef } from '../../db/drizzle-client.js';
 import { agentAsks } from '../../db/schema.js';
 import { isUniqueViolationError } from '../../lib/db-errors.js';
@@ -75,16 +84,21 @@ export function isAgentAskTarget(conversationId: string): Promise<boolean> {
   return askExists(eq(agentAsks.targetConversationId, conversationId));
 }
 
-/** True if a pending ask already targets the conversation. */
-export function hasPendingAskOnConversation(
+/** The pending ask targeting the conversation, when there is one. */
+export async function getPendingAskOnConversation(
   targetConversationId: string,
-): Promise<boolean> {
-  return askExists(
-    and(
-      eq(agentAsks.targetConversationId, targetConversationId),
-      eq(agentAsks.status, 'pending'),
-    ),
-  );
+): Promise<AgentAskRow | null> {
+  const rows = await drizzleDbRef.current
+    .select()
+    .from(agentAsks)
+    .where(
+      and(
+        eq(agentAsks.targetConversationId, targetConversationId),
+        eq(agentAsks.status, 'pending'),
+      ),
+    )
+    .limit(1);
+  return rows[0] ?? null;
 }
 
 /** True if another project's agent has a pending ask against this project. */
@@ -97,7 +111,7 @@ export function hasPendingInboundAsk(projectId: string): Promise<boolean> {
   );
 }
 
-/** True if a pending ask targets the conversation and answers into a caller conversation. */
+/** True if a pending or queued ask targets the conversation and answers into a caller conversation. */
 export function hasPendingChatCallerAsk(
   targetConversationId: string,
   askId?: string,
@@ -105,7 +119,7 @@ export function hasPendingChatCallerAsk(
   return askExists(
     and(
       eq(agentAsks.targetConversationId, targetConversationId),
-      eq(agentAsks.status, 'pending'),
+      inArray(agentAsks.status, ['pending', 'queued']),
       askId ? eq(agentAsks.id, askId) : undefined,
       isNotNull(agentAsks.callerConversationId),
     ),
@@ -121,7 +135,7 @@ export async function getAgentAsk(id: string): Promise<AgentAskRow | null> {
   return rows[0] ?? null;
 }
 
-/** Settle a pending ask as failed, e.g. when its turn could not be started. */
+/** Settle a pending or queued ask as failed, e.g. when its turn could not be started. */
 export async function failPendingAgentAsk(
   id: string,
   deliveryError: string,
@@ -130,17 +144,24 @@ export async function failPendingAgentAsk(
   await drizzleDbRef.current
     .update(agentAsks)
     .set({ status: 'failed', settledAt, deliveryError })
-    .where(and(eq(agentAsks.id, id), eq(agentAsks.status, 'pending')));
+    .where(
+      and(
+        eq(agentAsks.id, id),
+        inArray(agentAsks.status, ['pending', 'queued']),
+      ),
+    );
 }
 
 /**
  * Atomically settle every pending ask that targets the conversation and
  * return the rows this call settled. Concurrent terminal events cannot both
- * receive the same ask.
+ * receive the same ask. With `askId`, a queued follow-up ask of that id is
+ * settled too, so a follow-up whose turn ran before its admission still
+ * delivers its answer.
  */
 export async function claimPendingAgentAsks(
   targetConversationId: string,
-  status: Exclude<AgentAskRow['status'], 'pending'>,
+  status: Exclude<AgentAskRow['status'], 'pending' | 'queued'>,
   settledAt: string = new Date().toISOString(),
   askId?: string,
 ): Promise<AgentAskRow[]> {
@@ -150,11 +171,76 @@ export async function claimPendingAgentAsks(
     .where(
       and(
         eq(agentAsks.targetConversationId, targetConversationId),
-        eq(agentAsks.status, 'pending'),
-        askId ? eq(agentAsks.id, askId) : undefined,
+        askId
+          ? and(
+              eq(agentAsks.id, askId),
+              inArray(agentAsks.status, ['pending', 'queued']),
+            )
+          : eq(agentAsks.status, 'pending'),
       ),
     )
     .returning();
+}
+
+/** True while no other ask holds the conversation's single pending slot. */
+function pendingSlotFree(targetConversationId: string) {
+  return notExists(
+    drizzleDbRef.current
+      .select({ one: sql`1` })
+      .from(agentAsks)
+      .where(
+        and(
+          eq(agentAsks.targetConversationId, targetConversationId),
+          eq(agentAsks.status, 'pending'),
+        ),
+      ),
+  );
+}
+
+/**
+ * Admit one queued follow-up ask to `pending` while no other ask holds the
+ * conversation's pending slot (the partial unique index is the backstop).
+ * Returns the admitted row, or null when the ask is gone or the slot is taken.
+ */
+export async function admitQueuedAgentAsk(
+  askId: string,
+): Promise<AgentAskRow | null> {
+  const [ask] = await drizzleDbRef.current
+    .select({ targetConversationId: agentAsks.targetConversationId })
+    .from(agentAsks)
+    .where(and(eq(agentAsks.id, askId), eq(agentAsks.status, 'queued')))
+    .limit(1);
+  if (!ask) return null;
+  const rows = await drizzleDbRef.current
+    .update(agentAsks)
+    .set({ status: 'pending' })
+    .where(
+      and(
+        eq(agentAsks.id, askId),
+        eq(agentAsks.status, 'queued'),
+        pendingSlotFree(ask.targetConversationId),
+      ),
+    )
+    .returning();
+  return rows[0] ?? null;
+}
+
+/** Admit the oldest queued follow-up ask of the conversation, when its pending slot is free. */
+export async function promoteQueuedAgentAsk(
+  targetConversationId: string,
+): Promise<AgentAskRow | null> {
+  const [next] = await drizzleDbRef.current
+    .select({ id: agentAsks.id })
+    .from(agentAsks)
+    .where(
+      and(
+        eq(agentAsks.targetConversationId, targetConversationId),
+        eq(agentAsks.status, 'queued'),
+      ),
+    )
+    .orderBy(asc(agentAsks.createdAt), asc(agentAsks.id))
+    .limit(1);
+  return next ? admitQueuedAgentAsk(next.id) : null;
 }
 
 /** Record why an already settled ask could not be delivered. */

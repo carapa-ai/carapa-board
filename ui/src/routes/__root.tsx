@@ -9,6 +9,7 @@ import { AndroidOtaController } from '@/components/android-ota-controller';
 import { ServerLinkHandler } from '@/components/server-link-handler';
 import { ShareActionDialog } from '@/components/chat/share-action-dialog';
 import { BrowserTabPersistenceProvider } from '@/components/chat/browser-tab';
+import { AppFrameHostProvider } from '@/components/chat/app-frame-host';
 import { GlobalActionMenus } from '@/components/knowledge/global-action-menus';
 import { AdminOverlayHost } from '@/components/layout/admin-overlay-host';
 import { WorkspacePanePersistenceProvider } from '@/components/project-workspace-pane';
@@ -28,27 +29,33 @@ function ShellContents() {
   const setSidebarOpen = useStore((s) => s.setSidebarOpen);
   return (
     <BrowserTabPersistenceProvider>
-      <WorkspacePanePersistenceProvider>
-        <ShareIntentHandler />
-        <ShareActionDialog />
-        <GlobalActionMenus />
-        <Sidebar />
-        {/* Backdrop for mobile (bg-black/50 scrim, dark in both themes) */}
-        {sidebarOpen && (
-          <div
-            className="fixed inset-0 bg-black/50 z-40 md:hidden"
-            onClick={() => setSidebarOpen(false)}
-          />
-        )}
-        <main className="flex-1 flex flex-col overflow-hidden w-full">
-          {/* Top-level routes must render <PageHeader> (or the project Header) so the mobile sidebar trigger is reachable. */}
-          <Outlet />
-        </main>
-        <AdminOverlayHost />
-        <ProjectDialogsHost />
-        <BuildLogHost />
-        <NotificationOverlayHost />
-      </WorkspacePanePersistenceProvider>
+      {/* Owns the App tab iframes above the router outlet, so a route change
+          never unmounts (and so never reloads) a project's framed app. Its
+          surfaces render after the workspace pane's, so a visible frame
+          paints over its slot. */}
+      <AppFrameHostProvider>
+        <WorkspacePanePersistenceProvider>
+          <ShareIntentHandler />
+          <ShareActionDialog />
+          <GlobalActionMenus />
+          <Sidebar />
+          {/* Backdrop for mobile (bg-black/50 scrim, dark in both themes) */}
+          {sidebarOpen && (
+            <div
+              className="fixed inset-0 bg-black/50 z-40 md:hidden"
+              onClick={() => setSidebarOpen(false)}
+            />
+          )}
+          <main className="flex-1 flex flex-col overflow-hidden w-full">
+            {/* Top-level routes must render <PageHeader> (or the project Header) so the mobile sidebar trigger is reachable. */}
+            <Outlet />
+          </main>
+          <AdminOverlayHost />
+          <ProjectDialogsHost />
+          <BuildLogHost />
+          <NotificationOverlayHost />
+        </WorkspacePanePersistenceProvider>
+      </AppFrameHostProvider>
     </BrowserTabPersistenceProvider>
   );
 }
@@ -134,10 +141,15 @@ function AuthenticatedRootLayout() {
 }
 
 function RootLayout() {
-  const isPublicShare =
+  // The MCP sign-in callback sits outside AuthGate as well: when the Board
+  // session or device cannot complete the sign-in (signed out, device not
+  // approved, locked), the page itself shows the manual fallback. Its request
+  // is still signed by apiFetch and checked by the server.
+  const isStandalonePage =
     typeof window !== 'undefined' &&
-    window.location.pathname.startsWith('/share/');
-  if (isPublicShare) {
+    (window.location.pathname.startsWith('/share/') ||
+      window.location.pathname.startsWith('/mcp-oauth/callback/'));
+  if (isStandalonePage) {
     return (
       <div className="min-h-screen bg-background text-foreground">
         <Outlet />

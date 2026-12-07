@@ -8,7 +8,10 @@ import {
   getChatAgents,
   getRuntimeCatalog,
   resolveRuntimeSelection,
+  resolveUserRuntimeDefaults,
 } from '../../lib/chat-agents.js';
+import { getConversation, getTask, getUserRuntimeDefaults } from '../../db.js';
+import { getGroupByFolder } from '../../state-manager.js';
 import { selectPeekFilesRuntime } from './peek-runtime.js';
 import {
   prepareGroupSandbox,
@@ -159,12 +162,29 @@ export const peekFilesTool: ToolDefinition = {
     const fileList = normalizeStringArray(files);
 
     const catalog = dependencies.getRuntimeCatalog();
-    const peekSelection = catalog.defaults.peekFiles;
+    const conversation = _context.conversation_id
+      ? await getConversation(_context.conversation_id)
+      : undefined;
+    const task = _context.task_id ? await getTask(_context.task_id) : undefined;
+    const userId =
+      _context.oauth_user_id ??
+      (conversation?.group_folder === group_folder
+        ? (conversation.lastTriggeredByUserId ?? conversation.ownerUserId)
+        : undefined) ??
+      (task?.project_id === group_folder
+        ? (task.lastTriggeredByUserId ?? task.ownerUserId)
+        : undefined) ??
+      getGroupByFolder(group_folder)?.user_id;
+    const userDefaults = resolveUserRuntimeDefaults(
+      userId ? await getUserRuntimeDefaults(userId) : null,
+    ).usable;
+    const peekSelection = userDefaults.peekFiles ?? catalog.defaults.peekFiles;
     const configuredAgent = peekSelection
       ? dependencies.resolveRuntimeSelection(peekSelection)
       : undefined;
-    const defaultChatAgent = catalog.defaults.chat
-      ? dependencies.resolveRuntimeSelection(catalog.defaults.chat)
+    const chatSelection = userDefaults.chat ?? catalog.defaults.chat;
+    const defaultChatAgent = chatSelection
+      ? dependencies.resolveRuntimeSelection(chatSelection)
       : undefined;
     const resolvedAgent = selectPeekFilesRuntime({
       agents: dependencies.getChatAgents(),

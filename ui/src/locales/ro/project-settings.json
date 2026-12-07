@@ -1,0 +1,191 @@
+{
+  "menu": {
+    "sandboxStart": "Pornește sandbox-ul",
+    "sandboxRestartWhenIdle": "Repornește sandbox-ul când este inactiv",
+    "sandboxDetails": "Detalii sandbox",
+    "sandboxNotRunning": "Sandbox-ul nu rulează",
+    "openMode": "Deschide {{mode}}",
+    "openNewTab": "Deschide într-o filă nouă",
+    "copyLink": "Copiază linkul",
+    "hideFromList": "Ascunde din listă",
+    "share": "Partajează…",
+    "settings": "Setările proiectului",
+    "linkCopied": "Link copiat",
+    "linkCopyFailed": "Linkul nu a putut fi copiat"
+  },
+  "dialog": {
+    "title": "Setările proiectului",
+    "description": "Configurează setările generale, prompturile, depozitul, sandbox-ul, etapele și accesul acestui proiect.",
+    "loading": "Se încarcă setările proiectului…",
+    "loadError": "Setările proiectului nu au putut fi încărcate. Închide și redeschide pentru a reîncerca.",
+    "unsaved": "Modificări nesalvate",
+    "appliesImmediately": "Se aplică imediat",
+    "saving": "Se salvează...",
+    "nav": {
+      "project": "Proiect",
+      "codeRuntime": "Cod și runtime",
+      "personal": "Personal",
+      "off": "Oprit",
+      "boardOff": "Modul Kanban este oprit pentru acest proiect.",
+      "unsaved": "Modificări nesalvate în această filă",
+      "error": "Corectează eroarea din această filă pentru a salva.",
+      "repositoryOff": "Proiectul de cod este oprit pentru acest proiect."
+    },
+    "tabs": {
+      "general": "General",
+      "agents": "Agenți",
+      "memory": "Memorie",
+      "prompts": "Prompturi",
+      "board": "Panou",
+      "repository": "Depozit",
+      "sandbox": "Sandbox",
+      "deploy": "Deploy și publicare",
+      "integrations": "Integrări",
+      "preferences": "Preferințele mele",
+      "danger": "Pericol"
+    },
+    "discard": {
+      "title": "Renunți la modificările nesalvate?",
+      "message": "Modificările nesalvate se vor pierde.",
+      "confirm": "Renunță"
+    },
+    "saveBlocked": {
+      "stageSuffix": "Termină sau anulează editarea sufixului etapei alternative pentru a salva.",
+      "stageIdDuplicate": "Dă fiecărei etape un ID unic pentru a salva.",
+      "stageIdInvalid": "Dă fiecărei etape un ID valid (litere mici, cifre, liniuțe de subliniere; începe cu o literă) pentru a salva.",
+      "chatModes": "{{error}} Corectează modurile de chat pentru a salva.",
+      "costLimit": "Corectează limita de cost per sarcină pentru a salva.",
+      "repository": "Corectează URL-ul depozitului, ramura implicită sau ramura de release pentru a salva.",
+      "jump": "Mergi la fila {{tab}}.",
+      "noMode": "Selectează cel puțin un mod pentru a salva."
+    },
+    "chatModeError": {
+      "tooMany_one": "Este permis cel mult {{count}} mod de chat.",
+      "tooMany_few": "Sunt permise cel mult {{count}} moduri de chat.",
+      "tooMany_other": "Sunt permise cel mult {{count}} de moduri de chat.",
+      "missingId": "Fiecare mod de chat are nevoie de un ID.",
+      "invalidId": "ID-ul modului de chat „{{id}}” trebuie să înceapă cu o literă și să conțină doar litere mici, cifre, „-” sau „_” (maximum 40 de caractere).",
+      "duplicateId": "ID-ul modului de chat „{{id}}” este folosit de două ori.",
+      "invalidLabel_one": "Modul de chat „{{id}}” are nevoie de o etichetă de 1-{{count}} caracter.",
+      "invalidLabel_few": "Modul de chat „{{id}}” are nevoie de o etichetă de 1-{{count}} caractere.",
+      "invalidLabel_other": "Modul de chat „{{id}}” are nevoie de o etichetă de 1-{{count}} de caractere."
+    },
+    "costLimitError": "Introdu o sumă mai mare ca 0 sau golește câmpul pentru a nu avea limită.",
+    "toast": {
+      "discoveryUnavailable": "Salvează setările spațiului de lucru înainte de descoperire",
+      "discoveryFailed": "Descoperirea depozitelor a eșuat",
+      "inheritsStages": "Acest proiect moștenește acum etapele proiectului părinte",
+      "personasLoadFailed": "Personele disponibile nu au putut fi încărcate. Încearcă să salvezi din nou.",
+      "stagesMoved": "Cardurile au fost mutate între etape în timpul editării. Verifică eliminarea etapei și încearcă să salvezi din nou.",
+      "preferencesSaveFailed": "Preferințele nu au putut fi salvate: {{message}}",
+      "pushPreferenceSaveFailed": "Preferința pentru notificări push nu a putut fi salvată: {{message}}",
+      "unknownError": "eroare necunoscută",
+      "saved": "Setări salvate"
+    }
+  },
+  "general": {
+    "identity": {
+      "title": "Identitate",
+      "projectName": "Numele proiectului",
+      "projectNamePlaceholder": "Proiectul meu",
+      "folderSlug": "Numele folderului",
+      "folderSlugPlaceholder": "proiectul-meu",
+      "folderSlugHint": "Doar litere mici, cifre și cratime. Redenumirea mută directorul proiectului.",
+      "codeProject": "Proiect de cod",
+      "codeProjectHint": "Activează când construiești o aplicație sau un site. Dezactivează pentru chaturi și fișiere salvate care nu au nevoie de un depozit de cod. Dezactivat implicit pentru agentul tău principal."
+    },
+    "hierarchy": {
+      "title": "Ierarhie",
+      "parentProject": "Proiect părinte",
+      "parentCoordinator": "Proiect părinte / coordonator",
+      "parentCoordinatorHint": "Proiect coordonator. Are acces la memoriile și sarcinile tuturor proiectelor copil.",
+      "none": "— Niciunul —",
+      "notVisible": "{{name}} (nu este vizibil)",
+      "assignParentHint": "Atribuie acest proiect ca proiect copil al unui proiect părinte/coordonator."
+    },
+    "privacy": {
+      "title": "Confidențialitate",
+      "description": "Restricționează ce modele și puncte de acces de rețea poate folosi acest proiect.",
+      "mode": "Mod de confidențialitate",
+      "adminOnly": "Doar un administrator al panoului poate schimba modul de confidențialitate.",
+      "effective": "Mod efectiv: {{mode}}, moștenit de la {{source}}.",
+      "options": {
+        "off": {
+          "label": "Dezactivat",
+          "description": "Fără restricții. Poate fi folosit orice model sau punct de acces configurat."
+        },
+        "localMemory": {
+          "label": "Flux local de memorie",
+          "description": "Memoria, Jev, embedding-urile și verificarea cunoștințelor folosesc doar puncte de acces locale. Agenții și chaturile pot folosi în continuare modele din cloud, deci aceasta nu este o garanție de confidențialitate."
+        },
+        "strict": {
+          "label": "Strict",
+          "description": "Fiecare apel protejat către LLM, Jev, embedding, web sau imagini trebuie să fie local. Sarcinile fără mediu de rulare local rămân în Question. Și proiectul părinte, și proiectul principal devin private: modul efectiv este cel mai strict dintre un proiect și descendenții săi. Accesul la rețea al agentului în sandbox NU este blocat până când apare profilul strict de egress carapa-box, care încă nu este disponibil."
+        }
+      }
+    },
+    "modes": {
+      "title": "Moduri activate",
+      "description": "Selectează modurile activate opțional pentru acest proiect.",
+      "minimumHint": "Cel puțin un mod trebuie să rămână activat.",
+      "objectivesWarning": "⚠ „Obiective” necesită un agent <code>carapa-brain</code> în execuție pentru a funcționa corect."
+    }
+  },
+  "memory": {
+    "shared": {
+      "title": "Memorii partajate",
+      "description": "În modul Deep memory, acest proiect principal caută automat în memoriile structurate ale tuturor proiectelor la care ai acces."
+    },
+    "sources": {
+      "label": "Surse de memorie",
+      "empty": "Niciun proiect legat",
+      "hint": "Selectează exact proiectele ale căror memorii le poate reaminti acest proiect. Proiectele copil sunt incluse doar dacă sunt selectate separat."
+    },
+    "disableObservations": {
+      "label": "Dezactivează observațiile de memorie",
+      "hint": "Nu mai extrage decizii și fapte din chaturile acestui proiect."
+    }
+  },
+  "preferences": {
+    "mine": {
+      "label": "Preferințele tale pentru acest proiect",
+      "placeholder": "ex. Răspunde mereu în română în acest proiect. Preferă răspunsuri scurte.",
+      "hint": "Note personale, pe proiect, adăugate la promptul de sistem pentru fiecare chat pe care îl începi aici. Au prioritate față de preferințele contului tău în caz de conflict. Ceilalți membri ai proiectului văd propria versiune."
+    },
+    "push": {
+      "title": "Notificări push",
+      "label": "Primește notificări push de la acest proiect",
+      "receiving": "Primești în prezent notificări de la agenții din acest proiect.",
+      "notReceiving": "Nu primești în prezent notificări de la acest proiect.",
+      "optIn": "Fiecare proiect necesită un acord explicit, inclusiv proiectele tale. Grupul principal este activat implicit pentru toți.",
+      "useDefault": "Folosește valoarea implicită"
+    }
+  },
+  "deploy": {
+    "title": "Deploy",
+    "service": {
+      "label": "Serviciu de deploy",
+      "hint": "Numele serviciului gestionat din managed-services.json",
+      "adminOnly": "Doar un administrator al panoului poate schimba aceasta"
+    },
+    "stage": {
+      "label": "Etapă de deploy",
+      "default": "Prima etapă finalizată (implicit)",
+      "hint": "Etapa care declanșează deploy-ul automat când o sarcină este mutată în ea"
+    },
+    "graceful": {
+      "label": "Deploy grațios",
+      "hint": "Construiește doar imaginea, apoi lasă serviciul să se repornească singur (necesită Brain Container)"
+    }
+  },
+  "danger": {
+    "title": "Zonă periculoasă",
+    "description": "Șterge definitiv acest proiect împreună cu toate sarcinile, istoricul chatului și setările. Această acțiune nu poate fi anulată.",
+    "restricted": "Doar proprietarul proiectului sau un administrator poate șterge acest proiect.",
+    "delete": "Șterge proiectul",
+    "confirmTitle": "Ești sigur?",
+    "confirmBody": "Aceasta va șterge definitiv <strong>{{name}}</strong> și toate datele sale.",
+    "deleting": "Se șterge...",
+    "confirmDelete": "Da, șterge proiectul"
+  }
+}

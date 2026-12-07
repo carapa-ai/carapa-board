@@ -1,4 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
+import type { TFunction } from 'i18next';
+import { useTranslation } from 'react-i18next';
+import { uiLocale } from '@/lib/i18n';
 import { Check, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Select, SelectItem } from '@/components/ui/select';
@@ -33,95 +36,107 @@ function megabytes(bytes: number): string {
   return `${Math.round(bytes / 1_000_000)} MB`;
 }
 
+type Translate = TFunction<'account-devices'>;
+
 /** The engine in use, named first so it is clear which one transcribes. */
-function summary(status: LocalTranscriptionStatus): string {
+function summary(status: LocalTranscriptionStatus, t: Translate): string {
+  const error = status.error ?? t('thisDevice.unknownError');
   if (status.enabled && status.engine === 'system') {
     const recognizer =
       status.recognizers?.find((entry) => entry.selected)?.label ??
-      'system default';
+      t('thisDevice.stt.systemFallback');
     if (status.state === 'ready') {
-      return `On · Android recognizer (${recognizer}). Dictation and Live Mode are transcribed by this service; depending on the language it may send audio to its provider (Romanian uses Google's online recognition).`;
+      return t('thisDevice.stt.systemReady', { recognizer });
     }
     if (status.state !== 'unsupported' && status.state !== 'disabled') {
-      return `On · Android recognizer, but it is unavailable: ${status.error ?? 'unknown error'}`;
+      return t('thisDevice.stt.systemUnavailable', { error });
     }
   }
   if (status.enabled && status.state !== 'unsupported') {
     const model = status.model.label.replace(/\s*\(.*\)$/, '');
     switch (status.state) {
       case 'failed':
-        return `On · ${model}, but the model is unavailable: ${status.error ?? 'unknown error'}`;
+        return t('thisDevice.stt.modelFailed', { model, error });
       case 'missing':
-        return `On · ${model}, but the model is not downloaded yet.`;
+        return t('thisDevice.stt.modelMissing', { model });
       default:
-        return `On · ${model}. Dictation and Live Mode are transcribed on this device; audio is never uploaded, and it works offline.`;
+        return t('thisDevice.stt.modelReady', { model });
     }
   }
   switch (status.state) {
     case 'unsupported':
-      return status.error ?? 'This device cannot run on-device transcription.';
+      return status.error ?? t('thisDevice.stt.unsupported');
     case 'disabled':
-      return 'Off. Dictation and Live Mode send audio to CarapaBoard for transcription.';
+      return t('thisDevice.stt.off');
     case 'failed':
-      return `On, but the selected model is unavailable: ${status.error ?? 'unknown error'}`;
+      return t('thisDevice.stt.selectedModelFailed', { error });
     case 'missing':
-      return 'On, but the selected model is not downloaded yet.';
+      return t('thisDevice.stt.selectedModelMissing');
     default:
-      return 'On. Dictation and Live Mode are transcribed on this device; audio is never uploaded, and it works offline.';
+      return t('thisDevice.stt.on');
   }
 }
 
-function modelState(model: LocalModelEntry): string {
+function modelState(model: LocalModelEntry, t: Translate): string {
   if (model.phase === 'downloading') {
-    return `Downloading ${Math.floor((model.progress ?? 0) * 100)}%`;
+    return t('thisDevice.stt.downloading', {
+      percent: Math.floor((model.progress ?? 0) * 100),
+    });
   }
-  if (model.phase === 'verifying') return 'Verifying';
-  if (model.phase === 'loading') return 'Loading';
-  if (model.error) return 'Failed';
-  if (model.loaded) return 'Active';
-  return model.installed ? 'Downloaded' : 'Not downloaded';
+  if (model.phase === 'verifying') return t('thisDevice.stt.verifying');
+  if (model.phase === 'loading') return t('thisDevice.stt.loading');
+  if (model.error) return t('thisDevice.stt.failed');
+  if (model.loaded) return t('thisDevice.stt.active');
+  return model.installed
+    ? t('thisDevice.stt.downloaded')
+    : t('thisDevice.stt.notDownloaded');
 }
 
-const ENGINE_LABELS: Record<LocalTranscriptionEngine, string> = {
-  whisper: 'Whisper',
-  system: 'Android recognizer',
-};
+function engineLabel(engine: LocalTranscriptionEngine, t: Translate): string {
+  return engine === 'whisper'
+    ? t('thisDevice.stt.engineWhisper')
+    : t('thisDevice.stt.engineSystem');
+}
 
-function speechSummary(status: DeviceTtsStatus): string {
+function speechSummary(status: DeviceTtsStatus, t: Translate): string {
+  const error = status.error ?? t('thisDevice.unknownError');
   switch (status.state) {
     case 'unsupported':
-      return status.error ?? 'This device has no text-to-speech engine.';
+      return status.error ?? t('thisDevice.tts.unsupported');
     case 'disabled':
-      return "Off. Replies are spoken with CarapaBoard's server voices.";
+      return t('thisDevice.tts.off');
     case 'fallback':
-      return `On, but the last reply used the server voice: ${status.error ?? 'unknown error'}`;
+      return t('thisDevice.tts.fallback', { error });
     case 'failed':
-      return `${status.enabled ? 'On, but the' : 'The'} text-to-speech engine is unavailable: ${status.error ?? 'unknown error'}`;
+      return status.enabled
+        ? t('thisDevice.tts.failedOn', { error })
+        : t('thisDevice.tts.failedOff', { error });
     default:
-      return "On. Replies are spoken by this device's text-to-speech engine. The server voice is used only for a reply the device cannot speak.";
+      return t('thisDevice.tts.on');
   }
 }
+
+const ENGINES: LocalTranscriptionEngine[] = ['whisper', 'system'];
 
 function baseLanguage(tag: string): string {
   return tag.toLowerCase().split('-')[0]!;
 }
 
-function languageName(code: string): string {
+function languageName(code: string, locale: string): string {
   try {
-    return (
-      new Intl.DisplayNames(undefined, { type: 'language' }).of(code) ?? code
-    );
+    return new Intl.DisplayNames(locale, { type: 'language' }).of(code) ?? code;
   } catch {
     return code;
   }
 }
 
 /** Runs a setting change; failures surface as a toast. */
-async function applyChange<T>(
-  action: () => Promise<T>,
+async function applyChange<V>(
+  action: () => Promise<V>,
   failure: string,
   setBusy: (busy: boolean) => void,
-  apply: (value: T) => void,
+  apply: (value: V) => void,
+  t: Translate,
 ): Promise<boolean> {
   setBusy(true);
   try {
@@ -129,7 +144,10 @@ async function applyChange<T>(
     return true;
   } catch (error) {
     toast.error(
-      `${failure}: ${error instanceof Error ? error.message : error}`,
+      t('thisDevice.failureWithMessage', {
+        failure,
+        message: error instanceof Error ? error.message : String(error),
+      }),
     );
     return false;
   } finally {
@@ -139,6 +157,7 @@ async function applyChange<T>(
 
 /** Settings that live on this device only; rendered in the Android app. */
 export function ThisDeviceCard() {
+  const { t, i18n } = useTranslation('account-devices');
   const [status, setStatus] = useState<LocalTranscriptionStatus | null>(null);
   const [speech, setSpeech] = useState<DeviceTtsStatus | null>(null);
   const [busy, setBusy] = useState(false);
@@ -177,9 +196,10 @@ export function ThisDeviceCard() {
       ...new Set((speech?.voices ?? []).map((v) => baseLanguage(v.language))),
     ];
     return codes
-      .map((code) => ({ code, label: languageName(code) }))
+      .map((code) => ({ code, label: languageName(code, uiLocale()) }))
       .sort((a, b) => a.label.localeCompare(b.label));
-  }, [speech?.voices]);
+    // uiLocale() follows i18n.resolvedLanguage.
+  }, [speech?.voices, i18n.resolvedLanguage]);
 
   if (!status && !speech) return null;
 
@@ -201,16 +221,18 @@ export function ThisDeviceCard() {
   const run = (
     action: () => Promise<LocalTranscriptionStatus>,
     failure: string,
-  ) => applyChange(action, failure, setBusy, setStatus);
+  ) => applyChange(action, failure, setBusy, setStatus, t);
 
   const runSpeech = (action: () => Promise<DeviceTtsStatus>, failure: string) =>
-    applyChange(action, failure, setSpeechBusy, setSpeech);
+    applyChange(action, failure, setSpeechBusy, setSpeech, t);
 
   /** Downloads and loads the selected model in the background. */
   const prepare = async () => {
     const result = await prepareLocalTranscription();
     if (!result.ok && result.code !== 'cancelled') {
-      toast.error(`Voice model unavailable: ${result.message}`);
+      toast.error(
+        t('thisDevice.stt.modelUnavailable', { message: result.message }),
+      );
     }
     await refresh();
   };
@@ -221,7 +243,7 @@ export function ThisDeviceCard() {
     if (
       (await run(
         () => setLocalTranscriptionEnabled(enable),
-        'Could not change setting',
+        t('thisDevice.settingFailed'),
       )) &&
       enable
     ) {
@@ -231,7 +253,10 @@ export function ThisDeviceCard() {
 
   const use = async (model: LocalModelEntry) => {
     if (
-      (await run(() => selectLocalModel(model.id), 'Could not select model')) &&
+      (await run(
+        () => selectLocalModel(model.id),
+        t('thisDevice.stt.selectModelFailed'),
+      )) &&
       status?.enabled
     ) {
       void prepare();
@@ -245,7 +270,7 @@ export function ThisDeviceCard() {
     if (
       (await run(
         () => selectLocalEngine(engine, recognizer?.id),
-        'Could not select engine',
+        t('thisDevice.stt.selectEngineFailed'),
       )) &&
       engine === 'whisper' &&
       status?.enabled
@@ -259,16 +284,16 @@ export function ThisDeviceCard() {
       .then(setStatus)
       .catch((error) => {
         if ((error as { code?: string }).code !== 'CANCELLED') {
-          toast.error(`Download failed: ${error.message}`);
+          toast.error(
+            t('thisDevice.stt.downloadFailed', { message: error.message }),
+          );
         }
         return refresh();
       });
   };
 
   const engine = status?.engine ?? 'whisper';
-  const engineChoices = status?.engines
-    ? (Object.keys(ENGINE_LABELS) as LocalTranscriptionEngine[])
-    : [];
+  const engineChoices = status?.engines ? ENGINES : [];
   const anyEngineSupported = engineChoices.some(
     (choice) => !status?.engines?.[choice]?.unsupported,
   );
@@ -280,9 +305,9 @@ export function ThisDeviceCard() {
     <Card data-ui="account-this-device">
       <CardContent className="p-6 space-y-4">
         <div className="space-y-1">
-          <CardTitle className="text-base">This device</CardTitle>
+          <CardTitle className="text-base">{t('thisDevice.title')}</CardTitle>
           <p className="text-sm text-muted-foreground">
-            Stored on this device only, so each phone or tablet can differ.
+            {t('thisDevice.description')}
           </p>
         </div>
 
@@ -290,13 +315,15 @@ export function ThisDeviceCard() {
           <section className="space-y-3" data-ui="account-local-transcription">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0 flex-1 space-y-1">
-                <p className="text-sm font-medium">On-device speech-to-text</p>
+                <p className="text-sm font-medium">
+                  {t('thisDevice.stt.title')}
+                </p>
                 <p
                   className="text-sm text-muted-foreground"
                   data-ui="account-local-transcription-status"
                   data-state={status.state}
                 >
-                  {summary(status)}
+                  {summary(status, t)}
                 </p>
               </div>
               {status.state !== 'unsupported' && (
@@ -307,7 +334,9 @@ export function ThisDeviceCard() {
                   onClick={() => void toggle()}
                 >
                   {busy && <Loader2 className="mr-2 size-4 animate-spin" />}
-                  {status.enabled ? 'Turn off' : 'Turn on'}
+                  {status.enabled
+                    ? t('thisDevice.turnOff')
+                    : t('thisDevice.turnOn')}
                 </Button>
               )}
             </div>
@@ -322,7 +351,7 @@ export function ThisDeviceCard() {
                   className="text-sm text-muted-foreground"
                   id="account-local-transcription-engine-label"
                 >
-                  Engine
+                  {t('thisDevice.stt.engine')}
                 </span>
                 <div
                   className="flex flex-wrap gap-2"
@@ -348,7 +377,7 @@ export function ThisDeviceCard() {
                         }}
                       >
                         {active && <Check className="mr-1 size-4" />}
-                        {ENGINE_LABELS[choice]}
+                        {engineLabel(choice, t)}
                       </Button>
                     );
                   })}
@@ -369,11 +398,15 @@ export function ThisDeviceCard() {
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-sm">{recognizer.label}</span>
                         {recognizer.selected && (
-                          <Badge variant="secondary">Selected</Badge>
+                          <Badge variant="secondary">
+                            {t('thisDevice.selected')}
+                          </Badge>
                         )}
                       </div>
                       <p className="text-xs text-muted-foreground break-all">
-                        {recognizer.isDefault ? 'System default · ' : ''}
+                        {recognizer.isDefault
+                          ? `${t('thisDevice.systemDefault')} · `
+                          : ''}
                         {recognizer.id.split('/')[0]}
                       </p>
                     </div>
@@ -384,7 +417,7 @@ export function ThisDeviceCard() {
                         disabled={busy}
                         onClick={() => void useEngine('system', recognizer)}
                       >
-                        Use
+                        {t('thisDevice.use')}
                       </Button>
                     )}
                   </li>
@@ -407,11 +440,13 @@ export function ThisDeviceCard() {
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="text-sm">{model.label}</span>
                           {model.selected && (
-                            <Badge variant="secondary">Selected</Badge>
+                            <Badge variant="secondary">
+                              {t('thisDevice.selected')}
+                            </Badge>
                           )}
                         </div>
                         <p className="text-xs text-muted-foreground">
-                          {megabytes(model.sizeBytes)} · {modelState(model)}
+                          {megabytes(model.sizeBytes)} · {modelState(model, t)}
                           {model.error ? ` · ${model.error}` : ''}
                         </p>
                       </div>
@@ -423,7 +458,7 @@ export function ThisDeviceCard() {
                             disabled={busy}
                             onClick={() => void use(model)}
                           >
-                            Use
+                            {t('thisDevice.use')}
                           </Button>
                         )}
                         {!model.installed && !working && (
@@ -432,7 +467,7 @@ export function ThisDeviceCard() {
                             variant="outline"
                             onClick={() => download(model)}
                           >
-                            Download
+                            {t('thisDevice.stt.download')}
                           </Button>
                         )}
                         {(model.installed || model.phase === 'downloading') && (
@@ -443,13 +478,13 @@ export function ThisDeviceCard() {
                             onClick={() =>
                               void run(
                                 () => deleteLocalModel(model.id),
-                                'Could not delete model',
+                                t('thisDevice.stt.deleteModelFailed'),
                               )
                             }
                           >
                             {model.phase === 'downloading'
-                              ? 'Cancel'
-                              : 'Delete'}
+                              ? t('common:cancel')
+                              : t('common:delete')}
                           </Button>
                         )}
                       </div>
@@ -465,13 +500,15 @@ export function ThisDeviceCard() {
           <section className="space-y-3" data-ui="account-local-speech">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0 flex-1 space-y-1">
-                <p className="text-sm font-medium">On-device text-to-speech</p>
+                <p className="text-sm font-medium">
+                  {t('thisDevice.tts.title')}
+                </p>
                 <p
                   className="text-sm text-muted-foreground"
                   data-ui="account-local-speech-status"
                   data-state={speech.state}
                 >
-                  {speechSummary(speech)}
+                  {speechSummary(speech, t)}
                 </p>
               </div>
               {speech.state !== 'unsupported' && (
@@ -482,14 +519,16 @@ export function ThisDeviceCard() {
                   onClick={() =>
                     void runSpeech(
                       () => setDeviceTtsEnabled(!speech.enabled),
-                      'Could not change setting',
+                      t('thisDevice.settingFailed'),
                     )
                   }
                 >
                   {speechBusy && (
                     <Loader2 className="mr-2 size-4 animate-spin" />
                   )}
-                  {speech.enabled ? 'Turn off' : 'Turn on'}
+                  {speech.enabled
+                    ? t('thisDevice.turnOff')
+                    : t('thisDevice.turnOn')}
                 </Button>
               )}
             </div>
@@ -507,11 +546,15 @@ export function ThisDeviceCard() {
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-sm">{engine.label}</span>
                         {engine.selected && (
-                          <Badge variant="secondary">Selected</Badge>
+                          <Badge variant="secondary">
+                            {t('thisDevice.selected')}
+                          </Badge>
                         )}
                       </div>
                       <p className="text-xs text-muted-foreground break-all">
-                        {engine.isDefault ? 'System default · ' : ''}
+                        {engine.isDefault
+                          ? `${t('thisDevice.systemDefault')} · `
+                          : ''}
                         {engine.id}
                       </p>
                     </div>
@@ -523,11 +566,11 @@ export function ThisDeviceCard() {
                         onClick={() =>
                           void runSpeech(
                             () => selectDeviceTtsEngine(engine.id),
-                            'Could not select engine',
+                            t('thisDevice.tts.selectEngineFailed'),
                           )
                         }
                       >
-                        Use
+                        {t('thisDevice.use')}
                       </Button>
                     )}
                   </li>
@@ -539,7 +582,7 @@ export function ThisDeviceCard() {
               <div className="space-y-2">
                 <label className="flex flex-wrap items-center gap-2">
                   <span className="text-sm text-muted-foreground">
-                    Voices for
+                    {t('thisDevice.tts.voicesFor')}
                   </span>
                   <Select
                     data-ui="account-local-speech-language"
@@ -555,7 +598,7 @@ export function ThisDeviceCard() {
                 </label>
                 {!shownVoices.some((voice) => voice.selected) && (
                   <p className="text-xs text-muted-foreground">
-                    The engine's default voice is used until you choose one.
+                    {t('thisDevice.tts.defaultVoiceHint')}
                   </p>
                 )}
                 <ul className="divide-y divide-border rounded-md border">
@@ -569,7 +612,9 @@ export function ThisDeviceCard() {
                       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
                         <span className="text-sm break-all">{voice.label}</span>
                         {voice.selected && (
-                          <Badge variant="secondary">Selected</Badge>
+                          <Badge variant="secondary">
+                            {t('thisDevice.selected')}
+                          </Badge>
                         )}
                       </div>
                       {!voice.selected && (
@@ -581,11 +626,11 @@ export function ThisDeviceCard() {
                             void runSpeech(
                               () =>
                                 selectDeviceTtsVoice(voice.language, voice.id),
-                              'Could not select voice',
+                              t('thisDevice.tts.selectVoiceFailed'),
                             )
                           }
                         >
-                          Use
+                          {t('thisDevice.use')}
                         </Button>
                       )}
                     </li>

@@ -222,3 +222,220 @@ test('effort variants become one model whose reasoning choice picks the harness 
     },
   });
 });
+
+test('an install whose effortVariants stops at high still merges xhigh into one model', () => {
+  const efforts = ['low', 'medium', 'high', 'xhigh'];
+  const { raw: merged } = applyDiscoveredModels(
+    {
+      harnesses: {
+        'antigravity-acp': {
+          discover: {
+            account: 'antigravity',
+            from: 'harness',
+            effortVariants: ['low', 'medium', 'high'],
+          },
+        },
+      },
+      models: {},
+    },
+    {
+      version: 1,
+      accounts: {
+        antigravity: {
+          at: 1,
+          models: efforts.map((e) => ({
+            id: `gemini-4-neon-${e}`,
+            name: `Gemini 4 Neon (${e === 'xhigh' ? 'XHigh' : e[0].toUpperCase() + e.slice(1)})`,
+          })),
+        },
+      },
+      harnesses: {
+        'antigravity-acp': {
+          at: 1,
+          models: efforts.map((e) => ({ id: `gemini-4-neon-${e}` })),
+        },
+      },
+    },
+  );
+  expect(Object.keys(merged.models)).toEqual(['gemini-4-neon']);
+  expect(merged.models['gemini-4-neon'].label).toBe('Gemini 4 Neon');
+  expect(
+    merged.models['gemini-4-neon'].bindings['antigravity-acp'].reasoning,
+  ).toMatchObject({ options: efforts, default: 'medium' });
+});
+
+test('a model reporting reasoning levels beats discover.reasoning; curated still wins', () => {
+  const full = ['low', 'medium', 'high', 'xhigh', 'max'];
+  const harnesses = {
+    claude: {
+      discover: {
+        account: 'anthropic',
+        reasoning: {
+          options: ['low', 'medium', 'high'],
+          default: 'medium',
+          map: { high: 'high-effort' },
+        },
+      },
+    },
+  };
+  const { raw: result } = applyDiscoveredModels(
+    {
+      harnesses,
+      models: {
+        'claude-sonnet-6-1': {
+          label: 'Sonnet',
+          reasoning: { options: ['low'], default: 'low' },
+        },
+      },
+    },
+    {
+      version: 1,
+      accounts: {
+        anthropic: {
+          at: 1,
+          models: [
+            { id: 'claude-opus-5-5', reasoning: full },
+            { id: 'claude-haiku-5-5' },
+            { id: 'claude-sonnet-6-1', reasoning: full },
+          ],
+        },
+      },
+      harnesses: {},
+    },
+  );
+  expect(result.models['claude-opus-5-5'].reasoning).toEqual({
+    map: { high: 'high-effort' },
+    options: full,
+    default: 'medium',
+  });
+  expect(result.models['claude-haiku-5-5'].reasoning).toEqual({
+    options: ['low', 'medium', 'high'],
+    default: 'medium',
+    map: { high: 'high-effort' },
+  });
+  expect(result.models['claude-sonnet-6-1'].reasoning).toEqual({
+    options: ['low'],
+    default: 'low',
+  });
+});
+
+test('a harness may list several discover blocks, and the first block keeps a duplicate id', () => {
+  const { raw: merged } = applyDiscoveredModels(
+    {
+      harnesses: {
+        direct: {
+          kind: 'direct',
+          discover: [
+            { account: 'codex', connection: 'codex-relay' },
+            { account: 'anthropic-api', connection: 'anthropic-api' },
+            { account: 'openai', connection: 'openai' },
+          ],
+        },
+      },
+      models: {},
+    },
+    {
+      version: 1,
+      accounts: {
+        codex: { at: 1, models: [{ id: 'gpt-6.1-terra' }] },
+        'anthropic-api': { at: 1, models: [{ id: 'claude-sonnet-5-5' }] },
+        openai: {
+          at: 1,
+          models: [{ id: 'gpt-6.1-terra' }, { id: 'gpt-6.1-sol' }],
+        },
+      },
+      harnesses: {},
+    },
+  );
+  // Each Direct binding carries its block's connection; the duplicate id stays on codex.
+  expect(
+    Object.fromEntries(
+      Object.entries<any>(merged.models).map(([id, m]) => [
+        id,
+        m.bindings.direct,
+      ]),
+    ),
+  ).toEqual({
+    'gpt-6.1-terra': { connection: 'codex-relay', model: 'gpt-6.1-terra' },
+    'claude-sonnet-5-5': {
+      connection: 'anthropic-api',
+      model: 'claude-sonnet-5-5',
+    },
+    'gpt-6.1-sol': { connection: 'openai', model: 'gpt-6.1-sol' },
+  });
+});
+
+test('a Direct harness block reaches the runtime through its connection', () => {
+  const text = JSON.stringify({
+    version: 2,
+    connections: {
+      'anthropic-api': { baseUrl: 'http://api-relay:8080/anthropic-api/v1' },
+    },
+    harnesses: {
+      direct: {
+        label: 'Direct',
+        kind: 'direct',
+        discover: [{ account: 'anthropic-api', connection: 'anthropic-api' }],
+      },
+    },
+    models: {
+      m: {
+        label: 'M',
+        bindings: { direct: { model: 'm', baseUrl: 'http://x' } },
+      },
+    },
+    defaults: {
+      chat: { harnessId: 'direct', modelId: 'm' },
+      kanban: { fallback: { harnessId: 'direct', modelId: 'm' } },
+    },
+  });
+  const { snapshot, error } = normalizeBoardAgentsText(text, undefined, {
+    version: 1,
+    accounts: {
+      'anthropic-api': { at: 1, models: [{ id: 'claude-sonnet-5-5' }] },
+    },
+    harnesses: {},
+  });
+  expect(error).toBeUndefined();
+  expect(
+    snapshot.agents.find((a) => a.modelId === 'claude-sonnet-5-5')?.baseUrl,
+  ).toBe('http://api-relay:8080/anthropic-api/v1');
+});
+
+test('a generated binding keeps the account of the block that generated it', () => {
+  const text = JSON.stringify({
+    version: 2,
+    connections: {
+      'anthropic-api': { baseUrl: 'http://api-relay:8080/anthropic-api/v1' },
+    },
+    harnesses: {
+      claude: {
+        label: 'Claude Code',
+        kind: 'cli',
+        agentCmd: 'claude',
+        discover: [
+          { account: 'anthropic-api', connection: 'anthropic-api' },
+          { account: 'anthropic' },
+        ],
+      },
+    },
+    models: {
+      m: { label: 'M', bindings: { claude: { model: 'm' } } },
+    },
+    defaults: {
+      chat: { harnessId: 'claude', modelId: 'm' },
+      kanban: { fallback: { harnessId: 'claude', modelId: 'm' } },
+    },
+  });
+  const { snapshot, error } = normalizeBoardAgentsText(text, undefined, {
+    version: 1,
+    accounts: { anthropic: { at: 1, models: [{ id: 'claude-sonnet-5-5' }] } },
+    harnesses: {},
+  });
+  expect(error).toBeUndefined();
+  const accountOf = (modelId: string) =>
+    snapshot.agents.find((a) => a.modelId === modelId)?.discoverAccount;
+  // Made by the second block; a hand-written binding takes the first account.
+  expect(accountOf('claude-sonnet-5-5')).toBe('anthropic');
+  expect(accountOf('m')).toBe('anthropic-api');
+});

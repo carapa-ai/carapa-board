@@ -1,6 +1,11 @@
+import i18next from 'i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/query-keys';
-import { fetchWhatsAppStatus, fetchAvailableGroups, registerWhatsAppGroup } from '@/lib/api';
+import {
+  fetchWhatsAppStatus,
+  fetchAvailableGroups,
+  registerWhatsAppGroup,
+} from '@/lib/api';
 import type { AvailableGroup, WhatsAppStatus } from '@/types';
 import { toast } from 'sonner';
 
@@ -30,8 +35,9 @@ export function useRegisterWhatsAppGroup() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: queryKeys.projects.all });
       qc.invalidateQueries({ queryKey: queryKeys.groups.available });
-      toast.success('WhatsApp group connected');
+      toast.success(i18next.t('notices:whatsapp.connected'));
     },
-    onError: (err) => toast.error(`Failed: ${err.message}`),
+    onError: (err) =>
+      toast.error(i18next.t('notices:whatsapp.failed', { error: err.message })),
   });
 }

@@ -74,7 +74,7 @@ beforeAll(async () => {
   // db module is imported here so it loads after the env var above is set.
   const { initDatabase } = await import('../../db.js');
   await initDatabase(':memory:');
-  const websocketEvents = await import('./ws-events.js');
+  const websocketEvents = await import('../../ws-events.js');
   createWsTicket = websocketEvents.createWsTicket;
   websocketEvents.setSessionVerifier((session) => verifyJwt(session) !== null);
   server = createServer((_req, res) => res.writeHead(404).end());

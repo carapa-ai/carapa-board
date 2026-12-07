@@ -14,9 +14,10 @@ function withoutFutureReviewMetadata(task: TaskSummary): TaskSummary {
   }
   return {
     ...task,
-    description: markerAt >= 0
-      ? task.description.slice(0, markerAt).trim()
-      : task.description,
+    description:
+      markerAt >= 0
+        ? task.description.slice(0, markerAt).trim()
+        : task.description,
     // Task errors describe the latest operational state, not durable card
     // metadata. Run outcomes are rendered separately at their own timestamp.
     error: undefined,
@@ -49,12 +50,14 @@ export function reconstructReplayTasks(
     ? new Date(data.exactHistoryAvailableFrom).getTime()
     : null;
   const inferredPreHistory = exactBoundary !== null && at < exactBoundary;
-  const tasks = new Map(data.initialTasks.map((task) => {
-    const snapshot = inferredPreHistory
-      ? withoutFutureReviewMetadata(task)
-      : { ...task };
-    return [task.id, snapshot];
-  }));
+  const tasks = new Map(
+    data.initialTasks.map((task) => {
+      const snapshot = inferredPreHistory
+        ? withoutFutureReviewMetadata(task)
+        : { ...task };
+      return [task.id, snapshot];
+    }),
+  );
   const actions = [
     ...data.reviewMilestones.map((milestone) => ({
       occurredAt: milestone.occurred_at,
@@ -66,8 +69,8 @@ export function reconstructReplayTasks(
       order: 1,
       event,
     })),
-  ].sort((a, b) =>
-    a.occurredAt.localeCompare(b.occurredAt) || a.order - b.order,
+  ].sort(
+    (a, b) => a.occurredAt.localeCompare(b.occurredAt) || a.order - b.order,
   );
   for (const action of actions) {
     if (new Date(action.occurredAt).getTime() > at) break;
@@ -91,6 +94,19 @@ export function reconstructReplayTasks(
   return [...tasks.values()];
 }
 
+/**
+ * Newest run per task at the replay time, including the runs that ended
+ * before the range start (`labelRuns`). Feeds only the card's agent/model
+ * label, never the running/outcome overlay.
+ */
+export function replayLabelRunsAt(
+  data: BoardReplayData | undefined,
+  at: number,
+): Map<string, BoardReplayRun> {
+  if (!data) return new Map();
+  return replayRunsAt({ ...data, runs: [...data.labelRuns, ...data.runs] }, at);
+}
+
 export function replayRunsAt(
   data: BoardReplayData | undefined,
   at: number,
@@ -100,7 +116,9 @@ export function replayRunsAt(
   if (!data) return result;
   for (const run of data.runs) {
     const start = new Date(run.started_at).getTime();
-    const end = run.completed_at ? new Date(run.completed_at).getTime() : Infinity;
+    const end = run.completed_at
+      ? new Date(run.completed_at).getTime()
+      : Infinity;
     if (start > at) continue;
     if (end <= at && at - end > completedOutcomeWindowMs) continue;
     const previous = result.get(run.task_id);

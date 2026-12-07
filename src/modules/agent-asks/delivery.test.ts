@@ -16,9 +16,12 @@ import {
   getChatMessages,
   getPendingChatMessages,
 } from '../chat/db-chats.js';
+import { getActiveChatRunsForConversation } from '../../db/active-runs.js';
 import {
   directFollowupRunId,
   enqueuePersistedDirectFollowup,
+  releaseAndClaimDirectFollowups,
+  stopClaimedDirectFollowups,
 } from '../chat/direct-followups.js';
 import type { StartConversationTurnInput } from '../push/form-response-router.js';
 import { getAgentAsk, insertAgentAsk } from './db-agent-asks.js';
@@ -326,6 +329,58 @@ describe('agent ask answer delivery', () => {
         url: `/chat/${targetId}?conversationId=${target.id}`,
       },
     });
+    expect(await getAgentAsk(ask.id)).toMatchObject({ status: 'failed' });
+  });
+
+  test('a claimed queued follow-up runs as the ask turn and Stop settles its ask', async () => {
+    const target = await createConversation(targetId, {
+      ownerUserId: ownerId,
+      triggerSource: 'agent',
+    });
+    const followup = await saveChatMessage({
+      group_folder: targetId,
+      role: 'user',
+      content: 'Follow-up correction',
+      senderUserId: null,
+      source: 'agent',
+      created_at: new Date().toISOString(),
+      conversation_id: target.id,
+    });
+    const ask = await insertAgentAsk({
+      callerProjectId: callerId,
+      callerConversationId: null,
+      callerObjectiveId: null,
+      callerName: 'Capa',
+      ownerUserId: ownerId,
+      targetProjectId: targetId,
+      targetConversationId: target.id,
+      askMessageId: followup.id,
+      status: 'queued',
+    });
+    await appendChatTranscriptEntryAsync(targetId, target.id, {
+      type: 'direct_user_pending',
+      messageId: followup.id,
+      conversation_id: target.id,
+      agentCmd: 'test-agent',
+      executionContent: 'Follow-up correction',
+      agentAskId: ask.id,
+      triggeredByUserId: null,
+      triggerSource: 'system',
+      created_at: followup.created_at,
+    } as any);
+
+    const handoff = await releaseAndClaimDirectFollowups(targetId, target.id);
+    expect(handoff.claimed).toHaveLength(1);
+    // The claimed run carries the ask identity, so while it runs it is
+    // recognized as the ask's own turn (isAskTurnRunning / steer steer path).
+    const claimedRun = (
+      await getActiveChatRunsForConversation(targetId, target.id)
+    ).find((run) => run.id === handoff.claimed[0]!.runId);
+    expect(claimedRun?.agent_ask_id).toBe(ask.id);
+
+    // Stop terminalizes the claim without running the turn; the queued ask is
+    // settled instead of staying pending (or being promoted) forever.
+    await stopClaimedDirectFollowups(targetId, target.id);
     expect(await getAgentAsk(ask.id)).toMatchObject({ status: 'failed' });
   });
 });

@@ -4,6 +4,8 @@ import type OpenAI from 'openai';
 import { convertAudioToWav } from './meeting-audio.js';
 import { logger } from '../logger.js';
 import type { ChatMessageAttachment } from '../modules/chat/types.js';
+import { resolveProjectAttachmentPathOrWarn } from '../modules/chat/attachment-paths.js';
+import type { RegisteredGroup } from '../types.js';
 
 const EXT_FROM_MIME: Record<string, string> = {
   'audio/wav': 'wav',
@@ -79,12 +81,16 @@ export async function prepareAudioBufferForLlm(
 /** Read attachments and return base64 WAV strings for Ollama `images[]`. */
 export async function readOllamaAudioImages(
   attachments: ChatMessageAttachment[],
+  /** Conversation's project; audio outside its upload dir is skipped. */
+  group: RegisteredGroup | undefined,
 ): Promise<string[]> {
   const images: string[] = [];
   for (const att of attachments) {
     if (att.type !== 'audio' || !att.path) continue;
+    const attPath = resolveProjectAttachmentPathOrWarn(group, att.path);
+    if (!attPath) continue;
     try {
-      const raw = await readAttachmentFile(att.path);
+      const raw = await readAttachmentFile(attPath);
       const prepared = await prepareAudioBufferForLlm(
         raw,
         att.mimetype,

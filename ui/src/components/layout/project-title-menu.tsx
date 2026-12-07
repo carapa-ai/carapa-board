@@ -42,20 +42,23 @@ export function ProjectTitleMenu({
             type="button"
             data-ui="project-title-menu-trigger"
             className={cn(
-              'inline-flex min-w-0 max-w-full items-center gap-1 rounded-md px-1.5 text-left transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-11 md:min-h-8',
+              'inline-flex min-w-0 max-w-full items-center gap-1 rounded-md px-1.5 max-md:px-1 text-left transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-11 md:min-h-8',
               className,
             )}
           >
             <span
               ref={titleRef}
               data-ui="global-sidebar-title"
-              className="truncate"
+              // Below md the top row is too narrow for the full name next to
+              // the 36px controls, so the title wraps (clamped to two lines)
+              // instead of being clipped; from md up it truncates as before.
+              className="truncate max-md:whitespace-normal max-md:line-clamp-2"
             >
               {project.name}
             </span>
             <ChevronDown
               aria-hidden="true"
-              className="size-3.5 shrink-0 text-muted-foreground"
+              className="size-3.5 shrink-0 text-muted-foreground max-md:hidden"
             />
           </button>
         </Tooltip>

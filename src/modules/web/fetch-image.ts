@@ -5,7 +5,7 @@ import path from 'node:path';
 import { logger } from '../../logger.js';
 import { writeArtifactFile } from '../chat/artifacts.js';
 import { containerArtifactsDir } from '../image-generation/artifact-path.js';
-import { broadcast } from '../objectives/ws-events.js';
+import { broadcast } from '../../ws-events.js';
 import type { WebScreeningDeps } from './content-safety.js';
 import { BodyTooLargeError, readCapped } from './read-capped.js';
 import { describeImageText, type ImageOcrDeps } from './image-ocr.js';

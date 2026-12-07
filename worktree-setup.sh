@@ -2,8 +2,9 @@
 # Provision a carapa-board git worktree for agent runs.
 #
 # Invoked by carapa-box sandbox_worktree after symlink provisioning (CWD = worktree
-# root). Reuses node_modules from the main checkout when lockfiles match; otherwise
-# installs fresh. See carapa-box/docs/git-worktrees.md.
+# root). When lockfiles match, first brings the main checkout's node_modules up to
+# date under a lock and links it; if that refresh fails, installs locally instead.
+# Different lockfiles also install locally. See carapa-box/docs/git-worktrees.md.
 set -eu
 
 ROOT="$(pwd)"
@@ -24,6 +25,31 @@ remove_modules_dir() {
   fi
 }
 
+# Run install_cmd in main_dir under an flock on a file in the git common dir, so
+# concurrent worktree setups never install into the same directory. Prints the
+# failure reason to stderr and returns non-zero when the refresh cannot be done.
+# lock_key: root or ui
+refresh_main() {
+  lock_key="$1"
+  main_dir="$2"
+  install_cmd="$3"
+
+  if ! command -v flock >/dev/null 2>&1; then
+    echo "worktree-setup: flock not found; not refreshing main ${lock_key} node_modules" >&2
+    return 1
+  fi
+  common_dir="$(git rev-parse --git-common-dir)" || return 1
+  case "$common_dir" in
+    /*) ;;
+    *) common_dir="$ROOT/$common_dir" ;;
+  esac
+  if ! flock "$common_dir/worktree-setup-$lock_key.lock" \
+    sh -c 'cd "$1" && eval "$2"' sh "$main_dir" "$install_cmd"; then
+    echo "worktree-setup: refreshing main ${lock_key} node_modules failed; not linking" >&2
+    return 1
+  fi
+}
+
 # subdir: "" for repo root, "ui" for frontend
 # lock_name: bun.lock or package-lock.json
 # install_cmd: run inside that directory when a fresh install is needed
@@ -41,6 +67,7 @@ link_or_install() {
     main_dir="$MAIN"
     label=""
   fi
+  lock_key="${subdir:-root}"
 
   wt_lock="$wt_dir/$lock_name"
   main_lock="$main_dir/$lock_name"
@@ -53,10 +80,12 @@ link_or_install() {
   fi
 
   if [ -d "$main_modules" ] && [ -f "$main_lock" ] && cmp -s "$main_lock" "$wt_lock"; then
-    remove_modules_dir "$wt_modules"
-    ln -sfn "$main_modules" "$wt_modules"
-    echo "worktree-setup: linked ${label}node_modules from main"
-    return 0
+    if refresh_main "$lock_key" "$main_dir" "$install_cmd"; then
+      remove_modules_dir "$wt_modules"
+      ln -sfn "$main_modules" "$wt_modules"
+      echo "worktree-setup: linked ${label}node_modules from main"
+      return 0
+    fi
   fi
 
   echo "worktree-setup: installing ${label}dependencies"

@@ -1,5 +1,9 @@
 import { randomUUID } from 'crypto';
 import {
+  ProjectSettingsInvalidError,
+  validateTaskMergeModeWrite,
+} from './merge-mode-settings.js';
+import {
   drizzleDbRef,
   executeRows,
   isPostgresDatabase,
@@ -8,6 +12,7 @@ import {
   projects,
   tasks,
   externalIssueImports,
+  taskMergeRequests,
   activeRuns,
   agentAsks,
   cronjobs,
@@ -95,6 +100,7 @@ import {
   replayTaskSnapshot,
 } from './board-replay.js';
 import { classifyTaskFailure } from './failure-class.js';
+import { INT4_MAX } from './task-priority.js';
 import {
   DEFAULT_STAGES,
   findStage,
@@ -113,8 +119,9 @@ import {
 } from '../../state-manager.js';
 import {
   broadcast,
+  forgetConversationRunState,
   migrateProjectAccessCache,
-} from '../objectives/ws-events.js';
+} from '../../ws-events.js';
 
 function generateTaskId(): string {
   const rand = Math.random().toString(36).substring(2, 8);
@@ -452,6 +459,7 @@ async function assertLockedTaskStatus(
 }
 
 const UNRESOLVED_STAGE_ENTRY_STATES = [
+  'awaiting_objective',
   'pending',
   'claimed',
   'running',
@@ -532,7 +540,9 @@ export function onTaskStatusChanged(
 function notifyStageEntryEventCommitted(
   event: StageEntryEvent | undefined,
 ): void {
-  if (!event || !stageEntryEventCommittedHandler) return;
+  // An awaiting receipt is not claimable; its settlement wakes the drain.
+  if (!event || event.state === 'awaiting_objective') return;
+  if (!stageEntryEventCommittedHandler) return;
   void Promise.resolve(stageEntryEventCommittedHandler(event)).catch(
     (error) => {
       logger.error(
@@ -617,6 +627,12 @@ async function countAutomaticRecoveryRuns(
  * supplied the transition is not human-initiated: entering a recovery (queue)
  * stage then consumes the automatic-recovery budget, and an exhausted budget
  * suppresses the receipt and reports through `onBudgetExhausted`.
+ *
+ * With `awaitObjectiveEvent` the caller will publish the task's `task_question`
+ * / `task_failed` brain event next. When that stage is a Question or Failed
+ * destination, the receipt starts `awaiting_objective` (not claimable) until
+ * `settleAwaitingObjectiveStageEntryEvent` learns whether the objective
+ * handles the event.
  */
 async function insertStageEntryEventIfEnabled(
   tx: Parameters<typeof lockProjectStageConfiguration>[0],
@@ -628,6 +644,7 @@ async function insertStageEntryEventIfEnabled(
     task: Task;
     onBudgetExhausted: (exhaustion: RecoveryBudgetExhaustion) => void;
   },
+  awaitObjectiveEvent = false,
 ): Promise<StageEntryEvent | undefined> {
   const stages = await effectiveStageDefinitionsFromLockedProject(
     tx,
@@ -651,7 +668,12 @@ async function insertStageEntryEventIfEnabled(
       project_id: projectId,
       task_id: taskId,
       stage_id: stageId,
-      state: 'pending',
+      state:
+        awaitObjectiveEvent &&
+        (isAttentionStage(stages, stageId, 'needs_input') ||
+          isAttentionStage(stages, stageId, 'failed'))
+          ? 'awaiting_objective'
+          : 'pending',
       created_at: createdAt,
     })
     .returning();
@@ -858,6 +880,8 @@ export interface ExternalIssueImport extends ExternalIssueIdentity {
   projectId: string;
   taskId: string;
   importedAt: string;
+  /** Set once the done comment was posted to the source issue. */
+  writtenBackAt: string | null;
 }
 
 async function createTaskInTransaction(
@@ -1010,7 +1034,172 @@ export async function getExternalIssueImportByTaskId(
     taskId: row.task_id,
     issueUrl: row.issue_url,
     importedAt: row.imported_at,
+    writtenBackAt: row.written_back_at,
   };
+}
+
+/** Record that the done comment reached the source issue of `taskId`. */
+export async function markExternalIssueWrittenBack(
+  taskId: string,
+): Promise<void> {
+  await drizzleDbRef.current
+    .update(externalIssueImports)
+    .set({ written_back_at: new Date().toISOString() })
+    .where(eq(externalIssueImports.task_id, taskId));
+}
+
+export interface TaskMergeRequest {
+  taskId: string;
+  provider: 'gitlab' | 'github';
+  /** Verified web identity of the repository (from the host's merge request URL). */
+  repository: string;
+  /** The configured remote the request was opened through. */
+  remote: string;
+  mrNumber: number;
+  url: string;
+  state: string;
+  reworkRounds: number;
+  /** Ids of the host comments already handled, per list; null before the first poll. */
+  commentCursor: Record<string, string[]> | null;
+  /** When the publication attempt that recorded the request began. */
+  createdAt: string;
+}
+
+function toCommentCursor(value: unknown): Record<string, string[]> | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const cursor: Record<string, string[]> = {};
+  for (const [list, ids] of Object.entries(value)) {
+    cursor[list] = Array.isArray(ids) ? ids.map(String) : [];
+  }
+  return cursor;
+}
+
+function toTaskMergeRequest(
+  row: typeof taskMergeRequests.$inferSelect,
+): TaskMergeRequest | undefined {
+  if (row.provider !== 'gitlab' && row.provider !== 'github') return undefined;
+  return {
+    taskId: row.task_id,
+    provider: row.provider,
+    repository: row.repository,
+    remote: row.remote,
+    mrNumber: row.mr_number,
+    url: row.url,
+    state: row.state,
+    reworkRounds: row.rework_rounds,
+    commentCursor: toCommentCursor(row.comment_cursor),
+    createdAt: row.created_at,
+  };
+}
+
+/** The merge or pull request recorded for a card's branch, if any. */
+export async function getTaskMergeRequest(
+  taskId: string,
+): Promise<TaskMergeRequest | undefined> {
+  const rows = await drizzleDbRef.current
+    .select()
+    .from(taskMergeRequests)
+    .where(eq(taskMergeRequests.task_id, taskId))
+    .limit(1);
+  return rows[0] ? toTaskMergeRequest(rows[0]) : undefined;
+}
+
+/**
+ * Requests the merge poller still has work for: every open one, and merged
+ * ones whose card still holds its branch (the card transition did not finish).
+ * Archived cards are left out.
+ */
+export async function listPollableTaskMergeRequests(): Promise<
+  TaskMergeRequest[]
+> {
+  const rows = await drizzleDbRef.current
+    .select({ request: taskMergeRequests })
+    .from(taskMergeRequests)
+    .innerJoin(tasks, eq(tasks.id, taskMergeRequests.task_id))
+    .where(
+      and(
+        eq(tasks.archived, 0),
+        or(
+          eq(taskMergeRequests.state, 'open'),
+          and(
+            eq(taskMergeRequests.state, 'merged'),
+            isNotNull(tasks.branch_name),
+          ),
+        ),
+      ),
+    );
+  return rows.flatMap(({ request }) => toTaskMergeRequest(request) ?? []);
+}
+
+/** Move an open request to the state the host reported (a row already settled is left alone). */
+export async function setTaskMergeRequestState(
+  taskId: string,
+  state: 'merged' | 'closed',
+): Promise<void> {
+  await drizzleDbRef.current
+    .update(taskMergeRequests)
+    .set({ state, updated_at: new Date().toISOString() })
+    .where(
+      and(
+        eq(taskMergeRequests.task_id, taskId),
+        eq(taskMergeRequests.state, 'open'),
+      ),
+    );
+}
+
+/** Save the host comment ids an open request's poll has handled. */
+export async function setTaskMergeRequestCommentCursor(
+  taskId: string,
+  cursor: Record<string, string[]>,
+): Promise<void> {
+  await drizzleDbRef.current
+    .update(taskMergeRequests)
+    .set({ comment_cursor: cursor, updated_at: new Date().toISOString() })
+    .where(
+      and(
+        eq(taskMergeRequests.task_id, taskId),
+        eq(taskMergeRequests.state, 'open'),
+      ),
+    );
+}
+
+/** Count one more rework round the host's reviewers asked for. */
+export async function incrementTaskMergeRequestReworkRounds(
+  taskId: string,
+): Promise<void> {
+  await drizzleDbRef.current
+    .update(taskMergeRequests)
+    .set({
+      rework_rounds: sql`${taskMergeRequests.rework_rounds} + 1`,
+      updated_at: new Date().toISOString(),
+    })
+    .where(eq(taskMergeRequests.task_id, taskId));
+}
+
+/**
+ * Record a freshly opened request, replacing a closed one of the same card.
+ * `request.createdAt` is when the publication attempt began: stage-entry
+ * receipts older than it belong to the visit the request parked.
+ */
+export async function recordOpenTaskMergeRequest(
+  request: Omit<TaskMergeRequest, 'state' | 'reworkRounds' | 'commentCursor'>,
+): Promise<void> {
+  const values = {
+    provider: request.provider,
+    repository: request.repository,
+    remote: request.remote,
+    mr_number: request.mrNumber,
+    url: request.url,
+    state: 'open',
+    comment_cursor: null,
+    rework_rounds: 0,
+    created_at: request.createdAt,
+    updated_at: new Date().toISOString(),
+  };
+  await drizzleDbRef.current
+    .insert(taskMergeRequests)
+    .values({ task_id: request.taskId, ...values })
+    .onConflictDoUpdate({ target: taskMergeRequests.task_id, set: values });
 }
 
 async function getNextTaskPriority(
@@ -1021,7 +1210,9 @@ async function getNextTaskPriority(
     .select({ maxPriority: sql<number | null>`max(${tasks.priority})` })
     .from(tasks)
     .where(eq(tasks.project_id, projectId));
-  return (row?.maxPriority ?? -1000) + 1000;
+  // Clamp to the int4 column limit; equal priorities are allowed (no unique
+  // constraint), so appending at the limit reuses the limit value.
+  return Math.min((row?.maxPriority ?? -1000) + 1000, INT4_MAX);
 }
 
 function taskInsertValues(
@@ -1186,6 +1377,7 @@ export async function spawnAbVariantsInDb(
         status: forkStage,
         abForkStage: forkStage,
         abForkCommit: forkCommit,
+        merge_pending_at: null,
       })
       .where(eq(tasks.id, parent.id));
 
@@ -1444,6 +1636,7 @@ export async function getTasksByProjectSummary(
       dataset_row_index: tasks.dataset_row_index,
       branch_name: tasks.branch_name,
       worktree_path: tasks.worktree_path,
+      merge_pending_at: tasks.merge_pending_at,
       skip_stages: tasks.skip_stages,
       stageVariant: tasks.stageVariant,
       coStages: tasks.coStages,
@@ -1573,6 +1766,7 @@ export async function getTasksByProjectForQueue(
       sandbox_instance: tasks.sandbox_instance,
       worktree_path: tasks.worktree_path,
       merge_commit: tasks.merge_commit,
+      merge_pending_at: tasks.merge_pending_at,
       skip_stages: tasks.skip_stages,
       stageVariant: tasks.stageVariant,
       coStages: tasks.coStages,
@@ -2320,6 +2514,57 @@ export async function getAttentionTasks(
   return rows;
 }
 
+/**
+ * What the Now list needs to name the harness behind each card: the task
+ * fields the runtime selection reads, and the stages the card has been in,
+ * newest entry first (one per stage, from the board event history).
+ */
+export async function getTaskHarnessInputs(
+  taskIds: readonly string[],
+): Promise<Map<string, { task: Task; stageHistory: string[] }>> {
+  if (taskIds.length === 0) return new Map();
+  const ids = [...taskIds];
+  const [rows, history] = await Promise.all([
+    drizzleDbRef.current
+      .select({
+        id: tasks.id,
+        project_id: tasks.project_id,
+        status: tasks.status,
+        runtime_selection: tasks.runtime_selection,
+        runtimeSelectionStage: tasks.runtimeSelectionStage,
+        custom_values: tasks.custom_values,
+        stageVariant: tasks.stageVariant,
+        abVariants: tasks.abVariants,
+        ownerUserId: tasks.ownerUserId,
+        lastTriggeredByUserId: tasks.lastTriggeredByUserId,
+      })
+      .from(tasks)
+      .where(inArray(tasks.id, ids)),
+    drizzleDbRef.current
+      .select({
+        taskId: taskBoardEvents.task_id,
+        status: taskBoardEvents.status,
+      })
+      .from(taskBoardEvents)
+      .where(inArray(taskBoardEvents.task_id, ids))
+      .groupBy(taskBoardEvents.task_id, taskBoardEvents.status)
+      .orderBy(desc(sql`max(${taskBoardEvents.id})`)),
+  ]);
+  const stagesByTask = new Map<string, string[]>();
+  for (const { taskId, status } of history) {
+    if (!status) continue;
+    const stages = stagesByTask.get(taskId) ?? [];
+    stages.push(status);
+    stagesByTask.set(taskId, stages);
+  }
+  return new Map(
+    parseTasks(rows).map((task) => [
+      task.id,
+      { task, stageHistory: stagesByTask.get(task.id) ?? [] },
+    ]),
+  );
+}
+
 function initialStageCondition(projectIds: readonly string[]) {
   const byInitialId = new Map<string, string[]>();
   for (const projectId of new Set(projectIds)) {
@@ -2399,6 +2644,7 @@ export async function getAttentionRunningItems(
     conversationTitle: string | null;
     conversationPreview: string | null;
     objectiveId: string | null;
+    pinned: number | null;
   }>
 > {
   const projectIds = scope.projectIds;
@@ -2416,6 +2662,7 @@ export async function getAttentionRunningItems(
       conversationTitle: conversations.title,
       conversationPreview: conversations.preview,
       objectiveId: conversations.objective_id,
+      pinned: conversations.pinned,
     })
     .from(activeRuns)
     .leftJoin(
@@ -2568,6 +2815,16 @@ export async function updateTask(
      */
     isExecutionClaimed?: () => boolean;
     /**
+     * Synchronous predicate guarding a `status` change (a stage move), applied
+     * only when the write actually changes the locked row's status. Like
+     * `isExecutionClaimed`, it is evaluated in the same tick as the UPDATE
+     * inside the row-locked transaction, so a claim installed after the check
+     * either sees the committed status on its post-claim re-read or the edit is
+     * blocked. Used to keep user moves from persisting under a claim that
+     * forbids them (e.g. a parked-merge attempt).
+     */
+    isStageMoveClaimed?: () => boolean;
+    /**
      * Treat `custom_values` as a patch merged into the map stored under the
      * task row lock, instead of replacing it. For writers that set a few keys
      * from a snapshot that may be stale by the time the write lands.
@@ -2604,6 +2861,13 @@ export async function updateTask(
      * manual Question-stage retry.
      */
     manualQuestionRetry?: { restartRejectionCap: boolean };
+    /**
+     * The caller publishes this move's `task_question` / `task_failed` event
+     * through `publishEventAndNotify` next. For an objective-tagged task the
+     * Question / Failed receipt then waits (`awaiting_objective`) for that
+     * result instead of being claimable at once.
+     */
+    awaitObjectiveEvent?: boolean;
   } = {},
 ): Promise<StageEntryEvent | undefined> {
   const setObj: any = {};
@@ -2634,6 +2898,7 @@ export async function updateTask(
     'branch_name',
     'worktree_path',
     'merge_commit',
+    'merge_pending_at',
     'sandbox_instance',
     'started_at',
     'completed_at',
@@ -2744,6 +3009,17 @@ export async function updateTask(
     options.isExecutionClaimed && (touchesVariantOrAb || touchesCoStages)
       ? options.isExecutionClaimed
       : undefined;
+  // A stage move under a claim that forbids moves (isStageMoveClaimed) is
+  // rejected the same way: the guard runs in the same tick as the UPDATE below.
+  const touchesStatus = Object.prototype.hasOwnProperty.call(setObj, 'status');
+  const stageMoveEditGuard =
+    options.isStageMoveClaimed && touchesStatus
+      ? options.isStageMoveClaimed
+      : undefined;
+  const stageMoveClaimError = () =>
+    new Error(
+      `Cannot change status for task ${id}: it is claimed for execution.`,
+    );
   // Dependency or project changes must run through the transactional path so
   // the same-project guard executes after the task row lock; replay-visible
   // fields already force it, and the explicit check keeps that true even if
@@ -2822,6 +3098,17 @@ export async function updateTask(
       .where(eq(tasks.id, id))
       .for('update');
     const before = parseTask(beforeRows[0]);
+    // Any write that actually changes the card's status clears the
+    // parked-for-merge marker, unless the same write sets it explicitly (the
+    // merge-failure parks carry `merge_pending_at` themselves).
+    if (
+      before &&
+      typeof setObj.status === 'string' &&
+      setObj.status !== before.status &&
+      (updates as Record<string, unknown>).merge_pending_at === undefined
+    ) {
+      setObj.merge_pending_at = null;
+    }
     const storedCustomValues = (before?.custom_values ?? {}) as Record<
       string,
       unknown
@@ -3040,6 +3327,18 @@ export async function updateTask(
     // below share one event-loop tick, so a claim cannot be installed between
     // them and a claim installed before this point rejects the edit.
     if (stageVariantEditGuard?.()) throw stageVariantClaimError();
+    // A stage move under a claim that forbids moves is rejected the same way;
+    // only an actual status change counts, a rewrite of the same status is a
+    // no-op the claim holder (e.g. the parked-merge attempt completing the
+    // card) must still be able to land.
+    if (
+      stageMoveEditGuard?.() &&
+      before &&
+      typeof setObj.status === 'string' &&
+      setObj.status !== before.status
+    ) {
+      throw stageMoveClaimError();
+    }
     const afterRows = await tx
       .update(tasks)
       .set(setObj)
@@ -3075,6 +3374,7 @@ export async function updateTask(
                 exhaustion = value;
               },
             },
+        options.awaitObjectiveEvent === true && !!after.objective_id,
       );
     }
     if (before && after && replaySnapshotChanged(before, after)) {
@@ -3908,11 +4208,31 @@ export async function patchProjectSettings(
   });
 }
 
+/**
+ * Urgent pushes wake users inside quiet hours, so a full-settings write keeps
+ * the stored value unless the caller was authorized to change it. Runs inside
+ * the write transaction, so a stale in-memory copy cannot restore a value that
+ * an owner or admin changed after the caller's snapshot.
+ */
+function keepStoredUrgentPush(
+  target: Record<string, unknown>,
+  stored: Record<string, unknown>,
+  change: boolean | undefined,
+): void {
+  if (change) return;
+  if (Object.prototype.hasOwnProperty.call(stored, 'allowUrgentPush')) {
+    target.allowUrgentPush = stored.allowUrgentPush;
+  } else {
+    delete target.allowUrgentPush;
+  }
+}
+
 export async function updateProjectSettingsWithAdmissionLock(
   projectId: string,
   serializedSettings: string,
-): Promise<void> {
-  await withProjectAdmissionLock(projectId, async (tx) => {
+  options: { allowUrgentPushChange?: boolean } = {},
+): Promise<{ allowUrgentPush: boolean | undefined }> {
+  return withProjectAdmissionLock(projectId, async (tx) => {
     const [project] = await tx
       .select({ settings: projects.settings })
       .from(projects)
@@ -3920,6 +4240,14 @@ export async function updateProjectSettingsWithAdmissionLock(
       .limit(1);
     const currentSettings = parseProjectSettings(project?.settings ?? null);
     const nextSettings = parseProjectSettings(serializedSettings);
+    // The settings about to be stored must keep PR/MR mode valid, whatever
+    // earlier validation saw before a concurrent write landed.
+    const invalidMergeMode = validateTaskMergeModeWrite(
+      undefined,
+      nextSettings ?? {},
+    );
+    if (invalidMergeMode)
+      throw new ProjectSettingsInvalidError(invalidMergeMode);
     const modeChanged =
       Object.prototype.hasOwnProperty.call(
         nextSettings ?? {},
@@ -3942,6 +4270,11 @@ export async function updateProjectSettingsWithAdmissionLock(
       currentSettings.whatsappSelfChatAutoLinkDisabled;
     // Box placement is admin-only (dedicated endpoint), never a form field.
     nextPersisted.boxId = currentSettings.boxId;
+    keepStoredUrgentPush(
+      nextPersisted,
+      currentSettings,
+      options.allowUrgentPushChange,
+    );
     if (
       project?.settings &&
       !Object.prototype.hasOwnProperty.call(
@@ -3966,6 +4299,9 @@ export async function updateProjectSettingsWithAdmissionLock(
       .update(projects)
       .set({ settings: JSON.stringify(nextPersisted) })
       .where(eq(projects.id, projectId));
+    return {
+      allowUrgentPush: nextPersisted.allowUrgentPush as boolean | undefined,
+    };
   });
 }
 
@@ -4235,6 +4571,61 @@ export function releaseAndNotifyStageEntryEvents(
   for (const event of events) notifyStageEntryEventCommitted(event);
 }
 
+/**
+ * Settle the task's `awaiting_objective` receipt of `stageId`: resolved without
+ * running the hook when the objective handles the event, else claimable
+ * (`pending`, and the drain is woken). A no-op without such a receipt.
+ */
+export async function settleAwaitingObjectiveStageEntryEvent(
+  taskId: string,
+  projectId: string,
+  stageId: string,
+  objectiveHandles: boolean,
+): Promise<void> {
+  const rows = await drizzleDbRef.current
+    .update(stageEntryEvents)
+    .set(
+      objectiveHandles
+        ? { state: 'resolved', completed_at: new Date().toISOString() }
+        : { state: 'pending' },
+    )
+    .where(
+      and(
+        eq(stageEntryEvents.task_id, taskId),
+        eq(stageEntryEvents.project_id, projectId),
+        eq(stageEntryEvents.stage_id, stageId),
+        eq(stageEntryEvents.state, 'awaiting_objective'),
+      ),
+    )
+    .returning();
+  if (!objectiveHandles)
+    for (const row of rows)
+      notifyStageEntryEventCommitted(parseStageEntryEvent(row));
+}
+
+/**
+ * Make receipts that have waited for an objective since before `createdBefore`
+ * claimable: the publish that should have settled them was lost (restart, a
+ * transition that publishes nothing). Returns how many it released.
+ */
+export async function releaseStalledAwaitingObjectiveStageEntryEvents(
+  createdBefore: string,
+): Promise<number> {
+  const rows = await drizzleDbRef.current
+    .update(stageEntryEvents)
+    .set({ state: 'pending' })
+    .where(
+      and(
+        eq(stageEntryEvents.state, 'awaiting_objective'),
+        lt(stageEntryEvents.created_at, createdBefore),
+      ),
+    )
+    .returning();
+  for (const row of rows)
+    notifyStageEntryEventCommitted(parseStageEntryEvent(row));
+  return rows.length;
+}
+
 /** Release an unlinked claim when another task run still owns execution. */
 export async function releaseStageEntryEventClaim(
   eventId: string,
@@ -4336,6 +4727,56 @@ export async function resolveStageEntryEvent(
     )
     .returning();
   return rows.length === 1;
+}
+
+/**
+ * Drop the entry work of one stage visit that a card parked there must not
+ * start: receipts for `stageId` that were created no later than `notAfter`
+ * (the start of the parking attempt) and have not started, and only while the
+ * card is still in `stageId`. A card that moved on, or came back for a new
+ * visit meanwhile, keeps the receipt of that other visit. A claimed receipt
+ * counts as unstarted: its launch needs the receipt to still be claimed
+ * (`prepareStageEntryEventIfOwned`, `markStageEntryEventRunning`), so resolving
+ * it stops a hook that was claimed but is still waiting for a slot. Work
+ * already running is left to finish.
+ */
+export async function cancelPendingStageEntryEvents(
+  taskId: string,
+  projectId: string,
+  stageId: string,
+  notAfter: string,
+): Promise<number> {
+  const rows = await drizzleDbRef.current
+    .update(stageEntryEvents)
+    .set({ state: 'resolved', completed_at: new Date().toISOString() })
+    .where(
+      and(
+        eq(stageEntryEvents.task_id, taskId),
+        eq(stageEntryEvents.project_id, projectId),
+        eq(stageEntryEvents.stage_id, stageId),
+        lte(stageEntryEvents.created_at, notAfter),
+        inArray(stageEntryEvents.state, [
+          'awaiting_objective',
+          'pending',
+          'claimed',
+        ]),
+        exists(
+          drizzleDbRef.current
+            .select({ id: tasks.id })
+            .from(tasks)
+            .where(
+              and(
+                eq(tasks.id, taskId),
+                eq(tasks.project_id, projectId),
+                eq(tasks.status, stageId),
+                eq(tasks.archived, 0),
+              ),
+            ),
+        ),
+      ),
+    )
+    .returning();
+  return rows.length;
 }
 
 /** Resolve barriers whose task is archived or no longer in the recorded project and stage. */
@@ -4638,6 +5079,13 @@ async function rewriteObjectiveWorkDirs(
   }
 }
 
+/** Settings a stage commit reads back inside its transaction. */
+export type CommittedPlacement = {
+  sshEnabled?: boolean;
+  boxId?: string;
+  allowUrgentPush?: boolean;
+};
+
 export async function commitProjectStageMigration(
   projectId: string,
   settingsJson: string | null,
@@ -4648,8 +5096,12 @@ export async function commitProjectStageMigration(
   _removedStageIds: readonly string[] | undefined,
   parentId: string | null | undefined,
   objectiveWorkDirs: ObjectiveWorkDirChange | undefined,
-  committedPlacement: { sshEnabled?: boolean; boxId?: string } | undefined,
-  options: { excludeArchived?: boolean; deferStageEntryNotifications: true },
+  committedPlacement: CommittedPlacement | undefined,
+  options: {
+    excludeArchived?: boolean;
+    deferStageEntryNotifications: true;
+    allowUrgentPushChange?: boolean;
+  },
 ): Promise<{ tasks: Task[]; entryEvents: StageEntryEvent[] }>;
 export async function commitProjectStageMigration(
   projectId: string,
@@ -4661,8 +5113,12 @@ export async function commitProjectStageMigration(
   _removedStageIds?: readonly string[],
   parentId?: string | null,
   objectiveWorkDirs?: ObjectiveWorkDirChange,
-  committedPlacement?: { sshEnabled?: boolean; boxId?: string },
-  options?: { excludeArchived?: boolean; deferStageEntryNotifications?: false },
+  committedPlacement?: CommittedPlacement,
+  options?: {
+    excludeArchived?: boolean;
+    deferStageEntryNotifications?: false;
+    allowUrgentPushChange?: boolean;
+  },
 ): Promise<Task[]>;
 export async function commitProjectStageMigration(
   projectId: string,
@@ -4676,10 +5132,11 @@ export async function commitProjectStageMigration(
   ),
   parentId?: string | null,
   objectiveWorkDirs?: ObjectiveWorkDirChange,
-  committedPlacement?: { sshEnabled?: boolean; boxId?: string },
+  committedPlacement?: CommittedPlacement,
   options: {
     excludeArchived?: boolean;
     deferStageEntryNotifications?: boolean;
+    allowUrgentPushChange?: boolean;
   } = {},
 ): Promise<Task[] | { tasks: Task[]; entryEvents: StageEntryEvent[] }> {
   let ackedAttention: AckedAttentionPayload[] = [];
@@ -4701,6 +5158,12 @@ export async function commitProjectStageMigration(
     const persistedInput = settingsJson
       ? (JSON.parse(settingsJson) as Record<string, unknown>)
       : {};
+    const invalidMergeMode = validateTaskMergeModeWrite(
+      undefined,
+      persistedInput,
+    );
+    if (invalidMergeMode)
+      throw new ProjectSettingsInvalidError(invalidMergeMode);
     const modeChanged =
       Object.prototype.hasOwnProperty.call(
         persistedInput,
@@ -4739,9 +5202,17 @@ export async function commitProjectStageMigration(
         delete persistedInput[key];
       }
     }
+    keepStoredUrgentPush(
+      persistedInput,
+      currentSettings,
+      options.allowUrgentPushChange,
+    );
     if (committedPlacement) {
       committedPlacement.sshEnabled = currentSettings.sshEnabled === true;
       committedPlacement.boxId = currentSettings.boxId as string | undefined;
+      committedPlacement.allowUrgentPush = persistedInput.allowUrgentPush as
+        | boolean
+        | undefined;
     }
     const settingsToPersist =
       Object.keys(persistedInput).length > 0
@@ -4829,7 +5300,10 @@ export async function commitProjectStageMigration(
         );
       const rows = await tx
         .update(tasks)
-        .set({ status: migration.destinationStageId })
+        .set({
+          status: migration.destinationStageId,
+          merge_pending_at: null,
+        })
         .where(
           and(
             eq(tasks.project_id, projectId),
@@ -5045,6 +5519,16 @@ export async function moveTaskToProject(
   newStatus: string,
   filteredDeps: string[],
   expectedSourceProjectId?: string,
+  options: {
+    /**
+     * Synchronous predicate rejecting the move while the task's claim forbids
+     * stage moves (e.g. a parked-merge attempt). Evaluated in the same tick as
+     * the UPDATE inside the row-locked transaction, so a claim installed after
+     * the check either sees the committed row on its post-claim re-read or the
+     * move is blocked — the two cannot interleave.
+     */
+    isStageMoveClaimed?: () => boolean;
+  } = {},
 ): Promise<{ task: Task; releasedDependentIds: string[] } | undefined> {
   let ackedAttention: AckedAttentionPayload[] = [];
   const result = await drizzleDbRef.current.transaction(async (tx) => {
@@ -5078,6 +5562,18 @@ export async function moveTaskToProject(
     ) {
       throw new TaskSourceProjectMismatchError(taskId, expectedSourceProjectId);
     }
+    // A cross-project move is a stage move like any other: under a claim that
+    // forbids moves it is rejected instead of persisting a row the claim
+    // holder (e.g. a parked-merge attempt) would race. The row is locked
+    // above, so the check and the UPDATE below share one event-loop tick.
+    if (
+      options.isStageMoveClaimed?.() &&
+      (before.project_id !== targetProjectId || before.status !== newStatus)
+    ) {
+      throw new Error(
+        `Cannot change task ${taskId} project or status: it is claimed for execution.`,
+      );
+    }
     const sourceProjectId = before.project_id;
     const afterRows = await tx
       .update(tasks)
@@ -5089,6 +5585,7 @@ export async function moveTaskToProject(
         worktree_path: null,
         sandbox_instance: null,
         merge_commit: null,
+        merge_pending_at: null,
       })
       .where(eq(tasks.id, taskId))
       .returning();
@@ -5196,6 +5693,7 @@ export async function deleteProjectData(folder: string): Promise<void> {
   // failure (e.g. one of the child tables errors) doesn't leave the project
   // half-deleted with orphaned rows. Propagate failures so the route does not
   // continue with irreversible filesystem cleanup and project unregistering.
+  let deletedConversationIds: string[] = [];
   await drizzleDbRef.current.transaction(async (tx) => {
     const taskIds = await tx
       .select({ id: tasks.id })
@@ -5220,6 +5718,11 @@ export async function deleteProjectData(folder: string): Promise<void> {
     // 0002. Conversation rows are still deleted here so the project
     // cleanup completes; the FK from chat_messages → conversations is
     // gone, so this is now a leaf delete.
+    const deletedConversations = await tx
+      .select({ id: conversations.id })
+      .from(conversations)
+      .where(eq(conversations.group_folder, folder));
+    deletedConversationIds = deletedConversations.map((row) => row.id);
     await tx
       .delete(conversations)
       .where(eq(conversations.group_folder, folder));
@@ -5233,6 +5736,11 @@ export async function deleteProjectData(folder: string): Promise<void> {
       .delete(fileFavoriteMoves)
       .where(eq(fileFavoriteMoves.project_id, folder));
   });
+  // The bulk delete above removed the conversation rows; drop their in-memory
+  // run state too, but only after the transaction committed.
+  for (const conversationId of deletedConversationIds) {
+    forgetConversationRunState(conversationId);
+  }
 }
 
 function generateCronjobId(): string {

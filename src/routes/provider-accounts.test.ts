@@ -1,6 +1,9 @@
 import { expect, test } from 'bun:test';
 import express from 'express';
+import { initDatabase } from '../db.js';
+import { loadState, registerGroup, unregisterGroup } from '../state-manager.js';
 import {
+  createProjectIntegrationsRouter,
   createProviderAccountsRouter,
   providerAccountAdmin,
 } from './provider-accounts.js';
@@ -295,5 +298,126 @@ test("an API-key login forwards the key to Box and shows Box's key refusal", asy
   } finally {
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('project integration POST forwards mcpPath only for custom integrations and validates length/type', async () => {
+  await initDatabase(':memory:');
+  await loadState();
+  const folder = `mcp-path-${process.pid}`;
+  const jid = `${folder}@web`;
+  await registerGroup(jid, {
+    jid,
+    name: folder,
+    folder,
+    trigger: '@x',
+    added_at: new Date().toISOString(),
+    settings: { status: 'running' },
+  });
+
+  const boxPosts: Array<Record<string, unknown>> = [];
+  const upstream = (async (_url: any, init: any) => {
+    if (init?.method === 'POST') boxPosts.push(JSON.parse(init.body));
+    return Response.json({ accounts: [] });
+  }) as typeof fetch;
+
+  const app = express();
+  app.use(express.json());
+  app.use((req: any, _res, next) => {
+    req.authUser = { id: 'admin', role: 'admin' };
+    req.authDeviceId = 'device';
+    req.authCredentialKind = 'user';
+    next();
+  });
+  app.use(
+    '/api',
+    createProjectIntegrationsRouter(upstream, {
+      url: 'http://box.test',
+      token: 'existing-box-api-token',
+    }),
+  );
+  const server = app.listen(0, '127.0.0.1');
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once('listening', resolve);
+      server.once('error', reject);
+    });
+    const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    const post = (body: unknown) =>
+      fetch(`${base}/api/projects/${folder}/integrations`, {
+        method: 'POST',
+        headers: {
+          'x-carapa-device-id': 'device',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
+      });
+
+    // Invalid mcpPath (non-string or >200 chars) → 400 without calling Box
+    expect(
+      (
+        await post({
+          provider: 'custom',
+          route: 'docs',
+          baseUrl: 'https://docs.example.com',
+          auth: { type: 'bearer' },
+          apiKey: 'k',
+          allow: [],
+          mcpPath: 123,
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await post({
+          provider: 'custom',
+          route: 'docs',
+          baseUrl: 'https://docs.example.com',
+          auth: { type: 'bearer' },
+          apiKey: 'k',
+          allow: [],
+          mcpPath: '/' + 'a'.repeat(200),
+        })
+      ).status,
+    ).toBe(400);
+    expect(boxPosts).toHaveLength(0);
+
+    // Valid custom integration with mcpPath (and empty allow) forwards mcpPath
+    const customRes = await post({
+      provider: 'custom',
+      route: 'docs',
+      baseUrl: 'https://docs.example.com',
+      auth: { type: 'bearer' },
+      apiKey: 'k',
+      allow: [],
+      mcpPath: '/mcp',
+    });
+    expect(customRes.status).toBe(200);
+    expect(boxPosts[0]).toMatchObject({
+      provider: 'custom',
+      route: 'docs',
+      baseUrl: 'https://docs.example.com',
+      mcpPath: '/mcp',
+      allow: [],
+    });
+
+    // GitLab POST does not forward mcpPath
+    const gitlabRes = await post({
+      provider: 'gitlab',
+      host: 'https://gitlab.example.com',
+      apiKey: 'k',
+      allow: [{ method: 'GET', path: '/api/v4/projects' }],
+      mcpPath: '/mcp',
+    });
+    expect(gitlabRes.status).toBe(200);
+    expect(boxPosts[1]).toMatchObject({
+      provider: 'gitlab',
+      host: 'https://gitlab.example.com',
+    });
+    expect(Object.hasOwn(boxPosts[1]!, 'mcpPath')).toBe(false);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await unregisterGroup(jid);
   }
 });

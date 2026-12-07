@@ -320,7 +320,9 @@ refreshes the objective's cost and run statistics.
 
 An agent can open or continue an objective chat with
 `ask_project_agent({ project_id, objective_id })` (add `conversation_id` to
-continue; add `runtime_selection` to pick the harness and model of a new chat; `use_worktree` is refused, as objective chats never run in a worktree). The turn runs as a board-run chat turn like a human message, but
+continue — a pending ask from the same caller on that chat is then a follow-up,
+steered into the running ask turn or queued as the chat's next turn like a
+project conversation; add `runtime_selection` to pick the harness and model of a new chat; `use_worktree` is refused, as objective chats never run in a worktree). The turn runs as a board-run chat turn like a human message, but
 does not publish `objective_message`, so no brain chat session is left open.
 
 ### Objective Dashboard
@@ -418,6 +420,9 @@ Backlog, then the first queue stage) and publishes the event for the parked
 card. Publication does not depend on the recovery hook: it is still published
 when the automatic-recovery budget suppressed the hook run (see
 [Failure, review pause and recovery stages](SPEC.md#failure-review-pause-and-recovery-stages)).
+The reverse does hold for an objective-tagged task: whether the `runOnEntry`
+recovery agent runs depends on the publish result. See
+[Recovery hook routing](#recovery-hook-routing).
 
 In a project without an active Question stage, the needs-input fallback stage
 (`getTestingBlockedStage`: an active Backlog stage, else the first queue stage)
@@ -503,6 +508,9 @@ These always notify immediately: sites that publish no brain event (budget
 limits, privacy gate, recovery, a blocked testing outcome that lands in neither
 a Question nor the fallback stage), untagged tasks, and `completed` notifications.
 
+The publish result also decides whether the stage's recovery hook runs for the
+same transition; see [Recovery hook routing](#recovery-hook-routing).
+
 The board persists the notification as a hold (`objective_task_event_holds`:
 task, project, objective, held stage, event type, event `timestamp`, the
 notification arguments, state) before publishing the event, then reads the
@@ -529,6 +537,57 @@ so it notifies at most once. Each settled hold logs one info line,
 `Objective task event hold settled`, with `state` (`notified` | `dropped`),
 `reason` (`not_handled` | `ack` | `timeout`), `held_ms` and, for a dropped hold,
 `task_status`.
+
+#### Recovery hook routing
+
+An objective-tagged task entering an active `runOnEntry` queue stage (normally
+Question or Failed) through a transition that publishes `task_question` /
+`task_failed` is handled by exactly one of two agents, never both:
+
+- **The objective**, when the publish result shows it will handle the event:
+  `outcome: 'queued'` (replay outbox) or `delivered` with
+  `delivery.status: 'enqueued'`. The same test decides whether the notification
+  hold is kept.
+- **The one-shot recovery agent**, in every other case (`skipped`, `failed`, a
+  brain answer without `delivery`, `delivery.status: 'dropped'`). Whether the
+  objective exists, is active and has a handler for the event is decided by
+  CarapaBrain and reported through `delivery`; the board does not inspect
+  `trigger_config`.
+
+The board creates the `stage_entry_events` receipt as before (the automatic
+recovery budget is unchanged) but, for these transitions, as
+`awaiting_objective`, which no drain can claim. Once the publish result is
+known (`publishEventAndNotify`), the receipt becomes `resolved` without running
+the hook when the objective handles the event, or `pending` (claimable, the
+drain is woken) when it does not; the hold is settled as described above. The
+later ack outcome (`handled` / `failed` / `skipped`) never starts the hook.
+
+No receipt stays unclaimable: a publish that throws makes it `pending`, and a
+receipt still `awaiting_objective` after `OBJECTIVE_EVENT_RECEIPT_TIMEOUT_MS`
+(2 minutes, longer than the brain request timeout) is made `pending` by the
+hold sweep (at startup and every minute). This covers a restart between the
+move and the publish result, and a transition that publishes nothing. Untagged
+tasks, stages without `runOnEntry`, and parking sites that publish no brain
+event (budget exhaustion, privacy gate, a blocked testing outcome landing in
+neither Question nor the fallback stage) create a `pending` receipt at once, as
+before. Manual and bulk moves into Question follow the same rule as Failed, but
+stay notification-free: the `task_question` result only settles the receipt.
+Restart recovery that replays an owed stage handoff into Question or Failed is
+routed like the live handoff; recovery paths that publish nothing keep the hook.
+
+When the objective handles the event, the hook receipt is resolved, so the
+held notification is not deferred behind it: if the hold is later settled by
+ack or timeout with the task still in the stage, it is sent at once. When the
+hook runs, the notification is deferred behind the hook as before.
+
+Accepted limits:
+
+- `queued` counts as "objective will handle", like the notification hold. If
+  the brain stays down, no one-shot agent runs and the human is notified when
+  the hold times out (30 minutes).
+- A human moving the card out of Question or Failed behaves as before.
+- A restart after the brain accepted the event but before the receipt was
+  settled releases the hook after the timeout above, so both agents may run.
 
 ### Cronjob ownership
 
@@ -630,7 +689,9 @@ Click opens detail view.
 
 - **Top:** iframe loading `dashboard/index.html` from brain
 - **Bottom/tab:** objective chat (reused chat component with `objective_id`)
-- **Sidebar/header:** SMART fields summary, edit controls
+- **Sidebar/header:** SMART fields summary, edit controls. The left arrow returns to the grid; the title opens a dropdown of the project's active objectives for quick switching (the current objective is always listed, marked with a check).
+
+The board shows an objective's dashboard only in the Dashboard tab: the proxied dashboard page, with its sub-pages and data loaded over the network. CarapaBrain's own MCP Apps (`get_objective_overview`, `show_objective_dashboard`) are for external MCP Apps hosts such as Claude Desktop and are not hosted by the board.
 
 ### Dashboard Refresh
 
@@ -639,7 +700,7 @@ By default a pushed update (objective update or `objective_dashboard_updated`) r
 - `{ type: 'carapa-dashboard-handles-refresh' }`: the dashboard posts this to `window.parent`. The board accepts it only when `event.source` is the dashboard iframe's `contentWindow`; messages from any other source are ignored.
 - `{ type: 'carapa-dashboard-refresh' }`: after opt-in, each pushed refresh posts this (no data, target origin `'*'` because the sandboxed frame has an opaque origin) to the iframe instead of reloading it. The dashboard decides what to do, e.g. reload its home view or ignore it while a report is open.
 
-Without an opt-in, pushed refreshes keep reloading the frame. The manual "Refresh dashboard" button always hard-reloads the frame, even after opt-in. The opt-in is cleared whenever the board reloads or changes the frame (manual button, 6-hour path-token renewal, different objective), so the new document must opt in again.
+Without an opt-in, pushed refreshes keep reloading the frame. The manual "Refresh dashboard" button always hard-reloads the frame, even after opt-in; on touch devices (no hover pointer) it is always visible with a 44×44 px tap target, while on hover devices it stays hidden until hover or keyboard focus. The opt-in is cleared whenever the board reloads or changes the frame (manual button, 6-hour path-token renewal, different objective), so the new document must opt in again.
 
 ### Dashboard Access
 

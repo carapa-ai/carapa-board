@@ -9,7 +9,7 @@ This module provides a semantic search capability across curated "Knowledge Base
 ## Features
 
 - **Project Isolation**: Knowledge bases can be shared with specific projects or kept private.
-- **Docling Integration**: Automatic conversion of PDF, DOCX, and XLSX to Markdown.
+- **Document Conversion**: `.md`, `.txt` and `.pdf` (pdf-parse) work out of the box; DOCX, XLSX and other types need a document converter module, and PDFs use it when one is registered.
 - **Retrieval**:
   - Stage 1: Fast vector search in Neo4j.
   - Optional Stage 2: High-precision LLM verification to eliminate structural mismatches.

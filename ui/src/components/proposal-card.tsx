@@ -1,5 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Check, Loader2, X } from 'lucide-react';
+import { Trans, useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import {
   decideProposal,
   getProposal,
@@ -9,31 +11,37 @@ import {
 } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { uiLocale } from '@/lib/i18n';
 
 /** How often a card re-reads a proposal that another request is applying. */
 const APPLYING_POLL_MS = 1500;
 
+type T = TFunction<'objectives'>;
+
 const ACTION_LABELS: Record<
   ProposalActionPreview['actionType'],
   (
+    t: T,
     kind: Proposal['kind'],
     preview: ProposalActionPreview,
     prompt: Proposal['prompt'],
   ) => string
 > = {
-  write_item: (kind) =>
+  write_item: (t, kind) =>
     kind === 'skill'
-      ? 'Replace the whole skill folder'
-      : 'Replace the rule file',
-  delete_item: (kind) =>
-    kind === 'skill' ? 'Delete the skill folder' : 'Delete the rule file',
-  mark_local: () => 'Add local: true to the frontmatter',
-  none: () => 'Change nothing',
-  merge_task: () => 'Merge the task branch',
-  set_prompt: (_kind, preview, prompt) =>
+      ? t('proposal.action.replaceSkill')
+      : t('proposal.action.replaceRule'),
+  delete_item: (t, kind) =>
+    kind === 'skill'
+      ? t('proposal.action.deleteSkill')
+      : t('proposal.action.deleteRule'),
+  mark_local: (t) => t('proposal.action.markLocal'),
+  none: (t) => t('proposal.action.none'),
+  merge_task: (t) => t('proposal.action.mergeTask'),
+  set_prompt: (t, _kind, preview, prompt) =>
     preview.files[0]?.change === 'removed'
-      ? 'Remove the prompt'
-      : `Replace the ${prompt?.promptType} prompt`,
+      ? t('proposal.action.removePrompt')
+      : t('proposal.action.replacePrompt', { type: prompt?.promptType }),
 };
 
 function promptFilename(prompt: NonNullable<Proposal['prompt']>): string {
@@ -42,19 +50,10 @@ function promptFilename(prompt: NonNullable<Proposal['prompt']>): string {
     : `${prompt.promptType}.md`;
 }
 
-const STATUS_LABELS: Record<Proposal['status'], string> = {
-  pending: 'Waiting for you',
-  applying: 'Applying…',
-  applied: 'Approved and applied',
-  denied: 'Denied',
-  failed: 'Failed',
-  stale: 'Stale — nothing written',
-};
-
-function statusLabel(proposal: Proposal): string {
+function statusLabel(t: T, proposal: Proposal): string {
   return proposal.kind === 'merge' && proposal.status === 'applied'
-    ? 'Approved'
-    : STATUS_LABELS[proposal.status];
+    ? t('proposal.status.approved')
+    : t(`proposal.status.${proposal.status}`);
 }
 
 /** Rule, file and reason of each finding that held a merge. */
@@ -65,6 +64,7 @@ export function MergeFindingsList({
   findings: MergeApproval['findings'];
   omitted?: number;
 }) {
+  const { t } = useTranslation('objectives');
   return (
     <ul data-ui="merge-approval-findings" className="mt-1.5 space-y-1">
       {findings.map((finding, index) => (
@@ -78,7 +78,9 @@ export function MergeFindingsList({
         </li>
       ))}
       {omitted > 0 && (
-        <li className="text-xs text-muted-foreground">… and {omitted} more</li>
+        <li className="text-xs text-muted-foreground">
+          {t('proposal.more', { count: omitted })}
+        </li>
       )}
     </ul>
   );
@@ -92,10 +94,11 @@ function MergeSummary({
   projectId: string;
   merge: MergeApproval;
 }) {
+  const { t } = useTranslation('objectives');
   return (
     <section data-ui="merge-approval" data-task-id={merge.taskId}>
       <p className="text-sm">
-        Task{' '}
+        {t('proposal.task')}{' '}
         <a
           data-ui="merge-approval-task"
           className="underline underline-offset-2"
@@ -105,7 +108,7 @@ function MergeSummary({
         </a>
       </p>
       <p className="mt-0.5 text-xs text-muted-foreground">
-        Commit{' '}
+        {t('proposal.commit')}{' '}
         <code data-ui="merge-approval-head" title={merge.headSha}>
           {merge.headSha.slice(0, 12)}
         </code>
@@ -140,6 +143,33 @@ function DiffLines({ diff }: { diff: string }) {
   );
 }
 
+/**
+ * One changed file. Its diff lines are in the DOM only while the section is
+ * open, so a card with many long, collapsed diffs stays cheap to scroll.
+ */
+function FileSection({
+  file,
+  defaultOpen,
+}: {
+  file: ProposalActionPreview['files'][number];
+  defaultOpen: boolean;
+}) {
+  const { t } = useTranslation('objectives');
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <details
+      className="mt-1.5"
+      open={open}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary className="cursor-pointer text-xs text-muted-foreground">
+        {file.path} · {t(`proposal.change.${file.change}`)}
+      </summary>
+      {open && file.diff && <DiffLines diff={file.diff} />}
+    </details>
+  );
+}
+
 function ActionSummary({
   heading,
   kind,
@@ -151,12 +181,13 @@ function ActionSummary({
   preview: ProposalActionPreview;
   prompt?: Proposal['prompt'];
 }) {
+  const { t } = useTranslation('objectives');
   const changed = preview.files.filter((file) => file.change !== 'unchanged');
   return (
     <section data-ui="proposal-action" data-action-type={preview.actionType}>
       <h4 className="text-xs font-medium text-muted-foreground">{heading}</h4>
       <p className="mt-0.5 text-sm">
-        {ACTION_LABELS[preview.actionType](kind, preview, prompt)}
+        {ACTION_LABELS[preview.actionType](t, kind, preview, prompt)}
       </p>
       {preview.targetPath && (
         <code className="mt-0.5 block break-all text-[11px] text-muted-foreground">
@@ -169,9 +200,15 @@ function ActionSummary({
           className="mt-1 text-xs text-muted-foreground"
         >
           <p>
-            Commits to <code>{preview.promotion.repository}</code> on branch{' '}
-            <code>{preview.promotion.branch}</code>, replacing any existing copy
-            at:
+            <Trans
+              t={t}
+              i18nKey="proposal.commits"
+              values={{
+                repository: preview.promotion.repository,
+                branch: preview.promotion.branch,
+              }}
+              components={{ code: <code /> }}
+            />
           </p>
           <ul className="mt-0.5 space-y-0.5">
             {preview.promotion.paths.map((target) => (
@@ -181,18 +218,15 @@ function ActionSummary({
             ))}
           </ul>
           {!preview.promotion.previousContentAvailable && (
-            <p className="mt-1">
-              Previous content unavailable: the files below are the full
-              proposed content, not a diff.
-            </p>
+            <p className="mt-1">{t('proposal.previousUnavailable')}</p>
           )}
         </div>
       )}
       {preview.replacesSymlink && (
         <p className="mt-1 text-xs text-muted-foreground">
-          The current entry is a generated link
-          {preview.symlinkTarget ? ` to ${preview.symlinkTarget}` : ''}; it is
-          replaced by a real copy and the shared file is left untouched.
+          {preview.symlinkTarget
+            ? t('proposal.symlinkTo', { target: preview.symlinkTarget })
+            : t('proposal.symlink')}
         </p>
       )}
       {preview.problem && (
@@ -201,15 +235,11 @@ function ActionSummary({
         </p>
       )}
       {changed.map((file) => (
-        <details key={file.path} className="mt-1.5" open={changed.length === 1}>
-          <summary className="cursor-pointer text-xs text-muted-foreground">
-            {file.path} ·{' '}
-            {file.change === 'unknown'
-              ? 'previous content unavailable'
-              : file.change}
-          </summary>
-          {file.diff && <DiffLines diff={file.diff} />}
-        </details>
+        <FileSection
+          key={file.path}
+          file={file}
+          defaultOpen={changed.length === 1}
+        />
       ))}
     </section>
   );
@@ -234,6 +264,7 @@ export function ProposalFence({
   proposalId: string;
   fallback: ReactNode;
 }) {
+  const { t } = useTranslation('objectives');
   const [state, setState] = useState<FenceState>({ phase: 'loading' });
   const [busy, setBusy] = useState<'approve' | 'deny' | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -309,7 +340,18 @@ export function ProposalFence({
     };
   }, [status, busy, projectId, proposalId]);
 
-  if (state.phase !== 'ready') return <>{fallback}</>;
+  if (state.phase === 'missing') return <>{fallback}</>;
+  if (state.phase === 'loading') {
+    return (
+      <div
+        data-ui="proposal-card-loading"
+        className="my-3 flex items-center gap-2 rounded-lg border border-border bg-muted/30 p-3 text-xs text-muted-foreground"
+      >
+        <Loader2 className="size-3.5 animate-spin" />
+        {t('proposal.loading')}
+      </div>
+    );
+  }
   const { proposal } = state;
   const pending = proposal.status === 'pending';
   const canApprove =
@@ -325,7 +367,9 @@ export function ProposalFence({
       const next = await decideProposal(projectId, proposalId, decision);
       setState({ phase: 'ready', proposal: next });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Request failed');
+      setError(
+        err instanceof Error ? err.message : t('proposal.requestFailed'),
+      );
     } finally {
       setBusy(null);
     }
@@ -352,20 +396,37 @@ export function ProposalFence({
         </div>
         {proposal.merge ? (
           <p className="text-xs text-muted-foreground">
-            Merge approval · held by the project's merge risk rules
+            {t('proposal.mergeApproval')}
           </p>
         ) : proposal.prompt ? (
           <p
             data-ui="proposal-prompt-target"
             className="text-xs text-muted-foreground"
           >
-            prompt <code>{promptFilename(proposal.prompt)}</code> · project{' '}
-            <code>{proposal.prompt.targetProject}</code>
+            <Trans
+              t={t}
+              i18nKey="proposal.promptLine"
+              values={{
+                file: promptFilename(proposal.prompt),
+                project: proposal.prompt.targetProject,
+              }}
+              components={{ code: <code /> }}
+            />
           </p>
         ) : (
           <p className="text-xs text-muted-foreground">
-            {proposal.kind} <code>{proposal.name}</code> ·{' '}
-            {proposal.targetLayer.replace(/_/g, ' ')} layer
+            <Trans
+              t={t}
+              i18nKey="proposal.layerLine"
+              values={{
+                kind: t(`proposal.kind.${proposal.kind}`),
+                name: proposal.name,
+                layer: t(`proposal.layer.${proposal.targetLayer}`, {
+                  defaultValue: proposal.targetLayer.replace(/_/g, ' '),
+                }),
+              }}
+              components={{ code: <code /> }}
+            />
           </p>
         )}
         {!proposal.merge && (
@@ -380,25 +441,23 @@ export function ProposalFence({
       ) : (
         <>
           <ActionSummary
-            heading="If you approve"
+            heading={t('proposal.ifApprove')}
             kind={proposal.kind}
             preview={proposal.approve}
             prompt={proposal.prompt}
           />
           {proposal.deny ? (
             <ActionSummary
-              heading="If you deny"
+              heading={t('proposal.ifDeny')}
               kind={proposal.kind}
               preview={proposal.deny}
             />
           ) : (
             <section data-ui="proposal-action" data-action-type="dismiss">
               <h4 className="text-xs font-medium text-muted-foreground">
-                If you deny
+                {t('proposal.ifDeny')}
               </h4>
-              <p className="mt-0.5 text-sm">
-                Closes the proposal without changes
-              </p>
+              <p className="mt-0.5 text-sm">{t('proposal.dismissText')}</p>
             </section>
           )}
         </>
@@ -406,13 +465,12 @@ export function ProposalFence({
 
       {pending && proposal.targetChanged && (
         <p className="text-xs text-red-600 dark:text-red-400">
-          The target changed after this was proposed, so it can no longer be
-          approved. Ask the agent for a new proposal.
+          {t('proposal.targetChanged')}
         </p>
       )}
       {pending && !proposal.supported && (
         <p className="text-xs text-muted-foreground">
-          This layer cannot be applied yet.
+          {t('proposal.unsupported')}
         </p>
       )}
 
@@ -430,7 +488,7 @@ export function ProposalFence({
             ) : (
               <Check />
             )}
-            Approve
+            {t('proposal.approve')}
           </Button>
           <Button
             type="button"
@@ -441,7 +499,9 @@ export function ProposalFence({
             onClick={() => void decide('deny')}
           >
             {busy === 'deny' ? <Loader2 className="animate-spin" /> : <X />}
-            {proposal.deny || proposal.merge ? 'Deny' : 'Dismiss'}
+            {proposal.deny || proposal.merge
+              ? t('proposal.deny')
+              : t('proposal.dismiss')}
           </Button>
         </div>
       ) : (
@@ -450,11 +510,12 @@ export function ProposalFence({
           className="text-xs text-muted-foreground"
         >
           <span className="font-medium text-foreground">
-            {statusLabel(proposal)}
+            {statusLabel(t, proposal)}
           </span>
-          {proposal.decidedBy && ` by ${proposal.decidedBy}`}
+          {proposal.decidedBy &&
+            ` ${t('proposal.decidedBy', { name: proposal.decidedBy })}`}
           {proposal.decidedAt &&
-            ` · ${new Date(proposal.decidedAt).toLocaleString()}`}
+            ` · ${new Date(proposal.decidedAt).toLocaleString(uiLocale())}`}
           {proposal.result && <span className="block">{proposal.result}</span>}
         </p>
       )}

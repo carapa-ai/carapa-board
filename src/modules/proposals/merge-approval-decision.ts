@@ -22,6 +22,10 @@ import type {
 } from '../kanban/task/merge-retry.js';
 import { parseAction } from './actions.js';
 import { updateProposalResult, type ProposalRow } from './db-proposals.js';
+import {
+  dismissDecidedMergeApprovalFromNow,
+  dismissMergedTaskApprovalsFromNow,
+} from './merge-approval-now.js';
 import { formatMergeFindings, MAX_STORED_FINDINGS } from './merge-approval.js';
 import { serialize } from '../../lib/serial-queue.js';
 
@@ -140,10 +144,16 @@ async function decide(
       task,
       `**Merge denied by ${decidedBy}** — the branch at \`${claimed.base_hash}\` was not merged and the card stays parked.`,
     );
+    // After the decision note, so the note's newer reply does not re-show it.
+    await dismissDecidedMergeApprovalFromNow(row);
     return row;
   }
 
-  if (task.merge_commit) return record('applied', 'Already merged.');
+  if (task.merge_commit) {
+    const row = await record('applied', 'Already merged.');
+    await dismissMergedTaskApprovalsFromNow(task.id);
+    return row;
+  }
   const group = deps.getGroup(task.project_id);
   if (!group) return record('failed', 'Project no longer exists');
 
@@ -205,7 +215,14 @@ async function decide(
     );
     return row;
   }
-  if (!(await retryDeps.stillParked(task, group))) {
+  // Hold the card's execution claim for the whole attempt, as the retry sweep
+  // does, so a move during it is rejected by the stage-move claim guard
+  // instead of racing the merge. A card another execution already claimed is
+  // treated like one that is no longer parked: no resume. Everything below
+  // runs inside the try/finally, so the claim is released on every exit path,
+  // including a failure of the steps that run under it.
+  const claim = retryDeps.claimExecution(task);
+  if (!claim) {
     const row = await record(
       'applied',
       'Approved. The card is no longer parked, so the merge was not resumed; move it again to merge.',
@@ -213,28 +230,50 @@ async function decide(
     retryDeps.appendNotice(task, approvedNote);
     return row;
   }
+  try {
+    if (!(await retryDeps.stillParked(task, group))) {
+      const row = await record(
+        'applied',
+        'Approved. The card is no longer parked, so the merge was not resumed; move it again to merge.',
+      );
+      retryDeps.appendNotice(task, approvedNote);
+      return row;
+    }
 
-  // The gate reads this applied row, so it is recorded before merging.
-  const row = await record('applied', 'Approved. Resuming the merge.');
-  retryDeps.appendNotice(task, approvedNote);
-  const runs = await retryDeps.getRuns(task.id);
-  const outcome = await attemptParkedMerge(task, group, runs, retryDeps, {
-    afterHumanApproval: true,
-  });
-  const summary: Record<ParkedMergeOutcome, string> = {
-    merged: 'Approved and merged.',
-    transition_refused:
-      'Approved and merged, but the card could not be moved on; check the board.',
-    approval_required: 'Approved, but the merge still needs approval.',
-    conflict:
-      'Approved, but merging conflicts; move the card to review to resolve it.',
-    environment:
-      'Approved, but the merge failed; the card stays parked. See its notice.',
-    error: 'Approved, but the merge failed; see the card for details.',
-  };
-  const updated = await updateProposalResult(
-    claimed.id,
-    summary[outcome],
-  ).catch(() => null);
-  return updated ?? row;
+    // The gate reads this applied row, so it is recorded before merging.
+    const row = await record('applied', 'Approved. Resuming the merge.');
+    retryDeps.appendNotice(task, approvedNote);
+    const runs = await retryDeps.getRuns(task.id);
+    const outcome = await attemptParkedMerge(task, group, runs, retryDeps, {
+      afterHumanApproval: true,
+    });
+    const summary: Record<ParkedMergeOutcome, string> = {
+      merged: 'Approved and merged.',
+      moved:
+        'Approved, but the card was moved during the merge attempt, so nothing was merged.',
+      transition_refused:
+        'Approved and merged, but the card could not be moved on; check the board.',
+      approval_required: 'Approved, but the merge still needs approval.',
+      merge_request:
+        'Approved, but this project opens a merge request instead of merging; see the card notice.',
+      conflict:
+        'Approved, but merging conflicts; move the card to review to resolve it.',
+      environment:
+        'Approved, but the merge failed; the card stays parked. See its notice.',
+      error: 'Approved, but the merge failed; see the card for details.',
+    };
+    const updated = await updateProposalResult(
+      claimed.id,
+      summary[outcome],
+    ).catch(() => null);
+    return updated ?? row;
+  } finally {
+    retryDeps.releaseExecution(task, claim);
+    // The claim held an execution slot for the whole attempt, so a queued
+    // card may have been waiting behind it; wake the queue once released.
+    void (async () =>
+      retryDeps.drainProjectQueue(task.project_id, group))().catch((err) =>
+      logger.warn({ err, task_id: task.id }, 'merge_approval_drain_failed'),
+    );
+  }
 }

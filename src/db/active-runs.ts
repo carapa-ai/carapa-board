@@ -183,7 +183,10 @@ export async function closeClaimedDirectFollowupRun(
 export async function stopClaimedDirectFollowupRuns(
   groupFolder: string,
   conversationId: string,
+  /** Only these runs; a claim created later is left alone. */
+  runIds?: ReadonlySet<string>,
 ): Promise<ActiveRun[]> {
+  if (runIds && runIds.size === 0) return [];
   const rows = await drizzleDbRef.current
     .update(activeRuns)
     .set({
@@ -199,6 +202,7 @@ export async function stopClaimedDirectFollowupRuns(
           'direct-followup:claimed',
           'direct-followup:stopping',
         ]),
+        ...(runIds ? [inArray(activeRuns.id, [...runIds])] : []),
       ),
     )
     .returning();

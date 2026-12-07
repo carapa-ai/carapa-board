@@ -6,8 +6,10 @@ import {
   DISCOVER_KEYS,
   DISCOVERY_FILE_NAME,
   applyDiscoveredModels,
+  discoverBlocks,
   readDiscoveryCache,
   type DiscoveryCache,
+  type GeneratedAccounts,
 } from './discovered-models.js';
 import {
   DATA_DIR,
@@ -19,6 +21,14 @@ import type { StageType } from '../modules/kanban/types.js';
 import { logger } from '../logger.js';
 import type { ModelTier } from './model-router.js';
 import { isRecord } from './type-guards.js';
+import {
+  applyAutomaticDefaults,
+  computeAutomaticDefaults,
+  computeUnavailableDefaults,
+  type AutomaticDefault,
+  type SelectionRequirement,
+  type UnavailableDefault,
+} from './automatic-defaults.js';
 
 export interface RuntimeSelection {
   harnessId: string;
@@ -26,6 +36,18 @@ export interface RuntimeSelection {
   reasoning?: string;
   /** Optional sampling override carried by presets and resolved onto Direct runtimes. */
   temperature?: number;
+}
+
+/** Personal overrides are limited to user-facing runtime roles. */
+export interface UserRuntimeDefaults {
+  chat?: RuntimeSelection;
+  kanban?: {
+    fallback?: RuntimeSelection;
+    stages?: Record<string, RuntimeSelection>;
+  };
+  commitMessage?: RuntimeSelection;
+  transcription?: RuntimeSelection;
+  peekFiles?: RuntimeSelection;
 }
 /** Model ID of the catalog's Jev-routed pseudo-model. */
 export const AUTO_MODEL_ID = 'auto';
@@ -151,6 +173,8 @@ export interface ChatAgentOption {
   reasoningMap?: Record<string, string | null>;
   reasoningEnvVar?: string;
   reasoningModels?: Record<string, string>;
+  /** Provider account the harness declares in its first `discover` block that names one. */
+  discoverAccount?: string;
   /** One-hop, same-harness capacity fallback resolved from the model catalog. */
   fallback?: ChatAgentOption;
 }
@@ -277,8 +301,8 @@ interface V2Harness extends V2Settings {
   kind: 'direct' | 'cli';
   sessionFamily?: string;
   icon?: string;
-  /** Generate this harness's models from discovery (see discovered-models.ts). */
-  discover?: Record<string, any>;
+  /** Generate this harness's models from discovery: one block or a list (see discovered-models.ts). */
+  discover?: Record<string, any> | Record<string, any>[];
 }
 interface V2Model extends V2Settings {
   label: string;
@@ -375,6 +399,32 @@ export interface RuntimeCatalog {
   defaults: RuntimeDefaultPolicy;
 }
 
+export type RuntimeDefaultOverrides = Partial<
+  Omit<RuntimeDefaultPolicy, 'kanban'>
+> & {
+  kanban?: {
+    fallback?: RuntimeSelection;
+    stages?: Record<string, RuntimeSelection>;
+  };
+};
+
+const defaultRoles = [
+  'chat',
+  'observer',
+  'curator',
+  'reflector',
+  'transcription',
+  'imageOcr',
+  'peekFiles',
+  'commitMessage',
+  'auditMemories',
+  'publicSafetyJudge',
+] as const;
+let defaultOverrides: Record<string, unknown> = {};
+let configDefaults: RuntimeDefaultPolicy | null = null;
+let staleOverrides: string[] = [];
+let staleDetails: string[] = [];
+
 let agentsCache: ChatAgentOption[] | null = null;
 let catalogCache: RuntimeCatalog | null = null;
 let autoTiersCache: AutoTierMaps | null = null;
@@ -413,6 +463,7 @@ function pick<T>(...values: Array<T | undefined>): T | undefined {
 function normalizeV2(
   raw: unknown,
   routingEngine: ModelRoutingEngine = MODEL_ROUTING_ENGINE,
+  generatedAccounts: GeneratedAccounts = {},
 ): BoardAgentsSnapshot {
   assertRecord(raw, 'configuration');
   if (raw.version !== 2)
@@ -511,13 +562,23 @@ function normalizeV2(
       `harnesses.${id}`,
     );
     if (value.discover !== undefined) {
-      assertRecord(value.discover, `harnesses.${id}.discover`);
-      rejectInvalidV2Keys(value.discover, `harnesses.${id}.discover`);
-      assertAllowedKeys(
-        value.discover,
-        [...settingsKeys, 'connection', ...DISCOVER_KEYS],
-        `harnesses.${id}.discover`,
-      );
+      const location = `harnesses.${id}.discover`;
+      const blocks = Array.isArray(value.discover)
+        ? value.discover
+        : [value.discover];
+      if (!blocks.length) throw new Error(`${location} must not be empty`);
+      blocks.forEach((block, index) => {
+        const where = Array.isArray(value.discover)
+          ? `${location}[${index}]`
+          : location;
+        assertRecord(block, where);
+        rejectInvalidV2Keys(block, where);
+        assertAllowedKeys(
+          block,
+          [...settingsKeys, 'connection', ...DISCOVER_KEYS],
+          where,
+        );
+      });
     }
     if (
       value.icon !== undefined &&
@@ -748,6 +809,15 @@ function normalizeV2(
           );
       const caps = capabilities(model.capabilities, binding.capabilities);
       const id = `${harnessId}:${modelId}`;
+      // A generated binding keeps the account of the block that made it; any
+      // other binding takes the first account the harness names.
+      const generatedAccount = generatedAccounts[modelId];
+      const discoverAccount =
+        generatedAccount && Object.hasOwn(generatedAccount, harnessId)
+          ? generatedAccount[harnessId]
+          : discoverBlocks(harness.discover).find(
+              (block) => typeof block.account === 'string',
+            )?.account;
       const effective: ChatAgentOption = {
         id,
         label: `${harness.label} · ${model.label}`,
@@ -894,6 +964,7 @@ function normalizeV2(
         reasoningMap: reasoning.map,
         reasoningEnvVar: reasoning.envVar,
         reasoningModels: reasoning.models,
+        ...(discoverAccount ? { discoverAccount } : {}),
       };
       if (harness.kind === 'direct')
         effective.id = `llm:${harnessId}:${modelId}`;
@@ -1165,7 +1236,12 @@ function normalizeV2(
         agent.harnessId === defaults.publicSafetyJudge!.harnessId &&
         agent.modelId === defaults.publicSafetyJudge!.modelId,
     );
-    if (!judge || !isDirectRuntime(judge) || !judge.baseUrl || !judge.model) {
+    if (
+      !judge ||
+      !isDirectRuntime(judge) ||
+      !directRuntimeBaseUrl(judge) ||
+      !judge.model
+    ) {
       throw new Error(
         'defaults.publicSafetyJudge must select an HTTP-capable direct runtime',
       );
@@ -1182,7 +1258,7 @@ function normalizeV2(
       !peekAgent ||
       !isDirectRuntime(peekAgent) ||
       !peekAgent.model ||
-      !peekAgent.baseUrl
+      !directRuntimeBaseUrl(peekAgent)
     ) {
       throw new Error(
         'defaults.peekFiles must select an HTTP-capable direct runtime',
@@ -1197,10 +1273,7 @@ function normalizeV2(
         agent.harnessId === commitSelection.harnessId &&
         agent.modelId === commitSelection.modelId,
     );
-    const commitBaseUrl =
-      commitAgent?.baseUrl ||
-      commitAgent?.env?.OPENAI_BASE_URL ||
-      commitAgent?.env?.ANTHROPIC_BASE_URL;
+    const commitBaseUrl = commitAgent && directRuntimeBaseUrl(commitAgent);
     if (
       !commitAgent ||
       !isDirectRuntime(commitAgent) ||
@@ -1250,9 +1323,12 @@ function normalizeV2(
 
 export function normalizeBoardAgentsConfig(
   raw: unknown,
-  options?: { routingEngine?: ModelRoutingEngine },
+  options?: {
+    routingEngine?: ModelRoutingEngine;
+    generatedAccounts?: GeneratedAccounts;
+  },
 ): BoardAgentsSnapshot {
-  return normalizeV2(raw, options?.routingEngine);
+  return normalizeV2(raw, options?.routingEngine, options?.generatedAccounts);
 }
 
 export function normalizeBoardAgentsText(
@@ -1267,8 +1343,10 @@ export function normalizeBoardAgentsText(
     const parsed = parseJsonc(data);
     let snapshot: BoardAgentsSnapshot;
     try {
-      const { raw, flags } = applyDiscoveredModels(parsed, discovery);
-      snapshot = normalizeBoardAgentsConfig(raw);
+      const { raw, flags, accounts } = applyDiscoveredModels(parsed, discovery);
+      snapshot = normalizeBoardAgentsConfig(raw, {
+        generatedAccounts: accounts,
+      });
       for (const model of snapshot.catalog.models) {
         if (flags[model.id] === 'discovered') model.discovered = true;
         if (flags[model.id] === 'unavailable') model.unavailable = true;
@@ -1322,11 +1400,13 @@ function scheduleBoardAgentsReload(): void {
   if (reloadTimer) return;
   reloadTimer = setTimeout(() => {
     reloadTimer = null;
-    const previous = JSON.stringify(catalogCache);
+    const previous = JSON.stringify([catalogCache, configDefaults]);
     reloadChatAgents();
     ensureLoaded();
-    if (JSON.stringify(catalogCache) !== previous)
+    if (JSON.stringify([catalogCache, configDefaults]) !== previous)
       runtimeChanges.emit('catalog');
+    // Which runtimes can run may change with the endpoints alone.
+    runtimeChanges.emit('catalogReloaded');
   }, 150);
 }
 
@@ -1381,6 +1461,326 @@ function startBoardAgentsWatcher(file: string): void {
     logger.warn({ err }, 'board_agents.jsonc watch unavailable');
   }
 }
+/** Why `agent` cannot serve the default role at `path`, or null when it can. */
+function roleConstraintError(
+  path: string,
+  agent: ChatAgentOption,
+): string | null {
+  const direct =
+    isDirectRuntime(agent) && !!agent.model && !!directRuntimeBaseUrl(agent);
+  if (
+    ['publicSafetyJudge', 'peekFiles', 'commitMessage'].includes(path) &&
+    !direct
+  )
+    return 'Requires HTTP-capable direct runtime';
+  if (
+    path === 'imageOcr' &&
+    (!direct || getRuntimeLocality(agent) !== 'local' || agent.image !== true)
+  )
+    return 'Requires local image-capable HTTP runtime';
+  if (path === 'transcription' && agent.audio !== true)
+    return 'Requires audio-capable runtime';
+  return null;
+}
+
+/**
+ * Evaluates overrides against the loaded catalog without touching module
+ * state. Only the live board overrides log; validation passes stay quiet.
+ */
+function evaluateDefaultOverrides(
+  overrides: Record<string, unknown>,
+  logInvalid: boolean,
+) {
+  const defaults = structuredClone(configDefaults!);
+  const stale: string[] = [];
+  const details: string[] = [];
+  const apply = (
+    path: string,
+    value: unknown,
+    assign: (selection: RuntimeSelection) => void,
+  ) => {
+    try {
+      if (
+        !isRecord(value) ||
+        Object.keys(value).some(
+          (key) => !['harnessId', 'modelId', 'reasoning'].includes(key),
+        ) ||
+        typeof value.harnessId !== 'string' ||
+        !value.harnessId ||
+        typeof value.modelId !== 'string' ||
+        !value.modelId ||
+        (value.reasoning !== undefined &&
+          (typeof value.reasoning !== 'string' || !value.reasoning))
+      )
+        throw new Error('Invalid selection');
+      const selection = value as unknown as RuntimeSelection;
+      const model = catalogCache!.models.find(
+        (m) => m.id === selection.modelId,
+      );
+      const binding =
+        selection.modelId === AUTO_MODEL_ID
+          ? autoTiersCache!.get(selection.harnessId)
+          : model?.bindings.find((b) => b.harnessId === selection.harnessId);
+      if (
+        model?.unavailable ||
+        !binding ||
+        (selection.reasoning &&
+          !binding.reasoning.options.includes(selection.reasoning))
+      )
+        throw new Error('Unknown runtime or reasoning');
+      const agent = resolveRuntimeFromAgents(
+        agentsCache!,
+        selection,
+        autoTiersCache!,
+      );
+      const violation = roleConstraintError(path, agent);
+      if (violation) throw new Error(violation);
+      assign(selection);
+    } catch (err) {
+      stale.push(path);
+      details.push(
+        `${path}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      if (logInvalid)
+        logger.warn(
+          { path, err },
+          'Invalid runtime default override; using config',
+        );
+    }
+  };
+  for (const [key, value] of Object.entries(overrides)) {
+    if (key === 'kanban') {
+      if (!isRecord(value)) {
+        stale.push(key);
+        continue;
+      }
+      for (const [part, entry] of Object.entries(value)) {
+        if (part === 'fallback')
+          apply('kanban.fallback', entry, (s) => {
+            defaults.kanban.fallback = s;
+          });
+        else if (part === 'stages' && isRecord(entry)) {
+          for (const [stage, selection] of Object.entries(entry)) {
+            const path = `kanban.stages.${stage}`;
+            if (!/^[a-z][a-z0-9_]*$/.test(stage)) stale.push(path);
+            else
+              apply(path, selection, (s) => {
+                defaults.kanban.stages[stage] = s;
+              });
+          }
+        } else stale.push(`kanban.${part}`);
+      }
+    } else if ((defaultRoles as readonly string[]).includes(key)) {
+      apply(key, value, (s) => {
+        (defaults as unknown as Record<string, unknown>)[key] = s;
+      });
+    } else stale.push(key);
+  }
+  for (const path of stale) {
+    if (!details.some((detail) => detail.startsWith(`${path}:`))) {
+      details.push(`${path}: Invalid override key or structure`);
+      if (logInvalid)
+        logger.warn({ path }, 'Invalid runtime default override; using config');
+    }
+  }
+  return { defaults, stale, details };
+}
+
+function applyDefaultOverrides(): void {
+  if (!catalogCache || !configDefaults) return;
+  const { defaults, stale, details } = evaluateDefaultOverrides(
+    defaultOverrides,
+    true,
+  );
+  staleOverrides = stale;
+  staleDetails = details;
+  catalogCache = { ...catalogCache, defaults };
+}
+
+export function setRuntimeDefaultOverrides(
+  overrides: Record<string, unknown>,
+): void {
+  ensureLoaded();
+  defaultOverrides = structuredClone(overrides);
+  applyDefaultOverrides();
+}
+
+export function getRuntimeDefaultOverridesState() {
+  ensureLoaded();
+  return {
+    configDefaults: structuredClone(configDefaults!),
+    overrides: structuredClone(defaultOverrides),
+    effectiveDefaults: structuredClone(catalogCache!.defaults),
+    staleOverrides: [...staleOverrides],
+    automaticDefaults: structuredClone(resolvedDefaults().automatic),
+    unavailableDefaults: structuredClone(resolvedDefaults().unavailable),
+  };
+}
+
+/**
+ * Tells default resolution which runtimes can run (see
+ * `src/lib/runtime-availability.ts`, which registers it). Without a probe
+ * every configured default applies as written.
+ */
+export interface RuntimeAvailabilityProbe {
+  /** Changes identity whenever an answer of `requirement` may have changed. */
+  token(): unknown;
+  requirement: SelectionRequirement;
+}
+let availabilityProbe: RuntimeAvailabilityProbe | null = null;
+let resolvedCache: {
+  catalog: RuntimeCatalog;
+  probe: RuntimeAvailabilityProbe | null;
+  token: unknown;
+  automatic: AutomaticDefault[];
+  /** Roles whose resolved default still cannot run (no replacement candidate). */
+  unavailable: UnavailableDefault[];
+  resolved: RuntimeCatalog;
+} | null = null;
+
+/** The provider a role's resolved default needs while it cannot run; undefined when it can. */
+export function unavailableDefaultOf(
+  path: string,
+): UnavailableDefault | undefined {
+  return resolvedDefaults().unavailable.find((entry) => entry.path === path);
+}
+
+export function setRuntimeAvailabilityProbe(
+  probe: RuntimeAvailabilityProbe | null,
+): void {
+  availabilityProbe = probe;
+}
+
+/**
+ * The catalog with every unrunnable default replaced (see
+ * `automatic-defaults.ts`), recomputed when the catalog or availability
+ * changed. The file plus override merge stays in `catalogCache`.
+ */
+function resolvedDefaults() {
+  ensureLoaded({ watch: false });
+  const catalog = catalogCache!;
+  const probe = availabilityProbe;
+  const token = probe?.token();
+  if (
+    resolvedCache?.catalog === catalog &&
+    resolvedCache.probe === probe &&
+    resolvedCache.token === token
+  )
+    return resolvedCache;
+  const automatic = probe
+    ? computeAutomaticDefaults({
+        defaults: catalog.defaults,
+        catalog,
+        autoTiers: autoTiersCache!,
+        resolve: (selection) =>
+          resolveRuntimeFromAgents(agentsCache!, selection, autoTiersCache!),
+        requirement: probe.requirement,
+        constraint: roleConstraintError,
+      })
+    : [];
+  const resolved = automatic.length
+    ? {
+        ...catalog,
+        defaults: applyAutomaticDefaults(catalog.defaults, automatic),
+      }
+    : catalog;
+  resolvedCache = {
+    catalog,
+    probe,
+    token,
+    automatic,
+    unavailable: probe
+      ? computeUnavailableDefaults(resolved.defaults, probe.requirement)
+      : [],
+    resolved,
+  };
+  return resolvedCache;
+}
+
+export function validateDefaultOverrides(
+  value: unknown,
+): { error: string; paths: string[] } | null {
+  if (!isRecord(value))
+    return { error: 'Overrides must be an object', paths: [] };
+  ensureLoaded();
+  if (!catalogCache || !configDefaults) return null;
+  const { stale, details } = evaluateDefaultOverrides(value, false);
+  return details.length
+    ? { error: `Invalid override: ${details.join('; ')}`, paths: stale }
+    : null;
+}
+
+/** Validate the personal subset using the same binding and role checks as board defaults. */
+export function validateUserRuntimeDefaults(
+  value: unknown,
+): { error: string; paths: string[] } | null {
+  if (!isRecord(value))
+    return { error: 'Overrides must be an object', paths: [] };
+  const allowed = [
+    'chat',
+    'kanban',
+    'commitMessage',
+    'transcription',
+    'peekFiles',
+  ];
+  const invalid = Object.keys(value).filter((key) => !allowed.includes(key));
+  if (invalid.length)
+    return { error: 'Invalid personal runtime roles', paths: invalid };
+  return validateDefaultOverrides(value);
+}
+
+/** Filter obsolete bindings without modifying the saved preferences. */
+export function resolveUserRuntimeDefaults(
+  value: UserRuntimeDefaults | null | undefined,
+) {
+  const overrides = structuredClone(value ?? {});
+  const usable = structuredClone(overrides) as Record<string, unknown>;
+  const staleOverrides: string[] = [];
+  for (;;) {
+    const invalid = validateUserRuntimeDefaults(usable);
+    if (!invalid) break;
+    if (!invalid.paths.length) break;
+    for (const path of invalid.paths) {
+      staleOverrides.push(path);
+      const before = JSON.stringify(usable);
+      const parts = path.split('.');
+      let parent: Record<string, unknown> = usable;
+      for (const part of parts.slice(0, -1)) {
+        if (!isRecord(parent[part])) break;
+        parent = parent[part] as Record<string, unknown>;
+      }
+      delete parent[parts[parts.length - 1]];
+      // A malformed key may itself contain dots, so a reported path need not
+      // correspond to nested properties. Discard its top-level role if needed.
+      if (JSON.stringify(usable) === before) delete usable[parts[0]];
+    }
+  }
+  dropUnrunnableSelections(usable);
+  return { overrides, usable: usable as UserRuntimeDefaults, staleOverrides };
+}
+
+/**
+ * A personal default whose runtime cannot run is ignored, so the board-wide
+ * resolved default applies. The saved preference is not modified.
+ */
+function dropUnrunnableSelections(usable: Record<string, unknown>): void {
+  const probe = availabilityProbe;
+  if (!probe) return;
+  const unrunnable = (value: unknown) =>
+    isRecord(value) &&
+    typeof value.harnessId === 'string' &&
+    typeof value.modelId === 'string' &&
+    !!probe.requirement(value.harnessId, value.modelId);
+  for (const key of ['chat', 'commitMessage', 'transcription', 'peekFiles'])
+    if (unrunnable(usable[key])) delete usable[key];
+  const kanban = usable.kanban;
+  if (!isRecord(kanban)) return;
+  if (unrunnable(kanban.fallback)) delete kanban.fallback;
+  if (isRecord(kanban.stages))
+    for (const [stage, selection] of Object.entries(kanban.stages))
+      if (unrunnable(selection)) delete kanban.stages[stage];
+}
+
 export interface GetChatAgentsOptions {
   watch?: boolean;
 }
@@ -1406,6 +1806,8 @@ function ensureLoaded(options?: GetChatAgentsOptions): void {
     catalogCache = fallback.catalog;
     autoTiersCache = fallback.autoTiers;
   }
+  configDefaults = structuredClone(catalogCache!.defaults);
+  applyDefaultOverrides();
   lastFileSignature = boardAgentsFileSignature(file);
   if (options?.watch !== false) startBoardAgentsWatcher(file);
 }
@@ -1419,7 +1821,13 @@ export function getRuntimeCatalog(
   options?: GetChatAgentsOptions,
 ): RuntimeCatalog {
   ensureLoaded(options);
-  return catalogCache!;
+  return resolvedDefaults().resolved;
+}
+/** Every enabled tier candidate of the harness's Auto binding. */
+export function getAutoCandidates(harnessId: string): AutoCandidate[] {
+  ensureLoaded();
+  const auto = autoTiersCache!.get(harnessId);
+  return auto ? AUTO_TIERS.flatMap((tier) => auto.tiers[tier]) : [];
 }
 export function reloadChatAgents(): void {
   agentsCache = null;
@@ -1549,6 +1957,29 @@ export function resolveAutoPinnedSelection(
   return { ...selection, harnessId: pinned.harnessId, modelId: pinned.modelId };
 }
 
+/**
+ * Harness a conversation runs on, for display. An explicit selection wins; an
+ * Auto one (or none) uses the recorded routing pin, else the project's chat
+ * selection and the catalog chat default, with Auto resolved to its balanced
+ * default as the runtime does. Undefined when the selection does not resolve.
+ */
+export function resolveConversationHarnessId(input: {
+  selection?: RuntimeSelection | null;
+  routedHarnessId?: string | null;
+  projectSelection?: RuntimeSelection | null;
+}): string | undefined {
+  const { selection } = input;
+  if (selection && !isAutoSelection(selection)) return selection.harnessId;
+  if (input.routedHarnessId) return input.routedHarnessId;
+  try {
+    const effective =
+      selection || input.projectSelection || getDefaultRuntimeSelection('chat');
+    return resolveAutoSelection(effective, null).harnessId;
+  } catch {
+    return undefined;
+  }
+}
+
 export function validateRuntimeSelection(value: unknown): string | null {
   if (value === undefined || value === null) return null;
   if (typeof value !== 'object' || Array.isArray(value))
@@ -1589,10 +2020,17 @@ export function resolveKanbanRuntimeSelection(
   overrides: Array<RuntimeSelection | undefined>,
   stageId?: string,
   stageType?: StageType,
+  userDefaults?: UserRuntimeDefaults['kanban'],
 ): { selection: RuntimeSelection; agent: ChatAgentOption } {
   ensureLoaded();
+  const usable = userDefaults
+    ? resolveUserRuntimeDefaults({ kanban: userDefaults }).usable.kanban
+    : undefined;
   const configured = [
     ...overrides,
+    stageId ? usable?.stages?.[stageId] : undefined,
+    stageType ? usable?.stages?.[stageType] : undefined,
+    usable?.fallback,
     getDefaultRuntimeSelection('kanban', stageId, stageType),
     getDefaultRuntimeSelection('kanban'),
   ];
@@ -1651,8 +2089,9 @@ export function getDefaultRuntimeSelection(
   stageType?: StageType,
 ): RuntimeSelection {
   ensureLoaded();
-  if (scope === 'chat') return catalogCache!.defaults.chat;
-  return kanbanStageDefault(catalogCache!.defaults.kanban, stageId, stageType);
+  const { defaults } = resolvedDefaults().resolved;
+  if (scope === 'chat') return defaults.chat;
+  return kanbanStageDefault(defaults.kanban, stageId, stageType);
 }
 
 /**
@@ -1674,7 +2113,7 @@ export function resolveAgentReference(
   ensureLoaded();
   return resolveAgentReferenceFromCatalog(
     agentsCache!,
-    catalogCache!,
+    resolvedDefaults().resolved,
     reference,
     options,
   );

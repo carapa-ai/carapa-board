@@ -15,8 +15,10 @@ import {
   describeSandboxTransition,
   findActivityOver,
   drainBrains,
+  groupMountRoots,
   moveGroupDir,
   ProjectReparentError,
+  readGroupMountRoots,
   reparentProject,
   type ReparentDeps,
 } from './reparent-project.js';
@@ -34,6 +36,44 @@ const write = (file: string, text: string) => {
 };
 const read = (file: string) => fs.readFileSync(file, 'utf8');
 const dir = (...parts: string[]) => path.join(GROUPS_DIR, ...parts);
+
+describe('group mount reading', () => {
+  const mount =
+    '40 16 0:44 / /workspace/group rw - 9p none rw,trans=fd,rfdno=8';
+
+  test('selects roots for the exact mount point in order', () => {
+    expect(groupMountRoots(mount)).toEqual(['/']);
+    expect(
+      groupMountRoots(
+        `${mount}\n41 16 0:44 /other /workspace/group rw - 9p none rw`,
+      ),
+    ).toEqual(['/', '/other']);
+    expect(
+      groupMountRoots('41 16 0:44 /sub /workspace/group/sub rw - 9p none rw'),
+    ).toEqual([]);
+    expect(groupMountRoots('')).toEqual([]);
+  });
+
+  test('decodes file output and rejects unreadable results', () => {
+    expect(
+      readGroupMountRoots(
+        { stdout: Buffer.from(mount).toString('base64') + '\n' },
+        'coding',
+        'agent',
+      ),
+    ).toEqual(['/']);
+    for (const result of [
+      { isError: true, stdout: 'failed' },
+      { stdout: '' },
+      { stdout: '__NOT_FOUND__' },
+      { stdout: 'not base64!' },
+    ]) {
+      expect(() => readGroupMountRoots(result, 'coding', 'agent')).toThrow(
+        'could not read the mounts of coding/agent:',
+      );
+    }
+  });
+});
 
 function harness(folder: string, overrides: Partial<ReparentDeps> = {}) {
   const calls: string[] = [];

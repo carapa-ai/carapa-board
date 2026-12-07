@@ -1,12 +1,16 @@
 import { useCallback, useRef, useState, type ReactElement } from 'react';
 import { useNavigate } from '@tanstack/react-router';
+import { useTranslation } from 'react-i18next';
 import {
   CloudOff,
+  Clock,
   ExternalLink,
   EyeOff,
+  Info,
   LayoutGrid,
   Link2,
   MessageSquare,
+  Power,
   PowerOff,
   Settings,
   Share2,
@@ -22,6 +26,17 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { useUpdateProjectMode } from '@/hooks/use-projects';
 import {
+  useRestartSandboxWhenIdle,
+  useSandboxPendingRestart,
+  useSandboxPs,
+  useStartSandbox,
+} from '@/hooks/use-sandbox';
+import {
+  isSandboxInstanceMatch,
+  projectSandboxTarget,
+} from '@/lib/sandbox-instance';
+import { sandboxLifecycleIsManaged } from '@/lib/sandbox-settings';
+import {
   availableProjectModes,
   resolveProjectMode,
   type ModeAvailabilityConfig,
@@ -35,15 +50,10 @@ import type { Project, ProjectMode, ProjectModeStatuses } from '@/types';
 import { useAppConfig } from '@/hooks/use-app-config';
 
 export const PROJECT_MODE_STATUS_DEFINITIONS = [
-  { mode: 'chat', label: 'Chat', icon: MessageSquare },
-  { mode: 'kanban', label: 'Kanban', icon: LayoutGrid },
-  { mode: 'objectives', label: 'Objectives', icon: Target },
+  { mode: 'chat', icon: MessageSquare },
+  { mode: 'kanban', icon: LayoutGrid },
+  { mode: 'objectives', icon: Target },
 ] as const;
-
-export const MODE_STATE_LABEL = {
-  working: 'working',
-  finished: 'finished',
-} as const;
 
 export function resolveEnabledModes(
   project: Project,
@@ -73,11 +83,11 @@ export type ProjectTarget =
  * While the config is loading it falls back to the saved/preferred mode; the
  * route guard redirects if needed once the config arrives.
  */
-export function useProjectTarget(project: Project): ProjectTarget {
-  const { data: config } = useAppConfig();
-  const activeObjectiveId = useStore(
-    (state) => state.activeObjectiveByProject[project.id] ?? null,
-  );
+export function resolveProjectTarget(
+  project: Project,
+  config: ModeAvailabilityConfig | undefined,
+  activeObjectiveId: string | null,
+): ProjectTarget {
   const enabledModeList = project.settings?.enabledModes ?? ['kanban', 'chat'];
   const mode =
     resolveProjectMode(project, config) ??
@@ -98,6 +108,14 @@ export function useProjectTarget(project: Project): ProjectTarget {
     to: mode === 'chat' ? '/chat/$projectId' : '/board/$projectId',
     params,
   };
+}
+
+export function useProjectTarget(project: Project): ProjectTarget {
+  const { data: config } = useAppConfig();
+  const activeObjectiveId = useStore(
+    (state) => state.activeObjectiveByProject[project.id] ?? null,
+  );
+  return resolveProjectTarget(project, config, activeObjectiveId);
 }
 
 function projectTargetHref(target: ProjectTarget): string {
@@ -165,6 +183,7 @@ export function ProjectActionsMenu({
   onOpenChange?: (open: boolean) => void;
   align?: 'start' | 'center' | 'end';
 }) {
+  const { t } = useTranslation('project-settings');
   const [openState, setOpenState] = useState(false);
   const open = openProp ?? openState;
   const setOpen = onOpenChangeProp ?? setOpenState;
@@ -192,12 +211,40 @@ export function ProjectActionsMenu({
       await navigator.clipboard.writeText(
         new URL(href, window.location.origin).toString(),
       );
-      toast.success('Link copied');
+      toast.success(t('menu.linkCopied'));
     } catch {
-      toast.error('Could not copy the link');
+      toast.error(t('menu.linkCopyFailed'));
     }
   };
   const setShareProjectId = useStore((s) => s.setShareProjectId);
+  const setSandboxInfoProjectId = useStore((s) => s.setSandboxInfoProjectId);
+  const { stack, instance } = projectSandboxTarget(project);
+  const {
+    data: sandboxes,
+    isSuccess: psLoaded,
+    isError: psError,
+  } = useSandboxPs();
+  const hasOwnSandbox = project.effectiveSandbox?.inherited !== true;
+  const canManageSandbox =
+    hasOwnSandbox &&
+    sandboxLifecycleIsManaged(project) &&
+    project.effectiveSandbox?.boxOnline !== false &&
+    psLoaded &&
+    !psError &&
+    !!instance;
+  const running =
+    canManageSandbox &&
+    !!instance &&
+    (sandboxes ?? []).some((entry) =>
+      isSandboxInstanceMatch(entry, stack, instance),
+    );
+  const { data: pendingRestart } = useSandboxPendingRestart(
+    stack,
+    project.folder,
+    open && running,
+  );
+  const startSandbox = useStartSandbox();
+  const restartSandbox = useRestartSandboxWhenIdle();
   const isAdmin = useAuth((state) => state.user?.role === 'admin');
   const setSettingsProjectId = useStore((s) => s.setSettingsProjectId);
   const enabledModes = resolveEnabledModes(project, config);
@@ -227,18 +274,20 @@ export function ProjectActionsMenu({
           <DropdownMenuLabel className="flex items-center gap-1.5 text-xs font-normal text-muted-foreground">
             <CloudOff aria-hidden="true" className="size-3 shrink-0" />
             <span className="min-w-0 truncate">
-              Host "{offlineHost}" is offline
+              {t('layout:sidebar.projects.hostOffline', { boxId: offlineHost })}
             </span>
           </DropdownMenuLabel>
         )}
         {sandboxDown && (
           <DropdownMenuLabel className="flex items-center gap-1.5 text-xs font-normal text-muted-foreground">
             <PowerOff aria-hidden="true" className="size-3 shrink-0" />
-            <span className="min-w-0 truncate">Sandbox is not running</span>
+            <span className="min-w-0 truncate">
+              {t('menu.sandboxNotRunning')}
+            </span>
           </DropdownMenuLabel>
         )}
         <DropdownMenuSeparator />
-        {modes.map(({ mode, label, icon: Icon }) => {
+        {modes.map(({ mode, icon: Icon }) => {
           const state = statuses?.[mode] ?? 'idle';
           return (
             <DropdownMenuItem
@@ -249,7 +298,9 @@ export function ProjectActionsMenu({
               onSelect={() => selectMode(mode)}
             >
               <Icon aria-hidden="true" className="size-3.5" />
-              <span className="flex-1">Open {label}</span>
+              <span className="flex-1">
+                {t('menu.openMode', { mode: t(`layout:modes.${mode}`) })}
+              </span>
               {state !== 'idle' && (
                 <span
                   className={cn(
@@ -259,7 +310,7 @@ export function ProjectActionsMenu({
                       : 'text-green-700 dark:text-green-400',
                   )}
                 >
-                  {MODE_STATE_LABEL[state]}
+                  {t(`layout:modes.state.${state}`)}
                 </span>
               )}
             </DropdownMenuItem>
@@ -274,7 +325,7 @@ export function ProjectActionsMenu({
             data-ui="project-menu-open-new-tab"
           >
             <ExternalLink aria-hidden="true" className="size-3.5" />
-            Open in new tab
+            {t('menu.openNewTab')}
           </a>
         </DropdownMenuItem>
         <DropdownMenuItem
@@ -283,7 +334,7 @@ export function ProjectActionsMenu({
           onSelect={() => void copyLink()}
         >
           <Link2 aria-hidden="true" className="size-3.5" />
-          Copy link
+          {t('menu.copyLink')}
         </DropdownMenuItem>
         {onHideFromList && (
           <DropdownMenuItem
@@ -292,8 +343,47 @@ export function ProjectActionsMenu({
             onSelect={() => openAfterClose(onHideFromList)}
           >
             <EyeOff aria-hidden="true" className="size-3.5" />
-            Hide from list
+            {t('menu.hideFromList')}
           </DropdownMenuItem>
+        )}
+        {hasOwnSandbox && (
+          <>
+            <DropdownMenuSeparator />
+            {canManageSandbox && !running && (
+              <DropdownMenuItem
+                data-ui="project-menu-sandbox-start"
+                className="gap-2 max-md:min-h-11"
+                onSelect={() =>
+                  startSandbox.mutate({ stack, group: project.folder })
+                }
+              >
+                <Power aria-hidden="true" className="size-3.5" />
+                {t('menu.sandboxStart')}
+              </DropdownMenuItem>
+            )}
+            {running && !pendingRestart?.pending && (
+              <DropdownMenuItem
+                data-ui="project-menu-sandbox-restart-when-idle"
+                className="gap-2 max-md:min-h-11"
+                onSelect={() =>
+                  restartSandbox.mutate({ stack, group: project.folder })
+                }
+              >
+                <Clock aria-hidden="true" className="size-3.5" />
+                {t('menu.sandboxRestartWhenIdle')}
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuItem
+              data-ui="project-menu-sandbox-details"
+              className="gap-2 max-md:min-h-11"
+              onSelect={() =>
+                openAfterClose(() => setSandboxInfoProjectId(project.id))
+              }
+            >
+              <Info aria-hidden="true" className="size-3.5" />
+              {t('menu.sandboxDetails')}
+            </DropdownMenuItem>
+          </>
         )}
         <DropdownMenuSeparator />
         {/* Only admins and owners may list or change members. */}
@@ -304,7 +394,7 @@ export function ProjectActionsMenu({
             onSelect={() => openAfterClose(() => setShareProjectId(project.id))}
           >
             <Share2 aria-hidden="true" className="size-3.5" />
-            Share…
+            {t('menu.share')}
           </DropdownMenuItem>
         )}
         <DropdownMenuItem
@@ -315,7 +405,7 @@ export function ProjectActionsMenu({
           }
         >
           <Settings aria-hidden="true" className="size-3.5" />
-          Project settings
+          {t('menu.settings')}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

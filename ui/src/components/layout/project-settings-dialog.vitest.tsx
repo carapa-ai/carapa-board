@@ -142,6 +142,7 @@ beforeEach(() => {
   );
   harness.details.clear();
   harness.summaries = [];
+  harness.save = async (_input: unknown): Promise<unknown> => ({ id: 'p' });
   useAuth.setState({
     user: { id: 'u1', username: 'u', role: 'admin' } as never,
   });
@@ -239,6 +240,41 @@ describe('ProjectSettingsDialog repository validation', () => {
       document.querySelector('[data-ui="project-settings-save-blocked"]'),
     ).toBeNull();
     expect(save.disabled).toBe(false);
+  });
+
+  it('keeps Save enabled for a Release Branch equal to the default and shows the server 400 on save', async () => {
+    serve('r1', { defaultBranch: 'develop' });
+    harness.save = async (_input: unknown): Promise<unknown> => {
+      throw new Error('releaseBranch must differ from the default branch');
+    };
+    renderDialog();
+    await userEvent.click(
+      await screen.findByRole('tab', { name: 'Repository' }),
+    );
+    const release = (await screen.findByLabelText(
+      'Release Branch',
+    )) as HTMLInputElement;
+    const save = screen.getByRole('button', {
+      name: 'Save',
+    }) as HTMLButtonElement;
+
+    await userEvent.type(release, 'develop');
+    // The inline hint shows, but Save stays enabled so the request goes out
+    // and the server's 400 is displayed.
+    expect(
+      document.querySelector(
+        '[data-ui="project-settings-release-branch-error"]',
+      ),
+    ).not.toBeNull();
+    expect(save.disabled).toBe(false);
+
+    await userEvent.click(save);
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-ui="project-settings-save-error"]')
+          ?.textContent,
+      ).toContain('releaseBranch must differ from the default branch'),
+    );
   });
 });
 

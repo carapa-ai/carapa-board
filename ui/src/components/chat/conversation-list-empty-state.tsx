@@ -1,3 +1,5 @@
+import { useTranslation } from 'react-i18next';
+
 /**
  * Sidebar placeholder shown when no conversations are loaded. A first-page
  * load failure must not read as an empty history, so it gets its own error
@@ -13,6 +15,7 @@ export function ConversationListEmptyState({
   status: 'pending' | 'error' | 'success';
   onRetry: () => void;
 }) {
+  const { t } = useTranslation(['chat-parts', 'common']);
   // While the first page is pending (initial visit or Retry), show neither
   // the error nor the empty-history text.
   if (conversationCount > 0 || status === 'pending') return null;
@@ -24,13 +27,13 @@ export function ConversationListEmptyState({
         data-ui="conversations-load-error"
         role="alert"
       >
-        <span>Could not load conversations.</span>
+        <span>{t('conversationListEmpty.loadFailed')}</span>
         <button
           type="button"
           className="hover:text-foreground"
           onClick={onRetry}
         >
-          Retry
+          {t('common:retry')}
         </button>
       </div>
     );
@@ -38,7 +41,7 @@ export function ConversationListEmptyState({
 
   return (
     <p className="px-3 py-4 text-xs text-muted-foreground">
-      No conversations yet.
+      {t('conversationListEmpty.empty')}
     </p>
   );
 }

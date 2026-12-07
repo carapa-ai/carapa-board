@@ -121,6 +121,42 @@ export const proposalActionSchema = z.discriminatedUnion('type', [
     .strict(),
 ]);
 export type ProposalAction = z.infer<typeof proposalActionSchema>;
+
+/**
+ * What `propose_changes` advertises for an action: one flat object, because
+ * the Antigravity harness drops tools whose schema carries a `oneOf` union.
+ * Unknown keys (and merge_task's Board-only fields) pass through, and
+ * `parseAction` re-validates every action with `proposalActionSchema`, so the
+ * strict per-type rules are unchanged.
+ */
+const ACTION_TYPES = [
+  'write_item',
+  'set_prompt',
+  'delete_item',
+  'mark_local',
+  'none',
+  'merge_task',
+] as const satisfies readonly ProposalAction['type'][];
+
+export const advertisedActionSchema = z.looseObject({
+  type: z.enum(ACTION_TYPES),
+  files: z
+    .array(z.looseObject({ path: z.string(), content: z.string() }))
+    .optional()
+    .describe('write_item: all files of the item, paths relative to it'),
+  target_project: z.string().optional(),
+  expected_revision: z
+    .string()
+    .optional()
+    .describe('set_prompt: from get_project_setup'),
+  prompt_type: z.enum(['system', 'worker', 'stage']).optional(),
+  stage_id: z.string().optional().describe('set_prompt, stage only'),
+  content: z
+    .string()
+    .nullable()
+    .optional()
+    .describe('set_prompt: max 100000 chars; null or blank removes'),
+});
 export type SetPromptAction = Extract<ProposalAction, { type: 'set_prompt' }>;
 
 /** Proposal name for a prompt: `system`, `worker` or `stage-<stage id>`. */
@@ -182,8 +218,12 @@ export function itemEntryFile(kind: ItemProposalKind, name: string): string {
 export function parseAction(raw: unknown): ProposalAction {
   const parsed = proposalActionSchema.safeParse(raw);
   if (!parsed.success) {
+    const type =
+      typeof (raw as { type?: unknown } | null)?.type === 'string'
+        ? ` ${(raw as { type: string }).type}`
+        : '';
     throw new ProposalValidationError(
-      `Invalid action: ${parsed.error.issues
+      `Invalid${type} action: ${parsed.error.issues
         .map((issue) => `${issue.path.join('.') || 'action'}: ${issue.message}`)
         .join('; ')}`,
     );

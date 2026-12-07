@@ -137,6 +137,37 @@ describe('IpcReplica offset chunks', () => {
     expect(next.base['a.txt']).toEqual([0, null]);
   });
 
+  test('a truncated walk never infers deletions; .replica- names sync like any other', async () => {
+    const { replica, requests, dir } = scripted([
+      () => ({}), // probe
+      () => ({
+        files: [
+          fileOf('a/b/c/d/e/f/g/h/out.txt', 0, 'x'),
+          fileOf('notes.replica-backup.json', 0, '{}'),
+        ],
+      }),
+      () => ({}), // background sync of 'runs': the deep file sits past MAX_DEPTH
+      () => ({}), // repeat hot sync: the .replica- name must be walked
+      () => ({}), // after a local rewrite of the .replica- file
+      () => ({}), // after a local deletion of the .replica- file
+    ]);
+    const lastPush = () =>
+      (requests[requests.length - 1].push ?? []).map(
+        (op: any) => `${op.op}:${op.path}`,
+      );
+    await replica.syncRoot('proj', 'runs/r1');
+    await replica.syncRoot('proj', 'runs');
+    expect(lastPush()).toEqual([]); // depth-truncated: no remove of the deep file
+    await replica.syncRoot('proj', 'runs/r1');
+    expect(lastPush()).toEqual([]); // .replica- name is walked: no remove
+    fs.writeFileSync(path.join(dir, 'notes.replica-backup.json'), '{"v":2}');
+    await replica.syncRoot('proj', 'runs/r1');
+    expect(lastPush()).toEqual(['write:notes.replica-backup.json']);
+    fs.rmSync(path.join(dir, 'notes.replica-backup.json'));
+    await replica.syncRoot('proj', 'runs/r1');
+    expect(lastPush()).toEqual(['remove:notes.replica-backup.json']);
+  });
+
   test('an append whose directory vanished mid-sync does not re-create it', async () => {
     const { replica, dir } = scripted([
       () => ({}), // probe

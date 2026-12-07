@@ -25,7 +25,12 @@ import { logger } from '../../../logger.js';
 import type { RegisteredGroup } from '../../../types.js';
 import { notifyEntityLifecycle } from '../../tools/push-tools.js';
 import type { PublishEventResult } from '../../objectives/brain-client.js';
-import { getTask } from '../db-kanban.js';
+import {
+  getStageEntryEventById,
+  getTask,
+  releaseStalledAwaitingObjectiveStageEntryEvents,
+  settleAwaitingObjectiveStageEntryEvent,
+} from '../db-kanban.js';
 import type { Task } from '../types.js';
 import {
   publishTaskFailed,
@@ -61,10 +66,23 @@ function objectiveWillHandle({ outcome, delivery }: PublishEventResult) {
 async function deliver(
   hold: ObjectiveTaskEventHold,
   deps: ObjectiveEventHoldDeps,
+  settledByObjective = false,
 ): Promise<void> {
   try {
+    const notification = JSON.parse(hold.notification) as LifecycleNotification;
+    // The objective handled the event, so its recovery hook receipt was
+    // resolved without running and can never release a deferred notification.
+    if (
+      settledByObjective &&
+      notification.stage_entry_event_id &&
+      (await getStageEntryEventById(notification.stage_entry_event_id))
+        ?.state === 'resolved'
+    ) {
+      notification.defer_stage_entry = false;
+      notification.stage_entry_event_id = undefined;
+    }
     await (deps.notify ?? notifyEntityLifecycle)({
-      ...(JSON.parse(hold.notification) as LifecycleNotification),
+      ...notification,
       // The project may have been renamed since the hold was stored.
       group_folder: hold.project_id,
     });
@@ -129,7 +147,20 @@ async function settleHold(
   );
   if (!settled) return false;
   logHoldSettled(settled, reason, task?.status);
-  if (stillInStage) await deliver(settled, deps);
+  if (stillInStage) {
+    if (reason === 'ack') {
+      // A restart can lose the in-memory settlement of the stage-entry
+      // receipt; resolve it before delivery so the notification is sent and
+      // the one-shot hook does not run afterwards.
+      await settleAwaitingObjectiveStageEntryEvent(
+        hold.task_id,
+        hold.project_id,
+        hold.stage_id,
+        true,
+      );
+    }
+    await deliver(settled, deps, true);
+  }
   return true;
 }
 
@@ -146,6 +177,11 @@ export type ObjectiveEventPublisher = (
  * resolves once the hold exists and the publish outcome is handled in the
  * background, so a slow brain never delays the caller. `released` settles once
  * that outcome is handled; callers do not need to await it.
+ *
+ * The task's `awaiting_objective` stage-entry receipt (see `updateTask`'s
+ * `awaitObjectiveEvent`) is settled with the same outcome, before the hold is
+ * released: resolved without running the recovery hook when the objective will
+ * handle the event, else claimable so the one-shot agent runs.
  *
  * `task` must already be in the stage it entered: the hold is dropped on
  * settlement when the task has left it. `publish` must use the timestamp it is
@@ -166,6 +202,13 @@ export async function publishEventAndNotify(
     await notify(notification);
     return { released: Promise.resolve() };
   }
+  const settleReceipt = (objectiveHandles: boolean) =>
+    settleAwaitingObjectiveStageEntryEvent(
+      task.id,
+      task.project_id,
+      task.status,
+      objectiveHandles,
+    );
   const holdId = randomUUID();
   try {
     await insertObjectiveTaskEventHold({
@@ -185,13 +228,21 @@ export async function publishEventAndNotify(
       'Could not hold objective task notification — notifying now',
     );
     void publish();
+    await settleReceipt(false);
     await notify(notification);
     return { released: Promise.resolve() };
   }
   const publication = publish();
   const released = (async () => {
-    const result = (await publication) ?? { outcome: 'skipped' as const };
-    if (!objectiveWillHandle(result)) await releaseHold(holdId, deps);
+    let objectiveHandles = false;
+    try {
+      const result = (await publication) ?? { outcome: 'skipped' as const };
+      objectiveHandles = objectiveWillHandle(result);
+    } finally {
+      // A failed publish reached no objective: the one-shot agent runs.
+      await settleReceipt(objectiveHandles);
+    }
+    if (!objectiveHandles) await releaseHold(holdId, deps);
   })().catch((err: unknown) =>
     logger.warn(
       { err, hold_id: holdId, task_id: task.id },
@@ -199,6 +250,37 @@ export async function publishEventAndNotify(
     ),
   );
   return { released };
+}
+
+/**
+ * Publish `task_question` for a human move into Question, which sends no
+ * notification, and settle the task's `awaiting_objective` receipt with the
+ * result (see {@link publishEventAndNotify}). A throw or no result counts as
+ * not handled. Never rejects, so callers may leave it unawaited.
+ */
+export async function publishTaskQuestionAndSettleReceipt(
+  task: Task,
+  group: RegisteredGroup,
+  source: TaskQuestionSource,
+): Promise<void> {
+  let objectiveHandles = false;
+  try {
+    const result = await publishTaskQuestion(task, group, source);
+    objectiveHandles = !!result && objectiveWillHandle(result);
+  } catch (err) {
+    logger.warn({ err, task_id: task.id }, 'Publishing task_question failed');
+  }
+  await settleAwaitingObjectiveStageEntryEvent(
+    task.id,
+    task.project_id,
+    task.status,
+    objectiveHandles,
+  ).catch((err: unknown) =>
+    logger.warn(
+      { err, task_id: task.id },
+      'Settling stage-entry receipt failed',
+    ),
+  );
 }
 
 /** {@link publishEventAndNotify} for the standard Question / Failed events. */
@@ -253,6 +335,22 @@ export async function acknowledgeObjectiveTaskEvent(
     'Objective task event acknowledged',
   );
   return settled;
+}
+
+/** How long a stage-entry receipt may wait for its publish result. */
+export const OBJECTIVE_EVENT_RECEIPT_TIMEOUT_MS = 2 * 60 * 1000;
+
+/**
+ * Make claimable the `awaiting_objective` receipts whose publish result never
+ * arrived (a restart between the move and the result, or a transition that
+ * published nothing), so the one-shot agent still runs. Idempotent.
+ */
+export async function releaseStalledObjectiveEventReceipts(
+  now = Date.now(),
+): Promise<number> {
+  return releaseStalledAwaitingObjectiveStageEntryEvents(
+    new Date(now - OBJECTIVE_EVENT_RECEIPT_TIMEOUT_MS).toISOString(),
+  );
 }
 
 /** Settle every hold older than the timeout as if acked. Idempotent. */

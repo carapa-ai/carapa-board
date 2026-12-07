@@ -94,6 +94,18 @@ elif [[ "$test_scope" == "android" ]]; then
   isolated_test_files=("${ci_android_test_files[@]}")
 fi
 
+# Start the slowest suites first so the pool does not end on one long suite.
+ordered_isolated_test_files=()
+for test_file in "${ci_slow_isolated_test_files[@]}"; do
+  for selected in "${isolated_test_files[@]}"; do
+    [[ "$selected" == "$test_file" ]] && ordered_isolated_test_files+=("$test_file")
+  done
+done
+for selected in "${isolated_test_files[@]}"; do
+  [[ " ${ci_slow_isolated_test_files[*]} " == *" $selected "* ]] || ordered_isolated_test_files+=("$selected")
+done
+isolated_test_files=("${ordered_isolated_test_files[@]}")
+
 # No source-inspection suites are excluded from the backend CI domain.
 ci_excluded_test_files=()
 
@@ -110,8 +122,63 @@ if ((ci_test_jobs > 8)); then
   ci_test_jobs=8
 fi
 
+# The isolated pool leaves most of a multi-core host idle while the ordinary
+# shards wait for it, and the shards then leave it idle in turn. The local
+# `bun` scope (test:full / test) therefore runs both phases at once: on the
+# 6-CPU card sandbox this took the run from ~93 s to ~65 s with the same suites
+# passing. Docker builds and CI jobs (backend/ui/contracts) keep the sequential
+# phases, because they share CPUs with parallel stages and concurrent PGlite
+# startup starved suites there. CI_TEST_OVERLAP=1/0 overrides either default.
+ci_test_overlap="${CI_TEST_OVERLAP:-}"
+if [[ -z "$ci_test_overlap" ]]; then
+  if [[ "$test_scope" == "bun" ]]; then ci_test_overlap=1; else ci_test_overlap=0; fi
+fi
+if [[ "$ci_test_overlap" != "0" && "$ci_test_overlap" != "1" ]]; then
+  echo "CI_TEST_OVERLAP must be 0 or 1" >&2
+  exit 2
+fi
+
+run_ordinary_suites() {
+  local test_roots=()
+  if [[ "$test_scope" == "backend" ]]; then
+    # Bun treats positional arguments as substring filters, so the filter `src`
+    # also matches `ui/src`. Pass every backend test file explicitly to make UI
+    # discovery structurally impossible while retaining tests under scripts/.
+    test_roots=(src scripts)
+  else
+    test_roots=(src scripts ui)
+  fi
+  local backend_args=()
+  local test_file
+  for test_file in "${isolated_test_files[@]}" \
+    "${ci_excluded_test_files[@]}" \
+    "${ci_contract_test_files[@]}" \
+    "${ci_android_test_files[@]}"; do
+    backend_args+=(--exclude "$test_file")
+  done
+  bash scripts/test-ci-backend.sh "${backend_args[@]}" -- "${test_roots[@]}"
+}
+
+run_ordinary=1
+if [[ "$test_scope" == "contracts" || "$test_scope" == "android" ]]; then
+  run_ordinary=0
+fi
+
 isolated_log_dir="$(mktemp -d "${TMPDIR:-/tmp}/carapa-test-ci.XXXXXX")"
-trap 'rm -rf -- "$isolated_log_dir"' EXIT
+ordinary_pid=""
+cleanup() {
+  if [[ -n "$ordinary_pid" ]]; then
+    pkill -P "$ordinary_pid" 2>/dev/null || true
+    kill "$ordinary_pid" 2>/dev/null || true
+  fi
+  rm -rf -- "$isolated_log_dir"
+}
+trap cleanup EXIT
+
+if ((run_ordinary == 1 && ci_test_overlap == 1)); then
+  run_ordinary_suites &
+  ordinary_pid=$!
+fi
 
 # Each suite still gets its own Bun process, but independent processes can run
 # concurrently. xargs returns a failure when any child fails, preserving the
@@ -119,6 +186,7 @@ trap 'rm -rf -- "$isolated_log_dir"' EXIT
 # Successful suites stay silent; retaining only a failed suite's named output
 # prevents parallel pass summaries from pushing the actionable error out of
 # administrator build logs.
+isolated_status=0
 printf '%s\0' "${isolated_test_files[@]}" | xargs -0 -n 1 -P "$ci_test_jobs" \
   bash -c '
     log_dir="$1"
@@ -133,32 +201,20 @@ printf '%s\0' "${isolated_test_files[@]}" | xargs -0 -n 1 -P "$ci_test_jobs" \
     # Report the executed count so verify.sh can include isolated suites.
     grep -E "^Ran [0-9]+ tests?" "$log_file" || true
     rm -f -- "$log_file"
-  ' _ "$isolated_log_dir"
+  ' _ "$isolated_log_dir" || isolated_status=$?
 
-if [[ "$test_scope" == "contracts" || "$test_scope" == "android" ]]; then
+# An overlapped ordinary run is always awaited so no shard outlives the script,
+# and both phases report their own failure.
+ordinary_status=0
+if [[ -n "$ordinary_pid" ]]; then
+  wait "$ordinary_pid" || ordinary_status=$?
+  ordinary_pid=""
+fi
+if ((isolated_status != 0)); then
+  exit "$isolated_status"
+fi
+if ((run_ordinary == 1 && ci_test_overlap == 0)); then
+  run_ordinary_suites
   exit
 fi
-
-test_roots=()
-if [[ "$test_scope" == "backend" ]]; then
-  # Bun treats positional arguments as substring filters, so the filter `src`
-  # also matches `ui/src`. Pass every backend test file explicitly to make UI
-  # discovery structurally impossible while retaining tests under scripts/.
-  test_roots=(src scripts)
-else
-  test_roots=(src scripts ui)
-fi
-backend_args=()
-for test_file in "${isolated_test_files[@]}"; do
-  backend_args+=(--exclude "$test_file")
-done
-for test_file in "${ci_excluded_test_files[@]}"; do
-  backend_args+=(--exclude "$test_file")
-done
-for test_file in "${ci_contract_test_files[@]}"; do
-  backend_args+=(--exclude "$test_file")
-done
-for test_file in "${ci_android_test_files[@]}"; do
-  backend_args+=(--exclude "$test_file")
-done
-bash scripts/test-ci-backend.sh "${backend_args[@]}" -- "${test_roots[@]}"
+exit "$ordinary_status"

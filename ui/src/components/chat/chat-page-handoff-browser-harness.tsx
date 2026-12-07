@@ -13,6 +13,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ChatPage } from './chat-page';
 import { ChatRouteContent } from '@/routes/chat.$projectId';
 import { queryKeys } from '@/lib/query-keys';
+import { initI18n } from '@/lib/i18n';
 
 import {
   markLivePersonaPlaybackStarted,
@@ -24,6 +25,9 @@ import {
   handleWebSocketEvent,
   setWebSocketQueryClientForTest,
 } from '@/lib/websocket';
+
+// The harness bypasses main.tsx, so pin the English translations here.
+initI18n('en');
 
 let mountedRoot: Root | null = null;
 const projectId = 'handoff-browser-project';
@@ -292,6 +296,10 @@ export async function mountChatPageHandoffHarness(
       options.configuredMainPersona && options.liveMode !== false
         ? projectId
         : null,
+    // Composer state outlives a remount; a fresh harness starts without it.
+    runtimePickByComposerKey: {},
+    newChatDraftSettingsByKey: {},
+    pendingAttachmentsByComposerKey: {},
   });
   if (options.multiProjectRoute) {
     queryClient.setQueryData(
@@ -591,6 +599,22 @@ export async function mountChatPageHandoffHarness(
         queryKeys.chatTranscript.all(projectId, conversationId),
       );
       return current?.pages.flatMap((page) => page.entries) ?? [];
+    },
+    transcriptEntriesFor(id: string) {
+      const current = queryClient.getQueryData<typeof transcript>(
+        queryKeys.chatTranscript.all(projectId, id),
+      );
+      return current?.pages.flatMap((page) => page.entries) ?? [];
+    },
+    memoryLevels() {
+      return { ...useStore.getState().memoryLevelByComposerKey };
+    },
+    refetchTranscript(id: string) {
+      return commit(() =>
+        queryClient.refetchQueries({
+          queryKey: queryKeys.chatTranscript.all(projectId, id),
+        }),
+      );
     },
     activateCachedConversation(id: string, entries: unknown[]) {
       return commit(() => {

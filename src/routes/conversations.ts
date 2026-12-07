@@ -3,7 +3,6 @@
  * message sending, file uploads, scheduled tasks, slash commands, and chat stop.
  */
 import fs from 'fs';
-import fsp from 'fs/promises';
 import path from 'path';
 import { randomUUID } from 'crypto';
 import { CronExpressionParser } from 'cron-parser';
@@ -38,6 +37,7 @@ import {
   eraseConversationTranscript,
   updateConversation,
   getConversation,
+  getUserRuntimeDefaults,
   getConversationSessionId,
   setConversationSessionId,
   setConversationRuntimeSelection,
@@ -60,6 +60,10 @@ import {
   transitionConversationsFromRemovedWorktree,
   withConversationWorktreeMaintenance,
   upsertConversationMember,
+  MAX_PROMPT_BOOKMARKS,
+  listPromptBookmarks,
+  addPromptBookmark,
+  removePromptBookmark,
   userMayPostInConversation,
   getSharedConversationIds,
   getAiUserRow,
@@ -72,8 +76,10 @@ import {
   getUserById,
   getProjectAccess,
 } from '../db.js';
+import { parseCompactCommand } from '../lib/compact-command.js';
 import {
   claimReleasedDirectFollowup,
+  enqueuePersistedDirectFollowup,
   releaseAndClaimDirectFollowups,
   scheduleClaimedDirectFollowup,
   stopClaimedDirectFollowups,
@@ -91,7 +97,9 @@ import {
   parseMemoryContext,
   prependMemoryCapsule,
   resolveAuthorizedRelatedGroups,
+  type MemoryCapsuleBuildStats,
 } from '../modules/memory/memory-capsule.js';
+import { recordMemoryCapsuleEvent } from '../lib/telemetry/index.js';
 import { runChatAgent } from '../agent-runner.js';
 import { notifyEntityLifecycle } from '../modules/tools/push-tools.js';
 import {
@@ -114,6 +122,7 @@ import {
   runMainAiUserFollowUp,
   speechProfileForAiUser,
   type AiUserHandoff,
+  type ContinuousAiUserTurnsResult,
 } from '../modules/ai-users/orchestrator.js';
 import {
   inviteProjectDefaultAiUsers,
@@ -150,7 +159,7 @@ import {
 } from '../modules/ai-users/talking-stick.js';
 import { getAiTurnRunInspection } from '../modules/ai-users/db-ai-users.js';
 import { sharedDeps } from '../mcp/mcp-deps.js';
-import { getTranscriber } from '../modules/whisper/index.js';
+import { getTranscriber } from '../lib/transcription.js';
 import {
   readChatTranscript,
   readChatTranscriptAsync,
@@ -158,32 +167,45 @@ import {
   appendChatTranscriptEntry,
   getGroupDir,
 } from '../group-dir.js';
+import { ArchiveMemberTooLargeError } from '../modules/transcripts/archive-safety.js';
 import { isProviderContextEntry } from '../modules/transcripts/transcript-store.js';
 import { readAttachmentFile } from '../lib/attachment-file.js';
 import { lstatAt, openGroupDir, readdirAt } from '../lib/group-fs.js';
 import { adminBypassesProject } from '../lib/project-ownership.js';
 import { resolveUploadedAttachmentPath } from '../modules/chat/attachment-paths.js';
+import { deleteArtifactByPath } from '../modules/chat/artifacts.js';
 import {
-  deleteArtifactByPath,
-  writeArtifactFile,
-} from '../modules/chat/artifacts.js';
+  storeProjectUpload,
+  UploadDirRefusedError,
+} from '../modules/chat/upload-storage.js';
 import {
   filterTrustedGeneratedArtifacts,
   generatedArtifactsToAttachments,
   type GeneratedImageArtifact,
 } from '../modules/image-generation/artifacts.js';
-import type { FileExplorerEntry, RepoFilesResponse } from '../types.js';
+import type {
+  FileExplorerEntry,
+  PromptNavIndexResponse,
+  RepoFilesResponse,
+} from '../types.js';
 import {
   appendUntrackedDiffFromList,
   commitWorkingTree,
   countCommitsBehindDefaultBranch,
   getWorkingTreeDiff,
   getIndexDiffSections,
+  inspectLinkedRepositories,
+  isLinkedRepositoryPath,
   parseGitNumstat,
+  resolveMainCheckoutRepository,
+  resolveMainCheckoutRepositoryPath,
+  resolveWorktreeRepository,
   runGitInRepo,
   updateWorktreeFromDefaultBranch,
   withProjectGitLock,
+  LINKED_REPOSITORY_BASE_SHA_PATTERN,
   type GitDiffFile,
+  type LinkedRepositoryInspection,
 } from '../lib/git-ops.js';
 import { COMMIT_SHA_PATTERN } from '../lib/git-commit.js';
 import {
@@ -205,6 +227,12 @@ import {
   validateOpenFileContext,
 } from '../lib/open-file-context.js';
 import {
+  appendWorkspaceViewContext,
+  validateWorkspaceViewContext,
+} from '../lib/workspace-view-context.js';
+import { getLoadedPluginNames } from '../modules/loader.js';
+import { validateQuestionAnswerMetadata } from '../lib/question-answers.js';
+import {
   directLlmFallbackOption,
   runDirectLlm,
 } from '../modules/chat/direct-llm.js';
@@ -217,15 +245,29 @@ import {
   getPersonaHandoffMessages,
 } from '../modules/transcripts/transcript-store.js';
 import {
+  SERVICE_LIST_MARKER_WAIT_MS,
+  buildMcpAppToolResult,
+  callMcpAppTool,
+  getConnectedMcpServices,
+  getMcpAppView,
+  isOversizedToolResult,
+  mcpAppToolCallErrorStatus,
+  resolveMcpToolTarget,
+  takeMcpAppToolCallSlot,
+} from '../lib/mcp-app-view.js';
+import { isRecord } from '../lib/type-guards.js';
+import {
   archivedCarapaRunV1Paths,
   projectCarapaRunV1Entries,
   readCarapaRunV1Pair,
+  readLiveCarapaRunV1ToolCalls,
   summarizeCarapaRunV1,
 } from '../modules/transcripts/carapa-run-v1.js';
 import {
   CodexThreadImportError,
   importCodexThread,
 } from '../modules/transcripts/codex-thread-import.js';
+import { extractPromptNavItems } from '../modules/transcripts/prompt-nav.js';
 import {
   answerChatAgentUserInput,
   stopChatBackgroundTask,
@@ -236,6 +278,7 @@ import {
   steerChatAgentProcess,
   chatRunAbortControllers,
   chatAbortKey,
+  isSameChatRunController,
   tryClaimChatRunAbortController,
 } from '../mcp/mcp-runner.js';
 import {
@@ -251,11 +294,14 @@ import {
 
 import {
   broadcast,
+  forgetConversationRunState,
   getActiveStreamBoundaryForConv,
   getActiveMainStreamBoundaryForConv,
   getActiveStreamKeyForConv,
+  getLastStartedStreamKeyForConv,
+  isConversationRunSettled,
   type ActiveStreamBoundary,
-} from '../modules/objectives/ws-events.js';
+} from '../ws-events.js';
 import { publishPublicConversationEvent } from '../modules/chat/public-conversation-events.js';
 import { isSafeWorktreeBranch } from '../modules/chat/worktree-branch.js';
 import {
@@ -271,16 +317,14 @@ import { sendPing } from '../modules/push/fcm-sender.js';
 import { logger } from '../logger.js';
 import { shellQuote } from '../utils.js';
 import {
-  effectiveContainerUploadDir,
   effectiveGitArgs,
-  effectiveProjectUploadDir,
   effectiveRemoteUrl,
   effectiveSandboxIpcDir,
   resolveEffectiveSandbox,
 } from '../sandbox/effective-settings.js';
 import { ipcReplica } from '../sandbox/ipc-replica.js';
 import { isMountConfigStale } from '../sandbox/mount-generation.js';
-import { hostIpcDir } from '../sandbox/process.js';
+import { hostIpcDir, resolveHostRunDir } from '../sandbox/process.js';
 import type { RegisteredGroup } from '../types.js';
 
 function conversationWorktreeOptions(body: any): {
@@ -319,7 +363,7 @@ function repoPageCommand(
   // node_modules, storage with millions of files) stays one entry; inside an
   // ignored directory git cannot list children, so `find` lists one level.
   return repoSandboxCommand(
-    `if [ ${shellQuote(pathspec)} != '.' ] && ! test -d ${shellQuote(pathspec)}; then echo __INVALID_DIRECTORY__; exit 2; fi; { git ls-files --cached --others --exclude-standard -- ${shellQuote(pathspec)} | sed 's/^/0\\t/'; if git check-ignore -q -- ${shellQuote(pathspec)}; then find ${shellQuote(pathspec)} -mindepth 1 -maxdepth 1 \\( -type d -printf '%p/\\n' -o -printf '%p\\n' \\); else git ls-files --others --ignored --exclude-standard --directory -- ${shellQuote(pathspec)}; fi | sed 's/^/1\\t/'; } | awk -F '\\t' -v d=${shellQuote(directory)} '{ p=$2; if (d != "") p=substr(p,length(d)+2); if (p == "") next; n=split(p,a,"/"); kind=n>1 ? "directory" : "file"; name=a[1]; full=d != "" ? d "/" name : name; if (!(full in seen) || kind == "directory") { seen[full]=1; ignored[full]=($1 == "1" && kind == "file"); kinds[full]=kind; names[full]=name } } END { for (full in seen) print (kinds[full] == "directory" ? "0" : "1") "\\t" names[full] "\\t" full "\\t" ignored[full] }' | sort -t $'\\t' -k1,1 -k2,2 | awk -F '\\t' 'NR > ${offset} && NR <= ${offset + limit + 1} { print }' | while IFS="$(printf '\\t')" read -r k n f i; do s=; if [ "$k" = 1 ] && [ -f "$f" ]; then s=$(wc -c < "$f"); fi; printf '%s\\t%s\\t%s\\t%s\\t%s\\n' "$k" "$n" "$f" "$i" "$s"; done`,
+    `if [ ${shellQuote(pathspec)} != '.' ] && ! test -d ${shellQuote(pathspec)}; then echo __INVALID_DIRECTORY__; exit 2; fi; { git ls-files --cached --others --exclude-standard -- ${shellQuote(pathspec)} | sed 's/^/0\\t/'; if git check-ignore -q -- ${shellQuote(pathspec)}; then find ${shellQuote(pathspec)} -mindepth 1 -maxdepth 1 \\( -type d -printf '%p/\\n' -o -printf '%p\\n' \\); else git ls-files --others --ignored --exclude-standard --directory -- ${shellQuote(pathspec)}; fi | sed 's/^/1\\t/'; } | awk -F '\\t' -v d=${shellQuote(directory)} '{ p=$2; if (d != "") p=substr(p,length(d)+2); if (p == "") next; n=split(p,a,"/"); kind=n>1 ? "directory" : "file"; name=a[1]; full=d != "" ? d "/" name : name; if (!(full in seen) || kind == "directory") { seen[full]=1; ignored[full]=($1 == "1" && kind == "file"); kinds[full]=kind; names[full]=name } } END { for (full in seen) print (kinds[full] == "directory" ? "0" : "1") "\\t" names[full] "\\t" full "\\t" ignored[full] }' | sort -t $'\\t' -k1,1 -k2,2 | awk -F '\\t' 'NR > ${offset} && NR <= ${offset + limit + 1} { print }' | while IFS="$(printf '\\t')" read -r k n f i; do s=; if [ "$k" = 1 ] && [ -f "$f" ]; then s=$(wc -c < "$f"); fi; m=$(stat -c %Y -- "$f" 2>/dev/null); printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' "$k" "$n" "$f" "$i" "$s" "$m"; done`,
     worktreeDirectory,
   );
 }
@@ -341,7 +385,7 @@ function repoSearchCommand(
   if (!Number.isSafeInteger(offset) || offset < 0)
     throw new Error('Invalid cursor');
   return repoSandboxCommand(
-    `{ git ls-files --cached --others --exclude-standard | sed 's/^/0\\t/'; git ls-files --others --ignored --exclude-standard | sed 's/^/1\\t/'; } | awk -F '\\t' -v q=${shellQuote(query.toLowerCase())} '{ p=tolower($2); if (index(p,q)) { n=split($2,a,"/"); print a[n] "\\t" $2 "\\t" $1 } }' | sort -t $'\\t' -k1,1 -k2,2 | awk -F '\\t' 'NR > ${offset} && NR <= ${offset + limit + 1} { print }' | while IFS="$(printf '\\t')" read -r n p i; do s=; if [ -f "$p" ]; then s=$(wc -c < "$p"); fi; printf '%s\\t%s\\t%s\\t%s\\n' "$n" "$p" "$i" "$s"; done`,
+    `{ git ls-files --cached --others --exclude-standard | sed 's/^/0\\t/'; git ls-files --others --ignored --exclude-standard | sed 's/^/1\\t/'; } | awk -F '\\t' -v q=${shellQuote(query.toLowerCase())} '{ p=tolower($2); if (index(p,q)) { n=split($2,a,"/"); print a[n] "\\t" $2 "\\t" $1 } }' | sort -t $'\\t' -k1,1 -k2,2 | awk -F '\\t' 'NR > ${offset} && NR <= ${offset + limit + 1} { print }' | while IFS="$(printf '\\t')" read -r n p i; do s=; if [ -f "$p" ]; then s=$(wc -c < "$p"); fi; m=$(stat -c %Y -- "$p" 2>/dev/null); printf '%s\\t%s\\t%s\\t%s\\t%s\\n' "$n" "$p" "$i" "$s" "$m"; done`,
     worktreeDirectory,
   );
 }
@@ -364,17 +408,27 @@ function sizeFields(value: string | undefined): { sizeBytes?: number } {
   return value && /^\d+$/.test(value) ? { sizeBytes: Number(value) } : {};
 }
 
+/** `{ modifiedAt }` (ISO 8601 UTC) for a shell-reported epoch-seconds mtime; `{}` when it is blank or not numeric. */
+function modifiedFields(value: string | undefined): { modifiedAt?: string } {
+  if (!value || !/^\d+(\.\d+)?$/.test(value)) return {};
+  const date = new Date(Number(value) * 1000);
+  return Number.isNaN(date.getTime()) ? {} : { modifiedAt: date.toISOString() };
+}
+
 function parseRepoSearchPage(output: string, limit: number, cursor?: string) {
   const rows = parseRepoRows(output, 3);
   const offset = cursor ? Number(cursor) : 0;
   return {
-    entries: rows.slice(0, limit).map(([name, path, ignored, size]) => ({
-      kind: 'file' as const,
-      name,
-      path,
-      ...(ignored === '1' ? { ignored: true } : {}),
-      ...sizeFields(size),
-    })),
+    entries: rows
+      .slice(0, limit)
+      .map(([name, path, ignored, size, modified]) => ({
+        kind: 'file' as const,
+        name,
+        path,
+        ...(ignored === '1' ? { ignored: true } : {}),
+        ...sizeFields(size),
+        ...modifiedFields(modified),
+      })),
     ...(rows.length > limit ? { nextCursor: String(offset + limit) } : {}),
   };
 }
@@ -390,12 +444,13 @@ function parseRepoPage(
   const rows = parseRepoRows(output, 3);
   const page = rows
     .slice(0, limit)
-    .map(([kind, name, path, ignored, size]) => ({
+    .map(([kind, name, path, ignored, size, modified]) => ({
       kind: kind === '0' ? ('directory' as const) : ('file' as const),
       name,
       path,
       ...(ignored === '1' ? { ignored: true } : {}),
       ...(kind === '0' ? {} : sizeFields(size)),
+      ...modifiedFields(modified),
     }));
   const offset = cursor ? Number(cursor) : 0;
   return {
@@ -408,6 +463,7 @@ import {
   DATA_DIR,
   ENABLE_VIDEO,
   MAX_HANDOFF_LENGTH,
+  MEMORY_CAPSULE_ENGINE,
   TIMEZONE,
 } from '../config.js';
 import {
@@ -554,10 +610,12 @@ import {
   isDirectRuntime,
   resolveAgentReference,
   resolveRuntimeSelection,
+  resolveUserRuntimeDefaults,
   runtimeSessionKey,
   validateRuntimeSelection,
   type RuntimeSelection,
 } from '../lib/chat-agents.js';
+import { getRuntimeCatalogWithAvailability } from '../lib/runtime-availability.js';
 import {
   persistAutoModelPin,
   routeAutoSelection,
@@ -630,6 +688,10 @@ const directLlmQueueConsumers = new Set<string>();
 type ConversationRunTerminalizer = {
   streamKey: string;
   stop: () => Promise<void>;
+  /** The run already claimed its natural (non-Stop) terminal completion. */
+  naturalCompletionClaimed: () => boolean;
+  /** The run released its controller slot, so a controller now belongs to a successor. */
+  slotReleased: () => boolean;
 };
 
 // The production Stop route settles an inline DirectLLM run through the same
@@ -639,6 +701,15 @@ const conversationRunTerminalizers = new Map<
   string,
   ConversationRunTerminalizer
 >();
+// Stream key a route admission will start under, keyed by its slot claim. A
+// Stop that captured the claim before chat_started recognizes that stream as
+// the run it stopped rather than as a newer turn.
+const admissionStreamKeys = new WeakMap<AbortController, string>();
+// Streams a genuine Stop targeted, per conversation. A retried Stop is an
+// acknowledgement only while the latest started stream is one of them; the
+// sticky stop flag alone outlives turns that do not clear it (form answers,
+// queued follow-ups).
+const stoppedConversationStreams = new Map<string, Set<string | undefined>>();
 type DirectPendingReceiptTestBarrier = (delivery: {
   groupFolder: string;
   conversationId: string;
@@ -862,18 +933,29 @@ export async function suggestWorkingTreeCommitMessage(
   conversation_id: string | null,
   files: GitDiffFile[],
   patch: string,
+  actingUserId?: string | null,
 ): Promise<string> {
   if (!group) return 'chore: save changes';
 
   const conversation = conversation_id
     ? await getConversation(conversation_id)
     : undefined;
-  const commitMessageSelection = getRuntimeCatalog().defaults.commitMessage;
+  const userId =
+    actingUserId ??
+    conversation?.lastTriggeredByUserId ??
+    conversation?.ownerUserId ??
+    group.user_id;
+  const userDefaults = resolveUserRuntimeDefaults(
+    userId ? await getUserRuntimeDefaults(userId) : null,
+  ).usable;
+  const commitMessageSelection =
+    userDefaults.commitMessage ?? getRuntimeCatalog().defaults.commitMessage;
   const agentConfig = commitMessageSelection
     ? resolveRuntimeSelection(commitMessageSelection)
     : selectInternalDirectAgent([
         conversation?.runtimeSelection,
         group.settings?.chatRuntimeSelection,
+        userDefaults.chat,
         getDefaultRuntimeSelection('chat'),
       ]);
   if (!agentConfig) {
@@ -999,7 +1081,7 @@ router.get('/chat-agents', (req, res) => {
 });
 
 router.get('/runtime-catalog', (_req, res) => {
-  res.json(getRuntimeCatalog());
+  res.json(getRuntimeCatalogWithAvailability());
 });
 
 // --- Conversations ---
@@ -1709,6 +1791,68 @@ router.delete(
   },
 );
 
+/**
+ * Transcript fetches are React Query data reads, not browser-cacheable
+ * documents. Express's default ETag handling can turn a refetch into `304 Not
+ * Modified`; the frontend expects JSON and treats the bodyless 304 as a failed
+ * conversation load. Force every response to be a fresh JSON 200, and make any
+ * stale If-None-Match value impossible to match.
+ */
+function setNoStoreTranscriptHeaders(res: Response, etagPrefix: string): void {
+  res.setHeader(
+    'Cache-Control',
+    'no-store, no-cache, must-revalidate, proxy-revalidate',
+  );
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+  res.setHeader(
+    'ETag',
+    `"${etagPrefix}-${Date.now()}-${Math.random().toString(36).slice(2)}"`,
+  );
+}
+
+/**
+ * The formatted + sender-hydrated entry list that the transcript routes serve.
+ * The prompt index derives from the same list so its ids and turn indices
+ * match the transcript's. Telemetry already lives in the transcript as
+ * adjacent `type:"telemetry"` entries, so no DB backfill is needed.
+ */
+async function loadHydratedChatTranscript(
+  group: NonNullable<ReturnType<typeof getGroupByFolder>>,
+  pid: string,
+  cid: string,
+  conv: { created_at?: string | null },
+) {
+  const readStartedAt = Date.now();
+  const rawEntries = await readChatTranscriptAsync(
+    pid,
+    cid,
+    conv.created_at ?? null,
+  );
+  const readMs = Date.now() - readStartedAt;
+  // Result markers of completed tool calls whose name resolves to an OAuth MCP
+  // service connected for this project's sandbox instance carry `mcp-app="1"`.
+  // The service list is cached; wait at most 2 s so the page still loads with
+  // plain markers when the list is not available in time.
+  const mcpAppServices = await getConnectedMcpServices(
+    resolveEffectiveSandbox(group).instance,
+    { timeoutMs: SERVICE_LIST_MARKER_WAIT_MS },
+  );
+  const formatStartedAt = Date.now();
+  const hydratedEntries = await hydrateTranscriptSenderNames(
+    formatPrivateUiTranscriptEntries(
+      rawEntries,
+      mcpAppServices ? { mcpAppServices } : undefined,
+    ),
+  );
+  return {
+    rawEntries,
+    hydratedEntries,
+    readMs,
+    formatMs: Date.now() - formatStartedAt,
+  };
+}
+
 router.get('/projects/:pid/conversations/:cid/transcript', async (req, res) => {
   const routeStartedAt = Date.now();
   const group = getGroupByFolder(req.params.pid);
@@ -1721,40 +1865,22 @@ router.get('/projects/:pid/conversations/:cid/transcript', async (req, res) => {
   const convLookupMs = Date.now() - convLookupStartedAt;
   if (!conv) return res.status(404).json({ error: 'Conversation not found' });
 
-  // Transcript fetches are React Query data reads, not browser-cacheable
-  // documents. Express's default ETag handling can turn a refetch into `304
-  // Not Modified`; the frontend expects JSON and treats the bodyless 304 as a
-  // failed conversation load. Force every transcript response to be a fresh
-  // JSON 200, and make any stale If-None-Match value impossible to match.
-  res.setHeader(
-    'Cache-Control',
-    'no-store, no-cache, must-revalidate, proxy-revalidate',
-  );
-  res.setHeader('Pragma', 'no-cache');
-  res.setHeader('Expires', '0');
-  res.setHeader(
-    'ETag',
-    `"transcript-${Date.now()}-${Math.random().toString(36).slice(2)}"`,
-  );
+  setNoStoreTranscriptHeaders(res, 'transcript');
 
   const objectiveId = conv.objective_id ?? null;
 
-  const readStartedAt = Date.now();
-  const rawEntries = await readChatTranscriptAsync(
+  const {
+    rawEntries,
+    hydratedEntries,
+    readMs,
+    formatMs: hydrateMs,
+  } = await loadHydratedChatTranscript(
+    group,
     req.params.pid,
     req.params.cid,
-    conv?.created_at ?? null,
+    conv,
   );
-  const readMs = Date.now() - readStartedAt;
-  const transcript = rawEntries;
-
-  // Telemetry already lives in the transcript (as `type:"telemetry"` entries
-  // adjacent to the corresponding message entries), so we can format once and
-  // return — no DB lookup, no positional DB backfill.
-  const formatStartedAt = Date.now();
-  const hydratedEntries = await hydrateTranscriptSenderNames(
-    formatPrivateUiTranscriptEntries(transcript),
-  );
+  const speechStartedAt = Date.now();
   const readySpeech = new Map(
     (await listReadyMessageSpeechAssets(req.params.cid)).map(
       ({ messageId, asset }) => [messageId, asset],
@@ -1784,7 +1910,7 @@ router.get('/projects/:pid/conversations/:cid/transcript', async (req, res) => {
         : { state: 'available', durationMs: null, mimeType: null, url },
     };
   });
-  const formatMs = Date.now() - formatStartedAt;
+  const formatMs = hydrateMs + (Date.now() - speechStartedAt);
   const source = 'transcript' as const;
   const routeMs = Date.now() - routeStartedAt;
 
@@ -1860,6 +1986,348 @@ router.get('/projects/:pid/conversations/:cid/transcript', async (req, res) => {
 
   res.json({ _source: source, entries: allEntries });
 });
+
+/**
+ * GET /api/projects/:pid/conversations/:cid/transcript/prompts
+ * Prompt-navigator index for the conversation chat page: one item per user
+ * prompt and per invited-persona (`ai:`) message, oldest first. Main-agent
+ * replies (including `ai-main:`) are not items. Ids and turn indices match
+ * the entries and turn boundaries of GET …/transcript, because both derive
+ * from the same formatted + hydrated entry list. Only bounded previews are
+ * returned, never full message content.
+ */
+router.get(
+  '/projects/:pid/conversations/:cid/transcript/prompts',
+  async (req, res) => {
+    const group = getGroupByFolder(req.params.pid);
+    if (!group) return res.status(404).json({ error: 'Project not found' });
+
+    if (!(await requireConversationAccess(req, res, req.params.cid, 'read')))
+      return;
+    const conv = await loadConversationInProject(req.params.cid, group);
+    if (!conv) return res.status(404).json({ error: 'Conversation not found' });
+
+    setNoStoreTranscriptHeaders(res, 'transcript-prompts');
+
+    const { hydratedEntries } = await loadHydratedChatTranscript(
+      group,
+      req.params.pid,
+      req.params.cid,
+      conv,
+    );
+    const response: PromptNavIndexResponse = {
+      prompts: extractPromptNavItems(hydratedEntries),
+    };
+    res.json(response);
+  },
+);
+
+/**
+ * Personal prompt bookmarks of the calling user in one conversation. Read
+ * access to the conversation is enough: a bookmark changes no shared data and
+ * is never visible to other participants. Agent tokens carry no user and are
+ * refused by the conversation access guard.
+ */
+const MAX_BOOKMARK_MESSAGE_ID_CHARS = 200;
+
+/** Group + conversation + read access guard shared by the bookmark routes. */
+async function loadBookmarkContext(
+  req: Request<{ pid: string; cid: string }>,
+  res: Response,
+) {
+  const group = getGroupByFolder(req.params.pid);
+  if (!group) {
+    res.status(404).json({ error: 'Project not found' });
+    return null;
+  }
+  if (!(await requireConversationAccess(req, res, req.params.cid, 'read')))
+    return null;
+  const conv = await loadConversationInProject(req.params.cid, group);
+  if (!conv) {
+    res.status(404).json({ error: 'Conversation not found' });
+    return null;
+  }
+  return { group, conv, userId: (req as any).authUser.id as string };
+}
+
+router.get(
+  '/projects/:pid/conversations/:cid/prompt-bookmarks',
+  async (req, res) => {
+    const ctx = await loadBookmarkContext(req, res);
+    if (!ctx) return;
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      messageIds: await listPromptBookmarks(req.params.cid, ctx.userId),
+    });
+  },
+);
+
+/** PUT adds, DELETE removes; both idempotent, both only for a prompt-index id. */
+async function handlePromptBookmarkWrite(
+  req: Request<{ pid: string; cid: string; messageId: string }>,
+  res: Response,
+) {
+  const ctx = await loadBookmarkContext(req, res);
+  if (!ctx) return;
+  const { pid, cid, messageId } = req.params;
+  const inRange =
+    messageId.length >= 1 && messageId.length <= MAX_BOOKMARK_MESSAGE_ID_CHARS;
+  const found =
+    inRange &&
+    extractPromptNavItems(
+      (await loadHydratedChatTranscript(ctx.group, pid, cid, ctx.conv))
+        .hydratedEntries,
+    ).some((item) => item.id === messageId);
+  if (!found) return res.status(404).json({ error: 'Prompt not found' });
+  if (req.method === 'DELETE') {
+    await removePromptBookmark(cid, ctx.userId, messageId);
+    return res.json({ ok: true });
+  }
+  if ((await addPromptBookmark(cid, ctx.userId, messageId)) === 'limit')
+    return res.status(409).json({
+      error: `At most ${MAX_PROMPT_BOOKMARKS} bookmarks per conversation`,
+    });
+  res.json({ ok: true });
+}
+
+const PROMPT_BOOKMARK_PATH =
+  '/projects/:pid/conversations/:cid/prompt-bookmarks/:messageId';
+router.put(PROMPT_BOOKMARK_PATH, handlePromptBookmarkWrite);
+router.delete(PROMPT_BOOKMARK_PATH, handlePromptBookmarkWrite);
+
+/**
+ * Antigravity replaces a long tool result with the `file://` path of a
+ * sandbox-internal file. That path is not the tool's result.
+ */
+function isSandboxPathOutput(output: unknown): boolean {
+  return typeof output === 'string' && /^file:\/\/\S*$/.test(output.trim());
+}
+
+/**
+ * The completed `tool_call` of one conversation tool id: its name, the
+ * completed event and its input. A failed call, a call still running, or an
+ * unknown tool id has no view (null). The stored chat transcript only gains a
+ * run's events when the run is archived, so a call of the conversation's
+ * active run is read from the run directory's Run V1 events instead.
+ */
+async function loadStoredMcpAppToolCall(
+  projectId: string,
+  conversationId: string,
+  conv: { created_at?: string | null },
+  toolId: string,
+): Promise<{
+  completed: Record<string, unknown>;
+  name: string;
+  toolInput: Record<string, unknown>;
+} | null> {
+  const entries = await readChatTranscriptAsync(
+    projectId,
+    conversationId,
+    conv.created_at ?? null,
+  );
+  return (
+    pickCompletedToolCall(entries as unknown[], toolId) ??
+    pickCompletedToolCall(await readActiveRunToolCalls(conversationId), toolId)
+  );
+}
+
+/** The `tool_call` rows of the conversation's running run, from its run directory. */
+async function readActiveRunToolCalls(
+  conversationId: string,
+): Promise<Record<string, unknown>[]> {
+  const run = await getActiveRunForConversation(conversationId);
+  const runDir = run ? resolveHostRunDir(run) : null;
+  if (!runDir) return [];
+  try {
+    return readLiveCarapaRunV1ToolCalls(runDir);
+  } catch (error) {
+    // An unsafe sidecar in the agent-writable run directory: no live view.
+    logger.warn({ error, runDir }, 'Refusing unreadable live run tool calls');
+    return [];
+  }
+}
+
+function pickCompletedToolCall(
+  entries: unknown[],
+  toolId: string,
+): {
+  completed: Record<string, unknown>;
+  name: string;
+  toolInput: Record<string, unknown>;
+} | null {
+  const events = entries.filter(
+    (e): e is Record<string, unknown> =>
+      isRecord(e) && e.type === 'tool_call' && e.id === toolId,
+  );
+  const completed = events.find((e) => e.status === 'completed');
+  if (!completed || events.some((e) => e.status === 'failed')) return null;
+  const nameOf = (e: Record<string, unknown>) =>
+    typeof e.name === 'string' && e.name ? e.name : undefined;
+  const name = nameOf(completed) ?? events.map(nameOf).find(Boolean);
+  if (!name) return null;
+  const startedInput = events.find((e) => isRecord(e.input));
+  const toolInput = isRecord(completed.input)
+    ? completed.input
+    : startedInput && isRecord(startedInput.input)
+      ? startedInput.input
+      : {};
+  return { completed, name, toolInput };
+}
+
+/**
+ * GET /api/projects/:pid/conversations/:cid/tool-calls/:toolId/mcp-app
+ * MCP App view (extension `io.modelcontextprotocol/ui`) for one completed tool
+ * call of a conversation chat. The board never calls the tool again: the
+ * `tool_call` events (stored, or the active run's Run V1 events) provide name,
+ * input and output, CarapaBox provides the view. Guarded exactly like the
+ * transcript route above.
+ *
+ * Answers 200 `{ title, html, csp, prefersBorder, toolInput, toolResult }`, or
+ * a fixed error code only: 404 `no_view`, 409 `not_connected`, 413
+ * `result_too_large`, 502 `view_unavailable`, 504 `view_timeout`. Neither
+ * responses nor logs carry the CarapaBox URL, its token or upstream text.
+ */
+router.get(
+  '/projects/:pid/conversations/:cid/tool-calls/:toolId/mcp-app',
+  async (req, res) => {
+    const group = getGroupByFolder(req.params.pid);
+    if (!group) return res.status(404).json({ error: 'Project not found' });
+    if (!(await requireConversationAccess(req, res, req.params.cid, 'read')))
+      return;
+    const conv = await loadConversationInProject(req.params.cid, group);
+    if (!conv) return res.status(404).json({ error: 'Conversation not found' });
+    res.setHeader('Cache-Control', 'no-store');
+
+    const stored = await loadStoredMcpAppToolCall(
+      req.params.pid,
+      req.params.cid,
+      conv,
+      String(req.params.toolId ?? ''),
+    );
+    if (!stored) return res.status(404).json({ error: 'no_view' });
+    const { completed, name, toolInput: storedInput } = stored;
+
+    const instance = resolveEffectiveSandbox(group).instance;
+    const services = await getConnectedMcpServices(instance);
+    const target = services
+      ? resolveMcpToolTarget(name, services, storedInput)
+      : null;
+    // Board tools and services that are not connected never reach CarapaBox.
+    if (!target) return res.status(404).json({ error: 'no_view' });
+
+    const outcome = await getMcpAppView(
+      target.service,
+      instance,
+      target.tool,
+      target.toolInput,
+    );
+    if ('error' in outcome) {
+      if (outcome.error === 'not_connected')
+        return res.status(409).json({ error: 'not_connected' });
+      if (outcome.error === 'view_timeout')
+        return res.status(504).json({ error: 'view_timeout' });
+      return res.status(502).json({ error: 'view_unavailable' });
+    }
+    if (!outcome.view) return res.status(404).json({ error: 'no_view' });
+    // Prefer the result CarapaBox kept for this call; else the stored output.
+    if (!outcome.toolResult && isOversizedToolResult(completed.output)) {
+      return res.status(413).json({ error: 'result_too_large' });
+    }
+    return res.json({
+      title: `${target.service} · ${target.tool}`,
+      html: outcome.view.html,
+      csp: outcome.view.csp,
+      prefersBorder: outcome.view.prefersBorder,
+      toolInput: target.toolInput,
+      toolResult:
+        outcome.toolResult ??
+        buildMcpAppToolResult(
+          isSandboxPathOutput(completed.output) ? undefined : completed.output,
+        ),
+    });
+  },
+);
+
+/** Largest `{ name, arguments }` body of a view-initiated tool call. */
+const MAX_MCP_APP_TOOL_CALL_BODY_BYTES = 96 * 1024;
+const MCP_APP_TOOL_NAME_RE = /^[A-Za-z0-9_.\-/]{1,128}$/;
+
+/**
+ * POST /api/projects/:pid/conversations/:cid/tool-calls/:toolId/mcp-app/tool-call
+ * Body `{ name, arguments }`: a tool of the view's own MCP server, called on
+ * behalf of the open view through CarapaBox (`app-tool-call`). The service and
+ * view tool come only from the stored tool call; the browser never names a
+ * service. Needs the access that posting a chat message needs, and is limited
+ * to 30 calls a minute per user and tool call.
+ *
+ * Answers 200 `{ result }`, or a fixed `{ error }` code only (see
+ * `mcp-app-view.ts`). Neither responses nor logs carry arguments, results, the
+ * CarapaBox URL, its token or upstream text.
+ */
+router.post(
+  '/projects/:pid/conversations/:cid/tool-calls/:toolId/mcp-app/tool-call',
+  async (req, res) => {
+    const group = getGroupByFolder(req.params.pid);
+    if (!group) return res.status(404).json({ error: 'Project not found' });
+    // Agent credentials never drive a view.
+    if (!requireSignedInUser(req, res)) return;
+    const userId: string = (req as any).authUser.id;
+    if (!(await userMayPostInConversation(userId, req.params.cid)))
+      return res
+        .status(403)
+        .json({ error: 'Write access to this conversation required' });
+    const conv = await loadConversationInProject(req.params.cid, group);
+    if (!conv) return res.status(404).json({ error: 'Conversation not found' });
+    res.setHeader('Cache-Control', 'no-store');
+
+    const name: unknown = req.body?.name;
+    const args: unknown = req.body?.arguments;
+    if (
+      typeof name !== 'string' ||
+      !MCP_APP_TOOL_NAME_RE.test(name) ||
+      !isRecord(args) ||
+      Buffer.byteLength(JSON.stringify(req.body), 'utf8') >
+        MAX_MCP_APP_TOOL_CALL_BODY_BYTES
+    ) {
+      return res.status(400).json({ error: 'invalid_request' });
+    }
+
+    const toolId = String(req.params.toolId ?? '');
+    if (!takeMcpAppToolCallSlot(`${userId}\0${req.params.cid}\0${toolId}`)) {
+      return res
+        .status(mcpAppToolCallErrorStatus('rate_limited'))
+        .json({ error: 'rate_limited' });
+    }
+
+    const stored = await loadStoredMcpAppToolCall(
+      req.params.pid,
+      req.params.cid,
+      conv,
+      toolId,
+    );
+    if (!stored) return res.status(404).json({ error: 'no_view' });
+    const instance = resolveEffectiveSandbox(group).instance;
+    const services = await getConnectedMcpServices(instance);
+    const target = services
+      ? resolveMcpToolTarget(stored.name, services, stored.toolInput)
+      : null;
+    if (!target) return res.status(404).json({ error: 'no_view' });
+
+    const outcome = await callMcpAppTool(
+      target.service,
+      instance,
+      target.tool,
+      name,
+      args,
+    );
+    if ('error' in outcome) {
+      return res
+        .status(mcpAppToolCallErrorStatus(outcome.error))
+        .json({ error: outcome.error });
+    }
+    return res.json({ result: outcome.result });
+  },
+);
 
 /** Load the captured prompt and raw provider transcript for one persona turn. */
 router.get(
@@ -2025,6 +2493,12 @@ router.delete('/projects/:pid/conversations/:cid', async (req, res) => {
         { err, conversation_id: req.params.cid, group: req.params.pid },
         'Failed to erase conversation transcript',
       );
+      if (err instanceof ArchiveMemberTooLargeError) {
+        return res.status(422).json({
+          error:
+            'Failed to delete conversation: its archived transcript is over the size limit and cannot be erased safely',
+        });
+      }
       return res.status(500).json({ error: 'Failed to delete conversation' });
     }
 
@@ -2105,6 +2579,7 @@ router.delete('/projects/:pid/conversations/:cid', async (req, res) => {
       await deleteConversation(req.params.pid, req.params.cid, {
         transcriptErased: true,
       });
+      forgetConversationRunState(req.params.cid);
     } catch (err) {
       logger.error(
         { err, conversation_id: req.params.cid, group: req.params.pid },
@@ -2816,12 +3291,15 @@ router.post('/projects/:pid/conversations/:cid/fork', async (req, res) => {
     // Remove the half-built fork (cascades to its member and session rows and
     // erases any partially copied transcript).
     if (newConv) {
-      await deleteConversation(req.params.pid, newConv.id).catch((cleanupErr) =>
+      try {
+        await deleteConversation(req.params.pid, newConv.id);
+        forgetConversationRunState(newConv.id);
+      } catch (cleanupErr) {
         logger.warn(
           { err: cleanupErr, conversation_id: newConv?.id },
           'Failed to remove conversation after failed fork',
-        ),
-      );
+        );
+      }
     }
     res
       .status(404)
@@ -2939,6 +3417,7 @@ router.post('/projects/:pid/conversations/:cid/handoff', async (req, res) => {
   } catch (error) {
     try {
       await deleteConversation(destinationProjectId, conversation.id);
+      forgetConversationRunState(conversation.id);
     } catch (cleanupError) {
       logger.error(
         { error: cleanupError, conversation_id: conversation.id },
@@ -3015,53 +3494,27 @@ router.post('/projects/:pid/upload', async (req, res) => {
     return res.status(413).json({ error: 'File too large (max ~37 MB)' });
   }
 
-  // Sanitise filename — strip path traversal
-  const safeName = path.basename(filename).replace(/[^a-zA-Z0-9._\-]/g, '_');
-  const storedName = `${Date.now()}-${randomUUID().slice(0, 8)}-${safeName}`;
-
-  const uploadDir = effectiveProjectUploadDir(group, DATA_DIR);
-  await fsp.mkdir(uploadDir, { recursive: true });
-
-  const filePath = path.join(uploadDir, storedName);
-  const buffer = Buffer.from(data, 'base64');
-  await fsp.writeFile(filePath, buffer);
-
-  const containerPath = `${effectiveContainerUploadDir(group)}/${storedName}`;
-  const browserUrl = `/uploads/${group.folder}/${storedName}`;
-  logger.info({ project: req.params.pid, file: storedName }, 'File uploaded');
-
-  // Keep conversation attachments in the durable artifact tree as well as
-  // the IPC upload directory used by the agent. Artifact persistence is
-  // best-effort so a thumbnail/sidecar failure never blocks the chat upload.
-  if (typeof conversation_id === 'string' && conversation_id) {
-    try {
-      await writeArtifactFile(
-        group.folder,
-        `upload/${conversation_id}/${storedName}`,
-        buffer,
-        {
-          mimetype: typeof mimetype === 'string' ? mimetype : null,
-          caption: safeName,
-          source: 'uploaded',
-        },
-      );
-      broadcast({
-        type: 'artifacts_changed',
-        payload: { folder: group.folder },
-      });
-    } catch (err) {
-      logger.warn(
-        { err, conversation_id },
-        'Failed to save chat attachment as artifact',
-      );
+  let stored: Awaited<ReturnType<typeof storeProjectUpload>>;
+  try {
+    stored = await storeProjectUpload(group, {
+      filename,
+      buffer: Buffer.from(data, 'base64'),
+      conversationId:
+        typeof conversation_id === 'string' ? conversation_id : null,
+      mimetype: typeof mimetype === 'string' ? mimetype : null,
+    });
+  } catch (err) {
+    if (err instanceof UploadDirRefusedError) {
+      return res.status(409).json({ error: err.message });
     }
+    throw err;
   }
 
   res.json({
-    containerPath,
-    browserUrl,
-    originalName: safeName,
-    absolutePath: filePath,
+    containerPath: stored.containerPath,
+    browserUrl: stored.browserUrl,
+    originalName: stored.originalName,
+    absolutePath: stored.absolutePath,
   });
 });
 
@@ -3225,6 +3678,44 @@ router.get(
             files,
             lsRes.ok ? lsRes.output : '',
           ));
+          // Nested repositories reported by the project's inspect hook stay
+          // in the top-level files and patch (also when the main branch is
+          // unchanged), but each entry with a valid path and base_sha carries
+          // its own changeSections, computed inside the clone against the
+          // reported base commit. The project's own changeSections no longer
+          // absorb them.
+          const linked = await inspectLinkedRepositories(
+            group,
+            branch,
+            undefined,
+            { conversation_id: conversationId },
+          );
+          const joinPatch = (head: string, tail: string) =>
+            tail
+              ? `${head}${head && !head.endsWith('\n') ? '\n' : ''}${tail}`
+              : head;
+          for (const repository of linked.repositories) {
+            files.push(...repository.files);
+            patch = joinPatch(patch, repository.patch);
+          }
+          const repositories = await Promise.all(
+            linked.repositories.map(async (repository) => {
+              if (
+                !isLinkedRepositoryPath(repository.path) ||
+                !repository.base_sha
+              )
+                return repository;
+              const sections = await getIndexDiffSections(
+                group,
+                instance,
+                `-C ${shellQuote(`.worktrees/${branch}/${repository.path}`)} `,
+                repository.base_sha,
+              );
+              return sections
+                ? { ...repository, changeSections: sections }
+                : repository;
+            }),
+          );
           return res.json({
             available: true,
             scope,
@@ -3232,6 +3723,7 @@ router.get(
             branch,
             files,
             patch,
+            ...(repositories.length ? { repositories } : {}),
             ...(changeSections ? { changeSections } : {}),
             ...(statusRes.ok
               ? { uncommitted: statusRes.output.length > 0 }
@@ -3269,13 +3761,14 @@ router.get(
 
       const scope = 'working-tree' as const;
       const base = 'HEAD';
+      const defaultBranch = group.settings?.defaultBranch || 'develop';
       const wtDiff = await getWorkingTreeDiff(group, instance);
       if (wtDiff?.repositoryState === 'not-initialized') {
         return res.json({
           available: false,
           reason: 'not-initialized',
           scope,
-          defaultBranch: group.settings?.defaultBranch || 'develop',
+          defaultBranch,
         });
       }
       if (!wtDiff) {
@@ -3286,13 +3779,42 @@ router.get(
           base,
         });
       }
+      // The project's inspect hook reports nested repositories of the main
+      // checkout (uncommitted changes, unpushed commits). Valid entries also
+      // carry their staged/unstaged sections so the Changes tab can stage,
+      // discard and commit inside them; an entry whose sections cannot be
+      // read is returned without them.
+      const [changeSections, linked] = await Promise.all([
+        getIndexDiffSections(group, instance),
+        inspectLinkedRepositories(
+          group,
+          defaultBranch,
+          undefined,
+          { conversation_id: conversationId },
+          { mainCheckout: true },
+        ),
+      ]);
+      const repositories = await Promise.all(
+        linked.repositories.map(async (repository) => {
+          if (!isLinkedRepositoryPath(repository.path)) return repository;
+          const sections = await getIndexDiffSections(
+            group,
+            instance,
+            `-C ${shellQuote(repository.path)} `,
+          );
+          return sections
+            ? { ...repository, changeSections: sections }
+            : repository;
+        }),
+      );
       return res.json({
         available: true,
         scope,
         base,
         files: wtDiff.files,
         patch: wtDiff.patch,
-        changeSections: await getIndexDiffSections(group, instance),
+        ...(repositories.length ? { repositories } : {}),
+        changeSections,
         uncommitted: true,
         repositoryState: wtDiff.repositoryState,
         branch: wtDiff.branch,
@@ -3307,7 +3829,22 @@ router.get(
   },
 );
 
-/** Stage or unstage one file in the checkout shown by the Changes tab. */
+/**
+ * Stage, unstage or discard unstaged changes in the checkout shown by the
+ * Changes tab. Discard restores tracked files from the index and deletes
+ * untracked (never ignored) files; staged content is left alone.
+ * The project-level route and the conversation variant accept an optional
+ * `repository` body field naming a nested repository (of the main checkout,
+ * resp. of this conversation's worktree, as reported by a fresh inspect
+ * hook run); the git commands then run with `-C <path>` (resp.
+ * `-C '.worktrees/<branch>/<path>'`) and `path`/`previousPath` are relative
+ * to that repository's root.
+ * The conversation variant also accepts the `resetRepository` action, which
+ * requires `repository`, takes no `path`, and resets the clone to the
+ * hook-reported `base_sha` (`reset --hard` + `clean -fd`), throwing away only
+ * that repository's changes while the worktree stays. It is refused on the
+ * project-level route.
+ */
 router.post(
   ['/projects/:pid/git/index', '/projects/:pid/conversations/:cid/git/index'],
   async (req: any, res) => {
@@ -3321,13 +3858,23 @@ router.post(
     const previousPath = req.body?.previousPath;
     const action = req.body?.action;
     if (
-      !['stage', 'unstage', 'stageAll'].includes(action) ||
-      (action === 'stageAll'
+      ![
+        'stage',
+        'unstage',
+        'stageAll',
+        'discard',
+        'discardAll',
+        'resetRepository',
+      ].includes(action) ||
+      (action === 'stageAll' ||
+      action === 'discardAll' ||
+      action === 'resetRepository'
         ? filePath !== undefined || previousPath !== undefined
         : !isSafeRelativePath(filePath) ||
           (previousPath !== undefined && !isSafeRelativePath(previousPath)) ||
           filePath === '.' ||
-          previousPath === '.')
+          previousPath === '.' ||
+          (action === 'discard' && previousPath !== undefined))
     )
       return res
         .status(400)
@@ -3335,8 +3882,26 @@ router.post(
 
     const conversationId =
       typeof req.params.cid === 'string' ? req.params.cid : null;
+    // resetRepository discards a nested repository of a conversation worktree
+    // only; the project-level route has no worktree and refuses it.
+    if (
+      action === 'resetRepository' &&
+      (!conversationId || req.body?.repository === undefined)
+    )
+      return res
+        .status(400)
+        .json({ error: 'resetRepository requires a conversation repository' });
+    const requestedRepository = req.body?.repository;
+    if (
+      requestedRepository !== undefined &&
+      !isLinkedRepositoryPath(requestedRepository)
+    )
+      return res
+        .status(400)
+        .json({ error: `Unknown repository: ${String(requestedRepository)}` });
     let gitPrefix = '';
     let worktreeBranch: string | undefined;
+    let repositoryEntry: LinkedRepositoryInspection | undefined;
     if (conversationId) {
       const conversation = await getConversation(conversationId);
       if (!conversation || conversation.group_folder !== group.folder)
@@ -3356,9 +3921,74 @@ router.post(
         .status(403)
         .json({ error: 'Write access to this project required' });
     }
+    if (requestedRepository !== undefined) {
+      // Fresh inspect per request: the hook script is agent-writable, so its
+      // output is untrusted and only currently reported paths are accepted.
+      repositoryEntry = conversationId
+        ? await resolveWorktreeRepository(
+            group,
+            worktreeBranch!,
+            requestedRepository,
+            { pid: group.folder, conversation_id: conversationId },
+          )
+        : await resolveMainCheckoutRepository(group, requestedRepository, {
+            pid: group.folder,
+          });
+      if (!repositoryEntry)
+        return res
+          .status(400)
+          .json({ error: `Unknown repository: ${requestedRepository}` });
+      gitPrefix = conversationId
+        ? `-C ${shellQuote(`.worktrees/${worktreeBranch}/${repositoryEntry.path}`)} `
+        : `-C ${shellQuote(repositoryEntry.path)} `;
+    }
+    if (
+      action === 'resetRepository' &&
+      (!repositoryEntry?.base_sha ||
+        !LINKED_REPOSITORY_BASE_SHA_PATTERN.test(repositoryEntry.base_sha))
+    )
+      return res.status(400).json({
+        error: `Repository has no base commit: ${String(requestedRepository)}`,
+      });
 
     const instance = resolveEffectiveSandbox(group).instance;
     const updateIndex = async () => {
+      const run = (args: string) =>
+        runGitInRepo(group, `${gitPrefix}${args}`, instance, {
+          waitForCompletion: true,
+        });
+      if (action === 'resetRepository') {
+        const reset = await run(
+          `reset --hard ${shellQuote(repositoryEntry!.base_sha!)}`,
+        );
+        if (!reset.ok) return reset;
+        return run('clean -fd');
+      }
+      if (action === 'discard' || action === 'discardAll') {
+        const literal = shellQuote(`:(literal)${filePath}`);
+        // Tracked paths restore from the index (keeping any staged version);
+        // untracked ones are deleted. Ignored files are never touched. Skip
+        // the restore when nothing tracked changed: an unborn repository has
+        // no tracked pathspec to match.
+        const tracked = await run(
+          action === 'discard'
+            ? `ls-files -- ${literal}`
+            : 'ls-files --modified --deleted',
+        );
+        if (!tracked.ok) return tracked;
+        const hasTracked = !!tracked.output.trim();
+        if (action === 'discard')
+          return run(
+            hasTracked
+              ? `restore --worktree -- ${literal}`
+              : `clean -f -- ${literal}`,
+          );
+        if (hasTracked) {
+          const restored = await run('restore --worktree -- :/');
+          if (!restored.ok) return restored;
+        }
+        return run('clean -fd');
+      }
       let command =
         action === 'stageAll'
           ? 'add -A'
@@ -3373,13 +4003,10 @@ router.post(
         );
         if (!head.ok) command = 'rm --cached -q';
       }
-      return runGitInRepo(
-        group,
+      return run(
         action === 'stageAll'
-          ? `${gitPrefix}${command}`
-          : `${gitPrefix}${command} -- ${shellQuote(`:(literal)${filePath}`)}${previousPath ? ` ${shellQuote(`:(literal)${previousPath}`)}` : ''}`,
-        instance,
-        { waitForCompletion: true },
+          ? command
+          : `${command} -- ${shellQuote(`:(literal)${filePath}`)}${previousPath ? ` ${shellQuote(`:(literal)${previousPath}`)}` : ''}`,
       );
     };
     let result: Awaited<ReturnType<typeof updateIndex>>;
@@ -3404,7 +4031,10 @@ router.post(
  * GET /api/projects/:pid/conversations/:cid/commit-message
  * Suggest a commit message for uncommitted changes (LLM-generated).
  * Conversation-owned worktrees use their isolated checkout; other chats use
- * the shared default checkout.
+ * the shared default checkout. Both routes accept an optional `repository`
+ * query parameter naming a nested repository (of the main checkout, resp. of
+ * this conversation's worktree, as reported by a fresh inspect hook run);
+ * the suggestion is then built from that repository's staged changes.
  */
 router.get(
   [
@@ -3434,7 +4064,17 @@ router.get(
         .status(400)
         .json({ error: 'No repository configured for this project' });
     }
-
+    const rawRepository = req.query.repository;
+    const requestedRepository = Array.isArray(rawRepository)
+      ? rawRepository[0]
+      : rawRepository;
+    if (
+      requestedRepository !== undefined &&
+      !isLinkedRepositoryPath(requestedRepository)
+    )
+      return res
+        .status(400)
+        .json({ error: `Unknown repository: ${String(requestedRepository)}` });
     const instance = resolveEffectiveSandbox(group).instance;
     const branch = conv?.use_worktree
       ? conv.branch_name || `chat-${conversationId}`
@@ -3442,27 +4082,70 @@ router.get(
     if (branch && !isSafeWorktreeBranch(branch)) {
       return res.status(400).json({ error: 'Invalid worktree branch' });
     }
+    let repository: string | undefined;
+    if (requestedRepository !== undefined) {
+      // Fresh inspect per request: the hook script is agent-writable, so its
+      // output is untrusted and only currently reported paths are accepted.
+      if (conversationId) {
+        if (!conv?.use_worktree)
+          return res
+            .status(400)
+            .json({ error: 'Conversation does not use a worktree' });
+        const entry = await resolveWorktreeRepository(
+          group,
+          branch!,
+          requestedRepository,
+          { pid: group.folder, conversation_id: conversationId },
+        );
+        if (!entry)
+          return res
+            .status(400)
+            .json({ error: `Unknown repository: ${requestedRepository}` });
+        repository = entry.path;
+      } else {
+        repository = await resolveMainCheckoutRepositoryPath(
+          group,
+          requestedRepository,
+          { pid: group.folder, conversation_id: conversationId },
+        );
+        if (!repository)
+          return res
+            .status(400)
+            .json({ error: `Unknown repository: ${requestedRepository}` });
+      }
+    }
+    const gitPrefix = repository
+      ? branch
+        ? `-C ${shellQuote(`.worktrees/${branch}/${repository}`)} `
+        : `-C ${shellQuote(repository)} `
+      : branch
+        ? `-C ${shellQuote(`.worktrees/${branch}`)} `
+        : '';
     const wtDiff = branch
       ? await getConversationWorktreeDiff(group, branch, instance)
-      : await getWorkingTreeDiff(group, instance);
-    const indexSections =
-      req.query.stagedOnly === 'true'
-        ? await getIndexDiffSections(
-            group,
-            instance,
-            branch ? `-C ${shellQuote(`.worktrees/${branch}`)} ` : '',
-          )
-        : null;
+      : await getWorkingTreeDiff(
+          group,
+          instance,
+          repository
+            ? (g, args, inst) =>
+                runGitInRepo(g, `${gitPrefix}${args}`, inst ?? instance)
+            : undefined,
+        );
+    // A nested repository suggestion always comes from its staged changes.
+    const stagedOnly = req.query.stagedOnly === 'true' || !!repository;
+    const indexSections = stagedOnly
+      ? await getIndexDiffSections(group, instance, gitPrefix)
+      : null;
     const staged = indexSections?.find((section) => section.kind === 'staged');
     if (!wtDiff) {
       return res
         .status(500)
         .json({ error: 'Failed to read working-tree diff' });
     }
-    if (req.query.stagedOnly === 'true' && !indexSections)
+    if (stagedOnly && !indexSections)
       return res.status(500).json({ error: 'Failed to read staged diff' });
     if (
-      req.query.stagedOnly === 'true'
+      stagedOnly
         ? !staged?.files.length
         : wtDiff.files.length === 0 && !wtDiff.patch.trim()
     ) {
@@ -3476,6 +4159,7 @@ router.get(
       conversationId,
       staged?.files ?? wtDiff.files,
       staged?.patch ?? wtDiff.patch,
+      (req as any).authUser?.id,
     );
     res.json({ message });
   },
@@ -3485,7 +4169,12 @@ router.get(
  * POST /api/projects/:pid/commit
  * POST /api/projects/:pid/conversations/:cid/commit
  * Commit all uncommitted changes in the shared repo checkout or an owned
- * conversation worktree. Body: { message: string }.
+ * conversation worktree. Body: { message: string, stagedOnly?: boolean }.
+ * Both routes accept an optional `repository` body field naming a nested
+ * repository (of the main checkout, resp. of this conversation's worktree,
+ * as reported by a fresh inspect hook run); it requires `stagedOnly: true`
+ * and commits only what is staged there, with git commands prefixed by
+ * `-C <path>` (resp. `-C '.worktrees/<branch>/<path>'`).
  */
 router.post(
   ['/projects/:pid/commit', '/projects/:pid/conversations/:cid/commit'],
@@ -3529,6 +4218,54 @@ router.post(
     const msgErr = lenError(message, MAX_COMMIT_MESSAGE_LEN, 'message');
     if (msgErr) return res.status(400).json({ error: msgErr });
 
+    const requestedRepository = req.body?.repository;
+    if (
+      requestedRepository !== undefined &&
+      !isLinkedRepositoryPath(requestedRepository)
+    )
+      return res
+        .status(400)
+        .json({ error: `Unknown repository: ${String(requestedRepository)}` });
+    if (requestedRepository !== undefined && req.body?.stagedOnly !== true)
+      return res.status(400).json({
+        error: 'Committing a nested repository requires stagedOnly: true',
+      });
+    let repository: string | undefined;
+    if (requestedRepository !== undefined) {
+      // Fresh inspect per request: the hook script is agent-writable, so its
+      // output is untrusted and only currently reported paths are accepted.
+      if (conversationId) {
+        if (!conversation?.use_worktree)
+          return res
+            .status(400)
+            .json({ error: 'Conversation does not use a worktree' });
+        const branch = conversation.branch_name || `chat-${conversationId}`;
+        if (!isSafeWorktreeBranch(branch))
+          return res.status(400).json({ error: 'Invalid worktree branch' });
+        const entry = await resolveWorktreeRepository(
+          group,
+          branch,
+          requestedRepository,
+          { pid: group.folder, conversation_id: conversationId },
+        );
+        if (!entry)
+          return res
+            .status(400)
+            .json({ error: `Unknown repository: ${requestedRepository}` });
+        repository = entry.path;
+      } else {
+        repository = await resolveMainCheckoutRepositoryPath(
+          group,
+          requestedRepository,
+          { pid: group.folder, conversation_id: conversationId },
+        );
+        if (!repository)
+          return res
+            .status(400)
+            .json({ error: `Unknown repository: ${requestedRepository}` });
+      }
+    }
+
     if (req.body?.stagedOnly === true) {
       let gitPrefix = '';
       let worktreeBranch: string | undefined;
@@ -3536,7 +4273,11 @@ router.post(
         const target = await requireIdleOwnedConversationWorktree(req, res);
         if (!target) return;
         worktreeBranch = target.branch;
-        gitPrefix = `-C ${shellQuote(`.worktrees/${target.branch}`)} `;
+        gitPrefix = repository
+          ? `-C ${shellQuote(`.worktrees/${target.branch}/${repository}`)} `
+          : `-C ${shellQuote(`.worktrees/${target.branch}`)} `;
+      } else if (repository) {
+        gitPrefix = `-C ${shellQuote(repository)} `;
       }
       const instance = resolveEffectiveSandbox(group).instance;
       const commitStaged = async () => {
@@ -4484,8 +5225,8 @@ async function listExtraFiles(
       ? `${mountResolveScript(containerPath, directory)}; `
       : '';
   const script = search
-    ? `${searchGuard}${mountResolveScript(containerPath, '')}; cd "$t" && find . -type f -printf '%s\\t%P\\n' 2>/dev/null | head -n 50000 | awk -F '\\t' -v q=${shellQuote(search.toLowerCase())} '{ p=$2; if (index(tolower(p),q)) { n=split(p,a,"/"); print a[n] "\\t" p "\\t" $1 } }' | sort -t ${tab} -k1,1 -k2,2 | ${page}`
-    : `${mountResolveScript(containerPath, directory)}; cd "$t" && find . -mindepth 1 -maxdepth 1 \\( -type d -o -type f \\) -printf '%y\\t%s\\t%f\\n' | awk -F '\\t' -v d=${shellQuote(directory)} '{ k=($1=="d") ? "0" : "1"; print k "\\t" $3 "\\t" (d != "" ? d "/" : "") $3 "\\t" ($1=="f" ? $2 : "") }' | sort -t ${tab} -k1,1 -k2,2 | ${page}`;
+    ? `${searchGuard}${mountResolveScript(containerPath, '')}; cd "$t" && find . -type f -printf '%s\\t%T@\\t%P\\n' 2>/dev/null | head -n 50000 | awk -F '\\t' -v q=${shellQuote(search.toLowerCase())} '{ p=$3; if (index(tolower(p),q)) { n=split(p,a,"/"); print a[n] "\\t" p "\\t" $1 "\\t" $2 } }' | sort -t ${tab} -k1,1 -k2,2 | ${page}`
+    : `${mountResolveScript(containerPath, directory)}; cd "$t" && find . -mindepth 1 -maxdepth 1 \\( -type d -o -type f \\) -printf '%y\\t%s\\t%f\\t%T@\\n' | awk -F '\\t' -v d=${shellQuote(directory)} '{ k=($1=="d") ? "0" : "1"; print k "\\t" $3 "\\t" (d != "" ? d "/" : "") $3 "\\t" ($1=="f" ? $2 : "") "\\t" $4 }' | sort -t ${tab} -k1,1 -k2,2 | ${page}`;
   try {
     const listRes = await runGitInRepo(
       group,
@@ -4508,12 +5249,14 @@ async function listExtraFiles(
             name: row[0],
             path: row[1],
             ...sizeFields(row[2]),
+            ...modifiedFields(row[3]),
           }
         : {
             kind: row[0] === '0' ? ('directory' as const) : ('file' as const),
             name: row[1],
             path: row[2],
             ...(row[0] === '0' ? {} : sizeFields(row[3])),
+            ...modifiedFields(row[4]),
           },
     );
     res.json({
@@ -4734,8 +5477,8 @@ async function sendConversationMessage(req: any, res: Response) {
   // chat whose conversation (or a new conversation's body) carries the
   // objective_id.
   let objective: Objective | undefined;
-  const broadcast: typeof import('../modules/objectives/ws-events.js').broadcast =
-    (event) => broadcastConversationEvent(event, group.folder, objective?.id);
+  const broadcast: typeof import('../ws-events.js').broadcast = (event) =>
+    broadcastConversationEvent(event, group.folder, objective?.id);
   const brainUrl = resolveBrainUrl(resolveBrainContainer(group));
   const rawContent = (req.body?.content ?? '').trim();
   if (!rawContent)
@@ -4792,6 +5535,19 @@ async function sendConversationMessage(req: any, res: Response) {
   if (parsedOpenFileContext.error)
     return res.status(400).json({ error: parsedOpenFileContext.error });
   const openFileContext = parsedOpenFileContext.value;
+  const parsedWorkspaceViewContext = validateWorkspaceViewContext(
+    req.body?.workspaceViewContext,
+    getLoadedPluginNames(),
+  );
+  if (parsedWorkspaceViewContext.error)
+    return res.status(400).json({ error: parsedWorkspaceViewContext.error });
+  const workspaceViewContext = parsedWorkspaceViewContext.value;
+  const parsedQuestionAnswer = validateQuestionAnswerMetadata(
+    req.body?.questionAnswer,
+  );
+  if (parsedQuestionAnswer.error)
+    return res.status(400).json({ error: parsedQuestionAnswer.error });
+  const questionAnswer = parsedQuestionAnswer.value;
 
   // Auto-create a conversation if none provided — every message must belong to one
   let conversation_id: string | undefined =
@@ -4976,12 +5732,23 @@ async function sendConversationMessage(req: any, res: Response) {
   if (conversation_id) {
     conversationRuntime = existingConversation?.runtimeSelection ?? undefined;
   }
+  const runtimeUserId =
+    req.authUser?.id ??
+    existingConversation?.lastTriggeredByUserId ??
+    existingConversation?.ownerUserId ??
+    group.user_id;
+  const userDefaults = resolveUserRuntimeDefaults(
+    runtimeUserId ? await getUserRuntimeDefaults(runtimeUserId) : null,
+  ).usable;
   const effectiveRuntime = resolveConversationRuntimeSelection(
     requestedRuntime,
     conversationRuntime,
     agent_cmd,
+    group.settings?.chatRuntimeSelection,
+    userDefaults.chat,
   );
-  const isCompact = content.toLowerCase().startsWith('/compact');
+  const { isCompact, followUpText: compactFollowUpText } =
+    parseCompactCommand(content);
   // An Auto selection (stored, project or global default) runs on the model it
   // was routed to. The router only runs where the provider cache is cold: the
   // conversation's first message and the first one after a compaction. An
@@ -4989,13 +5756,13 @@ async function sendConversationMessage(req: any, res: Response) {
   let executionRuntime = effectiveRuntime;
   let newAutoPin: AutoRouting['newPin'];
   let agentConfig;
+  const autoCandidate =
+    executionRuntime ??
+    (agent_cmd
+      ? undefined
+      : group.settings?.chatRuntimeSelection ||
+        getDefaultRuntimeSelection('chat'));
   try {
-    const autoCandidate =
-      effectiveRuntime ??
-      (agent_cmd
-        ? undefined
-        : group.settings?.chatRuntimeSelection ||
-          getDefaultRuntimeSelection('chat'));
     if (autoCandidate && isAutoSelection(autoCandidate)) {
       const routing = await routeAutoSelection(autoCandidate, {
         pin: existingConversation?.routedModel,
@@ -5041,7 +5808,8 @@ async function sendConversationMessage(req: any, res: Response) {
     : null;
   let mainParticipantName = mainAiUserContext?.aiUser.name ?? ASSISTANT_NAME;
 
-  const transcriptionRuntime = getRuntimeCatalog().defaults.transcription;
+  const transcriptionRuntime =
+    userDefaults.transcription ?? getRuntimeCatalog().defaults.transcription;
   const liveTranscriptionConfig =
     req.body?.liveMode === true && transcriptionRuntime && !agentConfig?.audio
       ? (() => {
@@ -5606,9 +6374,14 @@ async function sendConversationMessage(req: any, res: Response) {
     if (isCompact) {
       prompt = `[INSTRUCTION: Please summarize our entire conversation so far into a concise "Current Context" block that captures all key decisions, facts, and pending tasks. Output ONLY the summary text, no preamble or conversational filler. Your goal is to be perfectly prepared for a fresh session using ONLY this summary.]`;
     }
-    return appendOpenFileContext(prompt, openFileContext);
+    return appendWorkspaceViewContext(
+      appendOpenFileContext(prompt, openFileContext),
+      workspaceViewContext,
+    );
   };
   const buildMemoryCapsuleForTurn = async (): Promise<string> => {
+    const startedAt = Date.now();
+    const stats: MemoryCapsuleBuildStats = {};
     try {
       const relatedGroups =
         memoryContext.level === 'deep' || memoryContext.level === 'standard'
@@ -5619,13 +6392,29 @@ async function sendConversationMessage(req: any, res: Response) {
               memoryContext.level,
             )
           : [];
-      return await buildMemoryCapsule({
+      const capsule = await buildMemoryCapsule({
         level: memoryContext.level,
         prompt: agentContent,
         currentGroup: group,
         objectiveId: objectiveId ?? undefined,
         relatedGroups,
+        stats,
       });
+      // One content-free capsule event per turn whose capsule build runs
+      // (memory level and engine both not "off"); never fails the turn.
+      if (memoryContext.level !== 'off' && MEMORY_CAPSULE_ENGINE !== 'off') {
+        recordMemoryCapsuleEvent({
+          engine: MEMORY_CAPSULE_ENGINE,
+          selection_mode: stats.selectionMode ?? 'error',
+          gate_score: stats.gateScore,
+          planned_queries: stats.plannedQueries,
+          candidates: stats.candidates ?? 0,
+          injected: stats.injected ?? 0,
+          injected_chars: capsule.length,
+          duration_ms: Date.now() - startedAt,
+        });
+      }
+      return capsule;
     } catch (err) {
       logger.warn({ err }, 'Failed to build memory capsule');
       return '';
@@ -5885,7 +6674,10 @@ async function sendConversationMessage(req: any, res: Response) {
     const accepted = await steerChatAgentProcess(
       group.folder,
       conversation_id,
-      appendOpenFileContext(enrichedContent, openFileContext),
+      appendWorkspaceViewContext(
+        appendOpenFileContext(enrichedContent, openFileContext),
+        workspaceViewContext,
+      ),
     );
     if (!accepted) {
       logger.info(
@@ -5962,6 +6754,29 @@ async function sendConversationMessage(req: any, res: Response) {
         type: 'open_file_context',
         messageId: userMsg.id,
         context: openFileContext,
+        created_at: now,
+        conversation_id,
+      });
+    }
+    if (workspaceViewContext && !releasedRetryUserMessage) {
+      appendChatTranscriptEntry(group.folder, conversation_id, {
+        type: 'workspace_view_context',
+        messageId: userMsg.id,
+        context: workspaceViewContext,
+        created_at: now,
+        conversation_id,
+      });
+    }
+    if (questionAnswer && !releasedRetryUserMessage) {
+      // The run that asked has ended, so the answer went out as a normal
+      // message. Keep the structured answers beside it, in the same entry type
+      // as an answer to a waiting run, so the form restores by question id.
+      appendChatTranscriptEntry(group.folder, conversation_id, {
+        type: 'codex_user_input',
+        request_id: questionAnswer.codexRequestId,
+        answers: questionAnswer.answers,
+        content: userMsg.content,
+        messageId: userMsg.id,
         created_at: now,
         conversation_id,
       });
@@ -6052,6 +6867,8 @@ async function sendConversationMessage(req: any, res: Response) {
   // The frontend maps conversation_id → streamKey via the activeStreamKeyByConv
   // store entry that is updated when the chat_started WebSocket event arrives.
   const streamKey = randomUUID();
+  if (claimedSubmissionSlot)
+    admissionStreamKeys.set(submissionClaim, streamKey);
 
   // If an agent is already running for this conversation, don't start another one.
   // The running agent will pick up this new message via polling (if it's in DirectLLM turn-loop).
@@ -6101,8 +6918,13 @@ async function sendConversationMessage(req: any, res: Response) {
 
   // A previous Stop remains sticky until this first post-stop human turn. Do
   // this only after the active-run guard so a message queued during shutdown
-  // cannot accidentally revive the old autonomous loop.
-  stoppedLiveConversationIds.delete(conversation_id);
+  // cannot accidentally revive the old autonomous loop. A Stop that cancelled
+  // this admission's reservation keeps the flag sticky: the turn is not
+  // dispatched (rechecked in the background run before dispatch).
+  if (!(claimedSubmissionSlot && submissionClaim.signal.aborted)) {
+    stoppedLiveConversationIds.delete(conversation_id);
+    stoppedConversationStreams.delete(conversation_id);
+  }
 
   if (releasedRetryUserMessage && !releasedRetryAlreadyConsumed) {
     appendChatTranscriptEntry(group.folder, conversation_id, {
@@ -6242,6 +7064,7 @@ async function sendConversationMessage(req: any, res: Response) {
     let runTelemetry: Record<string, unknown> | null = null;
     let runFailed = false;
     let runPending = false;
+    let runAwaitingAnswer = false;
     let runUuid: string | undefined;
     let runGeneratedArtifacts: GeneratedImageArtifact[] = [];
     let mainAiUserEmote: string | undefined;
@@ -6261,6 +7084,7 @@ async function sendConversationMessage(req: any, res: Response) {
       | undefined;
     let hasCompletedBeenBroadcasted = false;
     let terminalCompletionPromise: Promise<void> | undefined;
+    let runSlotReleased = false;
     let assistantCommitPromise: Promise<ChatMessage> | undefined;
     let causalRunId: string | null = null;
     let releasedQueuedMessageIds: string[] = [];
@@ -6308,6 +7132,7 @@ async function sendConversationMessage(req: any, res: Response) {
         // prompt submitted immediately after chat_completed is returned to a
         // browser queue whose draining completion has already passed.
         chatRunAbortControllers.delete(abortKey);
+        runSlotReleased = true;
         await releaseHumanExecutionLease();
         broadcast({
           type: 'chat_completed',
@@ -6346,10 +7171,10 @@ async function sendConversationMessage(req: any, res: Response) {
       return terminalCompletionPromise;
     };
     let stoppedByUser = false;
-    const settleStoppedRun = (): Promise<void> => {
+    const settleStoppedRun = async (): Promise<void> => {
       stoppedByUser = true;
       stoppedLiveStreamKeys.delete(streamKey);
-      return broadcastTerminalCompletion(
+      await broadcastTerminalCompletion(
         {
           pending: true,
           failed: false,
@@ -6423,6 +7248,9 @@ async function sendConversationMessage(req: any, res: Response) {
       conversationRunTerminalizers.set(conversation_id, {
         streamKey,
         stop: settleStoppedRun,
+        naturalCompletionClaimed: () =>
+          !!terminalCompletionPromise && !stoppedByUser,
+        slotReleased: () => runSlotReleased,
       });
     }
     if (deferMemoryCapsule) {
@@ -6465,6 +7293,30 @@ async function sendConversationMessage(req: any, res: Response) {
           capsule,
         },
       });
+    }
+    // A Stop that arrived while this turn was still being admitted cancelled
+    // its reservation (the slot claim above) and removed it from the registry.
+    // Honor that cancellation before any dispatch instead of installing a
+    // fresh run controller and running despite the successful Stop response.
+    if (
+      !deferMemoryCapsule &&
+      claimedSubmissionSlot &&
+      submissionClaim.signal.aborted
+    ) {
+      stoppedByUser = true;
+      if (!terminalCompletionPromise) {
+        await settleStoppedRun();
+      }
+      await terminalCompletionPromise;
+      const pendingTerminalizer =
+        conversationRunTerminalizers.get(conversation_id);
+      if (pendingTerminalizer?.streamKey === streamKey) {
+        conversationRunTerminalizers.delete(conversation_id);
+      }
+      if (chatRunAbortControllers.get(abortKey) === submissionClaim) {
+        chatRunAbortControllers.delete(abortKey);
+      }
+      return;
     }
     const liveMarkers = new LiveMarkerParser();
     const talkingStickMarkers = new TalkingStickStreamParser();
@@ -6859,6 +7711,10 @@ async function sendConversationMessage(req: any, res: Response) {
           // and talking-stick decision drive the next boundary; the main
           // runtime must not receive the same human prompt as a second turn.
           response = addressedPersonaMessage.content;
+          runFailed = addressedPersonaMessage.failed === true;
+          runAwaitingAnswer =
+            !runFailed && addressedPersonaMessage.awaitingUserAnswer === true;
+          runPending = runAwaitingAnswer;
         }
         if (
           stoppedLiveStreamKeys.has(streamKey) ||
@@ -6879,6 +7735,18 @@ async function sendConversationMessage(req: any, res: Response) {
             pending: true,
             completionSummary:
               'The addressed participant did not produce a reply.',
+          });
+          return;
+        }
+        if (
+          !addressedPersonaMessage &&
+          beforeAiMessages.some((message) => message.awaitingUserAnswer)
+        ) {
+          // The main agent must not answer past a participant's open question.
+          await broadcastTerminalCompletion({
+            liveState: 'needs_input',
+            pending: true,
+            completionSummary: 'A participant is waiting for your answer.',
           });
           return;
         }
@@ -7023,6 +7891,11 @@ async function sendConversationMessage(req: any, res: Response) {
               onSlotAcquired: (runId) => {
                 causalRunId = runId;
               },
+              // A Stop that cancels this admission while the runner prepares
+              // must also keep the runner from dispatching.
+              signal: claimedSubmissionSlot
+                ? submissionClaim.signal
+                : undefined,
               chat_mode,
               // saveChatMessage above has already persisted this user turn.
               // Direct LLM receives llmPrompt separately, so exclude that final
@@ -7091,7 +7964,10 @@ async function sendConversationMessage(req: any, res: Response) {
           if (singlePersonaMainTurn) mainAiUserEmote = selectedEmote.emote;
           runTelemetry = runResult.telemetry || null;
           runFailed = runResult.failed === true;
-          runPending = runResult.pending === true;
+          runAwaitingAnswer = runResult.awaitingUserAnswer === true;
+          // An open question waits for the user like a saved plan: the turn
+          // is pending, not failed.
+          runPending = runResult.pending === true || runAwaitingAnswer;
           runUuid = runResult.uuid;
           runGeneratedArtifacts = runResult.generatedArtifacts || [];
           flushMarkerTail();
@@ -7198,6 +8074,7 @@ async function sendConversationMessage(req: any, res: Response) {
       const shouldAutoCompact =
         !singlePersonaMainTurn &&
         !isCompact &&
+        !runAwaitingAnswer &&
         contextLimit > 0 &&
         usageInput > contextLimit * 0.8;
 
@@ -7239,7 +8116,19 @@ async function sendConversationMessage(req: any, res: Response) {
             sharedDeps,
           );
 
-          if (compactionResult.result) {
+          // Stop during the summarization returns its interruption text as an
+          // ordinary result, so the stop signals are rechecked after the await.
+          stoppedByUser ||=
+            stoppedLiveStreamKeys.has(streamKey) ||
+            stoppedLiveConversationIds.has(conversation_id) ||
+            terminalCompletionPromise !== undefined;
+          if (
+            !stoppedByUser &&
+            compactionResult.result &&
+            !compactionResult.failed &&
+            !compactionResult.pending &&
+            !compactionResult.awaitingUserAnswer
+          ) {
             await clearConversationSession(conversation_id, resolvedSessionKey);
             await setConversationRoutedModel(conversation_id, null);
             appendChatTranscriptEntry(group.folder, conversation_id, {
@@ -7248,15 +8137,44 @@ async function sendConversationMessage(req: any, res: Response) {
               created_at: new Date().toISOString(),
             });
             response = `${response}\n\n---\n\n⚠️ **Context Auto-Compacted (80% full)**\n✅ Session cleared and summary generated for next turn.`;
+          } else {
+            // The run's output is an error or partial text, not a summary:
+            // keep the session and history as they are.
+            logger.warn(
+              {
+                project: req.params.pid,
+                failed: compactionResult.failed === true,
+                pending: compactionResult.pending === true,
+                stopped: stoppedByUser,
+              },
+              'Auto-compaction produced no usable summary; session kept',
+            );
           }
         } catch (err) {
           logger.warn({ err }, 'Auto-compaction background call failed');
         }
       }
 
+      // A failed, pending or stopped /compact run returned an error or partial
+      // text, not a summary: keep the session, the routed-model pin and the
+      // history as they are.
+      const compactionApplies = !runFailed && !runPending && !stoppedByUser;
       if (
         !addressedPersonaMessage &&
         isCompact &&
+        !runAwaitingAnswer &&
+        !compactionApplies &&
+        response &&
+        conversation_id
+      ) {
+        response = `${response}\n\n---\n\n⚠️ **Compaction did not complete.** The current session was kept.`;
+      }
+
+      if (
+        !addressedPersonaMessage &&
+        isCompact &&
+        !runAwaitingAnswer &&
+        compactionApplies &&
         response &&
         conversation_id
       ) {
@@ -7274,6 +8192,52 @@ async function sendConversationMessage(req: any, res: Response) {
           .map((l) => `> ${l}`)
           .join('\n');
         response = `> **Context Compacted** ✅\n${quoted}\n`;
+        // Text typed after `/compact` becomes the next turn of this
+        // conversation, queued behind this run so it starts in the fresh
+        // session. A failed, pending or stopped compaction leaves it only in
+        // the stored `/compact …` message.
+        if (compactFollowUpText) {
+          // The pin was just cleared: route the follow-up, the first turn of
+          // the fresh session, like any other cache-cold first message.
+          let followUpRuntime =
+            executionRuntime ?? runtimeSelectionFromResolvedAgent(agentConfig);
+          if (autoCandidate && isAutoSelection(autoCandidate)) {
+            const routing = await routeAutoSelection(autoCandidate, {
+              userMessage: compactFollowUpText,
+              projectId: group.folder,
+            });
+            followUpRuntime = routing.selection;
+            if (routing.newPin)
+              await persistAutoModelPin(conversation_id, routing.newPin);
+          }
+          await enqueuePersistedDirectFollowup({
+            message: {
+              id: randomUUID(),
+              group_folder: group.folder,
+              role: 'user',
+              content: compactFollowUpText,
+              sender_name: humanParticipantName,
+              senderUserId,
+              senderAvatarUrl: humanParticipantAvatarUrl,
+              source: messageSource,
+              created_at: new Date().toISOString(),
+              conversation_id,
+              objective_id: objective?.id,
+            },
+            deferMessage: true,
+            metadata: {
+              conversationId: conversation_id,
+              ...(objective?.id ? { objectiveId: objective.id } : {}),
+              executionContent: compactFollowUpText,
+              agentCmd: agentConfig?.id ?? agent_cmd,
+              runtimeSelection: followUpRuntime,
+              chatMode: chat_mode,
+              senderUserId: senderUserId ?? null,
+              triggeredByUserId: causalTriggeredByUserId,
+              triggerSource: causalTriggerSource,
+            },
+          });
+        }
       }
 
       // Save assistant response and broadcast. Claim this persistence boundary
@@ -7379,11 +8343,14 @@ async function sendConversationMessage(req: any, res: Response) {
 
       if (singlePersonaMainTurn) {
         await setConversationAgentCmd(conversation_id, resolvedAgentCmd);
+        const pendingOutcome = runPending && !runFailed && !stoppedByUser;
         await broadcastTerminalCompletion({
           telemetry: runTelemetry,
           failed: runFailed && !stoppedByUser,
-          pending: runPending && !runFailed && !stoppedByUser,
-          liveState: resolveLiveCompletionState(stoppedByUser, false),
+          pending: pendingOutcome,
+          liveState: pendingOutcome
+            ? 'needs_input'
+            : resolveLiveCompletionState(stoppedByUser, false),
           completionSummary: 'Agent completed the response.',
         });
         broadcast({
@@ -7547,8 +8514,13 @@ async function sendConversationMessage(req: any, res: Response) {
         await waitForLiveQueueStart(conversation_id, messageId);
       };
       const queuedHumanPromptsForMain: QueuedHumanPrompt[] = [];
-      await (
-        hasActiveInvitedPersona ? runContinuousAiUserTurns : async () => 'empty'
+      const personaLoopResult = await (
+        hasActiveInvitedPersona && !runAwaitingAnswer
+          ? runContinuousAiUserTurns
+          : async (): Promise<ContinuousAiUserTurnsResult> => ({
+              outcome: 'empty',
+              awaitingUserAnswer: false,
+            })
       )({
         initialContext: formatPersonaConversationTurn(
           addressedPersonaMessage?.sender_name ??
@@ -7925,15 +8897,24 @@ async function sendConversationMessage(req: any, res: Response) {
           };
         },
       });
+      // A persona round that ended on an open question leaves the run
+      // pending, so the terminal completion is needs-input like the
+      // addressed-persona path, not completed.
+      if (personaLoopResult.awaitingUserAnswer) {
+        runPending = true;
+      }
       const consumedPersonaStop = stoppedLiveStreamKeys.delete(streamKey);
       stoppedByUser ||=
         consumedPersonaStop || stoppedLiveConversationIds.has(conversation_id);
       await setConversationAgentCmd(conversation_id, resolvedAgentCmd);
+      const pendingOutcome = runPending && !runFailed && !stoppedByUser;
       await broadcastTerminalCompletion({
         telemetry: runTelemetry,
         failed: runFailed && !stoppedByUser,
-        pending: runPending && !runFailed && !stoppedByUser,
-        liveState: resolveLiveCompletionState(stoppedByUser, false),
+        pending: pendingOutcome,
+        liveState: pendingOutcome
+          ? 'needs_input'
+          : resolveLiveCompletionState(stoppedByUser, false),
         // Do not derive this from assistant prose: live events are a safe
         // metadata channel, not a second transcript transport.
         completionSummary: 'Agent completed the response.',
@@ -8571,6 +9552,12 @@ async function answerConversationUserInput(req: any, res: Response) {
       error: 'conversation_id, requestId, answers, and content are required',
     });
   }
+  const questionAnswer = validateQuestionAnswerMetadata({
+    codexRequestId: requestId,
+    answers,
+  });
+  if (!questionAnswer.value)
+    return res.status(400).json({ error: questionAnswer.error });
   const conversation = await getConversation(conversationId);
   if (!conversation || conversation.group_folder !== group.folder) {
     return res.status(404).json({ error: 'Conversation not found' });
@@ -8581,14 +9568,14 @@ async function answerConversationUserInput(req: any, res: Response) {
     group.folder,
     conversationId,
     requestId,
-    answers,
+    questionAnswer.value.answers,
   );
   if (accepted) {
     const entry = {
       type: 'codex_user_input',
       request_id: requestId,
       content,
-      answers,
+      answers: questionAnswer.value.answers,
       created_at: new Date().toISOString(),
       conversation_id: conversationId,
     };
@@ -9113,6 +10100,7 @@ router.post(
       await releaseConversationExecutionLease(conversation.id, personaLeaseId);
     };
     stoppedLiveConversationIds.delete(conversation.id);
+    stoppedConversationStreams.delete(conversation.id);
     stoppedLiveStreamKeys.delete(streamKey);
     broadcast({
       type: 'chat_started',
@@ -9311,6 +10299,12 @@ router.post(
           });
           let cycleContext = appendMessages(phaseContext, beforeMessages);
           let cycleProducedMessage = beforeMessages.length > 0;
+          // An open question waits for the human: no later participant answers
+          // past it.
+          const waitsForAnswer = (
+            messages: import('../modules/ai-users/orchestrator.js').AiUserTurnMessage[],
+          ) => messages.some((message) => message.awaitingUserAnswer);
+          if (waitsForAnswer(beforeMessages)) break;
 
           if (effectiveMain && !callbacks.shouldStop()) {
             const mainMessage = await runMainAiUserFollowUp({
@@ -9326,6 +10320,7 @@ router.post(
               cycleContext = appendMessages(cycleContext, [mainMessage]);
               cycleProducedMessage = true;
               await waitForPersonaPlayback(mainMessage.id);
+              if (waitsForAnswer([mainMessage])) break;
             }
           }
 
@@ -9347,6 +10342,7 @@ router.post(
             });
             cycleContext = appendMessages(cycleContext, afterMessages);
             cycleProducedMessage ||= afterMessages.length > 0;
+            if (waitsForAnswer(afterMessages)) break;
           }
           phaseContext = cycleContext;
           if (!cycleProducedMessage) break;
@@ -9440,44 +10436,153 @@ router.post('/projects/:pid/messages/stop', async (req, res) => {
   }
 
   try {
-    const wasAlreadyStopped = conversation_id
-      ? stoppedLiveConversationIds.has(conversation_id)
-      : false;
+    const wasAlreadyStopped =
+      !!conversation_id &&
+      stoppedLiveConversationIds.has(conversation_id) &&
+      !!stoppedConversationStreams
+        .get(conversation_id)
+        ?.has(getLastStartedStreamKeyForConv(conversation_id));
     // Capture the run-owned settlement closure before aborting. The provider
     // promise may reject and remove its registry entry while kill orchestration
     // awaits durable active-run cleanup.
     const terminalizer = conversation_id
       ? conversationRunTerminalizers.get(conversation_id)
       : undefined;
-    // Record the specific active stream before aborting it. The run completion
-    // path consumes this token; response text is never used to classify stops.
-    stopStreamKey = conversation_id
+    // Everything Stop owns is captured before its first await: a turn admitted
+    // while Stop awaits has another controller, stream and active-run rows.
+    const arrivalStreamKey = conversation_id
       ? getActiveStreamKeyForConv(conversation_id)
       : undefined;
+    const arrivalLastStarted = conversation_id
+      ? getLastStartedStreamKeyForConv(conversation_id)
+      : undefined;
+    const abortKey = conversation_id
+      ? chatAbortKey(group.folder, conversation_id, chat_jid)
+      : undefined;
+    const arrivalController = abortKey
+      ? chatRunAbortControllers.get(abortKey)
+      : undefined;
+    // A run that settled or claimed its natural completion released its slot
+    // first, so a controller present afterwards belongs to a successor that is
+    // still being admitted (no stream yet). That successor is what Stop targets.
+    const successorOwnsSlot =
+      !!arrivalController &&
+      ((!!conversation_id && isConversationRunSettled(conversation_id)) ||
+        !!terminalizer?.slotReleased());
+    // Whether the run had already published chat_completed (or claimed its
+    // natural completion) when Stop arrived. Read before Stop acts: its own
+    // completion would set the shared record. Such a run has nothing left to
+    // stop and its slot may already serve the next turn, so Stop neither kills
+    // that turn nor relabels the outcome. A terminalizer left by an older run
+    // does not describe a run that started since.
+    const settledOnArrival =
+      !!conversation_id &&
+      !successorOwnsSlot &&
+      (isConversationRunSettled(conversation_id) ||
+        (!!terminalizer?.naturalCompletionClaimed() &&
+          (!arrivalStreamKey || terminalizer.streamKey === arrivalStreamKey)));
+    // A turn still being admitted has a slot claim but no stream or
+    // terminalizer yet. Cancel the claim now, before Stop's first await, so
+    // the admission keeps the stop flag and settles itself as stopped instead
+    // of starting normally while Stop is still cleaning up.
+    if (arrivalController && !arrivalStreamKey && !settledOnArrival)
+      arrivalController.abort('user_stop');
+    // Record the specific active stream before aborting it. The run completion
+    // path consumes this token; response text is never used to classify stops.
+    stopStreamKey = settledOnArrival ? undefined : arrivalStreamKey;
     if (stopStreamKey) stoppedLiveStreamKeys.add(stopStreamKey);
-    if (conversation_id) stoppedLiveConversationIds.add(conversation_id);
+    // A settled run has nothing to stop, so its acknowledgement leaves no flag
+    // that a retried Stop would mistake for an earlier genuine Stop.
+    const capturedAdmissionStream = arrivalController
+      ? admissionStreamKeys.get(arrivalController)
+      : undefined;
+    if (conversation_id && !settledOnArrival) {
+      stoppedLiveConversationIds.add(conversation_id);
+      stoppedConversationStreams.set(
+        conversation_id,
+        new Set([arrivalLastStarted, capturedAdmissionStream]),
+      );
+    }
+    // Active-run rows (including claimed follow-ups) that exist on arrival;
+    // nothing created after this snapshot is stopped or completed below.
+    const arrivalRunIds = new Set(
+      conversation_id
+        ? (
+            await getActiveChatRunsForConversation(
+              group.folder,
+              conversation_id,
+            )
+          ).map((run) => run.id)
+        : [],
+    );
+    const arrival =
+      conversation_id && !settledOnArrival
+        ? { controller: arrivalController, runIds: arrivalRunIds }
+        : undefined;
     // Make Stop observable to persona loops before any asynchronous cleanup.
     // Waiting for the Live queue first left a window where an active persona
     // could continue and made a second click appear necessary.
     if (conversation_id) await stopLiveQueue(conversation_id);
     const stoppedClaimedFollowup = conversation_id
-      ? await stopClaimedDirectFollowups(group.folder, conversation_id)
+      ? await stopClaimedDirectFollowups(
+          group.folder,
+          conversation_id,
+          arrivalRunIds,
+        )
       : false;
+    // The arrival boundary stays immutable: a turn admitted while Stop was
+    // awaiting (e.g. a human message after the stopped follow-up's predecessor
+    // settled) owns the conversation now and is caught by newerTurnAdmitted(),
+    // so neither the orphan cleanup nor the activity update may touch it. The
+    // stopped follow-up terminalizes its own run rows, and re-arming the
+    // conversation-wide stop flag here would only reach that newer turn.
+    const baselineStreamKey = arrivalLastStarted;
+    const baselineController = arrivalController;
+    // A turn admitted since arrival is not the run Stop was asked to stop.
+    const newerTurnAdmitted = () => {
+      if (!conversation_id || !abortKey) return false;
+      // A run that started and already finished leaves no registry entry, so
+      // the most recent started stream is what shows it. The stream of the
+      // admission Stop captured is that same run starting, not a newer turn.
+      const lastStarted = getLastStartedStreamKeyForConv(conversation_id);
+      if (
+        lastStarted !== baselineStreamKey &&
+        lastStarted !== capturedAdmissionStream
+      )
+        return true;
+      const current = chatRunAbortControllers.get(abortKey);
+      return !!current && !isSameChatRunController(baselineController, current);
+    };
     let stopped = false;
     if (
       terminalizer &&
+      !settledOnArrival &&
+      !terminalizer.naturalCompletionClaimed() &&
       (!stopStreamKey || terminalizer.streamKey === stopStreamKey)
     ) {
       // Settle and release the durable Direct admission before aborting the
       // provider. Otherwise the abort can advance the steering loop just far
       // enough to absorb a message that Stop is responsible for reconciling.
+      // The run owns its terminal event; a Stop that finds it already claimed
+      // joins that settlement instead of publishing again.
       await terminalizer.stop();
       stopped = true;
     }
-    stopped =
-      (await killChatAgentProcess(group.folder, chat_jid, conversation_id)) ||
-      stopped;
+    if (!settledOnArrival) {
+      stopped =
+        (await killChatAgentProcess(
+          group.folder,
+          chat_jid,
+          conversation_id,
+          arrival,
+        )) || stopped;
+    }
     if (stoppedClaimedFollowup) stopped = true;
+    // The single settlement decision for every branch below and the reply: the
+    // run had already published chat_completed when Stop arrived. A claimed
+    // follow-up stopped here is a separate, still-unsettled run whose only
+    // terminal event is published below, whatever its predecessor did.
+    const alreadySettled = !stoppedClaimedFollowup && settledOnArrival;
     if (wasAlreadyStopped && !stopped) {
       // Retrying a completed Stop is an idempotent acknowledgement, not an
       // orphan lifecycle that should publish a second chat_completed event.
@@ -9490,14 +10595,28 @@ router.post('/projects/:pid/messages/stop', async (req, res) => {
     // the conversation-scoped signal at the next speaker boundary.
     if (!stopped && stopStreamKey) stopped = true;
 
+    // Stop arrived after the run settled and stopped nothing: leave the
+    // transcript, queue and live activity as the run left them.
+    if (alreadySettled && !stopped) {
+      return res.json({ ok: true, stopped: false, settled: true });
+    }
+    // A turn admitted while Stop awaited owns the conversation now: neither the
+    // orphan cleanup below nor the activity update may touch it. Rechecked
+    // after every await of that cleanup, right before its next mutation.
+    const yieldToNewerTurn = () => {
+      if (!newerTurnAdmitted()) return false;
+      res.json({ ok: true, stopped });
+      return true;
+    };
+    if (yieldToNewerTurn()) return;
+
     // No live abort controller / sandbox process — but the UI may still show
     // "running" (chat_started without a registered run, or desync after restart).
     // Force-clear DB rows and emit chat_completed so the client can recover.
     if ((!stopped || stoppedClaimedFollowup) && conversation_id) {
-      const orphanRuns = await getActiveChatRunsForConversation(
-        group.folder,
-        conversation_id,
-      );
+      const orphanRuns = (
+        await getActiveChatRunsForConversation(group.folder, conversation_id)
+      ).filter((run) => arrivalRunIds.has(run.id));
       for (const run of orphanRuns) {
         await completeActiveRun(run.id, 'error');
       }
@@ -9509,6 +10628,7 @@ router.post('/projects/:pid/messages/stop', async (req, res) => {
       // conversation leaves "working" status (last user > last assistant).
       const recent = await getChatMessages(group.folder, 1, conversation_id);
       const last = recent[0];
+      if (yieldToNewerTurn()) return;
       if (last?.role === 'user') {
         const stopMsg = await saveChatMessage({
           group_folder: group.folder,
@@ -9526,40 +10646,52 @@ router.post('/projects/:pid/messages/stop', async (req, res) => {
         });
       }
 
+      if (yieldToNewerTurn()) return;
       await closeActiveDirectLlmDeliveryGate(conversation_id);
+      if (yieldToNewerTurn()) return;
       const releasedQueuedMessageIds =
         await releaseUnconsumedQueuedChatMessages(
           group.folder,
           conversation_id,
         );
+      if (yieldToNewerTurn()) return;
       const consumedQueuedMessageIds = getQueuedChatMessageStates(
         group.folder,
         conversation_id,
       ).consumed;
 
-      broadcast({
-        type: 'chat_completed',
-        payload: {
-          ...chatEventScope(group.folder, objective_id),
+      // A run that already settled published its own chat_completed, so a
+      // second terminal event would settle the same conversation twice. The
+      // reply's `settled` flag lets the caller refresh its stale state instead.
+      if (!alreadySettled) {
+        broadcast({
+          type: 'chat_completed',
+          payload: {
+            ...chatEventScope(group.folder, objective_id),
+            conversation_id,
+            liveState: 'needs_input',
+            completionSummary: 'Stopped by user.',
+            releasedQueuedMessageIds,
+            consumedQueuedMessageIds,
+          },
+        });
+        await notifyEntityLifecycle({
+          group_folder: group.folder,
           conversation_id,
-          liveState: 'needs_input',
-          completionSummary: 'Stopped by user.',
-          releasedQueuedMessageIds,
-          consumedQueuedMessageIds,
-        },
-      });
-      await notifyEntityLifecycle({
-        group_folder: group.folder,
-        conversation_id,
-        run_id: orphanRuns[0]?.id ?? randomUUID(),
-        event: 'needs_input',
-        title: 'Conversation needs input',
-      });
+          run_id: orphanRuns[0]?.id ?? randomUUID(),
+          event: 'needs_input',
+          title: 'Conversation needs input',
+        });
+      }
       stopped = true;
     }
 
-    res.json({ ok: true, stopped });
-    if (stopped && conversation_id) {
+    res.json({
+      ok: true,
+      stopped,
+      ...(alreadySettled ? { settled: true } : {}),
+    });
+    if (stopped && conversation_id && !newerTurnAdmitted()) {
       const activity = upsertLiveActivity({
         folder: group.folder,
         conversation_id,

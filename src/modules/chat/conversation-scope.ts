@@ -1,4 +1,4 @@
-import { broadcast, type WsEvent } from '../objectives/ws-events.js';
+import { broadcast, type WsEvent } from '../../ws-events.js';
 
 /**
  * Chat WebSocket scope: `folder` is always the owning project's folder.

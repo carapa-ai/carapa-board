@@ -510,32 +510,70 @@ export function formatThinkingMarkdown(raw: unknown): string {
 }
 type ToolActivityMarkerKind = 'request' | 'result' | 'error';
 
+/**
+ * Attributes a `carapa-tool` marker may carry beyond the kind. `mcp-app="1"`
+ * marks the result marker of a completed tool call that resolves to a
+ * connected OAuth MCP service, so the chat can offer the MCP App view. The
+ * transcript projection (transcript-store.ts) and the live Run V1 writer
+ * (`formatToolResult`'s `mcpApp` argument) both write it.
+ */
+const MCP_APP_MARKER_ATTR = ' mcp-app="1"';
+const TOOL_MARKER_ATTRS = '(?:\\s+(?:tool-id="[^"]*"|mcp-app="1"))*';
+
 function markToolActivity(
   kind: ToolActivityMarkerKind,
   markdown: string,
   toolId?: string,
+  mcpApp?: boolean,
 ): string {
   if (!markdown) return '';
   const identity = toolId ? ` tool-id="${encodeURIComponent(toolId)}"` : '';
-  const marker = `<!-- carapa-tool:${kind}${identity} -->`;
+  const flag = toolId && mcpApp ? MCP_APP_MARKER_ATTR : '';
+  const marker = `<!-- carapa-tool:${kind}${identity}${flag} -->`;
   return markdown.startsWith('\n\n')
     ? `\n\n${marker}\n${markdown.slice(2)}`
     : `${marker}\n${markdown}`;
 }
 
+/**
+ * Characters the live writer added to `text` as `mcp-app="1"` marker attributes.
+ * Steering receipts measure offsets without them (the transcript projection adds
+ * the attribute only after steering boundaries are applied).
+ */
+export function mcpAppMarkerAttrChars(text: string): number {
+  const marked = text.match(
+    /<!--\s*carapa-tool:result\s+tool-id="[^"]*" mcp-app="1"\s*-->/g,
+  );
+  return (marked?.length ?? 0) * MCP_APP_MARKER_ATTR.length;
+}
+
 /** Remove Board-owned display provenance while preserving authored comments. */
 export function stripToolActivityMarkers(markdown: string): string {
   return markdown.replace(
-    /^[\t ]*<!--\s*carapa-tool:(?:request|result|error)(?:\s+tool-id="[^"]+")?\s*-->[\t ]*(?:\r?\n|$)/gim,
+    new RegExp(
+      `^[\\t ]*<!--\\s*carapa-tool:(?:request|result|error)${TOOL_MARKER_ATTRS}\\s*-->[\\t ]*(?:\\r?\\n|$)`,
+      'gim',
+    ),
     '',
   );
 }
 
-export function formatToolResult(
-  rawContent: unknown,
-  isError?: boolean,
-  toolId?: string,
-): string {
+/**
+ * CarapaBoard display normalization wraps tool calls and tool responses in a
+ * `carapa-tool` HTML comment marker followed by a `>` blockquote body. A tool
+ * body is always a contiguous run of `>` lines (blank quoted lines keep the
+ * `>` prefix), so it ends at the first non-blockquote line.
+ */
+export const TOOL_ACTIVITY_SEGMENT =
+  /(?:^|\n)[ \t]*<!--\s*carapa-tool:(?:request|result|error)(?:\s+tool-id="[^"]*")?(?:\s+mcp-app="1")?\s*-->[ \t]*\n(?:[ \t]*\n)*(?:[ \t]*>[ \t]?.*\n?)*/g;
+
+/** Drop tool call/response segments, keeping only authored text. */
+export function stripToolActivitySegments(content: string): string {
+  if (!content.includes('carapa-tool')) return content;
+  return content.replace(TOOL_ACTIVITY_SEGMENT, '').replace(/\n{3,}/g, '\n\n');
+}
+
+function toolResultText(rawContent: unknown): string {
   const raw =
     typeof rawContent === 'string'
       ? rawContent
@@ -546,18 +584,42 @@ export function formatToolResult(
         : '';
   // Terminal progress output can contain bare carriage returns. Markdown
   // treats them as line breaks, so quote them before rendering the result.
-  const trimmed = raw.replace(/\r\n?/g, '\n').trim();
-  // CarapaBox and Pi represent a successful command with empty stdout using
-  // this sentinel. It is transport metadata, not output the user should see.
+  return raw.replace(/\r\n?/g, '\n').trim();
+}
+
+// CarapaBox and Pi represent a successful command with empty stdout using
+// this sentinel. It is transport metadata, not output the user should see.
+function isOutputlessToolText(trimmed: string): boolean {
+  return !trimmed || trimmed === '(no output)';
+}
+
+/**
+ * True when a terminal tool result carries no output to show. Such a result
+ * only matters as status for an earlier request with the same tool id; without
+ * one (a harness replaying a finished tool on resume) it must stay invisible.
+ */
+export function isOutputlessToolResult(rawContent: unknown): boolean {
+  return isOutputlessToolText(toolResultText(rawContent));
+}
+
+export function formatToolResult(
+  rawContent: unknown,
+  isError?: boolean,
+  toolId?: string,
+  /** The completed call resolves to a connected MCP service (`mcp-app="1"`). */
+  mcpApp?: boolean,
+): string {
+  const trimmed = toolResultText(rawContent);
   // An identified terminal event must still survive as status metadata so a
   // delayed completion can update its original request (and so steering offset
   // replay retains the completion position for outputless Cursor calls).
-  if (!trimmed || trimmed === '(no output)') {
+  if (isOutputlessToolText(trimmed)) {
     return toolId
       ? markToolActivity(
           isError ? 'error' : 'result',
           `\n\n> **${isError ? 'Failed' : 'Completed'}**\n\n`,
           toolId,
+          mcpApp,
         )
       : '';
   }
@@ -573,6 +635,7 @@ export function formatToolResult(
     isError ? 'error' : 'result',
     `\n\n${isError ? '> ⚠️\n' : ''}${quoted}\n\n`,
     toolId,
+    mcpApp,
   );
 }
 
@@ -593,12 +656,40 @@ export function formatShellCommand(command: string): string {
   return cmd.replace(/\s+/g, ' ').trim();
 }
 
+/** One-line, length-capped label that cannot break the `**bold**`/`_italic_` header markers; backslashes are escaped first so a trailing `\` cannot escape the closing marker. */
+function headerLabel(value: string, italic: boolean): string {
+  const flat = value
+    .replace(/\\/g, '\\\\')
+    .replace(/\*/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const capped = flat.length > 80 ? `${flat.slice(0, 80)}…` : flat;
+  return italic ? capped.replace(/_/g, '\\_') : capped;
+}
+
+/** Bash header; a single-line command containing backticks gets a longer code fence so it stays one inline code span. */
+function formatBashHeader(command: string): string {
+  if (command.includes('\n')) {
+    const safe = command.replace(/```/g, '`\u200b``');
+    return `\n\n> **Bash**\n${['```bash', ...safe.split('\n'), '```'].map((line) => `> ${line}`).join('\n')}\n\n`;
+  }
+  if (command.includes('`')) {
+    const longest = Math.max(
+      ...(command.match(/`+/g) ?? []).map((run) => run.length),
+    );
+    const fence = '`'.repeat(longest + 1);
+    return `\n\n> **Bash** ${fence} ${command} ${fence}\n\n`;
+  }
+  return `\n\n> **Bash** \`${command}\`\n\n`;
+}
+
 export function formatToolUse(
   name: string,
   input: Record<string, unknown>,
   title?: string,
   output?: string,
   toolId?: string,
+  category?: string,
 ): string {
   const get = (...keys: string[]): unknown => {
     for (const key of keys) if (input[key] != null) return input[key];
@@ -637,16 +728,11 @@ export function formatToolUse(
       header = `\n\n> **Read** \`${stripWorkspace(get('file_path', 'filePath', 'path') || '?')}\`\n\n`;
       break;
     case 'bash':
-    case 'run_shell_command': {
-      const command = String(get('command', 'cmd', 'description') || '');
-      if (command.includes('\n')) {
-        const safe = command.replace(/```/g, '`​``');
-        header = `\n\n> **Bash**\n${['```bash', ...safe.split('\n'), '```'].map((line) => `> ${line}`).join('\n')}\n\n`;
-      } else {
-        header = `\n\n> **Bash** \`${command.replace(/`/g, '​`')}\`\n\n`;
-      }
+    case 'run_shell_command':
+      header = formatBashHeader(
+        String(get('command', 'cmd', 'description') || ''),
+      );
       break;
-    }
     case 'glob':
     case 'list_directory':
       header = `\n\n> **Glob** \`${stripWorkspace(get('pattern', 'globPattern') || '?')}\`\n\n`;
@@ -750,9 +836,25 @@ export function formatToolUse(
       break;
     }
     default: {
-      const displayName = name.replace(/^mcp__[^_]+__/, '');
-      if (title && title !== name)
-        header = `\n\n> **${displayName}** _${title}_\n\n`;
+      // Antigravity ACP shell calls carry the command in `CommandLine`. Newer
+      // records are categorized `execute` with a descriptive title; older ones
+      // are categorized `other` and use the full command as the tool name.
+      // Other tools that merely take a `CommandLine` argument keep their label (Claude,
+      // Cursor and Codex callers pass no category).
+      const commandLine = input.CommandLine;
+      if (
+        typeof commandLine === 'string' &&
+        (category === 'execute' ||
+          (category === 'other' &&
+            formatShellCommand(name) === formatShellCommand(commandLine)))
+      ) {
+        header = formatBashHeader(commandLine.replace(/\r\n?/g, '\n'));
+        break;
+      }
+      const displayName = headerLabel(name.replace(/^mcp__[^_]+__/, ''), false);
+      const headerTitle = title ? headerLabel(title, true) : '';
+      if (headerTitle && title !== name)
+        header = `\n\n> **${displayName}** _${headerTitle}_\n\n`;
       else {
         let summary = '';
         for (const key of [

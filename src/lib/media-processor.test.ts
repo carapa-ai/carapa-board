@@ -1,11 +1,11 @@
 import { describe, expect, mock, test, beforeEach, afterEach } from 'bun:test';
 import fs from 'fs';
 import path from 'path';
-import os from 'os';
+import { ipcRoot } from './ipc-fs.js';
 
 let transcriberCalled = false;
 
-mock.module('../modules/whisper/index.js', () => ({
+mock.module('../lib/transcription.js', () => ({
   getTranscriber: () =>
     transcriberCalled
       ? null
@@ -22,11 +22,15 @@ describe('enrichMessageContent nativeAudio', () => {
 
   beforeEach(() => {
     transcriberCalled = false;
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'media-proc-'));
+    tmpDir = path.join(
+      ipcRoot(),
+      `media-proc-test-${process.pid}-${Math.random().toString(36).slice(2)}`,
+      'uploads',
+    );
   });
 
   afterEach(() => {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    fs.rmSync(path.dirname(tmpDir), { recursive: true, force: true });
   });
 
   test('skips Whisper when nativeAudio is true', async () => {
@@ -71,6 +75,47 @@ describe('enrichMessageContent nativeAudio', () => {
       expect(transcriberCalled).toBe(false);
       expect(result.forAgent).toContain('[Voice message: voice.ogg]');
       expect(result.attachments?.[0]?.path).toBeTruthy();
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test('a symlinked saveDir gets no file and the message is still enriched', async () => {
+    fs.mkdirSync(path.dirname(tmpDir), { recursive: true });
+    const target = fs.mkdtempSync(path.join(path.dirname(tmpDir), 'target-'));
+    fs.symlinkSync(target, tmpDir);
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = Object.assign(
+      async () =>
+        new Response(Buffer.from('fake-image'), {
+          status: 200,
+          headers: { 'Content-Type': 'image/png' },
+        }),
+      { preconnect: () => {} },
+    );
+    try {
+      const result = await enrichMessageContent(
+        {
+          id: '2',
+          chat_id: 'main',
+          sender: 'User',
+          content: 'look',
+          sender_name: 'User',
+          timestamp: new Date().toISOString(),
+          attachments: [
+            {
+              type: 'image',
+              url: 'http://example/a.png',
+              mimetype: 'image/png',
+              filename: 'a.png',
+            },
+          ],
+        },
+        { saveDir: tmpDir, containerPrefix: '/workspace/ipc/uploads' },
+      );
+      expect(fs.readdirSync(target)).toEqual([]);
+      expect(result.forAgent).toContain('look');
+      expect(result.forAgent).not.toContain('/workspace/ipc/uploads/');
     } finally {
       globalThis.fetch = originalFetch;
     }

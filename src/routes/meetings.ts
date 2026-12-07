@@ -33,8 +33,8 @@ import {
   mergeMeetingTranscripts,
   sanitizeMeetingTranscriptChunk,
 } from '../lib/meeting-transcript.js';
-import { getTranscriber } from '../modules/whisper/index.js';
-import { WHISPER_LANGUAGE, WHISPER_PROMPT } from '../modules/whisper/config.js';
+import { getTranscriber } from '../lib/transcription.js';
+import { WHISPER_LANGUAGE, WHISPER_PROMPT } from '../lib/whisper-config.js';
 import { MEETING_LANGUAGES } from '../config.js';
 import {
   getMeetingLanguage,
@@ -43,6 +43,7 @@ import {
 import type { RecordingSession } from '../lib/meeting-recordings.js';
 import {
   getDefaultRuntimeSelection,
+  resolveUserRuntimeDefaults,
   isDirectRuntime,
   resolveAgentReference,
   resolveRuntimeSelection,
@@ -71,9 +72,9 @@ import {
   broadcastWithAccess,
   type UserAccess,
   type WsEvent,
-} from '../modules/objectives/ws-events.js';
+} from '../ws-events.js';
 import { getGroupByFolder } from '../state-manager.js';
-import { getConversation } from '../db.js';
+import { getConversation, getUserRuntimeDefaults } from '../db.js';
 import { canReceiveRecordingTranscript } from '../modules/knowledge/db-kb.js';
 import { logger } from '../logger.js';
 import { isRecord } from '../lib/type-guards.js';
@@ -411,9 +412,18 @@ router.post('/projects/:pid/meetings/record', async (req: any, res) => {
       .status(404)
       .json({ error: 'Conversation not found in this project' });
   }
+  const userId =
+    req.authUser?.id ??
+    conv.lastTriggeredByUserId ??
+    conv.ownerUserId ??
+    group.user_id;
+  const userDefaults = resolveUserRuntimeDefaults(
+    userId ? await getUserRuntimeDefaults(userId) : null,
+  ).usable;
   const selection =
     conv.runtimeSelection ||
     group.settings?.chatRuntimeSelection ||
+    userDefaults.chat ||
     getDefaultRuntimeSelection('chat');
   const resolvedConfig = resolveRuntimeSelection(selection);
   const listenAgentId =

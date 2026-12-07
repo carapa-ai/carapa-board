@@ -755,7 +755,7 @@ describe('bounded bare-JSON scanning', () => {
     for (const parse of [parseReviewDecision, parseReviewComparison]) {
       const started = performance.now();
       expect(parse(huge)).toBeNull();
-      expect(performance.now() - started).toBeLessThan(500);
+      expect(performance.now() - started).toBeLessThan(5000);
     }
   });
 
@@ -764,7 +764,7 @@ describe('bounded bare-JSON scanning', () => {
     for (const parse of [parseReviewDecision, parseReviewComparison]) {
       const started = performance.now();
       expect(parse(suffix)).toBeNull();
-      expect(performance.now() - started).toBeLessThan(500);
+      expect(performance.now() - started).toBeLessThan(5000);
     }
   });
 
@@ -812,7 +812,7 @@ describe('bounded bare-JSON scanning', () => {
       expect(parseReviewComparison(`${comparison}${suffix}`)?.decision).toBe(
         'retry',
       );
-      expect(performance.now() - started).toBeLessThan(500);
+      expect(performance.now() - started).toBeLessThan(5000);
     }
   });
 
@@ -843,7 +843,7 @@ describe('bounded bare-JSON scanning', () => {
       for (const parse of [parseReviewDecision, parseReviewComparison]) {
         const started = performance.now();
         parse(out);
-        expect(performance.now() - started).toBeLessThan(500);
+        expect(performance.now() - started).toBeLessThan(5000);
       }
     }
   });

@@ -27,6 +27,17 @@ vi.mock('@/hooks/use-knowledge', () => {
   };
 });
 vi.mock('@/hooks/use-projects', () => ({ useProjects: () => ({ data: [] }) }));
+// KnowledgeHub reads its kb/doc selection from the route search params; outside
+// a router the hooks fall back to an empty search and a no-op navigate.
+vi.mock('@tanstack/react-router', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('@tanstack/react-router')>();
+  return {
+    ...actual,
+    useSearch: () => ({}),
+    useNavigate: () => vi.fn(),
+  };
+});
 vi.mock('@/hooks/use-media-query', () => ({ useMediaQuery: () => false }));
 vi.mock('./knowledge-documents', () => ({ KnowledgeDocuments: () => null }));
 vi.mock('@/components/share-dialog', () => ({ ShareDialog: () => null }));
@@ -34,11 +45,17 @@ vi.mock('@/components/layout/page-header', () => ({
   PageHeader: () => null,
 }));
 
-function query(overrides: Record<string, unknown>) {
+function query(overrides: Record<string, unknown> = {}) {
+  const isError = overrides.isError === true;
   useKnowledgeBases.mockReturnValue({
     data: undefined,
-    isLoading: false,
-    isError: false,
+    isEnabled: true,
+    fetchStatus: 'idle',
+    error: isError ? new Error('Failed to load knowledge bases') : null,
+    errorUpdatedAt: isError ? 1 : 0,
+    status: isError ? 'error' : 'data' in overrides ? 'success' : 'pending',
+    isLoading: !isError && !('data' in overrides),
+    isError,
     refetch,
     ...overrides,
   });

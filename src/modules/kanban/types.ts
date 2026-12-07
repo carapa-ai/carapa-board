@@ -2,6 +2,7 @@
 
 import type { RuntimeSelection } from '../../lib/chat-agents.js';
 import type { ModelTier } from '../../lib/model-router.js';
+import type { QuestionAnswerMetadata } from '../../lib/question-answers.js';
 import type { TaskPhase } from './task-phase.js';
 
 export type StageType = 'queue' | 'active' | 'testing' | 'done' | 'review';
@@ -31,6 +32,7 @@ export interface StageDefinition {
 }
 
 type StageEntryEventState =
+  | 'awaiting_objective'
   | 'pending'
   | 'claimed'
   | 'running'
@@ -162,6 +164,8 @@ export interface TaskMessage {
     | 'steering_delivery'
     | 'stage_handoff_request'
     | 'stage_handoff_delivery';
+  /** Structured answers when this user message answers a question form. */
+  questionAnswer?: QuestionAnswerMetadata;
   /** Marks the canonical user message as a task-run steering prompt. */
   steering?: boolean;
   /** Durable delivery state derived from append-only steering receipts. */
@@ -206,6 +210,12 @@ export interface Task {
   branch_name?: string | null; // the git branch where this task was implemented
   worktree_path?: string | null; // host-side worktree path (set when using git worktree mode)
   merge_commit?: string | null; // SHA of the merge commit on the default branch (set after deploy merge, when branch_name is cleared)
+  /**
+   * ISO timestamp of the merge failure that parked this card in the initial
+   * stage waiting for its branch to be merged into the default branch. Cleared
+   * by any status change that does not itself park the card for a merge.
+   */
+  merge_pending_at?: string | null;
   sandbox_instance?: string; // sandbox container instance assigned during execution
   /**
    * Per-task override: stage IDs to skip during auto-advance. null = no

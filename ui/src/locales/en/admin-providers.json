@@ -1,0 +1,170 @@
+{
+  "page": {
+    "title": "Provider accounts",
+    "subtitle": "Sign in once. Credentials stay outside agent sandboxes.",
+    "adminRequired": "Admin access required.",
+    "intro": "You approve sign-in on the provider’s website, or paste an API key that CarapaBox checks with the provider. CarapaBox stores the credentials and the relay refreshes them independently of Board. Existing working credentials remain active until a new login succeeds.",
+    "loading": "Loading provider accounts…",
+    "tabInference": "Inference providers",
+    "tabCode": "Code hosting",
+    "automaticDefaults": "Some default models were chosen automatically because their provider is not connected.",
+    "reviewDefaults": "Review default models"
+  },
+  "providerSuffix": {
+    "key": "key",
+    "token": "token"
+  },
+  "keyHelp": {
+    "mistral-vibe": "Mistral console → Code → Vibe CLI. Billed to the plan’s Vibe Code allowance.",
+    "mistral-eu": "Mistral console → API keys. Billed to the API allowance.",
+    "openrouter": "openrouter.ai → Keys. Spends prepaid credits.",
+    "anthropic-api": "Claude Console → API keys. Billed as API usage, not the subscription.",
+    "anthropic-admin": "Claude Console → Admin keys. Used only to show the API spend; agents never receive it.",
+    "openai": "platform.openai.com → API keys. Billed as OpenAI API usage.",
+    "google": "Google AI Studio → API keys. Serves the relay’s /google route.",
+    "nvidia": "build.nvidia.com → API key (nvapi-…). Serves the /nvidia route.",
+    "jev": "Typesafe console → API key. Serves the relay’s /jev route.",
+    "gitlab": "GitLab → Preferences → Access tokens (read_api). Agents use it through the relay’s /gitlab route; CarapaBox also imports the project’s issues with it.",
+    "github": "GitHub → Settings → Developer settings → Personal access tokens (fine-grained: Issues and Contents read-only). Agents use it through the relay’s /github route; CarapaBox also imports the project’s issues with it."
+  },
+  "states": {
+    "connected": "Connected",
+    "refreshPending": "Waiting for relay refresh",
+    "loginRequired": "Login required",
+    "starting": "Starting login…",
+    "waiting": "Waiting for your approval",
+    "authorizing": "Completing login…",
+    "failed": "Login failed — cancel and retry",
+    "expired": "Login expired — cancel and retry",
+    "keyRequired": "Key required"
+  },
+  "connect": {
+    "title": "Connect an account",
+    "provider": "Provider",
+    "accountLabel": "Account label",
+    "accountLabelPlaceholder": "My subscription",
+    "useFor": "Use for",
+    "scopeShared": "Shared default",
+    "isolationStrict": "strict isolation",
+    "isolationClient": "client-specific credentials",
+    "helpKey": "Saving a key replaces this provider’s key for the selected scope.",
+    "helpLogin": "Connecting adds an account; use Reconnect on an account to sign it in again. Several accounts of one provider for the same scope share the work: a conversation stays on one account, new conversations use the account whose usage resets soonest, and a conversation moves to another account only when its own reaches 100%.",
+    "helpRoutes": "Explicit client routes take precedence over shared defaults. Full isolation also requires a strict relay client and separate sandbox mounts.",
+    "accessToken": "Access token",
+    "apiKey": "API key",
+    "keyExpiresOn": "Key expires on (optional)",
+    "hostLabel": "{{name}} URL",
+    "workspaceId": "Workspace ID (if the key is not scoped to one)",
+    "antigravityHint": "Antigravity agents must use the relay’s /antigravity endpoint with a dummy API key. After Google sign-in, the browser lands on an antigravity.google page; paste that page’s full address below to complete login.",
+    "checkingKey": "Checking key…",
+    "starting": "Starting…",
+    "saveKey": "Save key",
+    "connect": "Connect",
+    "keySaved": "Key checked and saved"
+  },
+  "harnessMissing": {
+    "title": "The {{harness}} CLI is not installed in the sandbox, so this sign-in cannot start.",
+    "command": ". ~/.carapa/install.env && python3 \"$STACKS_DIR/carapa-bot/harness.py\" install {{harness}}",
+    "otherSetup": "On other setups, run <code>harness.py install {{harness}}</code> in the carapa-bot stack directory.",
+    "copy": "Copy command",
+    "copied": "Command copied",
+    "copyFailed": "Copy failed",
+    "checkAgain": "Check again"
+  },
+  "accounts": {
+    "title": "Managed accounts",
+    "empty": "No managed accounts yet. Existing manually configured relay credentials are unchanged.",
+    "capacity": "capacity {{value}}",
+    "serviceIntegration": "Service integration",
+    "projectScope": "Project {{stack}}/{{instance}}",
+    "moveUp": "Move {{label}} up",
+    "moveDown": "Move {{label}} down",
+    "projectManaged": "Managed in Project settings → Integrations",
+    "reconnect": "Reconnect",
+    "continueLogin": "Continue login",
+    "usageKey": "Usage key · {{label}} · read-only admin key for API spend"
+  },
+  "edit": {
+    "label": "Label",
+    "tier": "Tier",
+    "tierPlaceholder": "e.g. Max 20x",
+    "capacity": "Capacity",
+    "capacityPlaceholder": "Unknown",
+    "reportedByProvider": "Reported by the provider",
+    "capacityHint": "Capacity is a relative estimate, not a quota: Claude Max 20x ≈ 1000, Claude Pro ≈ 100, free tier ≈ 1. Clear a field to remove its value.",
+    "removeAccount": "Remove account",
+    "removing": "Removing…",
+    "saving": "Saving…",
+    "removed": "Account removed",
+    "removeConfirm": {
+      "message": "Its saved sign-in or key is deleted from this installation. Agents stop using it; another account of the same provider takes over if there is one. The account itself is not closed at the provider.",
+      "title": "Remove account “{{label}}”?"
+    }
+  },
+  "badge": {
+    "keyRejected": "Key rejected",
+    "expired": "Expired",
+    "expiresToday": "Expires today",
+    "expiresIn_one": "Expires in {{count}} day",
+    "expiresIn_other": "Expires in {{count}} days",
+    "tooltipExpired": "Expired {{date}} UTC",
+    "tooltipExpires": "Expires {{date}} UTC",
+    "sourceProvider": "reported by the provider",
+    "sourceManual": "set manually",
+    "lastChecked": "Last checked {{when}}"
+  },
+  "usage": {
+    "loading": "Loading usage…",
+    "unavailable": "Usage unavailable: {{error}}",
+    "limitResets_one": "{{count}} limit reset available",
+    "limitResets_other": "{{count}} limit resets available",
+    "resetExpires_one": "expires {{date}}",
+    "resetExpires_other": "first expires {{date}}",
+    "used": "{{label}} · {{percent}}% used",
+    "capacityLeft": "≈ {{remaining}} of {{capacity}} left",
+    "barLabel": "{{label}} usage",
+    "resetsInMinutes": "resets in {{minutes}}m",
+    "resetsInHours": "resets in {{hours}}h {{minutes}}m",
+    "resetsInDays": "resets in {{days}}d"
+  },
+  "credits": {
+    "prepaid": "Prepaid credits",
+    "prepaidFile": "Prepaid credits · key from the relay’s secret file",
+    "left": "{{amount}} left",
+    "usedOf": "{{used}} used of {{total}}",
+    "noReset": "no reset",
+    "barLabel": "OpenRouter credits used",
+    "modelPrices": "Model prices ({{number}}) · per million tokens",
+    "free": "free",
+    "price": "{{input}} in · {{output}} out"
+  },
+  "spend": {
+    "inline": "Anthropic API spend",
+    "credits": "API credits · admin key from the relay’s secret file",
+    "spent": "{{amount}} spent this month",
+    "since": "Since {{date}} (UTC), whole organization · remaining balance is shown only in the Anthropic Console",
+    "byModel": "By model ({{number}})"
+  },
+  "mistral": {
+    "title": "Mistral plan",
+    "subtitle": "Monthly included usage · read from Mistral billing"
+  },
+  "login": {
+    "title": "Sign in to {{provider}}: {{label}}",
+    "stepOpen": "Click <strong>Open provider sign-in</strong>. The sign-in page opens in a new tab.",
+    "stepApprove": "Sign in there and approve access.",
+    "stepUserCode": "When the page asks for a code, enter the code below.",
+    "stepCode": "The page then shows an authorization code. Copy it, paste it into the field below, and click <strong>Complete login</strong>.",
+    "stepCallback": "After you sign in, the browser opens a page whose address starts with <code>https://antigravity.google/oauth-callback</code>. Copy the whole address from the address bar, paste it into the field below, and click <strong>Complete login</strong>.",
+    "stepNone": "This box updates by itself once you have approved.",
+    "expiresAt": "This login expires at {{time}}.",
+    "openSignIn": "Open provider sign-in",
+    "verificationCode": "Verification code:",
+    "callbackLabel": "Final localhost callback URL",
+    "codeLabel": "Authorization code from provider",
+    "complete": "Complete login",
+    "cancel": "Cancel login",
+    "rejected": "Login response was not accepted. Check the code or callback URL.",
+    "cancelFailed": "Unable to cancel login"
+  }
+}

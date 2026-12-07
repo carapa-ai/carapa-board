@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Dialog,
   DialogContent,
@@ -18,6 +19,7 @@ import {
   useUpdateDatasetTask,
 } from '@/hooks/use-dataset-tasks';
 import { RuntimePicker } from '@/components/chat/runtime-picker';
+import { useRuntimePickerLabels } from '@/components/board/runtime-picker-labels';
 import { RuntimeStageScope } from '@/components/board/runtime-stage-scope';
 import { RuntimeCatalogLoadState } from '@/components/chat/runtime-catalog-load-state';
 import { fetchRuntimeCatalog } from '@/lib/api';
@@ -34,6 +36,8 @@ interface EditDatasetTaskDialogProps {
 export function EditDatasetTaskDialog({
   project_id,
 }: EditDatasetTaskDialogProps) {
+  const { t } = useTranslation('board-automations');
+  const runtimePickerLabels = useRuntimePickerLabels();
   const editDatasetTaskId = useStore((s) => s.editDatasetTaskId);
   const setEditDatasetTaskId = useStore((s) => s.setEditDatasetTaskId);
   const { data: datasetTasks } = useDatasetTasks(project_id);
@@ -101,12 +105,12 @@ export function EditDatasetTaskDialog({
       parseError: error,
     });
     if (!datasetText.trim()) {
-      return fail('Dataset must be a non-empty JSON array');
+      return fail(t('dataset.errors.notArray'));
     }
     try {
       const parsed = JSON.parse(datasetText);
       if (!Array.isArray(parsed) || parsed.length === 0) {
-        return fail('Dataset must be a non-empty JSON array');
+        return fail(t('dataset.errors.notArray'));
       }
       if (
         parsed.some(
@@ -114,7 +118,7 @@ export function EditDatasetTaskDialog({
             typeof row !== 'object' || row === null || Array.isArray(row),
         )
       ) {
-        return fail('Each row must be a JSON object');
+        return fail(t('dataset.errors.notObject'));
       }
       const cellError = findInvalidCell(parsed);
       if (cellError) return fail(cellError);
@@ -123,9 +127,9 @@ export function EditDatasetTaskDialog({
         parseError: '',
       };
     } catch {
-      return fail('Invalid JSON');
+      return fail(t('dataset.errors.invalidJson'));
     }
-  }, [datasetText]);
+  }, [datasetText, t]);
   const datasetError = parseError || uploadError;
 
   const updateDatasetText = (text: string) => {
@@ -164,7 +168,9 @@ export function EditDatasetTaskDialog({
         const parsed = parseCsv(text);
         if ('error' in parsed) {
           setUploadError(
-            parsed.missingData ? 'CSV needs header + data' : parsed.error,
+            parsed.missingData
+              ? t('dataset.errors.csvNeedsData')
+              : parsed.error,
           );
           return;
         }
@@ -225,15 +231,15 @@ export function EditDatasetTaskDialog({
     >
       <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>Edit Dataset Task</DialogTitle>
-          <DialogDescription>
-            Modify the dataset task configuration.
-          </DialogDescription>
+          <DialogTitle>{t('dataset.edit.title')}</DialogTitle>
+          <DialogDescription>{t('dataset.edit.description')}</DialogDescription>
         </DialogHeader>
 
         <div className="space-y-4 py-2">
           <div className="space-y-2">
-            <label className="text-sm font-medium">Title</label>
+            <label className="text-sm font-medium">
+              {t('dataset.form.title')}
+            </label>
             <Input
               value={title}
               onChange={(e) => setTitle(e.target.value)}
@@ -242,7 +248,9 @@ export function EditDatasetTaskDialog({
           </div>
 
           <div className="space-y-2">
-            <label className="text-sm font-medium">Description / Prompt</label>
+            <label className="text-sm font-medium">
+              {t('dataset.form.description')}
+            </label>
             <Textarea
               value={description}
               onChange={(e) => setDescription(e.target.value)}
@@ -257,7 +265,7 @@ export function EditDatasetTaskDialog({
             {placeholdersInDescription.length > 0 && (
               <div className="flex items-center gap-1.5 flex-wrap">
                 <span className="text-xs text-muted-foreground">
-                  Placeholders:
+                  {t('dataset.form.placeholders')}
                 </span>
                 {placeholdersInDescription.map((p) => (
                   <Badge
@@ -280,12 +288,14 @@ export function EditDatasetTaskDialog({
                 className="space-y-0.5 text-xs text-orange-700 dark:text-orange-600"
               >
                 {unmatchedPlaceholders.map((p) => (
-                  <p key={p}>No dataset column named {p}</p>
+                  <p key={p}>{t('dataset.form.noColumn', { name: p })}</p>
                 ))}
                 {partialPlaceholders.map((p) => (
                   <p key={p}>
-                    Column {p} is missing in some rows; those rows keep a
-                    literal {`{{${p}}}`}
+                    {t('dataset.form.partialColumn', {
+                      name: p,
+                      token: `{{${p}}}`,
+                    })}
                   </p>
                 ))}
               </div>
@@ -294,7 +304,9 @@ export function EditDatasetTaskDialog({
 
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <label className="text-sm font-medium">Dataset</label>
+              <label className="text-sm font-medium">
+                {t('dataset.form.dataset')}
+              </label>
               <Button
                 type="button"
                 variant="ghost"
@@ -303,7 +315,7 @@ export function EditDatasetTaskDialog({
                 onClick={() => fileInputRef.current?.click()}
                 disabled={saving}
               >
-                <Upload className="size-3" /> Upload
+                <Upload className="size-3" /> {t('dataset.form.upload')}
               </Button>
               <input
                 ref={fileInputRef}
@@ -329,8 +341,11 @@ export function EditDatasetTaskDialog({
             )}
             {parsedDataset && (
               <p className="text-xs text-muted-foreground">
-                {parsedDataset.length} rows &middot; Columns:{' '}
-                {detectedColumns.join(', ')}
+                {t('dataset.form.rows', { count: parsedDataset.length })}{' '}
+                &middot;{' '}
+                {t('dataset.form.columns', {
+                  columns: detectedColumns.join(', '),
+                })}
               </p>
             )}
           </div>
@@ -347,13 +362,10 @@ export function EditDatasetTaskDialog({
               isFetching={runtimeCatalogFetching}
               onRetry={() => void refetchRuntimeCatalog()}
               dataUi="dataset-runtime-catalog"
-              errorHint={
-                runtimeSelection
-                  ? 'The current runtime override is kept and will be saved unchanged, but it can’t be shown until runtimes load.'
-                  : undefined
-              }
+              errorHint={runtimeSelection ? t('runtimeKeptHint') : undefined}
             />
             <RuntimePicker
+              {...runtimePickerLabels}
               projectId={project_id}
               catalog={runtimeCatalog}
               value={runtimeSelection}
@@ -379,13 +391,13 @@ export function EditDatasetTaskDialog({
             onClick={() => setEditDatasetTaskId(null)}
             disabled={saving}
           >
-            Cancel
+            {t('common:cancel')}
           </Button>
           <Button
             onClick={handleSave}
             disabled={!title.trim() || datasetInvalid || saving}
           >
-            Save
+            {t('common:save')}
           </Button>
         </DialogFooter>
       </DialogContent>

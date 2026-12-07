@@ -27,6 +27,8 @@ import {
 } from './projects.js';
 import { EditableFileError } from '../lib/editable-local-file.js';
 import { resolveEffectiveSandbox } from '../sandbox/effective-settings.js';
+import { adminBypassesProject } from '../lib/project-ownership.js';
+import { getGroupDir, UnsafeGroupFolderError } from '../group-dir.js';
 import {
   createConversation,
   createUser,
@@ -176,7 +178,7 @@ describe('enforceProjectAccess agent token scoping', () => {
 });
 
 describe('enforceProjectAccess viewer read-only guard', () => {
-  const pid = 'p1';
+  const pid = 'viewer-guard-project';
   const users = {
     owner: 'viewer-guard-owner',
     editor: 'viewer-guard-editor',
@@ -309,12 +311,6 @@ describe('every project write route is viewer-guarded', () => {
   // `participation`, `handler: <guard>`, or a known gap with no guard (reason
   // prefixed with the gap marker).
   const VIEWER_WRITE_ALLOWLIST: Record<string, string> = {
-    'POST /projects/:pid/mail/send':
-      'handler: mailRole editor check (requireMailAccount)',
-    'POST /projects/:pid/mail/read-state':
-      'handler: mailRole editor check (requireMailAccount)',
-    'POST /projects/:pid/mail/move':
-      'handler: mailRole editor check (requireMailAccount)',
     'POST /projects/:pid/conversations/imports/codex': 'handler: admin only',
     'POST /projects/:pid/conversations': 'handler: explicit owner/editor check',
     'POST /projects/:pid/conversations/:cid/read': 'participation',
@@ -323,6 +319,8 @@ describe('every project write route is viewer-guarded', () => {
     'POST /projects/:pid/upload': 'participation',
     'POST /projects/:pid/messages': 'participation',
     'POST /projects/:pid/messages/codex-answer': 'participation',
+    'POST /projects/:pid/conversations/:cid/tool-calls/:toolId/mcp-app/tool-call':
+      'handler: userMayPostInConversation (the access chat messages need)',
     'POST /projects/:pid/conversations/:cid/messages/:messageId/speech':
       'participation',
     'DELETE /projects/:pid/conversations/:cid/persona-live-mode/watcher':
@@ -331,6 +329,10 @@ describe('every project write route is viewer-guarded', () => {
       'participation',
     'POST /projects/:pid/conversations/:cid/persona-live-mode/items/:itemId/started':
       'participation',
+    'PUT /projects/:pid/conversations/:cid/prompt-bookmarks/:messageId':
+      'participation: a personal preference, changes no project data',
+    'DELETE /projects/:pid/conversations/:cid/prompt-bookmarks/:messageId':
+      'participation: a personal preference, changes no project data',
     'PUT /projects/:pid/files/favorites':
       'participation: a personal preference, changes no project data',
     'DELETE /projects/:pid/files/favorites':
@@ -478,7 +480,7 @@ describe('every project write route is viewer-guarded', () => {
   const writeRoutes = (() => {
     const found = new Set<string>();
     for (const router of [
-      projectsRouter, // + mail, tasks, conversations, shares, export, ai-users, cronjobs, datasets, memories, meetings, proposals
+      projectsRouter, // + tasks, conversations, shares, export, ai-users, cronjobs, datasets, memories, meetings, proposals
       preferencesRouter,
       usersRouter,
       activeRunsRouter,
@@ -1449,6 +1451,129 @@ describe('reserved collection-route folders over HTTP', () => {
     },
   );
 
+  test.each(['1', 'run'])(
+    'agent credential cannot confirm a nested repository remote (%s)',
+    async (kind) => {
+      const stored = () =>
+        Object.values(registeredGroups).find(
+          (g) => g.folder === 'agent-project',
+        )!;
+      const res = await call(
+        undefined,
+        'POST',
+        '/projects/agent-project/git/confirm-remote',
+        {
+          repository: 'plugins/demo',
+          remote: 'origin',
+          url: 'https://example.test/demo.git',
+        },
+        { 'x-test-token': kind },
+      );
+      expect(res.status).toBe(403);
+      expect(
+        stored().settings?.confirmedNestedRepositoryRemotes,
+      ).toBeUndefined();
+    },
+  );
+
+  test('a viewer cannot confirm a nested repository remote', async () => {
+    const res = await call(
+      users.viewer,
+      'POST',
+      `/projects/${tag}-viewed/git/confirm-remote`,
+      {
+        repository: 'plugins/demo',
+        remote: 'origin',
+        url: 'https://example.test/demo.git',
+      },
+    );
+    expect(res.status).toBe(403);
+    expect(
+      Object.values(registeredGroups).find((g) => g.folder === `${tag}-viewed`)
+        ?.settings?.confirmedNestedRepositoryRemotes,
+    ).toBeUndefined();
+  });
+
+  test.each(['1', 'run'])(
+    'agent credential cannot confirm a remote of the project itself, repository "." (%s)',
+    async (kind) => {
+      const stored = () =>
+        Object.values(registeredGroups).find(
+          (g) => g.folder === 'agent-project',
+        )!;
+      const res = await call(
+        undefined,
+        'POST',
+        '/projects/agent-project/git/confirm-remote',
+        {
+          repository: '.',
+          remote: 'Mycode',
+          url: 'git@client.test:repo.git',
+        },
+        { 'x-test-token': kind },
+      );
+      expect(res.status).toBe(403);
+      expect(
+        stored().settings?.confirmedNestedRepositoryRemotes,
+      ).toBeUndefined();
+    },
+  );
+
+  test('a viewer cannot confirm a remote of the project itself, repository "."', async () => {
+    const res = await call(
+      users.viewer,
+      'POST',
+      `/projects/${tag}-viewed/git/confirm-remote`,
+      {
+        repository: '.',
+        remote: 'Mycode',
+        url: 'git@client.test:repo.git',
+      },
+    );
+    expect(res.status).toBe(403);
+    expect(
+      Object.values(registeredGroups).find((g) => g.folder === `${tag}-viewed`)
+        ?.settings?.confirmedNestedRepositoryRemotes,
+    ).toBeUndefined();
+  });
+
+  test.each(['1', 'run'])(
+    'agent credential cannot promote the release branch (%s)',
+    async (kind) => {
+      const res = await call(
+        undefined,
+        'POST',
+        '/projects/agent-project/git/promote',
+        { expectedSourceSha: 'a'.repeat(40) },
+        { 'x-test-token': kind },
+      );
+      expect(res.status).toBe(403);
+    },
+  );
+
+  test('a user without project write access cannot promote the release branch', async () => {
+    const res = await call(
+      users.viewer,
+      'POST',
+      `/projects/${tag}-viewed/git/promote`,
+      { expectedSourceSha: 'a'.repeat(40) },
+    );
+    expect(res.status).toBe(403);
+    // The promote route itself must exist (on the base commit this answers
+    // 404): a caller with project write access reaches it and, with no
+    // release branch configured, is refused with 400 before any git command.
+    const writer = await call(
+      users.owner,
+      'POST',
+      `/projects/${tag}-viewed/git/promote`,
+      { expectedSourceSha: 'a'.repeat(40) },
+    );
+    expect(writer.status).toBe(400);
+    expect(((await writer.json()) as { error?: string }).error).toBe(
+      'No release branch configured for this project',
+    );
+  });
+
   test('an admin cannot hand a conversation off into a foreign personal main', async () => {
     const conversation = await createConversation(`${tag}-plain`, {
       ownerUserId: users.admin,
@@ -1581,6 +1706,30 @@ describe('reserved collection-route folders over HTTP', () => {
     expect(await write.json()).toEqual({
       error: 'Viewers have read-only access to this project',
     });
+  });
+
+  test('a traversal-shaped folder parameter gets no admin bypass', async () => {
+    // Express decodes %2F inside the :pid param, so this arrives as one
+    // parameter value `x/../y`: an unregistered folder, which must be
+    // refused (no admin bypass) before any handler or filesystem use.
+    const traversal = `${tag}-open/../${tag}-main`;
+    expect(
+      (
+        await call(
+          users.admin,
+          'GET',
+          `/projects/${encodeURIComponent(traversal)}/tasks`,
+        )
+      ).status,
+    ).toBe(403);
+    expect(
+      adminBypassesProject({ id: users.admin, role: 'admin' }, traversal),
+    ).toBe(false);
+    expect(() => getGroupDir(traversal)).toThrow(UnsafeGroupFolderError);
+    // A registered folder the admin may reach still works.
+    expect(
+      (await call(users.admin, 'GET', `/projects/${tag}-open/tasks`)).status,
+    ).toBe(200);
   });
 
   test('the member list passes the project guard for admins and owners only', async () => {
@@ -1903,6 +2052,43 @@ describe('reserved collection-route folders over HTTP', () => {
       { repositoryUrl: '/home/user/projects/repo' },
     ])('accepts %j', async (settings) => {
       const res = await patchSettings(settings);
+      expect(res.status).toBe(200);
+    });
+
+    test('rejects a release branch equal to the default branch, whichever key the request changes', async () => {
+      // Stored state: defaultBranch develop, releaseBranch main.
+      let res = await patchSettings({
+        defaultBranch: 'develop',
+        releaseBranch: 'main',
+      });
+      expect(res.status).toBe(200);
+
+      // Changing the default branch onto the stored release branch.
+      res = await patchSettings({ defaultBranch: 'main' });
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { error: string }).error).toBe(
+        'releaseBranch must differ from the default branch',
+      );
+
+      // Changing the release branch onto the stored default branch.
+      res = await patchSettings({ releaseBranch: 'develop' });
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { error: string }).error).toBe(
+        'releaseBranch must differ from the default branch',
+      );
+
+      // Both keys in one request, equal.
+      res = await patchSettings({
+        defaultBranch: 'main',
+        releaseBranch: 'main',
+      });
+      expect(res.status).toBe(400);
+
+      // A valid combination saves; clear the release branch again.
+      res = await patchSettings({
+        defaultBranch: 'develop',
+        releaseBranch: '',
+      });
       expect(res.status).toBe(200);
     });
   });

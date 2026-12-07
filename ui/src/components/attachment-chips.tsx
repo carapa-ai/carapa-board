@@ -1,4 +1,5 @@
 import { X, Mic } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { ImageHoverPreview } from '@/components/image-hover-preview';
 import type { PendingAttachment } from '@/hooks/use-paste-attachments';
 
@@ -11,6 +12,7 @@ export function AttachmentChips({
   attachments,
   onRemove,
 }: AttachmentChipsProps) {
+  const { t } = useTranslation('misc');
   if (attachments.length === 0) return null;
 
   return (
@@ -42,7 +44,7 @@ export function AttachmentChips({
             )}
             {isAudio && (
               <span className="truncate text-foreground italic">
-                Audio recording
+                {t('media.audioRecording')}
               </span>
             )}
             <button
@@ -50,8 +52,14 @@ export function AttachmentChips({
               onClick={() => onRemove(i)}
               // text-white on the filled bg-red-600 keeps >= 4.5:1 in both themes.
               className="absolute -top-1.5 -right-1.5 inline-flex min-h-6 min-w-6 items-center justify-center bg-red-600 dark:bg-red-500 text-white rounded-full opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 md:focus-visible:opacity-100 transition-opacity shadow-sm z-10"
-              title="Remove"
-              aria-label={`Remove ${a.file.name || (isAudio ? 'audio recording' : 'attachment')}`}
+              title={t('media.remove')}
+              aria-label={t('media.removeNamed', {
+                name:
+                  a.file.name ||
+                  (isAudio
+                    ? t('media.audioRecordingLower')
+                    : t('media.attachment')),
+              })}
             >
               <X className="size-3" />
             </button>

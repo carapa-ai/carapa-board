@@ -216,7 +216,7 @@ router.put('/admin/boxes/:id/projects/:folder', async (req: any, res) => {
  * the key a box's forwarder signs with and the sandbox projects placed on it.
  * A forwarder may only speak for sandboxes of projects on its own box.
  */
-export async function relayForwarderPolicy(req: any, res: any): Promise<void> {
+export function authorizeRelay(req: any, res: any): boolean {
   res.setHeader('Cache-Control', 'no-store');
   // SECRETS_DIR/carapa_relay_hub_secret, falling back to the environment.
   const secret = createSecretReader()('CARAPA_RELAY_HUB_SECRET');
@@ -232,8 +232,13 @@ export async function relayForwarderPolicy(req: any, res: any): Promise<void> {
     res
       .status(secret ? 401 : 503)
       .json({ error: 'Relay lookup not authorized' });
-    return;
+    return false;
   }
+  return true;
+}
+
+export async function relayForwarderPolicy(req: any, res: any): Promise<void> {
+  if (!authorizeRelay(req, res)) return;
   const boxId = String(req.params.boxId || '');
   const key =
     boxId && boxId !== LOCAL_BOX_ID ? await getBoxForwarderKey(boxId) : null;

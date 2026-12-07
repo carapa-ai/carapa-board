@@ -1,4 +1,6 @@
 import { useMemo, useCallback, useRef, useState, useEffect } from 'react';
+import i18next from 'i18next';
+import { useTranslation } from 'react-i18next';
 import { useNavigate } from '@tanstack/react-router';
 import {
   DndContext,
@@ -38,6 +40,7 @@ import {
   ArchiveRestore,
   Target,
   History,
+  Loader2,
   MoreHorizontal,
   SlidersHorizontal,
 } from 'lucide-react';
@@ -59,8 +62,14 @@ import {
 } from '@/hooks/use-task-mutations';
 import { useAttributionMembers } from '@/hooks/use-attribution-members';
 import { useProjects } from '@/hooks/use-projects';
+import { useAuth } from '@/lib/auth';
+import { useStore } from '@/store';
 import { queryKeys } from '@/lib/query-keys';
-import { fetchObjectives, fetchReferencedObjectives } from '@/lib/api';
+import {
+  ApiError,
+  fetchObjectives,
+  fetchReferencedObjectives,
+} from '@/lib/api';
 import { QueryErrorState } from '@/components/layout/query-error-state';
 import {
   computeInsertPlacement,
@@ -99,7 +108,13 @@ import {
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
 import { confirmAction } from '@/components/confirm-dialog';
+import {
+  PipelineSetupNotice,
+  canSeePipelineNotice,
+  lacksVerificationStages,
+} from './pipeline-setup-notice';
 import { BoardReplayPlayer, defaultReplayRange } from './board-replay';
+import { replayLabelRunsAt } from './board-replay-state';
 import {
   isDesktopViewport,
   useBoardCollapsibleExpanded,
@@ -108,8 +123,13 @@ import {
 const PAGE_SIZE = 20;
 const EMPTY_TASKS: TaskSummary[] = [];
 
-const formatTaskCount = (count: number) =>
-  `${count} task${count === 1 ? '' : 's'}`;
+function isNetworkFetchError(error: unknown): boolean {
+  if (!(error instanceof Error) || error instanceof ApiError) return false;
+  if (error instanceof TypeError) return true;
+  return /^(failed to fetch|load failed|networkerror\b)/i.test(
+    error.message.trim(),
+  );
+}
 
 /** Where a card dragged out of its column would land in another column. */
 interface CrossPreview {
@@ -159,7 +179,9 @@ export function buildKanbanAnnouncements(
     columnOf?.(String(id)) ?? taskById(id)?.status;
   const taskLabel = (id: string | number) => {
     const title = taskById(id)?.title?.trim();
-    return title ? `task "${title}"` : 'task';
+    return title
+      ? i18next.t('board:dnd.taskNamed', { title })
+      : i18next.t('board:dnd.task');
   };
   const stageTitle = (stageId: string) =>
     findStage(stages, stageId)?.title ?? stageId;
@@ -175,29 +197,39 @@ export function buildKanbanAnnouncements(
   return {
     onDragStart: ({ active }) => {
       const stage = stageOfTask(active.id);
-      return `Picked up ${taskLabel(active.id)}${
-        stage ? ` from stage ${stageTitle(stage)}` : ''
-      }.`;
+      const task = taskLabel(active.id);
+      return stage
+        ? i18next.t('board:dnd.pickedUpFrom', {
+            task,
+            stage: stageTitle(stage),
+          })
+        : i18next.t('board:dnd.pickedUp', { task });
     },
     onDragOver: ({ active, over }) => {
       const stage = overStage(over);
+      const task = taskLabel(active.id);
       return stage
-        ? `${taskLabel(active.id)} is over stage ${stage}.`
-        : `${taskLabel(active.id)} is not over a stage.`;
+        ? i18next.t('board:dnd.overStage', { task, stage })
+        : i18next.t('board:dnd.notOverStage', { task });
     },
     onDragEnd: ({ active, over }) => {
       const stage = overStage(over);
-      if (!stage) return `${taskLabel(active.id)} was dropped. No change.`;
+      const task = taskLabel(active.id);
+      if (!stage) return i18next.t('board:dnd.droppedNoChange', { task });
       const from = stageOfTask(active.id);
       return from && stageTitle(from) === stage
-        ? `${taskLabel(active.id)} dropped in stage ${stage}.`
-        : `${taskLabel(active.id)} moved to stage ${stage}.`;
+        ? i18next.t('board:dnd.droppedInStage', { task, stage })
+        : i18next.t('board:dnd.movedToStage', { task, stage });
     },
     onDragCancel: ({ active }) => {
       const stage = stageOfTask(active.id);
-      return `Drag cancelled. ${taskLabel(active.id)} returned${
-        stage ? ` to stage ${stageTitle(stage)}` : ''
-      }.`;
+      const task = taskLabel(active.id);
+      return stage
+        ? i18next.t('board:dnd.cancelledToStage', {
+            task,
+            stage: stageTitle(stage),
+          })
+        : i18next.t('board:dnd.cancelled', { task });
     },
   };
 }
@@ -295,6 +327,7 @@ const kanbanKeyboardCoordinates =
   };
 
 export function KanbanBoard({ project_id }: KanbanBoardProps) {
+  const { t, i18n } = useTranslation('board');
   const navigate = useNavigate();
   const [ownerUserId, setOwnerUserId] = useState('');
   const [triggeredByUserId, setTriggeredByUserId] = useState('');
@@ -324,6 +357,11 @@ export function KanbanBoard({ project_id }: KanbanBoardProps) {
     () => getEffectiveProjectStages(project).filter((stage) => !stage.inactive),
     [project],
   );
+  const authUser = useAuth((s) => s.user);
+  const setSettingsProjectId = useStore((s) => s.setSettingsProjectId);
+  const showPipelineNotice =
+    canSeePipelineNotice(project, authUser) &&
+    lacksVerificationStages(getEffectiveProjectStages(project));
   const qc = useQueryClient();
   const { moveTask, bulkMoveTasks } = useMoveTask(project_id);
   const { mutate: updateTask, mutateAsync: updateTaskAsync } =
@@ -384,6 +422,7 @@ export function KanbanBoard({ project_id }: KanbanBoardProps) {
     text: '',
   });
   const scrollRegionRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const bulkMovePickedRef = useRef(false);
   // Column widths derive from the scroll region itself (not the viewport) so
   // the sidebar and workspace pane are accounted for and the next column peeks.
@@ -423,6 +462,12 @@ export function KanbanBoard({ project_id }: KanbanBoardProps) {
   const [replayRuns, setReplayRuns] = useState<Map<string, BoardReplayRun>>(
     new Map(),
   );
+  // Newest run per task at the replay time with no outcome window: it only
+  // feeds the card's agent/model label, which must outlive the transient
+  // running/outcome overlay.
+  const [replayLatestRuns, setReplayLatestRuns] = useState<
+    Map<string, BoardReplayRun>
+  >(new Map());
   const [replayActiveTaskIds, setReplayActiveTaskIds] = useState<Set<string>>(
     new Set(),
   );
@@ -451,6 +496,7 @@ export function KanbanBoard({ project_id }: KanbanBoardProps) {
     ) => {
       setReplayTasks(nextTasks);
       setReplayRuns(nextRuns);
+      setReplayLatestRuns(replayLabelRunsAt(data, at));
       setReplayActiveTaskIds(
         new Set(data?.runs.map((run) => run.task_id) ?? []),
       );
@@ -493,6 +539,7 @@ export function KanbanBoard({ project_id }: KanbanBoardProps) {
     setReplayMode(false);
     setReplayTasks([]);
     setReplayRuns(new Map());
+    setReplayLatestRuns(new Map());
     setReplayActiveTaskIds(new Set());
     setReplayReviewedTaskIds(new Set());
     qc.invalidateQueries({ queryKey: queryKeys.tasks.all(project_id) });
@@ -543,10 +590,7 @@ export function KanbanBoard({ project_id }: KanbanBoardProps) {
         (e.target as HTMLElement).tagName !== 'TEXTAREA'
       ) {
         e.preventDefault();
-        const input = document.querySelector(
-          'input[placeholder="Search tasks..."]',
-        ) as HTMLInputElement;
-        input?.focus();
+        searchInputRef.current?.focus();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -761,23 +805,23 @@ export function KanbanBoard({ project_id }: KanbanBoardProps) {
       bulkMoveTasks(ids, targetStatus);
       const stageTitle = findStage(stages, targetStatus)?.title ?? targetStatus;
       finishBulkAction(
-        `Requested move of ${formatTaskCount(ids.length)} to ${stageTitle}`,
+        t('bulk.announce.move', { count: ids.length, stage: stageTitle }),
       );
     },
-    [selectedIds, bulkMoveTasks, stages, finishBulkAction],
+    [selectedIds, bulkMoveTasks, stages, finishBulkAction, t],
   );
 
   const handleBulkExecute = useCallback(() => {
     const ids = Array.from(selectedIds);
     bulkExecute(ids);
-    finishBulkAction(`Requested start of ${formatTaskCount(ids.length)}`);
-  }, [selectedIds, bulkExecute, finishBulkAction]);
+    finishBulkAction(t('bulk.announce.start', { count: ids.length }));
+  }, [selectedIds, bulkExecute, finishBulkAction, t]);
 
   const handleBulkStop = useCallback(() => {
     const ids = Array.from(selectedIds);
     bulkStop(ids);
-    finishBulkAction(`Requested stop of ${formatTaskCount(ids.length)}`);
-  }, [selectedIds, bulkStop, finishBulkAction]);
+    finishBulkAction(t('bulk.announce.stop', { count: ids.length }));
+  }, [selectedIds, bulkStop, finishBulkAction, t]);
 
   // Start over only applies to cards resting in a queue stage (e.g. Failed).
   const selectedQueueTasks = useMemo(
@@ -795,16 +839,18 @@ export function KanbanBoard({ project_id }: KanbanBoardProps) {
     if (queueTasks.length === 0) return;
     const skippedCount = selectedIds.size - queueTasks.length;
     const targetTitle =
-      getActiveStage(stages)?.title ?? 'the first active stage';
+      getActiveStage(stages)?.title ?? t('bulk.startOver.firstActiveStage');
     const skipNote =
       skippedCount > 0
-        ? ` ${skippedCount} selected card${skippedCount === 1 ? ' is' : 's are'} not in a queue stage and will be skipped.`
+        ? t('bulk.startOver.skipNote', { count: skippedCount })
         : '';
     const confirmed = await confirmAction(
-      `Each card's worktree, branch and chat history will be discarded, and the cards move to ${targetTitle}.${skipNote}`,
+      t('bulk.startOver.confirmMessage', { stage: targetTitle, skipNote }),
       {
-        title: `Start over ${queueTasks.length} card${queueTasks.length === 1 ? '' : 's'}?`,
-        confirmLabel: 'Start over',
+        title: t('bulk.startOver.confirmTitle', { count: queueTasks.length }),
+        confirmLabel: t('bulk.startOver.label'),
+        cancelLabel: t('common:cancel'),
+        closeLabel: t('common:close'),
         destructive: true,
       },
     );
@@ -814,7 +860,7 @@ export function KanbanBoard({ project_id }: KanbanBoardProps) {
       titles: Object.fromEntries(queueTasks.map((t) => [t.id, t.title])),
     });
     finishBulkAction(
-      `Requested start over of ${formatTaskCount(queueTasks.length)}`,
+      t('bulk.announce.startOver', { count: queueTasks.length }),
     );
   }, [
     selectedQueueTasks,
@@ -822,6 +868,7 @@ export function KanbanBoard({ project_id }: KanbanBoardProps) {
     stages,
     bulkStartOver,
     finishBulkAction,
+    t,
   ]);
 
   const handleClearSelection = useCallback(() => {
@@ -832,31 +879,38 @@ export function KanbanBoard({ project_id }: KanbanBoardProps) {
     const ids = Array.from(selectedIds);
     const count = ids.length;
     const runningCount = tasks.filter(
-      (t) => selectedIds.has(t.id) && t.running,
+      (task) => selectedIds.has(task.id) && task.running,
     ).length;
     const stopNote =
       runningCount > 0
-        ? ` ${runningCount} running task${runningCount === 1 ? '' : 's'} will be stopped first.`
+        ? t('bulk.delete.stopNote', { count: runningCount })
         : '';
-    const confirmed = await confirmAction(`This cannot be undone.${stopNote}`, {
-      title: `Delete ${count} selected item${count !== 1 ? 's' : ''}?`,
-      confirmLabel: 'Delete',
-      destructive: true,
-    });
+    const confirmed = await confirmAction(
+      t('bulk.delete.confirmMessage', { stopNote }),
+      {
+        title: t('bulk.delete.confirmTitle', { count }),
+        confirmLabel: t('common:delete'),
+        cancelLabel: t('common:cancel'),
+        closeLabel: t('common:close'),
+        destructive: true,
+      },
+    );
     if (!confirmed) return;
     bulkDeleteTasks(ids);
-    finishBulkAction(`Requested delete of ${formatTaskCount(count)}`);
-  }, [selectedIds, tasks, bulkDeleteTasks, finishBulkAction]);
+    finishBulkAction(t('bulk.announce.delete', { count }));
+  }, [selectedIds, tasks, bulkDeleteTasks, finishBulkAction, t]);
 
   const handleBulkArchive = useCallback(
     (archived: boolean) => {
       const ids = Array.from(selectedIds);
       bulkUpdate({ ids, archived });
       finishBulkAction(
-        `Requested ${archived ? 'archive' : 'restore'} of ${formatTaskCount(ids.length)}`,
+        t(archived ? 'bulk.announce.archive' : 'bulk.announce.restore', {
+          count: ids.length,
+        }),
       );
     },
-    [selectedIds, bulkUpdate, finishBulkAction],
+    [selectedIds, bulkUpdate, finishBulkAction, t],
   );
 
   const handleStartReplay = useCallback(() => {
@@ -877,19 +931,24 @@ export function KanbanBoard({ project_id }: KanbanBoardProps) {
       .map((f) => f.id);
 
     if (doneTaskIds.length === 0) {
-      toast.info('No non-archived completed tasks found.');
+      toast.info(t('cleanBoard.noneFound'));
       return;
     }
 
     const count = doneTaskIds.length;
     const confirmed = await confirmAction(
-      `${count} completed task${count === 1 ? '' : 's'} will be archived. You can bring them back with Show Archived.`,
-      { title: 'Clean board?', confirmLabel: 'Archive' },
+      t('cleanBoard.confirmMessage', { count }),
+      {
+        title: t('cleanBoard.confirmTitle'),
+        confirmLabel: t('bulk.archive'),
+        cancelLabel: t('common:cancel'),
+        closeLabel: t('common:close'),
+      },
     );
     if (!confirmed) return;
 
     bulkUpdate({ ids: doneTaskIds, archived: true });
-  }, [tasks, stages, bulkUpdate]);
+  }, [tasks, stages, bulkUpdate, t]);
 
   const handleDragStart = useCallback((event: DragStartEvent) => {
     const task = event.active.data.current?.task as Task | undefined;
@@ -1272,19 +1331,35 @@ export function KanbanBoard({ project_id }: KanbanBoardProps) {
   if (liveTasksQuery.isLoading) {
     return (
       <div className="flex-1 flex items-center justify-center text-muted-foreground">
-        Loading tasks...
+        {t('loadingTasks')}
       </div>
     );
   }
 
   if (liveTasksQuery.data === undefined && liveTasksQuery.isError) {
+    const isEnglish = (i18n.resolvedLanguage ?? i18n.language)
+      .toLowerCase()
+      .startsWith('en');
+    const displayError =
+      !isEnglish && isNetworkFetchError(liveTasksQuery.error)
+        ? new Error(t('connectionError'))
+        : liveTasksQuery.error instanceof Error
+          ? liveTasksQuery.error
+          : new Error(t('unknownError'));
     return (
-      <QueryErrorState
-        title="Could not load tasks"
-        error={liveTasksQuery.error}
-        onRetry={() => void liveTasksQuery.refetch()}
-        isRetrying={liveTasksQuery.isFetching}
-      />
+      <QueryErrorState title={t('loadTasksError')} error={displayError}>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => void liveTasksQuery.refetch()}
+          disabled={liveTasksQuery.isFetching}
+        >
+          {liveTasksQuery.isFetching && (
+            <Loader2 className="animate-spin" aria-hidden />
+          )}
+          {t('common:retry')}
+        </Button>
+      </QueryErrorState>
     );
   }
 
@@ -1315,7 +1390,9 @@ export function KanbanBoard({ project_id }: KanbanBoardProps) {
                 )}
                 <Clock className="size-3" />
                 <span>
-                  Automations ({cronjobs.length + datasetTasks.length})
+                  {t('sections.automations', {
+                    count: cronjobs.length + datasetTasks.length,
+                  })}
                 </span>
               </button>
               {automationsExpanded && (
@@ -1376,8 +1453,10 @@ export function KanbanBoard({ project_id }: KanbanBoardProps) {
                 )}
                 <Archive className="size-3" />
                 <span>
-                  Archived (
-                  {archivedCronjobs.length + archivedDatasetTasks.length})
+                  {t('sections.archived', {
+                    count:
+                      archivedCronjobs.length + archivedDatasetTasks.length,
+                  })}
                 </span>
               </button>
               {archivedAutomationsExpanded && (
@@ -1438,7 +1517,9 @@ export function KanbanBoard({ project_id }: KanbanBoardProps) {
               <ChevronRight className="size-3" />
             )}
             <CalendarClock className="size-3" />
-            <span>Scheduled Tasks ({scheduledTasks.length})</span>
+            <span>
+              {t('sections.scheduledTasks', { count: scheduledTasks.length })}
+            </span>
           </button>
           {scheduledTasksExpanded && (
             <div
@@ -1465,14 +1546,14 @@ export function KanbanBoard({ project_id }: KanbanBoardProps) {
           className="flex items-center gap-2 px-4 pt-3 pb-0 text-xs text-muted-foreground flex-shrink-0"
         >
           <Target className="size-3" />
-          <span>Couldn&apos;t load objectives</span>
+          <span>{t('sections.objectivesLoadError')}</span>
           <Button
             variant="outline"
             size="sm"
             className="h-6 px-2 text-xs"
             onClick={() => void refetchObjectives()}
           >
-            Retry
+            {t('common:retry')}
           </Button>
         </div>
       )}
@@ -1490,7 +1571,9 @@ export function KanbanBoard({ project_id }: KanbanBoardProps) {
               <ChevronRight className="size-3" />
             )}
             <Target className="size-3" />
-            <span>Objectives ({objectives.length})</span>
+            <span>
+              {t('sections.objectives', { count: objectives.length })}
+            </span>
           </button>
           {objectivesExpanded && (
             <div className="flex gap-2 overflow-x-auto pb-2 no-scrollbar">
@@ -1532,7 +1615,9 @@ export function KanbanBoard({ project_id }: KanbanBoardProps) {
       )}
       <div className="px-4 py-2 flex items-center gap-2 sm:gap-3 flex-wrap flex-shrink-0">
         <SearchInput
-          placeholder="Search tasks..."
+          ref={searchInputRef}
+          placeholder={t('search.placeholder')}
+          clearLabel={t('search.clear')}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           onClear={() => setSearch('')}
@@ -1543,11 +1628,11 @@ export function KanbanBoard({ project_id }: KanbanBoardProps) {
           variant={showMobileFilters ? 'secondary' : 'outline'}
           size="icon"
           className="relative size-9 sm:hidden"
-          title="Filter by owner, triggerer, or objective"
+          title={t('filters.toggleTitle')}
           aria-label={
             ownerUserId || triggeredByUserId || selectedObjective
-              ? 'Filters (active)'
-              : 'Filters'
+              ? t('filters.active')
+              : t('filters.label')
           }
           aria-expanded={showMobileFilters}
           disabled={!!(ownerUserId || triggeredByUserId || selectedObjective)}
@@ -1566,7 +1651,7 @@ export function KanbanBoard({ project_id }: KanbanBoardProps) {
             <Select
               data-ui="task-owner-filter"
               data-project-id={project_id}
-              aria-label="Owner"
+              aria-label={t('filters.owner')}
               className={cn(
                 'min-w-0 max-sm:order-last max-sm:flex-1 max-sm:basis-[calc(50%-0.25rem)]',
                 !showMobileFilters && 'max-sm:hidden',
@@ -1574,7 +1659,7 @@ export function KanbanBoard({ project_id }: KanbanBoardProps) {
               value={ownerUserId}
               onValueChange={(nextValue) => setOwnerUserId(nextValue)}
             >
-              <SelectItem value="">All owners</SelectItem>
+              <SelectItem value="">{t('filters.allOwners')}</SelectItem>
               {attributionMembers.map((member) => (
                 <SelectItem key={member.user_id} value={member.user_id}>
                   {member.username}
@@ -1584,7 +1669,7 @@ export function KanbanBoard({ project_id }: KanbanBoardProps) {
             <Select
               data-ui="task-trigger-filter"
               data-project-id={project_id}
-              aria-label="Triggered by"
+              aria-label={t('filters.triggeredBy')}
               className={cn(
                 'min-w-0 max-sm:order-last max-sm:flex-1 max-sm:basis-[calc(50%-0.25rem)]',
                 !showMobileFilters && 'max-sm:hidden',
@@ -1592,7 +1677,7 @@ export function KanbanBoard({ project_id }: KanbanBoardProps) {
               value={triggeredByUserId}
               onValueChange={(nextValue) => setTriggeredByUserId(nextValue)}
             >
-              <SelectItem value="">All triggerers</SelectItem>
+              <SelectItem value="">{t('filters.allTriggerers')}</SelectItem>
               {attributionMembers.map((member) => (
                 <SelectItem key={member.user_id} value={member.user_id}>
                   {member.username}
@@ -1606,7 +1691,7 @@ export function KanbanBoard({ project_id }: KanbanBoardProps) {
           <Select
             data-ui="task-objective-filter"
             data-project-id={project_id}
-            aria-label="Objective"
+            aria-label={t('filters.objective')}
             className={cn(
               'min-w-0 max-sm:order-last max-sm:flex-1 max-sm:basis-[calc(50%-0.25rem)]',
               !showMobileFilters && 'max-sm:hidden',
@@ -1614,7 +1699,7 @@ export function KanbanBoard({ project_id }: KanbanBoardProps) {
             value={selectedObjective}
             onValueChange={(nextValue) => setSelectedObjective(nextValue)}
           >
-            <SelectItem value="">All objectives</SelectItem>
+            <SelectItem value="">{t('filters.allObjectives')}</SelectItem>
             {objectives.map((obj) => (
               <SelectItem key={obj.id} value={obj.id}>
                 {obj.title}
@@ -1632,11 +1717,9 @@ export function KanbanBoard({ project_id }: KanbanBoardProps) {
               data-ui="kanban-board-actions-trigger"
               data-archived-active={showArchived ? 'true' : undefined}
               title={
-                showArchived
-                  ? 'More board actions (archived tasks shown)'
-                  : 'More board actions'
+                showArchived ? t('actions.moreWithArchived') : t('actions.more')
               }
-              aria-label="More board actions"
+              aria-label={t('actions.more')}
             >
               <MoreHorizontal className="size-4" />
               {showArchived && (
@@ -1655,7 +1738,7 @@ export function KanbanBoard({ project_id }: KanbanBoardProps) {
                 onSelect={handleStartReplay}
               >
                 <History />
-                Replay board history
+                {t('actions.replayHistory')}
               </DropdownMenuItem>
             )}
             <DropdownMenuCheckboxItem
@@ -1664,14 +1747,14 @@ export function KanbanBoard({ project_id }: KanbanBoardProps) {
               disabled={replayMode}
               onCheckedChange={setShowArchived}
             >
-              Show Archived
+              {t('actions.showArchived')}
             </DropdownMenuCheckboxItem>
             <DropdownMenuItem
               data-ui="kanban-action-clean-board"
               onSelect={handleArchiveAllDone}
             >
               <Archive />
-              Clean Board
+              {t('actions.cleanBoard')}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -1689,10 +1772,10 @@ export function KanbanBoard({ project_id }: KanbanBoardProps) {
       {!replayMode && selectedIds.size > 0 && (
         <div className="flex-shrink-0 mx-4 mb-2 mt-2 flex items-center gap-2 rounded-lg border border-primary/40 bg-primary/10 px-3 py-2 flex-wrap">
           <span className="text-sm font-medium text-foreground mr-1">
-            {selectedIds.size} selected
+            {t('bulk.selected', { count: selectedIds.size })}
           </span>
 
-          <div className="flex items-center gap-1 border-r border-primary/20 pr-2 mr-1">
+          <div className="flex flex-wrap items-center gap-1 sm:border-r sm:border-primary/20 sm:pr-2 sm:mr-1">
             <Button
               size="sm"
               variant="outline"
@@ -1700,7 +1783,7 @@ export function KanbanBoard({ project_id }: KanbanBoardProps) {
               onClick={handleBulkExecute}
             >
               <Play className="size-3" />
-              Execute
+              {t('bulk.execute')}
             </Button>
             <Button
               size="sm"
@@ -1709,7 +1792,7 @@ export function KanbanBoard({ project_id }: KanbanBoardProps) {
               onClick={handleBulkStop}
             >
               <Square className="size-3" />
-              Stop
+              {t('bulk.stop')}
             </Button>
             <Button
               size="sm"
@@ -1720,7 +1803,7 @@ export function KanbanBoard({ project_id }: KanbanBoardProps) {
               onClick={handleBulkStartOver}
             >
               <RotateCcw className="size-3" />
-              Start over
+              {t('bulk.startOver.label')}
             </Button>
             <Button
               size="sm"
@@ -1729,7 +1812,7 @@ export function KanbanBoard({ project_id }: KanbanBoardProps) {
               onClick={() => handleBulkArchive(true)}
             >
               <Archive className="size-3" />
-              Archive
+              {t('bulk.archive')}
             </Button>
             <Button
               size="sm"
@@ -1738,7 +1821,7 @@ export function KanbanBoard({ project_id }: KanbanBoardProps) {
               onClick={() => handleBulkArchive(false)}
             >
               <ArchiveRestore className="size-3" />
-              Restore
+              {t('bulk.restore')}
             </Button>
           </div>
 
@@ -1752,7 +1835,7 @@ export function KanbanBoard({ project_id }: KanbanBoardProps) {
                 className="h-7 text-xs gap-1.5 bg-background"
                 data-ui="kanban-bulk-move"
               >
-                Move to…
+                {t('bulk.moveTo')}
                 <ChevronDown className="size-3" />
               </Button>
             </DropdownMenuTrigger>
@@ -1794,7 +1877,7 @@ export function KanbanBoard({ project_id }: KanbanBoardProps) {
               onClick={handleBulkDelete}
             >
               <Trash2 className="size-3.5 mr-1" />
-              Delete
+              {t('common:delete')}
             </Button>
             <Button
               size="sm"
@@ -1803,10 +1886,17 @@ export function KanbanBoard({ project_id }: KanbanBoardProps) {
               onClick={handleClearSelection}
             >
               <X className="size-3.5 mr-1" />
-              Clear
+              {t('bulk.clear')}
             </Button>
           </div>
         </div>
+      )}
+
+      {showPipelineNotice && authUser && (
+        <PipelineSetupNotice
+          userId={authUser.id}
+          onOpenSettings={() => setSettingsProjectId(project_id)}
+        />
       )}
 
       <div
@@ -1828,7 +1918,12 @@ export function KanbanBoard({ project_id }: KanbanBoardProps) {
             onDragOver={handleDragOver}
             onDragEnd={handleDragEnd}
             onDragCancel={handleDragCancel}
-            accessibility={{ announcements }}
+            accessibility={{
+              announcements,
+              screenReaderInstructions: {
+                draggable: t('dnd.instructions'),
+              },
+            }}
           >
             <div
               data-ui="kanban-stage-strip"
@@ -1856,12 +1951,22 @@ export function KanbanBoard({ project_id }: KanbanBoardProps) {
                   onSelectAll={(select) => handleSelectAll(stage.id, select)}
                   emptyMessage={
                     search.trim() && selectedObjective
-                      ? `No results for "${search}" in ${objectives.find((o) => o.id === selectedObjective)?.title ?? selectedObjective}`
+                      ? t('column.emptySearchInObjective', {
+                          query: search,
+                          objective:
+                            objectives.find((o) => o.id === selectedObjective)
+                              ?.title ?? selectedObjective,
+                        })
                       : search.trim()
-                        ? `No results for "${search}"`
+                        ? t('column.emptySearch', { query: search })
                         : selectedObjective
-                          ? `No tasks in ${objectives.find((o) => o.id === selectedObjective)?.title ?? selectedObjective}`
-                          : 'No tasks'
+                          ? t('column.emptyObjective', {
+                              objective:
+                                objectives.find(
+                                  (o) => o.id === selectedObjective,
+                                )?.title ?? selectedObjective,
+                            })
+                          : t('column.empty')
                   }
                 >
                   {renderedTasksByStatus[stage.id]?.map((task) => (
@@ -1884,6 +1989,7 @@ export function KanbanBoard({ project_id }: KanbanBoardProps) {
                       readOnly={replayMode}
                       dragDisabled={task.id in pendingDrops}
                       replayRun={replayRuns.get(task.id)}
+                      replayLatestRun={replayLatestRuns.get(task.id)}
                       replayReviewVisible={replayReviewedTaskIds.has(task.id)}
                     />
                   ))}

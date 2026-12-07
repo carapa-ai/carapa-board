@@ -7,6 +7,23 @@ export interface KnowledgeBase {
   created_at: number;
 }
 
+/** The caller's effective access level on a knowledge base. */
+export type KbAccessLevel = 'owner' | 'editor' | 'viewer';
+
+/**
+ * A KB row as the API returns it: the stored metadata plus the scannable
+ * counts and the caller's effective access level. `folder_path` stays
+ * admin-only, so it is optional here.
+ */
+export interface KnowledgeBaseRow extends Omit<KnowledgeBase, 'folder_path'> {
+  folder_path?: string;
+  /** Documents in the KB, excluding sibling thumbnail images. */
+  document_count: number;
+  /** Projects the KB is shared with. */
+  share_count: number;
+  access_level: KbAccessLevel;
+}
+
 export interface KnowledgeChunk {
   id: string;
   knowledge_base_id: string;

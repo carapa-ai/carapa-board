@@ -1,0 +1,255 @@
+{
+  "saving": "Saving…",
+  "unknownError": "Unknown error",
+  "hub": {
+    "title": "Knowledge Hub",
+    "subtitle": "Manage your shared knowledge and RAG sources.",
+    "kbSubtitleFallback": "Manage source files and settings",
+    "properties": "Properties",
+    "newKb": "New KB",
+    "newKbShort": "New",
+    "search": {
+      "label": "Search knowledge bases",
+      "placeholder": "Search Knowledge Bases..."
+    },
+    "loading": "Loading Knowledge Hub...",
+    "loadError": {
+      "title": "Could not load Knowledge Bases",
+      "description": "Something went wrong while loading your library.",
+      "refreshFailed": "Could not refresh Knowledge Bases: {{message}}"
+    },
+    "empty": {
+      "title": "No Knowledge Bases yet",
+      "description": "Create one to start building your AI library.",
+      "action": "Create your first KB"
+    },
+    "noSearchResults": {
+      "title": "No matching Knowledge Bases",
+      "description": "No knowledge bases match “{{query}}”.",
+      "clear": "Clear Search"
+    },
+    "card": {
+      "open": "Open {{name}}",
+      "indexed": "Indexed",
+      "draft": "Draft",
+      "noDescription": "No description provided.",
+      "documentCount_one": "{{count}} doc",
+      "documentCount_other": "{{count}} docs",
+      "shareCount_one": "{{count}} project",
+      "shareCount_other": "{{count}} projects",
+      "actions": "Actions for {{name}}",
+      "menu": {
+        "edit": "Edit",
+        "share": "Share with users",
+        "index": "Start indexing",
+        "reindex": "Re-index"
+      }
+    },
+    "vector": {
+      "checking": "Checking semantic index",
+      "statusUnavailable": "Semantic index status unavailable",
+      "disabled": "Keyword fallback · vector search disabled",
+      "unavailable": "Keyword fallback · semantic index unavailable",
+      "connected": "Semantic search connected",
+      "shortChecking": "Checking",
+      "shortFallback": "Fallback",
+      "shortConnected": "Connected"
+    },
+    "propertiesDialogTitle": "Knowledge base properties",
+    "propertiesResize": "Resize properties pane",
+    "notFound": {
+      "title": "Knowledge Base not found",
+      "description": "The selected knowledge base may have been deleted, or the link is stale.",
+      "action": "Back to Knowledge Hub"
+    }
+  },
+  "form": {
+    "name": "Name",
+    "namePlaceholder": "e.g. Project Documentation",
+    "description": "Description",
+    "descriptionPlaceholder": "What kind of information does this KB contain?"
+  },
+  "create": {
+    "title": "Create Knowledge Base",
+    "submit": "Create KB",
+    "success": "Knowledge Base created!",
+    "failed": "Failed to create Knowledge Base: {{message}}"
+  },
+  "edit": {
+    "title": "Edit Knowledge Base",
+    "submit": "Save Changes",
+    "success": "Knowledge Base updated!",
+    "failed": "Failed to update Knowledge Base: {{message}}"
+  },
+  "details": {
+    "title": "Properties",
+    "editMetadata": "Edit Metadata",
+    "share": "Share with users",
+    "closeProperties": "Close properties",
+    "readOnly": "Read-only",
+    "indexing": {
+      "heading": "Indexing Status",
+      "description": "Trigger indexing to process the documents in this knowledge base. This will chunk the text, generate embeddings, and update the vector store.",
+      "start": "Start Initial Indexing",
+      "reindex": "Re-index Documents",
+      "synced": "SYNCED",
+      "lastIndexed": "Last indexed: {{date}}",
+      "filesFailed": "Could not load documents",
+      "noFiles": "Upload at least one document before indexing.",
+      "started": "Indexing started in background",
+      "failed": "Failed to start indexing: {{message}}",
+      "completed": "Indexing completed",
+      "backgroundFailed": "Indexing failed"
+    },
+    "sharing": {
+      "heading": "Project Sharing",
+      "description": "Select projects that can use this Knowledge Base as a RAG source.",
+      "granted": "Access granted for project",
+      "removed": "Access removed for project",
+      "failed": "Sharing update failed: {{message}}"
+    },
+    "advanced": {
+      "heading": "Advanced",
+      "kbId": "Knowledge Base ID",
+      "copyId": "Copy knowledge base ID",
+      "hostPath": "Host path",
+      "destroy": "Destroy Knowledge Base"
+    },
+    "delete": {
+      "title": "Delete this Knowledge Base?",
+      "message": "All vectors and metadata will be removed.",
+      "success": "Knowledge Base deleted",
+      "failed": "Failed to delete KB: {{message}}"
+    }
+  },
+  "documents": {
+    "title": "Documents",
+    "results_one": "{{count}} result",
+    "results_other": "{{count}} results",
+    "upload": "Upload",
+    "uploading": "Uploading…",
+    "uploadProgress": "Uploading {{done}}/{{total}}",
+    "thumbnailHint": "For a thumbnail, upload an image with the same base name as the document, such as article.md and article.jpg.",
+    "thumbnailTooltip": "About document thumbnails",
+    "view": {
+      "label": "Documents view",
+      "grid": "Grid view",
+      "list": "List view"
+    },
+    "sort": {
+      "label": "Sort documents",
+      "name": "Name A–Z",
+      "added": "Added newest",
+      "published": "Published newest",
+      "size": "Largest first"
+    },
+    "search": {
+      "label": "Search this knowledge base",
+      "placeholder": "Search this knowledge base…",
+      "submit": "Search",
+      "clear": "Clear"
+    },
+    "verify": {
+      "label": "Use LLM precision verification",
+      "slower": "(slower)"
+    },
+    "tagsLoadFailed": "Could not load tag suggestions.",
+    "loading": "Loading documents...",
+    "viewerLoading": "Loading document viewer…",
+    "docNotFound": "Document \"{{name}}\" was not found in this knowledge base.",
+    "loadError": {
+      "title": "Could not load documents",
+      "fallback": "Something went wrong while loading documents."
+    },
+    "refreshFailed": "Could not refresh documents: {{message}}",
+    "empty": {
+      "title": "No documents yet",
+      "description": "Upload or drag & drop files here."
+    },
+    "noTagMatch": "No documents match all selected tags.",
+    "noNameMatch": "No documents match “{{query}}”. Press Enter to search indexed content.",
+    "tag": {
+      "toggle": "Filter by tag {{tag}}"
+    },
+    "preview": "Preview {{name}}",
+    "read": "Read {{name}}",
+    "editTags": "Edit tags",
+    "editTagsFor": "Edit tags for {{name}}",
+    "deleteFile": "Delete {{name}}",
+    "noTags": "No tags",
+    "published": "Published",
+    "publishedOn": "Published {{date}}",
+    "addedTitle": "Added to the knowledge base",
+    "addedOn": "Added {{date}}",
+    "delete": {
+      "title": "Delete {{name}}?",
+      "message": "The file and its thumbnail will be removed from this Knowledge Base.",
+      "success": "File deleted",
+      "failed": "Failed to delete file: {{message}}"
+    },
+    "uploadResult": {
+      "success_one": "Successfully uploaded {{count}} file",
+      "success_other": "Successfully uploaded {{count}} files",
+      "dropped_one": "Uploaded {{count}} file",
+      "dropped_other": "Uploaded {{count}} files",
+      "failedOne": "Failed to upload {{name}}: {{reason}}",
+      "failedMany_one": "Failed to upload {{count}} file",
+      "failedMany_other": "Failed to upload {{count}} files",
+      "andMore_one": "and {{count}} more",
+      "andMore_other": "and {{count}} more",
+      "readFailed": "Failed to read {{name}}"
+    },
+    "searchResults": {
+      "searching": "Searching indexed content…",
+      "failed": "Search failed. Check the knowledge-base service and try again.",
+      "none": "No results found for “{{query}}”.",
+      "unknownSource": "Unknown source",
+      "openSource": "Open {{name}}",
+      "score": "Score {{score}}%"
+    }
+  },
+  "tags": {
+    "filter": {
+      "button": "Filter by tags",
+      "description": "Documents must match all selected tags.",
+      "findLabel": "Find tags",
+      "findPlaceholder": "Find tags…",
+      "empty": "No tags yet. Add tags to a document to get started.",
+      "remove": "Remove filter {{tag}}",
+      "clear": "Clear filters"
+    },
+    "editor": {
+      "title": "Edit document tags",
+      "none": "No tags assigned.",
+      "addLabel": "Add a tag",
+      "placeholder": "Choose or type a tag…",
+      "add": "Add",
+      "remove": "Remove tag {{tag}}",
+      "save": "Save tags",
+      "updated": "Document tags updated",
+      "failed": "Failed to update tags"
+    }
+  },
+  "saveDialog": {
+    "title": "Save to Knowledge Base",
+    "select": "Select Knowledge Base",
+    "none": "No knowledge bases shared with this project.",
+    "hint": "The message is saved with an auto-generated filename, along with the full page content of any web links opened earlier in the chat (when still cached).",
+    "save": "Save Information",
+    "loadFailed": "Failed to load knowledge bases"
+  },
+  "sourceLink": {
+    "label": "Source: {{host}}"
+  },
+  "messageActions": {
+    "title": "Message Actions",
+    "copy": "Copy Text",
+    "fork": "Fork Chat",
+    "saveHeading": "Save to Knowledge Base",
+    "none": "No shared knowledge bases",
+    "hint": "Select an action to perform on this message",
+    "copied": "Copied to clipboard",
+    "copyFailed": "Could not copy to clipboard",
+    "forkSoon": "Forking is coming to mobile soon!"
+  }
+}

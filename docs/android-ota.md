@@ -2,7 +2,8 @@
 
 CarapaBoard can publish signed Capacitor web bundles from its normal Docker
 deployment. Kotlin, Android resources, permissions, certificates, and
-Capacitor plugin changes still require a new APK over USB.
+Capacitor plugin changes still require a new APK, installed over USB or downloaded from the board
+([Android app install](android-app-install.md)).
 
 ## One-time setup
 
@@ -19,8 +20,15 @@ Compose or to write the public key file:
 
 The public key is also available to signed-in users from
 `GET /api/android/pairing-info` (`otaPublicKey`). **Back up the private key**
-(`store/secrets/android_ota_private_key`): losing it requires another USB
-bootstrap install.
+(`store/secrets/android_ota_private_key`). If it is ever lost, the board
+creates a new key at the next boot and serves the new public key the same way,
+and the **Connect the Android app** QR/setup link carries it as `otaKey`.
+Recover by signing out of the app and scanning that new QR/link: a signed-out
+app accepts the link, stores the new `otaPublicKey`, and verifies update
+manifests with that paired key first. Only an APK without setup-link pairing
+(no `carapaboard://server` intent filter in its manifest, so it cannot accept
+the link and can verify only with its embedded key) still needs a USB bootstrap
+reinstall.
 
 The repository's `docker-compose.yml` declares no `android_ota_private_key`
 secret. To keep the key with your other secrets, add that secret to your Compose
@@ -38,7 +46,9 @@ The deployment Compose file must list this secret for every build target,
 including a fast local runtime image, so boot publishing works there too. After generating the key, recreate the board container once;
 restarting an existing container cannot add a secret mount.
 
-Install the bootstrap APK once:
+Install the bootstrap APK once. The second way is the release APK that the
+board serves for download ([Android app install](android-app-install.md)); the
+USB way is:
 
 ```bash
 ui/android/install-apk.sh
@@ -57,16 +67,22 @@ the key from the pairing link (`otaKey`) when it has one, and with the embedded
 key otherwise. A build without `ANDROID_OTA_PUBLIC_KEY` (an APK for other
 people's boards) embeds an empty key: it receives updates only after pairing
 with a link that carries `otaKey`, and until then keeps its built-in web
-bundle. A Play release bundle (`ui/android/build-release.sh`) is built this way
-and takes the key from the pairing link. Never distribute an APK with your own key embedded: a board paired
-without `otaKey` would have its manifests checked against your key and every
-update check would fail. See [Publishing the Android app](android-play-release.md)
-for what a public build still needs. When more than one device is in
-`device` state, the script exits before building and lists the serials; set
-`ANDROID_SERIAL` to pick one. It installs the normal package `ai.carapa.board`
+bundle. A release build (`ui/android/build-release.sh`) is built this way
+and takes the key from the pairing link. Never distribute an APK with your own
+key embedded: a board paired without `otaKey` would have its manifests checked
+against your key and every update check would fail. See
+[Installing the Android app](android-app-install.md) for building and serving
+the release APK, and [release build and signing](android-play-release.md#1-release-build-and-signing)
+for the keystore setup.
+
+The USB behaviour below belongs to `ui/android/install-apk.sh` (the debug
+build), not to `build-release.sh`, which never calls `adb`. When more than one
+device is in `device` state, `install-apk.sh` exits before building and lists
+the serials; set `ANDROID_SERIAL` to pick one. It installs the normal package
+`ai.carapa.board`
 signed with the local debug key. If the device already has the app signed with a
 different key (for example the host-signed app on a developer's tablet), Android
-refuses the install with `INSTALL_FAILED_UPDATE_INCOMPATIBLE`; the script prints
+refuses the install with `INSTALL_FAILED_UPDATE_INCOMPATIBLE`; `install-apk.sh` prints
 that and exits non-zero. It never uninstalls the app, because that would erase
 its login, PIN and device registration. Sandboxes install only on a device
 without the app or one that carries the matching key.

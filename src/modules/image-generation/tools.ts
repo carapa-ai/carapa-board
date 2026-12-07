@@ -27,7 +27,7 @@ import {
   GENERATED_IMAGE_ARTIFACT_TYPE,
   type GeneratedImageArtifactEnvelope,
 } from './artifacts.js';
-import { broadcast } from '../objectives/ws-events.js';
+import { broadcast } from '../../ws-events.js';
 import { safeResolve } from '../../lib/file-content.js';
 import { containerArtifactsDir } from './artifact-path.js';
 

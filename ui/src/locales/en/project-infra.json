@@ -1,0 +1,383 @@
+{
+  "repository": {
+    "sections": {
+      "source": "Source",
+      "worktreesCheckout": "Worktrees & checkout",
+      "codeIntelligence": "Code intelligence & issues"
+    },
+    "ownerOnly": "Only the project owner can change the repository connection.",
+    "url": {
+      "label": "Repository URL"
+    },
+    "location": {
+      "label": "Repository Location",
+      "hint": "Absolute path to the git repository on the host machine"
+    },
+    "defaultBranch": {
+      "label": "Default Branch",
+      "hint": "Base branch to return to after each task (default: develop)"
+    },
+    "checkout": {
+      "label": "Task checkout",
+      "shared": "Shared checkout",
+      "branch": "Dedicated branch",
+      "worktree": "Dedicated worktree",
+      "hint": "Shared and branch tasks serialize with non-worktree conversations; they may wait for the shared checkout."
+    },
+    "maxParallel": {
+      "label": "Max Parallel Worktrees",
+      "hint": "How many tasks can execute in parallel via worktrees (default: 1)"
+    },
+    "worktreeFiles": {
+      "label": "Files to Symlink into Worktrees",
+      "hint": "Gitignored files to symlink from the main repo into each task worktree (comma-separated)"
+    },
+    "autoPush": "Automatic Push After Merge",
+    "mergeMode": {
+      "label": "Finished cards",
+      "local": "Merge locally",
+      "pullRequest": "Open a pull / merge request",
+      "hint": "Pull / merge request pushes the task branch and opens a request for a person to merge on the host. It needs a dedicated branch or worktree checkout, a repository URL, no deploy service and no deploy stage, and a token with GitLab <code>api</code> / GitHub Pull requests: read & write."
+    },
+    "push": {
+      "button": "Push to Remote",
+      "success": "Pushed to remote",
+      "failed": "Push failed: {{error}}",
+      "saveFirst": "Save repository settings before pushing",
+      "target": "Push {{branch}} to saved repository"
+    },
+    "issues": {
+      "import": "Import issues",
+      "importHint": "Automatically add unseen open GitLab or GitHub issues to Backlog. The repository is derived from the URL above. The token is the account for that server that this project's sandbox uses (or the shared one) in Provider accounts → Code hosting, in the account menu.",
+      "writeBack": {
+        "label": "Write back to issues",
+        "off": "Off",
+        "comment": "Comment when merged",
+        "commentAndClose": "Comment and close when merged",
+        "hint": "When an imported card is done and merged locally, post the merge commit and branch (and a card link, when public origins are configured) to the issue. Needs a token with write scope: GitLab <code>api</code>, GitHub Issues read & write."
+      }
+    },
+    "validation": {
+      "branch": "Not a valid git branch name.",
+      "url": "Must not contain whitespace or control characters or start with \"-\".",
+      "releaseBranchSameAsDefault": "The release branch must differ from the default branch."
+    },
+    "releaseBranch": {
+      "label": "Release Branch",
+      "hint": "Optional branch (e.g. main) that Promote fast-forwards to the default branch and pushes; must differ from the default branch"
+    }
+  },
+  "integrations": {
+    "configuredPlaceholder": "••••••••  (configured — enter to replace)",
+    "whatsapp": {
+      "description": "Link this project to a WhatsApp group to receive and respond to messages.",
+      "disconnectTitle": "Disconnect this WhatsApp group?",
+      "disconnectBody": "The project will stop receiving messages from this group.",
+      "disconnect": "Disconnect",
+      "link": "Link to WhatsApp Group"
+    },
+    "brain": {
+      "container": {
+        "label": "Brain Container",
+        "hint": "CarapaBrain container name for the objectives API"
+      },
+      "token": {
+        "label": "Brain Auth Token",
+        "placeholder": "Bearer token for CarapaBrain API",
+        "hint": "CarapaBrain API token (encrypted at rest)"
+      },
+      "testing": "Testing connection…",
+      "authRejected": "The brain rejected this token (HTTP {{status}}, {{when}}). Its CARAPA_BRAIN_AUTH_TOKEN does not match: enter the brain's token here, or update the brain container's env.",
+      "test": {
+        "accepted": "The brain accepted this token. Save to keep it.",
+        "rejected": "The brain rejected this token (HTTP {{status}}).",
+        "error": "The brain answered with HTTP {{status}}.",
+        "noContainer": "Enter a brain container name to test the token.",
+        "noToken": "Enter a brain token to test the connection.",
+        "notFoundNamed": "No running container named \"{{name}}\" was found in CarapaBox. Check the name, or start the brain's stack.",
+        "notFound": "No running container with the configured name was found in CarapaBox. Check the name, or start the brain's stack.",
+        "noEndpoint": "The container is running but has no reachable brain endpoint: its stack publishes no port and has no HTTP ingress for it. Publish the brain port (for example 3100) or add an ingress.",
+        "discoveryFailed": "Could not list running containers from CarapaBox. Check that CarapaBox is reachable.",
+        "unreachableCode": "The brain container was found, but the connection failed ({{code}}). Check that the brain listens on its published port or ingress address.",
+        "unreachable": "The brain container was found, but the connection failed. Check that the brain listens on its published port or ingress address.",
+        "requestFailed": "The connection test request to the board failed."
+      }
+    },
+    "codeAccess": {
+      "title": "Service integrations",
+      "description": "Tokens this project's sandbox containers may use for other services, only for the API calls you list (for example, creating issues from the application). CarapaBox keeps each token and the api-relay adds it to those calls; it never enters the sandbox. The application calls <code>{{relayUrl}}</code>, for example <code>{{example}}</code>.",
+      "unavailable": "Integrations unavailable",
+      "sandboxInstance": "Sandbox instance: {{stack}}/{{instance}}",
+      "placements": {
+        "bearer": "Authorization: Bearer",
+        "header": "A header of its own",
+        "basic": "Basic (user name + token)",
+        "query": "Query parameter"
+      },
+      "placementText": {
+        "bearer": "Authorization: Bearer",
+        "header": "Header {{name}}",
+        "basic": "Basic, user {{username}}",
+        "query": "Query parameter {{name}}"
+      },
+      "rules": {
+        "label": "Allowed calls",
+        "invalidLine": "Line {{line}}: write a method and a path, like POST /api/v4/projects/99/issues",
+        "none": "Add at least one allowed call",
+        "issuesTargetGitlab": "Project ID, e.g. 99",
+        "addCreateIssues": "Add: create issues",
+        "hint": "One call per line: a method and a path after the base URL. <code>*</code> stands for one path segment. {{other}}",
+        "otherKept": "Any other call keeps the sandbox's ordinary key.",
+        "otherRefused": "Any other call is refused."
+      },
+      "row": {
+        "rejected": "The server rejected this token: save a new one",
+        "tokenSaved": "Token saved",
+        "expires": "expires {{date}}",
+        "tokenMissing": "Token missing: save it again",
+        "editCalls": "Edit calls",
+        "removePresetBody": "The sandbox goes back to its ordinary key for these calls. The token stays valid on the server until you revoke it there.",
+        "removeBody": "The sandbox can no longer call /{{route}}. The token stays valid at the service until you revoke it there.",
+        "removeTitle": "Remove the /{{route}} integration?",
+        "remove": "Remove",
+        "saveCalls": "Save calls",
+        "containers": "Containers: {{list}}",
+        "mcpEndpoint": "MCP: <code>{{path}}</code>"
+      },
+      "form": {
+        "replace": "Replace the /{{route}} token",
+        "add": "Add an integration",
+        "service": "Service",
+        "otherService": "Other service",
+        "name": "Name",
+        "server": "Server",
+        "baseUrl": "Base URL",
+        "baseUrlHint": "The application calls <code>{{relayUrl}}</code> and the relay sends it to this address. HTTPS only.",
+        "mcpPath": "MCP server path",
+        "mcpPathPlaceholder": "/mcp",
+        "mcpPathHint": "Optional. The agent gets this endpoint as an MCP server, and the path is allowed automatically, so no allowed-call rule is needed for it.",
+        "tokenSentAs": "Token sent as",
+        "headerName": "Header name",
+        "userName": "User name",
+        "paramName": "Parameter name",
+        "accessToken": "Access token",
+        "tokenPlaceholderGitlab": "Project access token (Reporter, api scope)",
+        "tokenPlaceholderGithub": "Fine-grained token for this repository (Issues: write)",
+        "tokenPlaceholderCustom": "The service API token",
+        "save": "Save integration"
+      }
+    }
+  },
+  "sandbox": {
+    "inherited": "Sandbox lifecycle and workspace mount settings are inherited from <owner>{{owner}}</owner>. Repository-specific settings remain editable.",
+    "adminOnlyChange": "Only a board admin can change this.",
+    "sections": {
+      "selection": "Sandbox selection",
+      "pathsMounts": "Paths & mounts",
+      "webAccess": "Web access",
+      "childProjects": "Child projects"
+    },
+    "selection": {
+      "defaultSandbox": "Default Sandbox",
+      "defaultSandboxHint": "Sandbox stack name (overrides global default)",
+      "service": "Sandbox Service",
+      "serviceHint": "Service inside the stack where agents run (default: agent)",
+      "instance": "Sandbox Instance",
+      "instanceHintShared": "Managed instance shared by this parent and its children.",
+      "instanceHintFixed": "Optional fixed instance. Standalone fixed instances remain externally managed.",
+      "adminOnly": "Only a board admin can change the sandbox stack, service, instance and shared ownership.",
+      "autoStart": "Auto-start Sandbox Stack",
+      "autoStartHint": "Start the sandbox stack when the app launches (disable for on-demand-only projects)"
+    },
+    "paths": {
+      "hostWorkspace": "Host Workspace Location",
+      "hostWorkspaceHint": "Host directory containing child repositories.",
+      "hostWorkspaceHintInherited": "Inherited host directory containing the shared child repositories.",
+      "containerRoot": "Container Workspace Root",
+      "containerRootHint": "Container path where the host workspace is mounted.",
+      "containerRootHintInherited": "Inherited container root for the shared workspace mount.",
+      "workspacePath": "Workspace Path",
+      "workspacePathHint": "Primary repo path inside the sandbox container. Absolute paths (e.g. <code>/srv/my-repo</code>) are used as-is; a bare slug (e.g. <code>my-repo</code>) is mounted under <code>/workspace/</code>. Defaults to the project folder slug.",
+      "extraRoots": "Extra Workspace Roots",
+      "extraRootsHint": "Extra absolute paths the fs tools may read (comma-separated). Must match what's bind-mounted into the sandbox; the primary workspace root is always allowed implicitly.",
+      "extraMounts": "Extra Read-only Mounts",
+      "extraMountsHint": "Up to two host folders (comma-separated), available read-only inside the sandbox at <code>{{folderPath}}</code> (a <code>-1</code>/<code>-2</code> suffix is added if the name is already used). CarapaBox only allows folders listed in its mount allowlist; restart the sandbox to apply changes."
+    },
+    "web": {
+      "rootPath": "Web Root Path",
+      "rootPathHint": "Relative to the sandbox workspace. For a shared PHP workspace, use a path such as child-repo/public. Changing it requires restarting the sandbox.",
+      "aliases": "Proxy Hostname Aliases",
+      "aliasesHint": "Optional comma-separated public hostnames accepted by the generated nginx route. DNS and Cloudflare Tunnel mappings remain manually managed. Changes apply immediately while the sandbox is running, or on its next start."
+    },
+    "advanced": {
+      "title": "Advanced overrides",
+      "defaultsSummary": "Using defaults"
+    },
+    "children": {
+      "ownShared": "Own a shared sandbox for child projects",
+      "ownSharedHint": "Children inherit this stack, instance, service, lifecycle policy, and workspace mount.",
+      "discoveryTitle": "Child repository discovery",
+      "discoveryHint": "Scan the configured shared workspace and add repositories that are not registered as children. Discovery never removes or detaches projects and does not follow symlinks.",
+      "maxDepth": "Max depth",
+      "excluded": "Excluded directory names",
+      "discover": "Discover now",
+      "categories": {
+        "created": "created",
+        "existing": "existing",
+        "ignored": "ignored",
+        "ambiguous": "ambiguous",
+        "missing": "missing"
+      }
+    },
+    "discovery": {
+      "summary": {
+        "created_one": "{{count}} created",
+        "created_other": "{{count}} created",
+        "existing_one": "{{count}} existing",
+        "existing_other": "{{count}} existing",
+        "ignored_one": "{{count}} ignored",
+        "ignored_other": "{{count}} ignored",
+        "ambiguous_one": "{{count}} ambiguous",
+        "ambiguous_other": "{{count}} ambiguous",
+        "missing_one": "{{count}} missing",
+        "missing_other": "{{count}} missing"
+      },
+      "saveOwnership": "Save parent and sandbox ownership changes before running discovery.",
+      "saveParent": "Save this project as a shared-sandbox parent before discovering repositories.",
+      "saveLocations": "Save both shared workspace locations before discovering repositories.",
+      "saveLocationChanges": "Save workspace location changes before running discovery."
+    }
+  },
+  "ssh": {
+    "link": {
+      "titleIngress": "Copy SSH command: {{command}}. Connect from an allowed device on your network.",
+      "titleDirect": "Copy command for the Docker host: {{command}}. Remote access requires the Docker host as an SSH jump host.",
+      "ariaLabel": "Copy SSH connection command for {{address}}",
+      "copiedIngress": "SSH command copied. Run it from an allowed device on your network.",
+      "copiedDirect": "SSH command copied. Run it on the Docker host, or use that host as an SSH jump host.",
+      "copyFailed": "Could not copy the SSH command"
+    },
+    "enable": "Enable sandbox SSH",
+    "status": {
+      "applying": "Applying SSH preference...",
+      "checking": "Checking SSH support...",
+      "notOwner": "Manage SSH from the project that owns this sandbox.",
+      "unsupported": "This stack needs managed SSH support before it can be enabled.",
+      "running": "SSH is running. Disabling it disconnects existing SSH sessions.",
+      "enabledStopped": "SSH is enabled, but the listener is stopped. A stopped sandbox applies this preference on its next start.",
+      "disabled": "SSH is disabled."
+    },
+    "retryStart": "Retry SSH start",
+    "hint": "Changes apply immediately, independently of Save. Key-only login as ubuntu under runsc. Add your public key to AGENT_HOME/.ssh/authorized_keys on the host. {{connect}} The sidebar shows the current SSH host and port.",
+    "hintIngress": "Connect from an allowed device on your network using the host and port shown above.",
+    "hintDirect": "Connect directly to the sandbox IP from the Docker host, or use the Docker host as an SSH jump host for remote access.",
+    "saveFirst": "Save sandbox configuration changes before managing SSH."
+  },
+  "endpoints": {
+    "clickToCopy": "Click to copy: {{text}}",
+    "ingressTitle": "HTTP ingress to {{target}}. Approved clients only; use the website link to open the app.",
+    "proxy": "Proxy · approved clients only",
+    "open": "Open {{url}}",
+    "worktreeTitle": "Worktree: {{slug}}. Open from within this sandbox.",
+    "sandboxOnly": "Sandbox only"
+  },
+  "publishing": {
+    "title": "External app access",
+    "description": "Open this app in another browser through CarapaBox. Start the app on the port below before publishing.",
+    "port": "App port",
+    "hostname": "Hostname (optional)",
+    "hostnamePlaceholder": "Automatic when configured",
+    "applying": "Applying…",
+    "update": "Update publication",
+    "publish": "Publish app",
+    "disable": "Disable access",
+    "refresh": "Refresh",
+    "status": {
+      "checking": "Checking publication…",
+      "ready": "Ingress route is ready. Open the app to verify it.",
+      "notReady": "Publication is configured; the route is not ready.",
+      "disabled": "External access is disabled."
+    },
+    "hint": "Changes apply immediately, independently of Save. Access follows the configured network restrictions. Custom hostnames need DNS and certificate coverage. Publishing does not start or keep the app running.",
+    "saveFirst": "Save sandbox changes before publishing."
+  },
+  "sandboxInfo": {
+    "title": "Sandbox",
+    "statusLabel": "Status:",
+    "projectLabel": "Project:",
+    "state": {
+      "running": "running",
+      "degraded": "degraded",
+      "stopped": "stopped",
+      "error": "error",
+      "unknown": "unknown"
+    },
+    "versions": {
+      "upToDate": "All images up to date",
+      "outdated": "Newer images available",
+      "unknown": "Image version unknown"
+    },
+    "urls": {
+      "title": "Sandbox URLs",
+      "open": "Open {{url}}",
+      "primary": "Primary:",
+      "additional": "Additional:"
+    },
+    "services": {
+      "title": "Services",
+      "none": "No services reported.",
+      "notRunning": "Sandbox is not running. Start it to see services.",
+      "service": "Service",
+      "hostname": "Hostname",
+      "status": "Status",
+      "uptime": "Uptime",
+      "image": "Image",
+      "ports": "Ports",
+      "upToDateTitleId": "Up to date · {{id}}",
+      "upToDateTitle": "Up to date",
+      "upToDate": "up-to-date",
+      "outdatedTitleId": "Newer image available · running {{id}}",
+      "outdatedTitle": "Newer image available",
+      "outdated": "outdated",
+      "notVersionable": "Not versionable"
+    },
+    "worktrees": {
+      "title": "Worktrees",
+      "loading": "Loading worktrees…",
+      "unmergedBadgeTitle": "This branch is not merged into the base branch — deleting it discards its commits",
+      "unmerged": "unmerged",
+      "noPreview": "no preview",
+      "removeLabel": "Remove worktree {{branch}}",
+      "resumeNote": "Conversations using it will start a fresh session and recreate the worktree when resumed.",
+      "unmergedTitle": "Delete \"{{branch}}\" anyway?",
+      "unmergedBody": "⚠️ \"{{branch}}\" is NOT merged into the base branch. Removing it will permanently discard its unmerged commits. {{resumeNote}} This cannot be undone.",
+      "unmergedConfirm": "Delete anyway",
+      "unknownTitle": "Remove this worktree?",
+      "unknownBody": "Could not verify whether \"{{branch}}\" is merged. If it has unmerged commits they will be lost permanently. {{resumeNote}}",
+      "mergedTitle": "Remove worktree \"{{branch}}\"?",
+      "mergedBody": "It's merged into the base branch, so no commits will be lost, and its preview (if any) is removed too. {{resumeNote}}",
+      "remove": "Remove"
+    },
+    "config": {
+      "title": "Project sandbox config",
+      "host": "Host",
+      "remote": "(remote CarapaBox)",
+      "local": "This server (local CarapaBox)",
+      "stack": "Stack",
+      "instance": "Instance",
+      "service": "Service",
+      "workspacePath": "Workspace path",
+      "owner": "Owner",
+      "autoStart": "Auto-start",
+      "on": "on",
+      "off": "off",
+      "editHint": "Edit these in Project Settings → Sandbox; the host in CarapaBox hosts."
+    },
+    "shutdown": {
+      "button": "Shut down stack",
+      "pending": "Shutting down...",
+      "title": "Shut down stack?",
+      "confirm": "Shut down stack <stack>{{stack}}</stack> for project <project>{{project}}</project>? Any work currently running in this sandbox will be interrupted."
+    }
+  }
+}

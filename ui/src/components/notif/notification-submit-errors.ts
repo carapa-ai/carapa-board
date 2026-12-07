@@ -1,3 +1,5 @@
+import i18next from 'i18next';
+
 /**
  * Splits the server's rejection of a form answer into per-field messages and
  * one message about the whole submission. The route reports Ajv errors as
@@ -36,7 +38,7 @@ export function parseSubmitFailure(
   return {
     message: rest.length
       ? `${base}: ${rest.join('; ')}`
-      : 'Some answers were not accepted. Fix the marked fields and send again.',
+      : i18next.t('misc:notifications.answersNotAccepted'),
     fieldErrors,
   };
 }

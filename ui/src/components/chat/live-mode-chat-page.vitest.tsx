@@ -358,6 +358,12 @@ vi.mock('@/lib/api', () => {
   return {
     ApiError,
     fetchConfig: vi.fn(async () => harness.config),
+    fetchAccountRuntimeDefaults: vi.fn(async () => ({
+      overrides: {},
+      boardDefaults: {},
+      effectiveDefaults: {},
+      staleOverrides: [],
+    })),
     fetchRuntimeCatalog: vi.fn(async () => ({
       defaults: {},
       models: [],
@@ -891,7 +897,7 @@ describe('ChatPage Live Mode integration', () => {
     });
     await user.click(screen.getByTitle('Send (↵)'));
     await waitFor(() => expect(harness.sendChatMessage).toHaveBeenCalledOnce());
-    expect(harness.sendChatMessage.mock.calls[0]?.at(-1)).toBeUndefined();
+    expect(harness.sendChatMessage.mock.calls[0]?.at(-3)).toBeUndefined();
 
     await user.click(screen.getByRole('button', { name: 'Open preview' }));
     fireEvent.change(screen.getByRole('textbox'), {
@@ -901,7 +907,7 @@ describe('ChatPage Live Mode integration', () => {
     await waitFor(() =>
       expect(harness.sendChatMessage).toHaveBeenCalledTimes(2),
     );
-    expect(harness.sendChatMessage.mock.calls[1]?.at(-1)).toMatchObject({
+    expect(harness.sendChatMessage.mock.calls[1]?.at(-3)).toMatchObject({
       path: 'plans/context.md',
     });
     window.localStorage.removeItem('artifactsPanelOpenByProject');
@@ -924,7 +930,7 @@ describe('ChatPage Live Mode integration', () => {
     });
     await user.click(screen.getByTitle('Send (↵)'));
     await waitFor(() => expect(harness.sendChatMessage).toHaveBeenCalledOnce());
-    expect(harness.sendChatMessage.mock.calls[0]?.at(-1)).toBeUndefined();
+    expect(harness.sendChatMessage.mock.calls[0]?.at(-3)).toBeUndefined();
 
     useStore.getState().setActiveConvForProject('project-1', null);
     useStore
@@ -937,7 +943,7 @@ describe('ChatPage Live Mode integration', () => {
     await waitFor(() =>
       expect(harness.sendChatMessage).toHaveBeenCalledTimes(2),
     );
-    expect(harness.sendChatMessage.mock.calls[1]?.at(-1)).toBeUndefined();
+    expect(harness.sendChatMessage.mock.calls[1]?.at(-3)).toBeUndefined();
     window.localStorage.removeItem('artifactsPanelOpenByProject');
   });
 
@@ -1166,7 +1172,7 @@ describe('ChatPage Live Mode integration', () => {
     });
     await user.click(await screen.findByTitle('Send (↵)'));
     await waitFor(() => expect(harness.sendChatMessage).toHaveBeenCalledOnce());
-    expect(harness.sendChatMessage.mock.calls[0]?.at(-1)).toMatchObject({
+    expect(harness.sendChatMessage.mock.calls[0]?.at(-3)).toMatchObject({
       path: '.env',
       line: 2,
       column: 3,
@@ -1226,12 +1232,12 @@ describe('ChatPage Live Mode integration', () => {
     await user.click(await screen.findByTitle('Send (↵)'));
     await waitFor(() => expect(harness.sendChatMessage).toHaveBeenCalledOnce());
     const sendArgs = harness.sendChatMessage.mock.calls[0] as unknown[];
-    expect(sendArgs.at(-1)).toMatchObject({
+    expect(sendArgs.at(-3)).toMatchObject({
       path: 'notes/objective.md',
       line: 5,
       column: 6,
     });
-    expect(sendArgs.at(-2)).toBe('objective-1');
+    expect(sendArgs.at(-4)).toBe('objective-1');
   });
 
   it('resets a dead conversation selection and restores the typed message', async () => {
@@ -1865,6 +1871,8 @@ describe('ChatPage Live Mode integration', () => {
           line: 8,
           column: 2,
         },
+        undefined,
+        undefined,
       ),
     );
   });

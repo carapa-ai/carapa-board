@@ -1,0 +1,161 @@
+{
+  "agents": {
+    "chat": {
+      "title": "Agent de chat și persone",
+      "agent": "Agent de chat",
+      "agentHint": "Harness-ul, modelul și reasoning-ul folosite implicit în conversațiile acestui proiect. Dacă alegi „Mediu de rulare implicit”, proiectul revine la setarea implicită de chat a panoului.",
+      "defaultPersona": "Persona implicită",
+      "defaultPersonaNone": "Niciuna",
+      "defaultPersonaHint": "Folosită de conversațiile setate pe „Implicit proiect”. Fiecare conversație o poate suprascrie sau alege „Fără persona”.",
+      "invitedPersonas": "Persone invitate implicit",
+      "invitedPersonasNone": "Nicio persona invitată",
+      "invitedPersonasSelected_one": "{{count}} selectată",
+      "invitedPersonasSelected_few": "{{count}} selectate",
+      "invitedPersonasSelected_other": "{{count}} de selectate",
+      "invitedPersonasHint": "Invitate implicit în conversațiile noi. Lista de invitați proprie a unei conversații înlocuiește aceste valori implicite.",
+      "invitedTeams": "Echipe invitate implicit",
+      "invitedTeamsNone": "Nicio echipă invitată",
+      "invitedTeamsSelected_one": "{{count}} selectată",
+      "invitedTeamsSelected_few": "{{count}} selectate",
+      "invitedTeamsSelected_other": "{{count}} de selectate",
+      "invitedTeamsHint": "Membrii activi ai fiecărei echipe sunt expandați la crearea conversației.",
+      "toolActivity": {
+        "label": "Extinde implicit activitatea instrumentelor",
+        "hint": "Arată cererile și rezultatele complete ale instrumentelor când se deschide chatul. Lasă debifat pentru un rezumat compact care poate fi totuși extins manual."
+      }
+    },
+    "runtime": {
+      "loading": "Se încarcă mediile de rulare…",
+      "loadError": "Mediile de rulare nu au putut fi încărcate.",
+      "runtime": "Mediu de rulare",
+      "default": "Mediu de rulare implicit",
+      "model": "Model",
+      "reasoning": "Reasoning",
+      "reasoningDefault": "Reasoning implicit",
+      "unavailableSuffix": " (indisponibil)"
+    },
+    "tasks": {
+      "title": "Sarcini și mediu de rulare",
+      "toolsets": {
+        "title": "Seturi de instrumente ale agentului",
+        "hint": "Debifează seturile de instrumente pe care agenții din acest proiect nu au voie să le folosească. Seturile implicite sunt active imediat; cele la cerere pot fi încărcate de agent când are nevoie.",
+        "required": "Obligatoriu",
+        "default": "Implicit",
+        "onDemand": "La cerere",
+        "names": {
+          "core": "De bază",
+          "fs": "Sistem de fișiere",
+          "transcripts": "Transcrieri",
+          "kanban": "Kanban",
+          "scheduling": "Programare",
+          "memory": "Memorie",
+          "knowledge": "Cunoștințe",
+          "advanced": "Instrumente avansate de proiect",
+          "push": "Mesaje push",
+          "images": "Generare de imagini",
+          "web": "Web"
+        }
+      },
+      "skills": {
+        "inherited": "Skill-urile agenților sunt gestionate de {{owner}}, al cărui sandbox îl folosește și acest proiect.",
+        "title": "Skill-uri ale agentului",
+        "hint": "Debifează skill-urile pe care agenții din acest proiect nu au voie să le încarce. Sesiunile de agent în curs își păstrează skill-urile până la repornire.",
+        "notInstalled": "Neinstalat"
+      },
+      "allowTaskCreation": "Permite crearea de sarcini de către agenți",
+      "allowTaskCreationHint": "Când este dezactivat, sunt permise doar sarcinile create manual – agenții nu pot crea sarcini aici.",
+      "allowUrgentPush": "Agenții pot trimite notificări push urgente în orele de liniște ale utilizatorilor",
+      "allowUrgentPushHint": "Când este activat, notify_user cu urgent: true ajunge și la utilizatorii care lasă să treacă notificările urgente, chiar în orele lor de liniște. Doar proprietarul proiectului sau un administrator al board-ului poate schimba asta.",
+      "defaultTaskRuntime": "Mediu de rulare implicit pentru sarcini",
+      "defaultTaskRuntimeHint": "Harness-ul, modelul și reasoning-ul folosite implicit pentru sarcinile din acest proiect.",
+      "costLimit": "Limită de cost per sarcină (USD)",
+      "costLimitPlaceholder": "Fără limită",
+      "costLimitHint": "Când rulările unui card ajung la acest cost, rulările automate se opresc, iar cardul trece în Backlog. Rulările pornite de tine funcționează în continuare. O valoare cost_limit_usd pe un card o suprascrie pe aceasta."
+    }
+  },
+  "prompts": {
+    "regenerate": {
+      "title": "Prompt rădăcină generat",
+      "hint": "Regenerarea suprascrie fișierul <code>AGENTS.md</code> generat din rădăcină, pornind de la șablonul proiectului părinte, și reîmprospătează lista proiectelor copil înregistrate.",
+      "repositoryBacked": "Proiectele bazate pe repository folosesc un prompt aflat în repository și nu pot regenera acest fișier generat.",
+      "button": "Regenerează promptul",
+      "success": "Prompt regenerat",
+      "failed": "Eșuat: {{message}}"
+    },
+    "agentPrompts": {
+      "title": "Prompturi pentru agent",
+      "worker": "Promptul worker-ului",
+      "workerPlaceholder": "Instrucțiuni adăugate la începutul fiecărei sarcini...",
+      "workerHint": "Adăugat la începutul descrierii sarcinii când rulează worker-ul",
+      "system": "Prompt de sistem",
+      "systemPlaceholder": "Ești un inginer software senior care lucrează la acest repository...",
+      "systemHint": "Transmis agentului ca <code>--system-prompt</code>. Stabilește rolul și limitele agentului."
+    },
+    "chatModes": {
+      "title": "Moduri de chat",
+      "description": "Configurează modurile de chat și suprascrierile de prompt. Prompturile sunt salvate ca fișiere markdown în <code>.agent/prompts/</code> (de ex. <code>chat-mode-ask.md</code>).",
+      "idPlaceholder": "id mod",
+      "idAria": "Id-ul modului {{name}}",
+      "labelPlaceholder": "Nume mod",
+      "labelAria": "Numele modului {{name}}",
+      "remove": "Elimină modul",
+      "removeAria": "Elimină modul {{name}}",
+      "promptPlaceholder": "Prompt de suprascriere pentru „{{id}}”",
+      "add": "Adaugă mod",
+      "newModeLabel": "Mod nou",
+      "customPrompt": "Prompt personalizat",
+      "invalidCue": "Invalid",
+      "toggleAria": "Comută editorul pentru modul {{name}}"
+    },
+    "starter": {
+      "title": "Prompturi de pornire",
+      "description": "Butoane pe care se poate da clic, afișate când o conversație de chat nouă este goală. Un clic completează câmpul de introducere.",
+      "moveUp": "Mută în sus",
+      "moveDown": "Mută în jos",
+      "labelPlaceholder": "Etichetă buton (de ex. Rezumă ziua de azi)",
+      "promptPlaceholder": "Textul complet al promptului, inserat în câmpul de chat…",
+      "removeAria": "Elimină promptul de pornire {{number}}",
+      "add": "Adaugă prompt"
+    }
+  },
+  "board": {
+    "stages": {
+      "title": "Etape",
+      "inheritedTitle": "Moștenite de la proiectul părinte",
+      "inheritedHint": "Modificările etapelor proiectului părinte se aplică automat până când acest proiect își creează propriile etape.",
+      "override": "Suprascrie etapele pentru acest proiect",
+      "ownTitle": "Acest proiect are propriile etape",
+      "ownHint": "Elimină suprascrierea ca să urmezi din nou etapele proiectului părinte. Se salvează imediat.",
+      "inherit": "Moștenește de la părinte",
+      "reset": "Resetează",
+      "resetToParent": "Resetează la etapele părintelui",
+      "confirm": {
+        "title": "Moștenești etapele de la părinte?",
+        "message": "Modificările etapelor proiectului părinte se vor aplica automat acestui proiect.",
+        "disappearing": "Aceste etape vor dispărea: {{stages}}.",
+        "confirm": "Moștenește"
+      },
+      "default": "Implicit",
+      "resetDefault": "Revino la proiectul părinte",
+      "defaultInherited": "Moștenit"
+    },
+    "customValues": {
+      "title": "Valori personalizate",
+      "description": "Definește câmpuri de valori pe care agenții le pot seta pe sarcini prin <code>update_values</code>",
+      "keyPlaceholder": "cheie",
+      "labelPlaceholder": "etichetă (opțional)",
+      "typeAria": "Tipul valorii personalizate",
+      "types": {
+        "text": "text",
+        "number": "număr"
+      },
+      "removeAria": "Elimină valoarea personalizată {{key}}",
+      "removeAriaUnnamed": "Elimină valoarea personalizată",
+      "add": "Adaugă valoare"
+    },
+    "cardTemplate": {
+      "label": "Șablon de card",
+      "hint": "Șablon HTML afișat pe cardurile sarcinilor. Folosește substituenți <code>{{placeholder}}</code> care corespund cheilor de valori de mai sus."
+    }
+  }
+}

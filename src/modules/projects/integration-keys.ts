@@ -7,6 +7,7 @@
  * exception.
  */
 import { CARAPA_BOX_URL, CARAPA_BOX_API_TOKEN } from '../../config.js';
+import { forgetTokenOwners } from '../kanban/merge-request-token-owners.js';
 import type { RegisteredGroup } from '../../types.js';
 import { resolveEffectiveSandbox } from '../../sandbox/effective-settings.js';
 
@@ -84,21 +85,30 @@ export async function deleteProjectKeyIds(
   request: typeof fetch = fetch,
   configuration = boxConfiguration(),
 ): Promise<void> {
-  for (const id of ids) {
-    const removed = await request(
-      new URL('/api/admin/provider-accounts/' + id, configuration.url),
-      {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${configuration.token}` },
-        redirect: 'error',
-        signal: AbortSignal.timeout(30_000),
-      },
-    );
-    // A key already gone is the state we want.
-    if (!removed.ok && removed.status !== 404)
-      throw new Error(
-        `CarapaBox project key deletion failed (${removed.status})`,
+  // A released binding may be served another account next: drop the code-host
+  // token owners known for it (project delete, rename, main archive) now, to
+  // cut off lookups in flight, and again once the keys are gone, so no lookup
+  // answered while they were being removed stays cached.
+  forgetTokenOwners();
+  try {
+    for (const id of ids) {
+      const removed = await request(
+        new URL('/api/admin/provider-accounts/' + id, configuration.url),
+        {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${configuration.token}` },
+          redirect: 'error',
+          signal: AbortSignal.timeout(30_000),
+        },
       );
+      // A key already gone is the state we want.
+      if (!removed.ok && removed.status !== 404)
+        throw new Error(
+          `CarapaBox project key deletion failed (${removed.status})`,
+        );
+    }
+  } finally {
+    forgetTokenOwners();
   }
 }
 

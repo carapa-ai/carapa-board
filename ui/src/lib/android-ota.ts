@@ -3,6 +3,8 @@ import { CapacitorUpdater, type BundleInfo } from '@capgo/capacitor-updater';
 import nacl from 'tweetnacl';
 import {
   API_BASE_URL,
+  isPublishedAndroidApp,
+  type PublishedAndroidApp,
   getServerConfig,
   getServerConfigEpoch,
   isServerConfigured,
@@ -48,6 +50,24 @@ export function isAndroidOtaAutoApplyArmed(): boolean {
 
 export function clearAndroidOtaAutoApply(): void {
   androidOtaAutoApplyUntil = 0;
+}
+
+/**
+ * The APK published on the paired board, or null when none is published or
+ * the request failed. Uses the OTA fetch helper so a pinned certificate works.
+ */
+export async function fetchPublishedAndroidAppNative(): Promise<PublishedAndroidApp | null> {
+  try {
+    const response = await CapacitorHttp.get({
+      url: `${API_BASE_URL}/android-app/latest.json`,
+      responseType: 'json',
+    });
+    return response.status === 200 && isPublishedAndroidApp(response.data)
+      ? response.data
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 export function androidOtaStatusLabel(status: AndroidOtaStatus): string {
@@ -575,6 +595,20 @@ export async function checkAndDownloadAndroidOta(): Promise<AndroidOtaCheckResul
     ...rawManifest,
     bundleGeneration: Number(rawManifest.bundleGeneration ?? 0),
   };
+  const logDecision = (kind: 'current' | 'ready' | 'incompatible') => {
+    console.info(
+      '[android-ota] check',
+      JSON.stringify({
+        kind,
+        manifestVersion: manifest.version,
+        manifestGeneration: manifest.bundleGeneration,
+        activeBundleId: runtime.current.bundle.id,
+        activeVersion: runtime.currentVersion,
+        activeGeneration: runtime.currentGeneration,
+        pairedRecord: pairedKey ? readPairedRecord(pairedKey) : null,
+      }),
+    );
+  };
   // An APK installed by install-apk.sh was chosen over whatever the server
   // had already published; only a later publish is an update for it.
   let pinnedGeneration =
@@ -592,6 +626,7 @@ export async function checkAndDownloadAndroidOta(): Promise<AndroidOtaCheckResul
   // A shell newer than the bundle's required version stays compatible: the
   // generation ordering below decides whether the bundle is an update.
   if (manifest.requiredNativeVersionCode > shell.nativeVersionCode) {
+    logDecision('incompatible');
     return {
       kind: 'incompatible',
       requiredNativeVersionCode: manifest.requiredNativeVersionCode,
@@ -602,6 +637,7 @@ export async function checkAndDownloadAndroidOta(): Promise<AndroidOtaCheckResul
   // ordered against the server manifest. Keep it active rather than risking a
   // downgrade; the next APK install's embedded-bundle activation can recover.
   if (runtime.currentGeneration === null) {
+    logDecision('current');
     return { kind: 'current', version: runtime.currentVersion };
   }
   const builtinActive = isBuiltinAndroidBundle(runtime.current.bundle);
@@ -619,6 +655,7 @@ export async function checkAndDownloadAndroidOta(): Promise<AndroidOtaCheckResul
     !(firstLoad && builtinActive) &&
     (runtime.currentVersion === manifest.version || ordering !== 'newer')
   ) {
+    logDecision('current');
     return { kind: 'current', version: manifest.version };
   }
 
@@ -629,6 +666,7 @@ export async function checkAndDownloadAndroidOta(): Promise<AndroidOtaCheckResul
   });
   downloadedBundleId = bundle.id;
   assertServerConfigCurrent(configEpoch);
+  logDecision('ready');
   return {
     kind: 'ready',
     update: { manifest, bundle, pairedKey, configEpoch },

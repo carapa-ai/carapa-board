@@ -26,26 +26,39 @@ import {
   countActiveAdmins,
   deleteUser,
   getUserMainFolder,
+  clearAccountDeletionRequest,
   type UserRole,
   type AuthUser,
 } from '../db.js';
-import { getGroupByFolder } from '../state-manager.js';
-import { isOwnedByOtherUser } from '../lib/project-ownership.js';
 import {
-  closeUserSockets,
-  invalidateUserAccess,
-} from '../modules/objectives/ws-events.js';
+  applyGroupUpdateInMemory,
+  getGroupByFolder,
+  getGroupEntryByFolder,
+} from '../state-manager.js';
+import { adminBypassesProject } from '../lib/project-ownership.js';
+import { closeUserSockets, invalidateUserAccess } from '../ws-events.js';
 import { projectChanges } from '../lib/project-changes.js';
 import { isUniqueViolationError } from '../lib/db-errors.js';
 import { buildSessionCookie, signUserJwt } from '../lib/auth-jwt.js';
 import { logger } from '../logger.js';
 import { notifyUserSystem } from '../modules/tools/push-tools.js';
+import { notifyUserOfRejectedDeletion } from '../modules/account/deletion-request.js';
 import {
   archivePersonalMain,
+  assertMainRelocatable,
+  convertPersonalMainToProject,
   MainArchiveRefusedError,
   withMainLock,
   withMainRunsFenced,
 } from '../modules/projects/archive-main.js';
+import {
+  listOwnedProjectTrees,
+  listOwnerlessProjectTrees,
+  transferOwnerlessProject,
+  type OwnedProjectNode,
+  type OwnerTransferRefusal,
+} from '../modules/projects/db-ownerless.js';
+import { deleteProjectByFolder } from './projects.js';
 import {
   explicitLevelAtLeast,
   normalizeProjectAccessLevel,
@@ -77,7 +90,7 @@ const requireProjectOwnerOrAdmin = requireOwnerOrAdmin(
   },
   {
     denied: 'Owner or admin access required',
-    adminBypass: (req) => !isOwnedByOtherUser(req.authUser.id, req.params.pid),
+    adminBypass: (req) => adminBypassesProject(req.authUser, req.params.pid),
   },
 );
 
@@ -101,6 +114,7 @@ async function presentUser(user: AuthUser) {
     role: user.role,
     created_at: user.created_at,
     disabled: user.disabled,
+    deletionRequestedAt: user.deletionRequestedAt ?? null,
   };
 }
 
@@ -276,8 +290,116 @@ router.patch('/users/:id', requireAdmin, async (req: any, res) => {
   return res.json(updated ? await presentUser(updated) : null);
 });
 
+const REJECTION_REASON_MAX = 500;
+
+/**
+ * POST /api/users/:id/deletion-request/reject  (admin only)
+ * Body (optional): { reason?: string } of at most 500 characters.
+ *
+ * Clears the user's pending deletion request and tells them, with the reason
+ * when given. Approving needs no route: the admin deletes the user.
+ */
+router.post(
+  '/users/:id/deletion-request/reject',
+  requireAdmin,
+  async (req, res) => {
+    const rawReason = req.body?.reason;
+    if (rawReason !== undefined && typeof rawReason !== 'string') {
+      return res.status(400).json({ error: 'reason must be a string' });
+    }
+    const reason = rawReason?.trim() || undefined;
+    if (reason && reason.length > REJECTION_REASON_MAX) {
+      return res.status(400).json({
+        error: `reason must be at most ${REJECTION_REASON_MAX} characters`,
+      });
+    }
+    const requestedAt = await clearAccountDeletionRequest(req.params.id);
+    if (!requestedAt) {
+      return res.status(404).json({ error: 'No deletion request is pending' });
+    }
+    await notifyUserOfRejectedDeletion(req.params.id, requestedAt, reason);
+    return res.json({ ok: true });
+  },
+);
+
+/** A refusal of the project handover that the admin can act on. */
+class HandoverRefusedError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** The node for `folder` anywhere in the trees. */
+function findNode(
+  nodes: OwnedProjectNode[],
+  match: (node: OwnedProjectNode) => boolean,
+): OwnedProjectNode | undefined {
+  for (const node of nodes) {
+    if (match(node)) return node;
+    const found = findNode(node.children, match);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+/** Post-order folders of `node`'s subtree: descendants deepest first, then `node`. */
+function deletionOrder(node: OwnedProjectNode): string[] {
+  return [...node.children.flatMap(deletionOrder), node.folder];
+}
+
+/** Mirror committed owner changes into the registry; each update also emits the project change. */
+function applyOwnerInMemory(folders: string[], userId: string): void {
+  for (const folder of folders) {
+    const entry = getGroupEntryByFolder(folder);
+    if (entry) applyGroupUpdateInMemory(entry.jid, { user_id: userId });
+  }
+}
+
+/**
+ * Reads the optional `{ newOwnerId, deleteProjects }` body of the user
+ * deletion. Resolves to an error message for a malformed body.
+ */
+function parseDeleteBody(
+  body: unknown,
+): { newOwnerId?: string; deleteProjects: string[] } | string {
+  const raw = (body ?? {}) as Record<string, unknown>;
+  const { newOwnerId, deleteProjects } = raw;
+  if (newOwnerId !== undefined && typeof newOwnerId !== 'string') {
+    return 'newOwnerId must be a string';
+  }
+  if (
+    deleteProjects !== undefined &&
+    (!Array.isArray(deleteProjects) ||
+      deleteProjects.some((folder) => typeof folder !== 'string'))
+  ) {
+    return 'deleteProjects must be an array of project folders';
+  }
+  return {
+    newOwnerId: newOwnerId?.trim() || undefined,
+    deleteProjects: (deleteProjects as string[] | undefined) ?? [],
+  };
+}
+
+/** GET /api/users/:id/owned-projects: projects the user registered-owns, as trees (admin only). */
+router.get('/users/:id/owned-projects', requireAdmin, async (req, res) => {
+  if (!(await getUserById(req.params.id))) {
+    return res.status(404).json({ error: 'User not found' });
+  }
+  res.json(await listOwnedProjectTrees(req.params.id));
+});
+
 /**
  * DELETE /api/users/:id  (admin only)
+ * Body (optional): { newOwnerId?, deleteProjects? }
+ *
+ * Every project the user registered-owns is handed to `newOwnerId` or, for the
+ * root folders in `deleteProjects`, deleted with its owned descendants. The
+ * personal main goes last: converted into the new owner's regular project
+ * `former-main-<username>`, or archived when it is deleted (or when the user
+ * owns nothing else and no owner is given). Only then is the user removed.
  *
  * Guardrails:
  *  - admin cannot delete themselves
@@ -291,12 +413,119 @@ router.delete('/users/:id', requireAdmin, async (req: any, res) => {
     return res.status(400).json({ error: 'Cannot delete your own account' });
   }
 
-  // The personal main is archived first, so the username can be re-created
-  // with an empty main. A failure leaves the user in place. The main's sandbox
-  // starts stay fenced until the user is gone: Alice's credentials work until
-  // then, and a start in between would revive the instance being retired.
-  // Concurrent deletes of the same user queue behind one lock and re-read the
-  // main and the user once they hold it.
+  const body = parseDeleteBody(req.body);
+  if (typeof body === 'string') return res.status(400).json({ error: body });
+
+  // Projects already handed over or deleted when a later step fails. They keep
+  // their new state; a retry no longer finds them owned by the user.
+  const handled: string[] = [];
+  const handledNote = () =>
+    handled.length > 0 ? ` Already handled: ${handled.join(', ')}.` : '';
+
+  // Validates the request against the user's projects as they are now, before
+  // anything changes. Resolves to the roots to delete and to hand over, and the
+  // new owner.
+  const planHandover = async () => {
+    const roots = await listOwnedProjectTrees(target.id);
+    const toDelete = new Set(body.deleteProjects);
+    for (const folder of toDelete) {
+      if (!roots.some((root) => root.folder === folder)) {
+        throw new HandoverRefusedError(
+          400,
+          `"${folder}" is not a root project owned by this user`,
+        );
+      }
+    }
+    const kept = roots.filter((root) => !toDelete.has(root.folder));
+    // The main may sit below another owned project (a parent change allows it).
+    const main = findNode(roots, (node) => node.isMain);
+    // A user who owns only the main, with nothing below it, may be deleted
+    // without naming an owner: the main is archived.
+    const mainOnly =
+      roots.length === 1 && roots[0].isMain && roots[0].children.length === 0;
+    if (kept.length === 0 || (!body.newOwnerId && mainOnly)) {
+      return { roots, toDelete, main, newOwnerId: undefined };
+    }
+    if (!body.newOwnerId) {
+      throw new HandoverRefusedError(
+        400,
+        'newOwnerId is required: the user owns projects that are not deleted',
+      );
+    }
+    const newOwner = await getUserById(body.newOwnerId);
+    if (!newOwner || newOwner.disabled || newOwner.id === target.id) {
+      throw new HandoverRefusedError(
+        400,
+        'newOwnerId must name another active user',
+      );
+    }
+    return { roots, toDelete, main, newOwnerId: newOwner.id };
+  };
+
+  // Hands over or deletes every project of the plan, the main last.
+  const handOverProjects = async (
+    plan: Awaited<ReturnType<typeof planHandover>>,
+  ) => {
+    const { roots, toDelete, main, newOwnerId } = plan;
+    const transfer = async (folder: string) => {
+      const result = await transferOwnerlessProject(
+        folder,
+        newOwnerId!,
+        target.id,
+      );
+      if (!result.ok) {
+        const { status, error } = OWNER_TRANSFER_REFUSALS[result.reason];
+        throw new HandoverRefusedError(status, `${folder}: ${error}.`);
+      }
+      applyOwnerInMemory(result.folders, newOwnerId!);
+      handled.push(...result.folders);
+    };
+    // Deepest first. The main is never deleted here: it is archived last.
+    const remove = async (root: OwnedProjectNode) => {
+      for (const folder of deletionOrder(root)) {
+        if (folder === main?.folder) continue;
+        const result = await deleteProjectByFolder(folder);
+        if (!result.ok) {
+          throw new HandoverRefusedError(
+            result.status,
+            `${folder}: ${result.error}`,
+          );
+        }
+        handled.push(folder);
+      }
+    };
+    // A project handed over by `transfer` takes its owned descendants along,
+    // but never a main row, which is converted below.
+    let mainDeleted = false;
+    for (const root of roots) {
+      const holdsMain = !!findNode([root], (node) => node === main);
+      if (toDelete.has(root.folder)) {
+        mainDeleted ||= holdsMain;
+        await remove(root);
+      } else if (root === main) {
+        for (const child of root.children) await transfer(child.folder);
+      } else {
+        await transfer(root.folder);
+      }
+    }
+    if (!main) return;
+    let mainFolder = main.folder;
+    if (!mainDeleted && newOwnerId) {
+      mainFolder =
+        (await convertPersonalMainToProject(main.folder, newOwnerId)) ??
+        main.folder;
+    } else {
+      await archivePersonalMain(main.folder);
+    }
+    handled.push(mainFolder);
+  };
+
+  // The personal main is archived (or handed over) last, so the username can be
+  // re-created with an empty main. A failure leaves the user in place. The
+  // main's sandbox starts stay fenced until the user is gone: Alice's
+  // credentials work until then, and a start in between would revive the
+  // instance being retired. Concurrent deletes of the same user queue behind
+  // one lock and re-read the projects and the user once they hold it.
   const removeUser = async (): Promise<boolean> => {
     if (!(await getUserById(target.id))) return false;
     await deleteUser(target.id);
@@ -305,20 +534,31 @@ router.delete('/users/:id', requireAdmin, async (req: any, res) => {
   // Keyed by the user, not the main: the archive clears ownership early, so a
   // second delete that looked the main up meanwhile would find none and remove
   // the user while the first one could still roll back.
-  const deleteOwnedMain = (): Promise<boolean> =>
+  const deleteOwnedProjects = (): Promise<boolean> =>
     withMainLock(`user:${target.id}`, async () => {
-      const mainFolder = await getUserMainFolder(target.id);
-      if (!mainFolder) return removeUser();
-      return withMainRunsFenced(mainFolder, async () => {
-        if ((await getUserMainFolder(target.id)) === mainFolder) {
-          await archivePersonalMain(mainFolder);
-        }
+      if (!(await getUserById(target.id))) return false;
+      const handOver = async () => {
+        const plan = await planHandover();
+        // Refuse for the main's running tasks before any project changes.
+        if (plan.main) await assertMainRelocatable(plan.main.folder);
+        await handOverProjects(plan);
         return removeUser();
+      };
+      const mainFolder = await getUserMainFolder(target.id);
+      if (!mainFolder) return handOver();
+      return withMainRunsFenced(mainFolder, async () => {
+        if ((await getUserMainFolder(target.id)) !== mainFolder) {
+          throw new HandoverRefusedError(
+            409,
+            'The personal project changed meanwhile; try again.',
+          );
+        }
+        return handOver();
       });
     });
   // Admin-affecting changes queue behind one in-process lock, so the check
-  // below runs before the main is archived and sees every earlier change. The
-  // database lock in `deleteUser` still covers other processes.
+  // below runs before any project is handed over and sees every earlier
+  // change. The database lock in `deleteUser` still covers other processes.
   const deleteUnlessLastAdmin = async (): Promise<boolean> => {
     const current = await getUserById(target.id);
     if (!current) return false;
@@ -329,17 +569,25 @@ router.delete('/users/:id', requireAdmin, async (req: any, res) => {
     ) {
       throw new LastAdminError();
     }
-    return deleteOwnedMain();
+    return deleteOwnedProjects();
   };
   try {
     if (!(await withMainLock(ADMIN_SET_LOCK, deleteUnlessLastAdmin))) {
       return res.status(404).json({ error: 'User not found' });
     }
   } catch (err) {
+    if (handled.length > 0 && body.newOwnerId) {
+      invalidateUserAccess(body.newOwnerId);
+    }
     if (err instanceof LastAdminError) {
       return res
         .status(400)
         .json({ error: 'Cannot delete the last remaining active admin' });
+    }
+    if (err instanceof HandoverRefusedError) {
+      return res
+        .status(err.status)
+        .json({ error: `${err.message}${handledNote()}`, handled });
     }
     if (
       err instanceof MainArchiveRefusedError &&
@@ -347,17 +595,69 @@ router.delete('/users/:id', requireAdmin, async (req: any, res) => {
     ) {
       return res.status(409).json({
         error:
-          err.reason === 'tasks_running'
+          (err.reason === 'tasks_running'
             ? 'Cannot delete a user while their personal project has running tasks'
-            : err.message,
+            : err.message) + handledNote(),
+        handled,
       });
     }
-    logger.error({ err, userId: target.id }, 'Failed to delete user');
-    return res.status(500).json({ error: 'Failed to delete the user' });
+    logger.error({ err, userId: target.id, handled }, 'Failed to delete user');
+    return res.status(500).json({
+      error: `Failed to delete the user.${handledNote()}`,
+      handled,
+    });
+  }
+  if (body.newOwnerId && handled.length > 0) {
+    invalidateUserAccess(body.newOwnerId);
   }
   invalidateUserAccess(target.id);
   res.json({ ok: true });
 });
+
+// --- Ownerless projects ---
+
+const OWNER_TRANSFER_REFUSALS: Record<
+  OwnerTransferRefusal,
+  { status: number; error: string }
+> = {
+  project_not_found: { status: 404, error: 'Project not found' },
+  user_not_found: { status: 404, error: 'User not found' },
+  has_owner: { status: 409, error: 'Project already has an owner' },
+  is_main: { status: 409, error: 'A main project cannot be transferred' },
+  user_disabled: { status: 400, error: 'User is disabled' },
+};
+
+/** GET /api/admin/projects/ownerless: roots of the ownerless subtrees (admin only). */
+router.get('/admin/projects/ownerless', requireAdmin, async (_req, res) => {
+  res.json(await listOwnerlessProjectTrees());
+});
+
+/**
+ * POST /api/admin/projects/:pid/owner  (admin only)
+ * Body: { user_id }
+ *
+ * Gives an ownerless, non-main project and its ownerless descendants a
+ * registered owner. A project that has an owner is never reassigned here.
+ */
+router.post(
+  '/admin/projects/:pid/owner',
+  requireAdmin,
+  async (req: any, res) => {
+    const userId =
+      typeof req.body?.user_id === 'string' ? req.body.user_id.trim() : '';
+    if (!userId) return res.status(400).json({ error: 'user_id is required' });
+    const result = await transferOwnerlessProject(req.params.pid, userId);
+    if (!result.ok) {
+      const { status, error } = OWNER_TRANSFER_REFUSALS[result.reason];
+      return res.status(status).json({ error });
+    }
+    // The registry follows the committed rows.
+    applyOwnerInMemory(result.folders, userId);
+    invalidateUserAccess(userId);
+    projectChanges.emit('changed');
+    return res.json({ ok: true, folders: result.folders });
+  },
+);
 
 /**
  * GET /api/users/search?q=foo&limit=10

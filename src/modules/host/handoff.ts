@@ -1,0 +1,5 @@
+export {
+  MAX_HANDOFF_FILES,
+  MAX_FILE_BYTES as HANDOFF_MAX_FILE_BYTES,
+  MAX_TOTAL_FILE_BYTES as HANDOFF_MAX_TOTAL_FILE_BYTES,
+} from '../chat/artifact-handoff.js';

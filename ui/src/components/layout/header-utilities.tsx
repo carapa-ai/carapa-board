@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { Check, Globe, Wifi, WifiOff } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import {
   Popover,
   PopoverContent,
@@ -18,10 +19,11 @@ import {
   getLastProbeResult,
   subscribeProbeResult,
 } from '@/lib/network-detection';
+import { uiLocale } from '@/lib/i18n';
 
-const MODE_OPTIONS: { mode: ConnectionMode; label: string }[] = [
-  { mode: 'home', label: 'Home / LAN' },
-  { mode: 'remote', label: 'Remote / Cloud' },
+const MODE_OPTIONS: { mode: ConnectionMode; labelKey: string }[] = [
+  { mode: 'home', labelKey: 'headerUtilities.modeHome' },
+  { mode: 'remote', labelKey: 'headerUtilities.modeRemote' },
 ];
 
 function ConnectionMenu({
@@ -31,24 +33,25 @@ function ConnectionMenu({
   connectionMode: ConnectionMode;
   children: React.ReactNode;
 }) {
+  const { t } = useTranslation('workspace');
   const probe = useSyncExternalStore(subscribeProbeResult, getLastProbeResult);
   const time = probe
-    ? new Date(probe.at).toLocaleTimeString([], {
+    ? new Date(probe.at).toLocaleTimeString(uiLocale(), {
         hour: '2-digit',
         minute: '2-digit',
       })
     : '';
   const probeLine = !probe
-    ? 'LAN check pending'
+    ? t('headerUtilities.lanPending')
     : probe.ok
-      ? 'LAN reachable'
-      : `LAN check ${time}: failed: ${probe.message}`;
+      ? t('headerUtilities.lanReachable')
+      : t('headerUtilities.lanFailed', { time, message: probe.message });
 
   return (
     <Popover>
       <PopoverTrigger asChild>{children}</PopoverTrigger>
       <PopoverContent align="end" className="w-56" data-ui="connection-menu">
-        {MODE_OPTIONS.map(({ mode, label }) => (
+        {MODE_OPTIONS.map(({ mode, labelKey }) => (
           <button
             key={mode}
             type="button"
@@ -56,7 +59,7 @@ function ConnectionMenu({
             aria-pressed={connectionMode === mode}
             onClick={() => switchConnectionMode(mode)}
           >
-            {label}
+            {t(labelKey)}
             {connectionMode === mode && <Check className="size-3.5" />}
           </button>
         ))}
@@ -67,6 +70,7 @@ function ConnectionMenu({
 }
 
 export function HeaderUtilities() {
+  const { t } = useTranslation('workspace');
   const connectionMode = useStore((state) => state.connectionMode);
   const websocketConnected = useStore((state) => state.websocketConnected);
   const { singleServer } = useServerUrls();
@@ -83,21 +87,40 @@ export function HeaderUtilities() {
         : 'home'
       : connectionMode;
 
+  // On desktop web the healthy icon is non-interactive status noise, so it
+  // stays muted; native apps keep the full color next to the switch menu.
+  const quietHealthy = websocketConnected && !Capacitor.isNativePlatform();
+  const healthyIconClass = (color: string) =>
+    cn(
+      'size-3.5',
+      quietHealthy
+        ? 'text-muted-foreground/70 group-hover:text-foreground'
+        : color,
+    );
+
   const connection = !websocketConnected
     ? {
-        label: 'Realtime updates disconnected',
+        label: t('headerUtilities.realtimeDisconnected'),
         icon: <WifiOff className="size-3.5 text-red-600 dark:text-red-500" />,
       }
     : shownMode === 'home'
       ? {
-          label: 'Connected directly (Home)',
+          label: t('headerUtilities.connectedHome'),
           icon: (
-            <Wifi className="size-3.5 text-emerald-700 dark:text-emerald-500" />
+            <Wifi
+              className={healthyIconClass(
+                'text-emerald-700 dark:text-emerald-500',
+              )}
+            />
           ),
         }
       : {
-          label: 'Connected via Cloudflare (Away)',
-          icon: <Globe className="size-3.5 text-blue-600 dark:text-blue-400" />,
+          label: t('headerUtilities.connectedAway'),
+          icon: (
+            <Globe
+              className={healthyIconClass('text-blue-600 dark:text-blue-400')}
+            />
+          ),
         };
 
   return (
@@ -116,7 +139,9 @@ export function HeaderUtilities() {
             <button
               type="button"
               className="flex items-center gap-1.5 px-1 py-1 sm:px-2"
-              aria-label={`${connection.label}. Change connection`}
+              aria-label={t('headerUtilities.changeConnection', {
+                label: connection.label,
+              })}
             >
               {connection.icon}
             </button>
@@ -124,7 +149,10 @@ export function HeaderUtilities() {
         ) : (
           <Tooltip content={connection.label} side="bottom">
             <div
-              className="flex items-center gap-1.5 px-1 py-1 sm:px-2"
+              className={cn(
+                'flex items-center gap-1.5 px-1 py-1 sm:px-2',
+                quietHealthy && 'group',
+              )}
               role="status"
               aria-label={connection.label}
             >

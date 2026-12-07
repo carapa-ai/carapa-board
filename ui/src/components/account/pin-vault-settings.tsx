@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
+import { useTranslation } from 'react-i18next';
 import { Card, CardContent, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -23,22 +24,20 @@ import {
   vaultDisablePin,
   vaultEnablePin,
   vaultGetAuthToken,
-  vaultIsConfigured,
 } from '@/lib/session-vault';
-
-// PIN-vault management is a web-only feature. Native (Android Keystore) and
-// biometric web (Windows Hello / Touch ID) browsers already protect the
-// device keypair at rest; piling a PIN on top would create two competing
-// wrap stores and isn't worth the complexity.
-function isApplicable(): boolean {
-  if (Capacitor.isNativePlatform()) return false;
-  if (vaultIsConfigured()) return false;
-  return true;
-}
+import { useVaultConfigured } from './pin-settings';
 
 export function PinVaultSettings() {
+  const { t } = useTranslation('account-security');
   const username = useAuth((s) => s.user?.username ?? null);
-  const applicable = isApplicable();
+  // Live biometric state, so toggling Biometric Unlock shows/hides this card
+  // immediately without a page reload.
+  const vaultConfigured = useVaultConfigured();
+  // PIN-vault management is a web-only feature. Native (Android Keystore) and
+  // biometric web (Windows Hello / Touch ID) browsers already protect the
+  // device keypair at rest; piling a PIN on top would create two competing
+  // wrap stores and isn't worth the complexity — render nothing there.
+  const applicable = !Capacitor.isNativePlatform() && !vaultConfigured;
 
   const [status, setStatus] = useState<PinVaultStatus>({
     exists: false,
@@ -71,11 +70,19 @@ export function PinVaultSettings() {
     setError('');
     const policyError = validateWebVaultPin(pin);
     if (policyError) {
-      setError(policyError);
+      // The policy returns one fixed message per rule; an empty PIN always
+      // fails the length rule, so its message identifies that rule.
+      setError(
+        t(
+          policyError === validateWebVaultPin('')
+            ? 'vault.policyLength'
+            : 'vault.policyLettersDigits',
+        ),
+      );
       return;
     }
     if (pin !== confirmPin) {
-      setError('PINs do not match.');
+      setError(t('vault.mismatch'));
       return;
     }
 
@@ -83,9 +90,7 @@ export function PinVaultSettings() {
     // keypair lives in plaintext under `carapa_device_<username>`.
     const creds: DeviceCreds | null = loadPerUserDeviceCreds(username);
     if (!creds) {
-      setError(
-        'No device keypair found on this browser yet. Log out and log back in once, then try again.',
-      );
+      setError(t('vault.noKeypair'));
       return;
     }
 
@@ -100,7 +105,7 @@ export function PinVaultSettings() {
         vaultGetAuthToken(),
       );
       if (!result.ok || !result.handle) {
-        setError(result.error ?? 'Failed to enroll PIN.');
+        setError(result.error ?? t('vault.enrollFailed'));
         return;
       }
       // The wrapped blob is now the only at-rest copy: move the live session
@@ -109,7 +114,7 @@ export function PinVaultSettings() {
       clearPerUserDeviceCreds(username);
       refreshStatus();
       reset();
-      toast.success('PIN enabled. You will be asked for it on next login.');
+      toast.success(t('vault.enabledToast'));
     } finally {
       setBusy(false);
     }
@@ -119,7 +124,7 @@ export function PinVaultSettings() {
     if (!username) return;
     setError('');
     if (!pin) {
-      setError('Enter your current PIN.');
+      setError(t('vault.enterCurrent'));
       return;
     }
     setBusy(true);
@@ -130,16 +135,14 @@ export function PinVaultSettings() {
           setPin('');
           setError(
             result.attemptsLeft === 1
-              ? 'Wrong PIN. 1 attempt left before this device is wiped.'
-              : `Wrong PIN. ${result.attemptsLeft} attempts left.`,
+              ? t('vault.lastAttempt')
+              : t('verify.wrongAttempts', { count: result.attemptsLeft }),
           );
         } else if (result.reason === 'kill_switch') {
-          setError(
-            'Too many wrong attempts — the PIN-protected keypair was wiped. Log out and back in to enroll fresh.',
-          );
+          setError(t('vault.killSwitch'));
           refreshStatus();
         } else {
-          setError('PIN unlock failed.');
+          setError(t('vault.unlockFailed'));
         }
         return;
       }
@@ -150,26 +153,13 @@ export function PinVaultSettings() {
       vaultDisablePin(result.creds, result.authToken);
       refreshStatus();
       reset();
-      toast.success('PIN protection disabled.');
+      toast.success(t('vault.disabledToast'));
     } finally {
       setBusy(false);
     }
   }
 
-  if (!applicable) {
-    return (
-      <Card>
-        <CardContent className="p-6 space-y-2">
-          <CardTitle className="text-base">PIN protection</CardTitle>
-          <p className="text-sm text-muted-foreground">
-            {Capacitor.isNativePlatform()
-              ? 'Not needed — this app already uses the Android Keystore to protect your keypair.'
-              : "Not needed — this browser's keypair is already protected by biometric unlock."}
-          </p>
-        </CardContent>
-      </Card>
-    );
-  }
+  if (!applicable) return null;
 
   return (
     <Card>
@@ -177,24 +167,19 @@ export function PinVaultSettings() {
         <div className="flex items-start justify-between gap-3">
           <div className="space-y-1">
             <CardTitle className="text-base flex items-center gap-2">
-              PIN protection
+              {t('vault.title')}
               {status.exists ? (
                 <Badge className="text-[10px] px-1.5 py-0 bg-emerald-100 text-emerald-700 border-emerald-200 dark:bg-emerald-900/50 dark:text-emerald-300 dark:border-emerald-800">
-                  Enabled
+                  {t('vault.enabled')}
                 </Badge>
               ) : (
                 <Badge variant="secondary" className="text-[10px] px-1.5 py-0">
-                  Off
+                  {t('status.off')}
                 </Badge>
               )}
             </CardTitle>
             <p className="text-sm text-muted-foreground">
-              Encrypt this browser's device keypair and session token with a
-              PIN. Argon2id-derived key, AES-GCM-wrapped; while enabled they are
-              kept in memory only and never stored in plaintext on disk. The PIN
-              must be at least 8 characters with letters and digits. You will be
-              asked for the PIN to unlock after a reload or a long absence, and
-              on every login from this browser.
+              {t('vault.description')}
             </p>
             {status.exists && status.weak && (
               <p
@@ -202,16 +187,13 @@ export function PinVaultSettings() {
                 className="text-xs text-amber-700 dark:text-amber-400 flex items-start gap-1"
               >
                 <ShieldAlert className="size-3 mt-0.5 shrink-0" />
-                Your PIN is short; anyone who copies this browser's data could
-                guess it. Disable and set a longer PIN.
+                {t('vault.weakWarning')}
               </p>
             )}
             {status.exists && status.attemptsLeft < 5 && (
               <p className="text-xs text-amber-700 dark:text-amber-400 flex items-center gap-1">
                 <ShieldAlert className="size-3" />
-                {status.attemptsLeft} wrong-PIN{' '}
-                {status.attemptsLeft === 1 ? 'attempt' : 'attempts'} left this
-                window.
+                {t('vault.attemptsLeft', { count: status.attemptsLeft })}
               </p>
             )}
           </div>
@@ -222,7 +204,7 @@ export function PinVaultSettings() {
             {!status.exists ? (
               <Button size="sm" onClick={() => setMode('enroll')}>
                 <ShieldCheck className="size-3.5 mr-1" />
-                Set up PIN
+                {t('vault.setUp')}
               </Button>
             ) : (
               <Button
@@ -230,7 +212,7 @@ export function PinVaultSettings() {
                 variant="outline"
                 onClick={() => setMode('disable')}
               >
-                Disable PIN
+                {t('vault.disable')}
               </Button>
             )}
           </div>
@@ -239,12 +221,11 @@ export function PinVaultSettings() {
         {mode === 'enroll' && (
           <div className="space-y-3 pt-2 border-t">
             <p className="text-xs text-muted-foreground">
-              Choose a PIN. Forgetting it means losing this device's approval —
-              you'll need to log in fresh and ask an admin to approve again.
+              {t('vault.enrollHint')}
             </p>
             <Input
               type="password"
-              placeholder="New PIN"
+              placeholder={t('placeholders.newPin')}
               value={pin}
               onChange={(e) => setPin(e.target.value)}
               autoFocus
@@ -252,18 +233,18 @@ export function PinVaultSettings() {
             />
             <Input
               type="password"
-              placeholder="Confirm PIN"
+              placeholder={t('placeholders.confirmPin')}
               value={confirmPin}
               onChange={(e) => setConfirmPin(e.target.value)}
               autoComplete="new-password"
             />
             <p className="text-xs text-muted-foreground">
-              At least 8 characters, letters and digits.
+              {t('vault.policyHint')}
             </p>
             {error && <p className="text-xs text-destructive">{error}</p>}
             <div className="flex justify-end gap-2">
               <Button size="sm" variant="ghost" onClick={reset} disabled={busy}>
-                Cancel
+                {t('common:cancel')}
               </Button>
               <Button
                 size="sm"
@@ -271,7 +252,7 @@ export function PinVaultSettings() {
                 disabled={busy || !pin || !confirmPin}
               >
                 {busy && <Loader2 className="size-3.5 mr-1 animate-spin" />}
-                Enable
+                {t('vault.enable')}
               </Button>
             </div>
           </div>
@@ -280,12 +261,11 @@ export function PinVaultSettings() {
         {mode === 'disable' && (
           <div className="space-y-3 pt-2 border-t">
             <p className="text-xs text-muted-foreground">
-              Enter your current PIN to disable protection. The keypair and
-              session token will go back to plaintext storage on this browser.
+              {t('vault.disableHint')}
             </p>
             <Input
               type="password"
-              placeholder="Current PIN"
+              placeholder={t('placeholders.currentPin')}
               value={pin}
               onChange={(e) => setPin(e.target.value)}
               autoFocus
@@ -294,7 +274,7 @@ export function PinVaultSettings() {
             {error && <p className="text-xs text-destructive">{error}</p>}
             <div className="flex justify-end gap-2">
               <Button size="sm" variant="ghost" onClick={reset} disabled={busy}>
-                Cancel
+                {t('common:cancel')}
               </Button>
               <Button
                 size="sm"
@@ -303,7 +283,7 @@ export function PinVaultSettings() {
                 disabled={busy || !pin}
               >
                 {busy && <Loader2 className="size-3.5 mr-1 animate-spin" />}
-                Disable PIN
+                {t('vault.disable')}
               </Button>
             </div>
           </div>

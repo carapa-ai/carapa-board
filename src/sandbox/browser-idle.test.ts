@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -117,6 +118,20 @@ describe('BrowserIdleService cleanup retries', () => {
     }, 'done');
     expect(await idle.sweep()).toBe(1);
     expect(await idle.sweep()).toBe(0);
+    expect(calls).toBe(1);
+  });
+
+  test('a FIFO at the activity file reads as no activity and does not block', async () => {
+    let calls = 0;
+    const { target, service: idle } = service(async () => {
+      calls++;
+    }, 'fifo');
+    const activity = browserSessionFile(target, dataDir).replace(
+      /\.json$/,
+      '.activity.json',
+    );
+    if (spawnSync('mkfifo', [activity]).status !== 0) return;
+    expect(await idle.sweep()).toBe(1);
     expect(calls).toBe(1);
   });
 });

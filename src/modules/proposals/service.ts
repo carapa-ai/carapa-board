@@ -7,7 +7,7 @@ import type { TriggerSource } from '../kanban/types.js';
 import { logger } from '../../logger.js';
 import { getGroupByFolder, registeredGroups } from '../../state-manager.js';
 import { getActiveRunById, getConversation, getTask } from '../../db.js';
-import { broadcast } from '../objectives/ws-events.js';
+import { broadcast } from '../../ws-events.js';
 import { getObjective } from '../objectives/db-objectives.js';
 import { saveChatMessage } from '../chat/db-chats.js';
 import { chatEventScope } from '../chat/conversation-scope.js';
@@ -22,7 +22,7 @@ import {
   parseAction,
   type ProposalKind,
   ProposalValidationError,
-  proposalActionSchema,
+  advertisedActionSchema,
   PROMPT_PROPOSAL_KIND,
   TARGET_LAYERS,
   UnsupportedLayerError,
@@ -97,12 +97,14 @@ export const proposalInputSchema = z.object({
     .describe(
       '"platform", "group_template" and "objective_template" are committed to their source repository on approval',
     ),
-  approve_action: proposalActionSchema.describe(
-    'Runs when the user approves. write_item replaces the whole skill folder or rule file.',
+  approve_action: advertisedActionSchema.describe(
+    'On approve. Only the fields of its type; others are rejected',
   ),
-  deny_action: proposalActionSchema
+  deny_action: advertisedActionSchema
     .optional()
-    .describe('Optional follow-up when the user denies, e.g. mark_local'),
+    .describe(
+      'Optional, on deny, e.g. mark_local; template layers and prompts: none only',
+    ),
 });
 type ProposalInput = z.infer<typeof proposalInputSchema>;
 

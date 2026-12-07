@@ -13,6 +13,7 @@ export interface ConfirmOptions {
   title?: string;
   confirmLabel?: string;
   cancelLabel?: string;
+  closeLabel?: string;
   /** Styles the confirm button as destructive (delete, revoke, discard). */
   destructive?: boolean;
 }
@@ -79,7 +80,7 @@ export function ConfirmDialogHost() {
         if (!open) settle(false);
       }}
     >
-      <DialogContent data-ui="confirm-dialog">
+      <DialogContent data-ui="confirm-dialog" closeLabel={pending?.closeLabel}>
         <DialogHeader>
           <DialogTitle>{pending?.title ?? 'Are you sure?'}</DialogTitle>
           <DialogDescription className="whitespace-pre-line">

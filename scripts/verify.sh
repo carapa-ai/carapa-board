@@ -198,6 +198,7 @@ resolved_head=""
 verification_skip_reason=""
 default_branch="${DEFAULT_BRANCH:-develop}"
 group_fs_allowlist="scripts/group-fs-allowlist.json"
+module_boundary_allowlist="scripts/module-boundary-allowlist.json"
 
 resolve_worktree_base() {
   local default_branch_tip
@@ -362,8 +363,8 @@ classify_changed_inputs() {
     fi
     if is_shared_input "$file"; then
       enable_conservative_verification
-    elif [[ "$file" == "$group_fs_allowlist" && "$changed_file_status" != D* ]]; then
-      # Only scripts/check-group-fs.ts reads the allowlist: rerun static phases.
+    elif [[ ( "$file" == "$group_fs_allowlist" || "$file" == "$module_boundary_allowlist" ) && "$changed_file_status" != D* ]]; then
+      # Only the guard scripts (check-group-fs.ts, check-module-boundary.ts) read the allowlists: rerun static phases.
       run_backend_static=1
     elif [[ "$file" == ui/* ]]; then
       run_ui_static=1
@@ -399,7 +400,7 @@ classify_changed_inputs() {
     fi
     if is_shared_input "$file"; then
       enable_conservative_verification
-    elif [[ "$file" == "$group_fs_allowlist" ]]; then
+    elif [[ "$file" == "$group_fs_allowlist" || "$file" == "$module_boundary_allowlist" ]]; then
       run_backend_static=1
     elif [[ "$file" == ui/* ]]; then
       run_ui_static=1
@@ -509,6 +510,29 @@ is_backend_test_file() {
   esac
 }
 
+# True when a changed production src file can change what the source-scanning
+# egress test sees: a new or rename-destination file, a modified file with a
+# fetch(/llmComplete( call or an EGRESS_ALLOWLIST entry, or a deleted or
+# renamed-away file that had an entry. $3 is the scanning test file.
+is_source_scan_trigger() {
+  local status="$1" file="$2" scan_test="$3" listed=0
+  case "$file" in
+    src/*.test.ts|src/*.spec.ts|src/*.integration.ts) return 1 ;;
+    src/*.ts) ;;
+    *) return 1 ;;
+  esac
+  grep -qF -- "'$file':" "$scan_test" && listed=1
+  if [[ ! -f "$file" ]]; then
+    ((listed))
+    return
+  fi
+  case "$status" in
+    A*|R*|C*) return 0 ;;
+    M*) ((listed)) || grep -qE '(fetch|llmComplete)\(' -- "$file" ;;
+    *) return 1 ;;
+  esac
+}
+
 prepare_backend_tests() {
   if (( ! changed_backend_tests )); then
     return 0
@@ -524,7 +548,9 @@ prepare_backend_tests() {
   local selected_changed=0 selected_colocated=0 selected_explicit=0 unmapped=0
   local importer_selected=0 hub_files=0 importer_test importer_output
   local -a importer_tests=()
-  local importer_hub_limit=12
+  local importer_hub_limit=30 importer_budget=60 source_scan=0
+  local privacy_test="src/lib/privacy-coverage.test.ts"
+  local -a new_importer_tests=()
   local ownership_file="scripts/test-ownership.tsv"
   declare -A selected=()
   for index in "${!backend_changed_files[@]}"; do
@@ -539,6 +565,15 @@ prepare_backend_tests() {
       selected["$file"]=1
       selected_changed=1
       continue
+    fi
+
+    # privacy-coverage.test.ts scans src/**/*.ts source text, so no importer
+    # graph can select it. This is independent of ownership and of the
+    # importer budget.
+    if [[ -z "${selected[$privacy_test]:-}" ]] && [[ -f "$privacy_test" ]] && \
+       is_source_scan_trigger "$status" "$file" "$privacy_test"; then
+      selected["$privacy_test"]=1
+      source_scan=1
     fi
 
     local found_owner=0
@@ -580,15 +615,21 @@ prepare_backend_tests() {
       if [[ -n "$importer_output" ]]; then
         mapfile -t importer_tests <<< "$importer_output"
       fi
-      if ((${#importer_tests[@]} > importer_hub_limit)); then
+      # Only importers not already selected count against the run budget.
+      new_importer_tests=()
+      for importer_test in "${importer_tests[@]}"; do
+        if [[ -z "${selected[$importer_test]:-}" ]]; then
+          new_importer_tests+=("$importer_test")
+        fi
+      done
+      if ((${#importer_tests[@]} > importer_hub_limit)) || \
+         ((importer_selected + ${#new_importer_tests[@]} > importer_budget)); then
         hub_files=$((hub_files + 1))
       elif ((${#importer_tests[@]} > 0)); then
-        for importer_test in "${importer_tests[@]}"; do
-          if [[ -z "${selected[$importer_test]:-}" ]]; then
-            selected["$importer_test"]=1
-            importer_selected=$((importer_selected + 1))
-          fi
+        for importer_test in "${new_importer_tests[@]}"; do
+          selected["$importer_test"]=1
         done
+        importer_selected=$((importer_selected + ${#new_importer_tests[@]}))
       else
         unmapped=$((unmapped + 1))
       fi
@@ -624,6 +665,9 @@ prepare_backend_tests() {
   fi
   if (( unmapped > 0 && ${#backend_selected_tests[@]} > 0 )); then
     backend_selection_reason+="; $unmapped unmapped production file(s)"
+  fi
+  if (( source_scan )); then
+    backend_selection_reason+="; source-scan"
   fi
   printf 'Backend tests: %d files selected (%s)\n' \
     "${#backend_selected_tests[@]}" "$backend_selection_reason"
@@ -865,8 +909,92 @@ run_browser_tests() {
   add_browser_test_count "$verify_log"
 }
 
+# Warning-only: list likely untranslated literals in the changed UI components.
+# Never fails the gate and prints nothing when no UI `.tsx` file changed.
+warn_hardcoded_ui_text() {
+  (( comparison_ref_valid )) || return 0
+  local files report
+  files="$({ git diff --name-only --diff-filter=ACMR "$comparison_ref" -- ui/src 2>/dev/null
+    git ls-files --others --exclude-standard -- ui/src 2>/dev/null; } |
+    grep -E '^ui/src/.*\.tsx$' | sort -u || true)"
+  [[ -n "$files" ]] || return 0
+  local -a ui_files
+  mapfile -t ui_files <<<"$files"
+  report="$(bun scripts/i18n-check.ts --hardcoded "${ui_files[@]}" 2>/dev/null || true)"
+  [[ -n "$report" ]] || return 0
+  printf 'Warning (not blocking): possibly untranslated UI text in changed files (use t(), see .agent/rules/13-ui-translations.md; // i18n-ignore silences a line):\n%s\n' "$report"
+}
+
 # Reuse of an earlier `--changed` pass.
 #
+# Plugin clones of a task worktree (scripts/worktree-plugins.ts) are git-ignored
+# in the board repository, so the board diff cannot see their changes. The
+# manifest lists the clones; a clone is changed when its HEAD differs from its
+# base_sha or its working tree is not clean (an unreadable clone counts as changed).
+plugin_manifest="${CARAPA_PLUGIN_MANIFEST:-plugins/.carapa-worktree-repositories.json}"
+changed_plugin_clones=()
+changed_plugin_ui=0
+plugin_test_files=()
+plugin_ui_test_files=()
+
+detect_changed_plugin_clones() {
+  local name base_sha clone head
+  changed_plugin_clones=()
+  changed_plugin_ui=0
+  [[ -f "$plugin_manifest" ]] || return 0
+  local manifest_lines
+  if ! manifest_lines="$(bun -e '
+    const m = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+    for (const r of m.repositories) console.log(`${r.name} ${r.base_sha}`);
+  ' "$plugin_manifest")"; then
+    printf 'Verification failed: cannot read %s\n' "$plugin_manifest" >&2
+    exit 1
+  fi
+  while read -r name base_sha; do
+    [[ -n "$name" ]] || continue
+    clone="plugins/$name"
+    if ! head="$(git -C "$clone" rev-parse HEAD 2>/dev/null)" || \
+       [[ "$head" != "$base_sha" ]] || \
+       [[ -n "$(git -C "$clone" --no-optional-locks status --porcelain 2>/dev/null || echo unreadable)" ]]; then
+      changed_plugin_clones+=("$clone")
+      # A change under the clone's ui/ also needs the UI typecheck and build.
+      # An unreadable clone counts as changed under ui/.
+      if ! git -C "$clone" diff --quiet "$base_sha" HEAD -- ui 2>/dev/null || \
+         [[ -n "$(git -C "$clone" --no-optional-locks status --porcelain -- ui 2>/dev/null || echo unreadable)" ]]; then
+        changed_plugin_ui=1
+      fi
+    fi
+  done <<< "$manifest_lines"
+}
+
+prepare_plugin_tests() {
+  local clone file
+  plugin_test_files=()
+  plugin_ui_test_files=()
+  for clone in "${changed_plugin_clones[@]}"; do
+    while IFS= read -r file; do
+      if [[ -n "$file" ]]; then plugin_test_files+=("$clone/$file"); fi
+    done < <(git -C "$clone" ls-files --cached --others --exclude-standard -- '*.test.ts' 2>/dev/null)
+    # Paths are relative to ui/, where vitest runs.
+    # NUL-delimited so non-ASCII names are not quoted; deleted-but-cached files are dropped.
+    while IFS= read -r -d '' file; do
+      if [[ -f "$clone/$file" ]]; then plugin_ui_test_files+=("../$clone/$file"); fi
+    done < <(git -C "$clone" ls-files -z --cached --others --exclude-standard -- 'ui/*.vitest.ts' 'ui/*.vitest.tsx' 2>/dev/null)
+  done
+}
+
+run_plugin_tests() {
+  ((${#plugin_test_files[@]})) || return 0
+  run_phase "Plugin tests" bash -c 'LOG_LEVEL=silent exec bun test --only-failures "$@"' _ "${plugin_test_files[@]}"
+  add_bun_test_count "$verify_log"
+}
+
+run_plugin_ui_tests() {
+  ((${#plugin_ui_test_files[@]})) || return 0
+  run_phase "Plugin UI tests" bash -c 'cd ui && exec npx vitest run "$@"' _ "${plugin_ui_test_files[@]}"
+  add_vitest_text_count "$verify_log"
+}
+
 # A pass is recorded in a stamp file in the worktree's private git directory
 # (never visible to `git status`). It is keyed on the git TREE of the current
 # working state, not the HEAD sha, because the board may commit leftover changes
@@ -963,6 +1091,7 @@ elif (( $# )) && [[ "$1" == --changed=* ]]; then
 fi
 
 if [[ "$verify_mode" == "changed" ]]; then
+  detect_changed_plugin_clones
   if [[ -n "${CARAPA_VERIFY_BASE_SHA+x}" ]]; then
     comparison_ref_source="injected"
     if [[ -z "$CARAPA_VERIFY_BASE_SHA" ]] || \
@@ -999,14 +1128,22 @@ if [[ "$verify_mode" == "changed" ]]; then
   # An argument ref is not resolved to a commit, so it cannot key a reusable pass.
   if (( comparison_ref_valid )) && [[ "$comparison_ref_source" != "argument" ]]; then
     verify_stamp_file="$(git rev-parse --git-path carapa-verify-pass 2>/dev/null)" || verify_stamp_file=""
-    if try_reuse_verify_pass; then
+    # The pass key ignores plugin clones, so a changed clone never reuses a pass.
+    if ((${#changed_plugin_clones[@]} == 0)) && try_reuse_verify_pass; then
       exit 0
     fi
   fi
   resolved_head="$(git rev-parse --verify HEAD 2>/dev/null || printf 'unknown')"
   classify_changed_inputs
+  if ((${#changed_plugin_clones[@]})); then
+    run_backend_static=1
+    if ((changed_plugin_ui)); then run_ui_static=1; fi
+    verification_skip_reason=""
+    prepare_plugin_tests
+  fi
   collect_changed_format_files
   prepare_backend_tests
+  warn_hardcoded_ui_text
 fi
 
 static_phases=()
@@ -1016,6 +1153,7 @@ if (( run_backend_static )); then
   fi
   static_phases+=("Backend typecheck" 'bun run typecheck')
   static_phases+=("Group fs guard" 'bun scripts/check-group-fs.ts')
+  static_phases+=("Module boundary guard" 'bun scripts/check-module-boundary.ts')
 fi
 static_phases+=("Knip gate" 'bun run knip:gate')
 if (( run_ui_static )); then
@@ -1024,7 +1162,8 @@ fi
 if [[ "$verify_mode" == "changed" ]] && ((${#changed_format_files[@]})); then
   run_phase "Format changed files" bun x prettier --write -- "${changed_format_files[@]}"
 fi
-if [[ "$verify_mode" == "changed" && -z "$verification_skip_reason" ]] && is_semantic_noop_change; then
+if [[ "$verify_mode" == "changed" && -z "$verification_skip_reason" ]] && \
+   ((${#changed_plugin_clones[@]} == 0)) && is_semantic_noop_change; then
   verification_skip_reason="semantic no-op (formatting/comments only)"
 fi
 if [[ -n "$verification_skip_reason" ]]; then
@@ -1053,6 +1192,8 @@ fi
 
 if [[ "$verify_mode" == "changed" ]]; then
   run_backend_tests
+  run_plugin_tests
+  run_plugin_ui_tests
   run_ui_tests
   run_browser_tests
 elif (( $# )); then
@@ -1092,7 +1233,9 @@ if (( browser_phase_ran )); then
   printf 'Browser tests executed: %d\n' "$browser_tests_executed"
   awk -F '\t' '$1 == "Browser tests" { printf "Browser phase duration: %.3fs\n", ($3 - $2) / 1000000000 }' "$timing_log"
 fi
-if [[ "$verify_mode" == "changed" ]]; then
+# The pass key ignores plugin clones, so a run that included a changed clone
+# must not become a pass for the board tree alone.
+if [[ "$verify_mode" == "changed" ]] && ((${#changed_plugin_clones[@]} == 0)); then
   write_verify_pass_stamp
 fi
 

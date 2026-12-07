@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import type { StageDefinition, TaskRunStageDuration } from '@/types';
 import { formatDuration } from '@/lib/utils';
 
@@ -81,10 +82,12 @@ function StageDurationRow({
   duration: TaskRunStageDuration;
   stage?: StageDefinition;
 }) {
+  const { t } = useTranslation('task-detail');
   const totalDuration =
     clampDuration(duration.completedDurationMs) +
     useLiveRunningDuration(duration);
-  const label = stage?.title ?? duration.stageId ?? 'Unknown';
+  const label =
+    stage?.title ?? duration.stageId ?? t('stageDuration.unknownLabel');
 
   return (
     <div
@@ -100,7 +103,10 @@ function StageDurationRow({
           style={stage?.color ? { backgroundColor: stage.color } : undefined}
           aria-hidden="true"
         />
-        <span className="truncate" title={duration.stageId ?? 'Unknown stage'}>
+        <span
+          className="truncate"
+          title={duration.stageId ?? t('stageDuration.unknownStageTitle')}
+        >
           {label}
         </span>
       </span>
@@ -120,6 +126,7 @@ export function TaskStageDurationSummary({
   durations,
   stages,
 }: TaskStageDurationSummaryProps) {
+  const { t } = useTranslation('task-detail');
   const byStageId = new Map(
     durations.map((duration) => [duration.stageId, duration]),
   );
@@ -156,11 +163,11 @@ export function TaskStageDurationSummary({
       data-ui="task-stage-duration-summary"
     >
       <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-        Time by stage
+        {t('stageDuration.heading')}
       </h3>
       {configuredRows.length === 0 && historicalRows.length === 0 ? (
         <p className="text-xs text-muted-foreground">
-          No measurable run time yet.
+          {t('stageDuration.empty')}
         </p>
       ) : (
         <div className="space-y-0.5">
@@ -184,7 +191,7 @@ export function TaskStageDurationSummary({
         !hasMeasuredTime &&
         historicalRows.length === 0 && (
           <p className="text-xs text-muted-foreground">
-            No measurable run time yet.
+            {t('stageDuration.empty')}
           </p>
         )}
     </section>

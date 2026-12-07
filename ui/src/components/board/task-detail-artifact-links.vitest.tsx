@@ -206,6 +206,8 @@ vi.mock('@/hooks/use-task-mutations', () => {
     useUpdateTask: mutation,
     useDeleteTask: mutation,
     useForkTask: mutation,
+    useMoveTask: () => ({ moveTask: vi.fn(), bulkMoveTasks: vi.fn() }),
+    useMergingTasks: () => new Map(),
     useMoveTaskToProject: mutation,
   };
 });

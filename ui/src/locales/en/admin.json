@@ -1,0 +1,252 @@
+{
+  "overlay": {
+    "close": "Close",
+    "title": {
+      "runtime-defaults": "Default models",
+      "provider-accounts": "Provider accounts",
+      "mcp-connections": "MCP connections",
+      "boxes": "CarapaBox hosts",
+      "ai-users": "AI Users",
+      "memory-review": "Memory Review",
+      "costs": "API Cost Report",
+      "users": "Users & Roles",
+      "devices": "Devices"
+    }
+  },
+  "runtimeDefaults": {
+    "loading": "Loading default models…",
+    "loadError": "Could not load default models.",
+    "saveError": "Could not save default models. Check your connection and permissions and try again.",
+    "invalidRoles": "Invalid selection for {{roles}}. Check the available runtimes and role requirements.",
+    "invalidSelection": "Invalid default models. Check the available runtimes and role requirements.",
+    "audioRequirement": "Transcription requires an audio-capable runtime.",
+    "imageRequirement": "Image OCR requires a local, image-capable HTTP direct runtime.",
+    "directRequirement": "Peek files, commit message and public safety judge require HTTP-capable direct runtimes.",
+    "chat": "Chat",
+    "kanban": "Kanban",
+    "fallback": "Fallback",
+    "auxiliary": "Background & Auxiliary",
+    "setOverride": "Set override",
+    "override": "Admin override",
+    "config": "Config file",
+    "stale": "Stale override",
+    "automatic": "Chosen automatically because no {{provider}} account is connected.",
+    "automaticNoEndpoint": "Chosen automatically because the configured runtime cannot run.",
+    "paused": "Paused: no {{provider}} account is connected.",
+    "pausedNoEndpoint": "Paused: the configured runtime cannot run.",
+    "reset": "Reset to config file",
+    "resetAll": "Reset all",
+    "save": "Save",
+    "stagePlaceholder": "Exact stage ID",
+    "addStage": "Add stage",
+    "constraints": "Some roles require direct, local image-capable or audio-capable runtimes. Invalid selections cannot be saved.",
+    "roles": {
+      "observer": "Observer",
+      "curator": "Curator",
+      "reflector": "Reflector",
+      "transcription": "Transcription",
+      "imageOcr": "Image OCR",
+      "peekFiles": "Peek files",
+      "commitMessage": "Commit message",
+      "auditMemories": "Audit memories",
+      "publicSafetyJudge": "Public safety judge"
+    }
+  },
+  "adminRequired": "Admin access required.",
+  "mcp": {
+    "title": "MCP connections",
+    "subtitle": "Remote MCP services signed in through the CarapaBox relay, per project.",
+    "intro": "You approve sign-in on the service’s website. CarapaBox stores the tokens; they are never shown here or exposed to agent sandboxes.",
+    "loading": "Loading MCP connections…",
+    "noServices": "No mcp-oauth services configured in CarapaBox relay-clients.",
+    "noProjects": "No projects yet.",
+    "columns": {
+      "project": "Project",
+      "state": "State",
+      "actions": "Actions"
+    },
+    "state": {
+      "connected": "Connected",
+      "loginRequired": "Login required",
+      "refreshFailed": "Refresh failed"
+    },
+    "connect": "Connect",
+    "revoke": "Revoke",
+    "addService": "Add service",
+    "hostConfigured": "Configured on the host",
+    "removeService": "Remove",
+    "serviceDialog": {
+      "addTitle": "Add MCP service",
+      "editTitle": "Edit MCP service",
+      "description": "Register an HTTPS OAuth MCP server in CarapaBox and choose which projects can access it.",
+      "name": "Name",
+      "namePlaceholder": "e.g. cloudinary",
+      "nameHint": "Letters, digits, underscores and hyphens.",
+      "url": "URL",
+      "urlPlaceholder": "https://mcp.example.com/mcp",
+      "projects": "Projects",
+      "projectsEmpty": "Select projects",
+      "projectsHint": "Selected projects can connect and use this MCP server.",
+      "noBoardProjects": "No projects available.",
+      "advanced": "Advanced",
+      "authHosts": "Auth hosts",
+      "authHostsPlaceholder": "auth.example.com",
+      "authHostsHint": "Optional additional OAuth hostnames, one per line.",
+      "clientId": "Client ID",
+      "clientIdPlaceholder": "Optional OAuth client ID",
+      "scopes": "Scopes",
+      "scopesPlaceholder": "read write",
+      "scopesHint": "Optional OAuth scopes, separated by spaces.",
+      "saving": "Saving…",
+      "nameExistsAdmin": "A service named “{{name}}” already exists. Use Edit on that service instead.",
+      "nameExistsOperator": "A host-configured service named “{{name}}” already exists. Choose a different name.",
+      "editExisting": "Edit {{name}}",
+      "removedWhileEditing": "This service was removed and can no longer be saved. Close this dialog to refresh.",
+      "checkingServices": "Checking existing services…",
+      "servicesCheckFailed": "Could not verify existing services. Retry before saving.",
+      "mediateElicitation": "Ask the user to confirm actions this service requests",
+      "mediateElicitationHint": "The relay collects the answer from the project owner; the agent cannot answer",
+      "loginMethod": "Sign-in method",
+      "loginMethodOauth": "OAuth",
+      "loginMethodToken": "Access token",
+      "loginMethodTokenHint": "With an access token, you paste a token for each project when you connect. OAuth-only settings are not used.",
+      "loginMethodChanged": "Changing the sign-in method means every project of this service must connect again."
+    },
+    "removeDialog": {
+      "title": "Remove MCP service?",
+      "description": "Service “{{service}}” will be removed from CarapaBox and its projects will lose access.",
+      "removing": "Removing…",
+      "confirm": "Remove service"
+    },
+    "revokeDialog": {
+      "title": "Revoke connection?",
+      "description": "Project “{{project}}” will lose access to {{service}}. It must sign in again to reconnect.",
+      "keep": "Keep connected",
+      "revoking": "Revoking…",
+      "confirm": "Confirm revoke"
+    },
+    "login": {
+      "starting": "Starting login…",
+      "awaiting": "Waiting for your approval",
+      "failed": "Login failed",
+      "openSignIn": "Open sign-in",
+      "callbackLabel": "Callback URL",
+      "callbackHelp": "After approving, your browser opens http://127.0.0.1:33418/callback?… which won't load — paste that full URL here.",
+      "completing": "Completing…",
+      "complete": "Complete login",
+      "dismiss": "Dismiss",
+      "cancel": "Cancel login",
+      "tokenLabel": "Access token",
+      "tokenHelp": "Paste the access token issued for this MCP server. It is stored by CarapaBox and never shown again.",
+      "saveToken": "Save token",
+      "boardHelp": "After you approve, the provider returns to this Board and the sign-in finishes by itself.",
+      "manualToggle": "Paste the callback URL manually"
+    },
+    "toast": {
+      "startFailed": "Unable to start login",
+      "revoked": "Connection revoked",
+      "revokeFailed": "Unable to revoke connection",
+      "loginRejected": "Login response was not accepted. Check the pasted URL.",
+      "cancelFailed": "Unable to cancel login",
+      "serviceSaved": "MCP service saved",
+      "serviceRemoved": "MCP service removed"
+    },
+    "tokenLogin": "Access token",
+    "callback": {
+      "working": "Finishing sign-in…",
+      "successTitle": "Signed in",
+      "success": "Signed in. You can close this tab.",
+      "openConnections": "Open MCP connections",
+      "failedTitle": "Sign-in not finished",
+      "manualHelp": "Copy this callback URL and paste it into the Callback URL field of the sign-in card under Admin → MCP connections.",
+      "copy": "Copy",
+      "copied": "Copied"
+    }
+  },
+  "boxes": {
+    "title": "CarapaBox hosts",
+    "subtitle": "Machines that run project sandboxes and connect out to this Board.",
+    "loading": "Loading boxes…",
+    "credential": {
+      "title": "Connection secret for {{boxId}}",
+      "help": "Shown once. Configure the box with CARAPA_HUB_URL, CARAPA_BOX_ID={{boxId}} and this value as CARAPA_HUB_BOX_SECRET.",
+      "copy": "Copy",
+      "copied": "Copied",
+      "done": "Done"
+    },
+    "register": {
+      "title": "Register a box",
+      "idLabel": "Box id",
+      "idPlaceholder": "id (e.g. lab-pc)",
+      "labelLabel": "Label",
+      "labelPlaceholder": "Label",
+      "kindLabel": "Kind",
+      "kindDocker": "Linux CarapaBox (Docker)",
+      "kindNative": "Native runner (reduced isolation)",
+      "submit": "Register",
+      "submitting": "Registering…",
+      "note": "A project's group directory and IPC tree live on the box that runs it. Stop a project's running work before moving it; files are not copied between boxes."
+    },
+    "row": {
+      "online": "online",
+      "offline": "offline",
+      "isolation": "isolation: {{level}}",
+      "revokedSuffix": "revoked",
+      "reducedIsolation": "Reduced isolation: agents run natively with the harness sandbox only.",
+      "reachedOverUrl": "Reached over CARAPA_BOX_URL",
+      "connectedSince": "Connected since {{date}}",
+      "offlineStatus": "Offline",
+      "lastSeen": "Offline · last seen {{date}}",
+      "projects": "Projects: {{list}}",
+      "projectsNone": "none",
+      "assignAria": "Assign a project to {{boxId}}",
+      "moveHere": "Move project here…",
+      "assign": "Assign",
+      "rotate": "Rotate secret",
+      "revoke": "Revoke",
+      "delete": "Delete",
+      "assignConfirm": {
+        "message": "{{label}} runs agents without container isolation.",
+        "title": "Assign {{project}} to it?",
+        "confirm": "Assign"
+      },
+      "revokeConfirm": {
+        "message": "It disconnects now.",
+        "title": "Revoke {{boxId}}?",
+        "confirm": "Revoke"
+      },
+      "deleteConfirm": {
+        "message": "This cannot be undone.",
+        "title": "Delete {{boxId}}?",
+        "confirm": "Delete"
+      }
+    }
+  },
+  "devices": {
+    "title": "Devices",
+    "subtitle": "Approve or revoke device keys across all users.",
+    "loading": "Loading devices…",
+    "loadFailed": "Failed to load devices: {{message}}",
+    "unknownError": "Unknown error",
+    "retrying": "Retrying…",
+    "pendingTitle": "Pending approval ({{count}})",
+    "pendingEmpty": "No devices waiting for approval.",
+    "approvedTitle": "Approved devices ({{count}})",
+    "approvedEmpty": "No approved devices yet.",
+    "badge": {
+      "pending": "Pending",
+      "inactive": "Inactive"
+    },
+    "unassigned": "unassigned ({{userId}})",
+    "lastUsed": "Last used {{lastUsed}} · Registered {{registered}}",
+    "approve": "Approve",
+    "remove": "Remove",
+    "removeConfirm": "Remove this device? The owner will need to re-enroll on next login.",
+    "toast": {
+      "approved": "Device approved",
+      "approveFailed": "Failed to approve device",
+      "removed": "Device removed",
+      "removeFailed": "Failed to remove device"
+    }
+  }
+}

@@ -148,6 +148,62 @@ describe('taskBranchNeedsReviewPreparation', () => {
   });
 });
 
+describe('commitTaskBranch branch-mode switch failures', () => {
+  const group = {
+    folder: 'project',
+    settings: {
+      taskCheckoutMode: 'branch',
+      defaultBranch: 'next',
+      repositoryLocation: '/host/repo',
+    },
+  } as RegisteredGroup;
+
+  async function checkpointWith(outputs: string[]) {
+    const branchCalls: string[] = [];
+    const committed = await commitTaskBranch(
+      task({ branch_name: 'task-branch' }),
+      group,
+      {
+        sandboxClient: {
+          sandboxBranch: async () => {
+            const stdout = outputs[branchCalls.length] ?? 'no changes';
+            branchCalls.push(stdout);
+            return { stdout, isError: stdout !== 'no changes' };
+          },
+          sandboxWorktree: async () => {
+            throw new Error('branch mode must not touch worktrees');
+          },
+        },
+        runGit: async () => ({ ok: true, output: 'a'.repeat(40) }),
+        persistTask: async () => undefined,
+        wait: async () => undefined,
+      },
+    );
+    return { committed, branchCalls };
+  }
+
+  test('does not retry after the checkout to the task branch failed', async () => {
+    // Retrying here once committed the default branch's files onto the task
+    // branch (the failed checkout had left the index half-switched).
+    for (const error of [
+      "commit failed: could not checkout task-branch: error: unable to unlink old 'a.c': Read-only file system",
+      'commit failed: refusing to switch from next to task-branch: the index holds staged changes',
+    ]) {
+      const { committed, branchCalls } = await checkpointWith([error]);
+      expect(committed).toBe(false);
+      expect(branchCalls).toHaveLength(1);
+    }
+  });
+
+  test('still retries other branch-mode checkpoint failures once', async () => {
+    const { committed, branchCalls } = await checkpointWith([
+      'commit failed: Unable to create .git/index.lock: File exists',
+    ]);
+    expect(committed).toBe(true);
+    expect(branchCalls).toHaveLength(2);
+  });
+});
+
 describe('commitTaskBranch worktree recovery', () => {
   test('recreates a missing managed worktree and retries the checkpoint', async () => {
     const branch = 'recovered-task-branch';

@@ -10,15 +10,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ActiveTabContent } from './preview-pane';
 import type { PreviewTab } from '@/store';
 
-const api = vi.hoisted(() => ({ apiFetch: vi.fn() }));
+const api = vi.hoisted(() => ({
+  apiFetch: vi.fn(),
+  loadEditableFile: vi.fn(),
+  saveEditableFile: vi.fn(),
+}));
 vi.mock('@/lib/api', () => ({
   apiFetch: api.apiFetch,
   EditableFileConflictError: class extends Error {},
-  loadEditableFile: vi.fn(),
+  loadEditableFile: api.loadEditableFile,
   parseFileContentResponse: vi.fn(),
   readGroupFileContent: vi.fn(),
   readRepoFileContent: vi.fn(),
-  saveEditableFile: vi.fn(),
+  saveEditableFile: api.saveEditableFile,
 }));
 vi.mock('@/hooks/use-secure-media', () => ({
   useSecureMedia: (url: string) => url,
@@ -82,6 +86,8 @@ function renderTab(tab: Partial<PreviewTab> = {}) {
 describe('HTML preview', () => {
   beforeEach(() => {
     api.apiFetch.mockReset();
+    api.loadEditableFile.mockReset();
+    api.saveEditableFile.mockReset();
     delete (window as unknown as { __pwned?: number }).__pwned;
     Object.defineProperty(window, 'matchMedia', {
       configurable: true,
@@ -137,6 +143,53 @@ describe('HTML preview', () => {
     await waitFor(() =>
       expect(container.querySelector('iframe')).not.toBeNull(),
     );
+  });
+
+  it('renders the draft in Visual without running file scripts and saves it unchanged', async () => {
+    mockFile(HTML_BODY);
+    api.loadEditableFile.mockResolvedValue({
+      content: HTML_BODY,
+      revision: 'r1',
+      sensitive: false,
+    });
+    api.saveEditableFile.mockResolvedValue({ revision: 'r2' });
+    const { container } = renderTab();
+    await waitFor(() =>
+      expect(container.querySelector('iframe')).not.toBeNull(),
+    );
+    fireEvent.click(container.querySelector('[data-ui="html-mode-visual"]')!);
+    const frame = await waitFor(() => {
+      const el = container.querySelector('[data-ui="html-visual-frame"]');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
+    expect(frame.getAttribute('src')).toBeNull();
+    const srcdoc = frame.getAttribute('srcdoc')!;
+    expect(srcdoc).toMatch(
+      /^<html><head><meta http-equiv="Content-Security-Policy" content="script-src 'nonce-[0-9a-f]{32}'">/,
+    );
+    expect(container.querySelector('h1, script, img')).toBeNull();
+
+    fireEvent.click(container.querySelector('[data-ui="html-mode-source"]')!);
+    // Visiting Visual leaves the draft byte-identical to the loaded file and
+    // clean (Save stays disabled); one appended newline is the only change.
+    const editor = screen.getByLabelText(
+      'Edit report.html',
+    ) as HTMLTextAreaElement;
+    expect(editor.value).toBe(HTML_BODY);
+    expect(
+      (screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    const edited = `${HTML_BODY}\n`;
+    fireEvent.input(editor, { target: { value: edited } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(api.saveEditableFile).toHaveBeenCalled());
+    expect(api.saveEditableFile.mock.calls[0]![1]).toMatchObject({
+      content: edited,
+      expectedRevision: 'r1',
+    });
   });
 
   it('does not mount an iframe when the size probe exceeds the cap', async () => {

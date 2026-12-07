@@ -22,6 +22,7 @@ import {
   appendRunStartMarker,
   appendTaskMessage,
 } from '../../src/modules/transcripts/transcript-store.js';
+import { appendChatTranscriptEntry } from '../../src/group-dir.js';
 import { GROUPS_DIR } from '../../src/config.js';
 import { getObjectiveDir } from '../../src/modules/objectives/objective-folder.js';
 
@@ -30,6 +31,7 @@ export const CHAT_EVAL = {
   conversation: 'ui-chat-eval',
   forkConversation: 'ui-chat-eval-fork',
   revealConversation: 'ui-chat-eval-reveal',
+  promptNavConversation: 'ui-chat-prompt-nav',
   taskProject: 'ui-running',
   task: 'ui-task-chat-eval',
   objectiveProject: 'ui-objectives',
@@ -444,6 +446,112 @@ export async function seedChatEvalFixtures(opts: {
       content:
         turn === 20 ? 'Done. Details are in the steps above.' : richTurn(turn),
     } as never);
+  }
+
+  // ── Prompt navigator rail: 45 short turns + 2 persona messages ──────────
+  // 47 ticks total (45 user + 2 persona); the first prompts sit far outside
+  // the initial render window so a rail jump has to fetch and reveal them.
+  // Mara is not invited: her stored messages tick, but a prompt sent here gets
+  // only the main agent's reply, so it adds exactly one tick (48).
+  const navConv = CHAT_EVAL.promptNavConversation;
+  const navBase = 900;
+  await db.insert(conversations).values({
+    id: navConv,
+    group_folder: project,
+    title: 'Prompt navigator evaluation',
+    preview: '45 short turns plus two Mara persona messages.',
+    pinned: 0,
+    created_at: at(navBase),
+    read_at: at(navBase + 120),
+    last_user_at: at(navBase + 120),
+    last_assistant_at: at(navBase + 120),
+    ownerUserId: opts.adminId,
+    lastTriggeredByUserId: opts.adminId,
+    lastTriggerSource: 'user',
+    lastTriggeredAt: at(navBase + 120),
+  } as never);
+  const navSave = (
+    id: string,
+    role: 'user' | 'assistant',
+    minute: number,
+    content: string,
+    extra: Record<string, unknown> = {},
+  ) =>
+    saveChatMessage({
+      id: `chat-nav-${id}`,
+      group_folder: project,
+      conversation_id: navConv,
+      role,
+      source: 'web',
+      created_at: at(navBase + minute),
+      content,
+      ...extra,
+    } as never);
+  let navMinute = 0;
+  for (let turn = 1; turn <= 45; turn++) {
+    const nn = String(turn).padStart(2, '0');
+    await navSave(
+      `u${turn}`,
+      'user',
+      navMinute++,
+      turn === 42
+        ? `Prompt 42: what should the prompt navigator rail show for this turn?\nPlease keep the preview card readable even when the prompt spans several lines.\nThe card shows two lines and clamps the rest.`
+        : `Prompt ${nn}: what should the prompt navigator rail show for this turn?`,
+    );
+    await navSave(
+      `a${turn}`,
+      'assistant',
+      navMinute++,
+      turn === 44
+        ? `Let me check the rail first.\n\n<!-- carapa-tool:request tool-id="nav-fixture-44" -->\n> **Read** \`ui/src/components/chat/chat-prompt-rail.tsx\`\n\n<!-- carapa-tool:result tool-id="nav-fixture-44" -->\n> 380 lines\n\nFinal answer 44: the rail shows the start of the final message of the turn.`
+        : `Reply ${nn}: a short answer for prompt ${nn}.`,
+      {
+        // The telemetry companion entry keeps consecutive assistant messages
+        // from being merged into one by the transcript formatter.
+        telemetry: {
+          model_name: 'nav-fixture-model',
+          tok_input: 100 + turn,
+          tok_output: 20 + turn,
+          duration_ms: 500 + turn,
+        },
+      },
+    );
+    if (turn === 3 || turn === 40) {
+      // A Mara persona message, stored the way the orchestrator stores real
+      // persona turns: a message row plus an `ai_user_attribution` companion.
+      // The main-agent attribution in between keeps the formatter from
+      // merging the reply and the persona message into one entry.
+      const stamp = at(navBase + navMinute);
+      appendChatTranscriptEntry(project, navConv, {
+        id: `chat-nav-a${turn}`,
+        type: 'ai_user_attribution',
+        role: 'assistant',
+        content: '',
+        agent_name: 'ai-main:ui-sandbox-main',
+        source: 'web',
+        created_at: stamp,
+        conversation_id: navConv,
+      });
+      await navSave(
+        `persona${turn}`,
+        'assistant',
+        navMinute++,
+        `Mara jumping in on turn ${nn} with a persona note.`,
+        { sender_name: 'Mara', senderUserId: `ai:${opts.personaId}` },
+      );
+      appendChatTranscriptEntry(project, navConv, {
+        id: `chat-nav-persona${turn}`,
+        type: 'ai_user_attribution',
+        role: 'assistant',
+        content: '',
+        agent_name: `ai:${opts.personaId}`,
+        sender_name: 'Mara',
+        senderUserId: `ai:${opts.personaId}`,
+        source: 'web',
+        created_at: at(navBase + navMinute),
+        conversation_id: navConv,
+      });
+    }
   }
 
   // ── Task run with stages (task details dialog) ───────────────────────────

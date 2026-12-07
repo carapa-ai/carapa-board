@@ -1,5 +1,14 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import Ajv from 'ajv';
 import { Loader2 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { Select, SelectItem } from '@/components/ui/select';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -51,6 +60,10 @@ export interface JsonFormProps {
   dialogTitle?: string;
   /** Focus the first field on mount (desktop pointers only). */
   autoFocusFirstField?: boolean;
+  requireValid?: boolean;
+  submitLabel?: string;
+  /** Content shown above the fields inside the scrollable body. */
+  bodyPrefix?: ReactNode;
 }
 
 type ControlKind =
@@ -110,7 +123,11 @@ export function JsonForm({
   secondaryAction,
   dialogTitle,
   autoFocusFirstField = false,
+  requireValid = false,
+  submitLabel,
+  bodyPrefix,
 }: JsonFormProps) {
+  const { t } = useTranslation('misc');
   const properties = schema?.properties ?? {};
   const required = new Set(schema?.required ?? []);
   const propertyEntries = Object.entries(properties);
@@ -128,6 +145,34 @@ export function JsonForm({
   // Validation messages shown next to their field (browser validation message
   // on submit, or the server's message for that property).
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [valid, setValid] = useState(false);
+
+  const validate = useMemo(() => {
+    if (!requireValid) return null;
+    try {
+      return new Ajv({ strict: false, allErrors: true }).compile(schema);
+    } catch {
+      return () => false;
+    }
+  }, [requireValid, schema]);
+
+  useLayoutEffect(() => {
+    if (!requireValid) return;
+    const clean = Object.fromEntries(
+      Object.entries(values).filter(
+        ([name, value]) => value !== '' || required.has(name),
+      ),
+    );
+    const enumsSelected = propertyEntries.every(
+      ([name, field]) =>
+        !required.has(name) || !field.enum || values[name] !== '',
+    );
+    setValid(
+      Boolean(
+        formRef.current?.checkValidity() && enumsSelected && validate?.(clean),
+      ),
+    );
+  }, [requireValid, values, validate]);
 
   useEffect(() => {
     if (fieldErrors) setErrors((prev) => ({ ...prev, ...fieldErrors }));
@@ -167,7 +212,8 @@ export function JsonForm({
     for (const [name] of propertyEntries) {
       const control = controlOf(name);
       if (control?.checkValidity && !control.checkValidity()) {
-        invalid[name] = control.validationMessage || 'Invalid value';
+        invalid[name] =
+          control.validationMessage || t('notifications.invalidValue');
       }
     }
     if (Object.keys(invalid).length > 0) {
@@ -213,6 +259,7 @@ export function JsonForm({
       {/* The fields scroll; the buttons below stay on screen. The negative
           margin keeps field focus rings from being clipped by the scroller. */}
       <div className="-mx-1 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-1 py-1">
+        {bodyPrefix}
         {titleAddsInfo ? (
           <p className="text-sm font-medium">{schema.title}</p>
         ) : null}
@@ -224,7 +271,7 @@ export function JsonForm({
             <span aria-hidden="true" className="text-destructive">
               *
             </span>{' '}
-            Required
+            {t('notifications.required')}
           </p>
         ) : null}
 
@@ -344,7 +391,7 @@ export function JsonForm({
                   className={SELECT_CLASS}
                   {...aria}
                 >
-                  <SelectItem value="">Select…</SelectItem>
+                  <SelectItem value="">{t('notifications.select')}</SelectItem>
                   {(field.enum ?? []).map((opt) => (
                     <SelectItem key={String(opt)} value={String(opt)}>
                       {String(opt)}
@@ -402,11 +449,19 @@ export function JsonForm({
         ) : null}
         <DialogFooter>
           {secondaryAction}
-          <Button type="submit" disabled={submitting} className="max-md:h-11">
+          <Button
+            type="submit"
+            disabled={submitting || (requireValid && !valid)}
+            className="max-md:h-11"
+          >
             {submitting && (
               <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
             )}
-            {submitting ? 'Submitting…' : (schema?.submit_label ?? 'Submit')}
+            {submitting
+              ? t('notifications.submitting')
+              : (submitLabel ??
+                schema?.submit_label ??
+                t('notifications.submit'))}
           </Button>
         </DialogFooter>
       </div>

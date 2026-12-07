@@ -10,26 +10,23 @@ import {
 export const proposeChangesTool: ToolDefinition = {
   name: 'propose_changes',
   description:
-    'Propose changes to rules, skills or project prompts for the user to approve or deny with a button. ' +
-    'When the user started this chat turn, the cards (one per proposal) are posted in the current chat. Otherwise (scheduled, Brain or task runs) a NEW pending conversation (in the given objective, or in this project) holds them. Nothing changes until the user approves. ' +
-    'Each proposal carries a typed approve_action (write_item with the complete files, delete_item, mark_local, or none) and an optional deny_action. ' +
-    'target_layer "project" and "objective" change files in place. "platform", "group_template" and "objective_template" must use write_item (deny only dismisses): on approval the change is committed to its source repository and agents see it after the next update_skill.sh. ' +
-    'write_item replaces the whole skill folder or rule file; rule files must keep their frontmatter. ' +
-    'kind "prompt" proposes a system, worker or stage prompt of a project you have project_setup:read on (the card stays in this chat): name is "system", "worker" or "stage-<stage_id>" (dots in the stage id become dashes), target_layer "project", approve_action {type "set_prompt", target_project, expected_revision from get_project_setup, prompt_type system|worker|stage, stage_id (stage only), content (max 100000 chars; null or blank removes the prompt)}, and no deny_action other than none. Creation checks the revision and stage like set_project_prompt. The user sees a diff; approving needs owner or editor access to target_project (or an admin), and applies exactly what set_project_prompt would, unless that prompt changed after the proposal (then it goes stale and nothing is written). ' +
-    'Returns the id of the conversation holding the cards (the current chat or the new one) and the proposal ids.',
+    'Propose rule, skill or project prompt changes for the user to approve or deny; nothing changes until approved. ' +
+    'Cards go to the current chat when the user started this turn, else to a new pending conversation. ' +
+    'approve_action: write_item (files = the COMPLETE skill folder or rule file; rules keep frontmatter), delete_item, mark_local or none. ' +
+    'Layers "platform", "group_template" and "objective_template" need write_item and deny_action none (committed to the source repo on approval). ' +
+    'kind "prompt": name "system", "worker" or "stage-<stage_id>" (dots become dashes), target_layer "project", approve_action set_prompt {target_project, expected_revision from get_project_setup, prompt_type, stage_id for stage, content}, deny_action none; a prompt changed since then goes stale. ' +
+    'Returns conversation_id and proposal_ids.',
   inputSchema: {
     title: z
       .string()
       .min(1)
       .max(120)
-      .describe(
-        'Heading of the proposals message, and the title of the new conversation when one is created, e.g. "Promote the review rule"',
-      ),
+      .describe('Heading of the proposals message or new conversation'),
     objective_id: z
       .string()
       .optional()
       .describe(
-        'Objective the proposals belong to (must belong to the project); the cards go to the current chat only when it is this objective\'s chat, otherwise to a new conversation in it. Required for target_layer "objective".',
+        'Objective of this project the proposals belong to; required for target_layer "objective"',
       ),
     proposals: z
       .array(proposalInputSchema)

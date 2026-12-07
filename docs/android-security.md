@@ -250,13 +250,19 @@ Release paths, evaluated in this order:
    Windows Hello / hardware-key UV, the saved session is undecryptable.
    See [§6](#6-app-lock).
 3. **System BiometricPrompt with DEVICE_CREDENTIAL fallback** (Android, no
-   app PIN configured) — `CarapaBridge.verifyUser()` opens a BiometricPrompt with
-   `BIOMETRIC_WEAK | DEVICE_CREDENTIAL` allowed. The user can authenticate
+   app PIN configured) — `BiometricLockScreen` in
+   [`auth-gate.tsx`](../ui/src/components/auth-gate.tsx) calls
+   `nativeVerifyUser()` ([`push-bridge.ts`](../ui/src/lib/push-bridge.ts)),
+   i.e. `CarapaBridge.verifyUser()`, which opens a BiometricPrompt with
+   `BIOMETRIC_WEAK | DEVICE_CREDENTIAL` allowed (the same authenticators
+   `canVerifyUser` checks at lock engagement). The user can authenticate
    with a fingerprint OR their phone's screen-lock PIN/pattern/password (the
    negative button reads "Use PIN"). This is the device's existing screen-
-   lock credential, NOT an app-managed secret.
-4. **Capacitor-native biometric** (native fallback when no app PIN) —
-   `NativeBridge.biometricLogin()` from `capacitor-native-biometric`.
+   lock credential, NOT an app-managed secret. The lock is released only
+   on `{ ok: true }`.
+4. **Capacitor-native biometric** (fallback for native shells without
+   `CarapaBridge.verifyUser`) — `NativeBridge.biometricLogin()` from
+   `capacitor-native-biometric`, biometric only.
 
 Important properties of the unlock paths:
 

@@ -73,11 +73,6 @@ describe('assertPublicHttpUrl', () => {
     await expect(
       assertPublicHttpUrl('http://[2606:2800:220:1::1]/', publicResolver),
     ).resolves.toBeInstanceOf(URL);
-    for (const embedded of ['64:ff9b::808:808', '2002:808:808::']) {
-      await expect(
-        assertPublicHttpUrl(`http://[${embedded}]/`, publicResolver),
-      ).resolves.toBeInstanceOf(URL);
-    }
     await expect(
       assertPublicHttpUrl('https://example.test/a?b=1', publicResolver),
     ).resolves.toBeInstanceOf(URL);

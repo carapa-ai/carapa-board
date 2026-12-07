@@ -20,7 +20,7 @@ export function sanitizePublicAssistantContent(content: string): string {
     .filter(
       (line) =>
         !/^\s*>/.test(line) &&
-        !/^\s*<!--\s*carapa-tool:(?:request|result|error)(?:\s+tool-id="[^"]+")?\s*-->\s*$/i.test(
+        !/^\s*<!--\s*carapa-tool:(?:request|result|error)(?:\s+tool-id="[^"]+")?(?:\s+mcp-app="1")?\s*-->\s*$/i.test(
           line,
         ),
     )

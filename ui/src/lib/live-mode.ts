@@ -2,9 +2,6 @@ import type { Conversation } from '../types.js';
 
 export type LiveModeKind = 'personas' | 'work';
 
-export const PERSONA_LIVE_MODE_HINT =
-  'Select a main persona to use Persona Live Mode';
-
 /**
  * One fallback kind for both consumers (ChatPage and LiveModePanel). A stored
  * `personas` kind in a chat with no main or invited persona resolves to

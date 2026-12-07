@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   keepPreviousData,
   skipToken,
@@ -8,7 +9,6 @@ import {
   type InfiniteData,
 } from '@tanstack/react-query';
 import {
-  GitCommit,
   GitMerge,
   GitPullRequestArrow,
   Loader2,
@@ -19,12 +19,10 @@ import {
 import { toast } from 'sonner';
 import { queryKeys } from '@/lib/query-keys';
 import {
-  commitConversationChanges,
   discardConversationWorktree,
   getConversationDiff,
   mergeConversationWorktree,
   suggestConversationCommitMessage,
-  updateConversationGitIndex,
   updateConversationWorktreeFromDefault,
 } from '@/lib/api';
 import { cn } from '@/lib/utils';
@@ -65,6 +63,7 @@ export function ChangesTab({
   active?: boolean;
   onProjectSetup?: () => void;
 }) {
+  const { t } = useTranslation('workspace-tabs');
   const queryClient = useQueryClient();
   // Deep-linked chats outside the first list page are loaded by chat-page into
   // this cache instead of the list caches. Subscribe (never fetch) so the tab
@@ -120,7 +119,7 @@ export function ChangesTab({
   // Bumped on each manual refresh so react-query always issues a new fetch
   // (refetch() alone can appear to no-op when cached data is still "fresh").
   const [refreshSeq, setRefreshSeq] = useState(0);
-  const [changeForm, setChangeForm] = useState<'commit' | 'merge' | null>(null);
+  const [mergeFormOpen, setMergeFormOpen] = useState(false);
   const [commitMessage, setCommitMessage] = useState('');
   const [commitMessageError, setCommitMessageError] = useState<string | null>(
     null,
@@ -136,7 +135,7 @@ export function ChangesTab({
     mutationFn: () => discardConversationWorktree(project_id, conversation_id!),
     onSuccess: () => {
       refreshAfterWorktreeAction(true);
-      toast.success('Worktree changes discarded');
+      toast.success(t('changesTab.worktreeDiscarded'));
     },
   });
   const resetDiscard = discardMutation.reset;
@@ -147,7 +146,7 @@ export function ChangesTab({
 
   useEffect(() => {
     setRefreshSeq(0);
-    setChangeForm(null);
+    setMergeFormOpen(false);
     setCommitMessage('');
     setCommitMessageError(null);
     setDiscardOpen(false);
@@ -168,27 +167,31 @@ export function ChangesTab({
   });
 
   const diff = diffQuery.data;
-  const isFirstCommit = diff?.repositoryState === 'unborn';
-  const hasChanges =
-    !!diff?.available &&
-    ((diff.files?.length ?? 0) > 0 ||
-      !!(diff.patch && diff.patch.trim()) ||
-      !!diff.changeSections?.some((section) => section.files.length > 0));
+  const workingTree = diff?.scope === 'working-tree';
   const canManageWorktree =
     !!conversation_id &&
     !lifecycleCompleted &&
     worktreeOwnedByConversation &&
     (useWorktree === true || diff?.scope === 'worktree');
-  const canCommit =
-    hasChanges &&
-    (!diff?.changeSections ||
-      !!diff.changeSections.find(
-        (section) => section.kind === 'staged' && section.files.length > 0,
-      )) &&
-    (diff?.scope === 'working-tree' ||
-      (diff?.scope === 'worktree' &&
-        diff.uncommitted === true &&
-        canManageWorktree));
+  // In both chat scopes the project's own block and every nested repository's
+  // block are rendered by the shared block component inside ChangesView, each
+  // with its own Commit button, form and git actions — in a worktree chat only
+  // when the conversation owns the worktree (canManageWorktree).
+  const renderBlocks =
+    workingTree || (diff?.scope === 'worktree' && canManageWorktree);
+  const hasChanges =
+    !!diff?.available &&
+    ((diff.files?.length ?? 0) > 0 ||
+      !!(diff.patch && diff.patch.trim()) ||
+      !!diff.changeSections?.some((section) => section.files.length > 0) ||
+      !!diff.repositories?.some(
+        (repository) =>
+          repository.files.length > 0 ||
+          !!repository.patch.trim() ||
+          !!repository.changeSections?.some(
+            (section) => section.files.length > 0,
+          ),
+      ));
 
   const suggestQuery = useQuery({
     queryKey: [
@@ -198,16 +201,9 @@ export function ChangesTab({
       suggestNonce,
     ],
     queryFn: () =>
-      suggestConversationCommitMessage(
-        project_id,
-        conversation_id,
-        changeForm === 'commit' && !!diff?.changeSections,
-      ),
+      suggestConversationCommitMessage(project_id, conversation_id, false),
     enabled:
-      (changeForm === 'commit'
-        ? canCommit
-        : changeForm === 'merge' && canManageWorktree && hasChanges) &&
-      suggestNonce > 0,
+      mergeFormOpen && canManageWorktree && hasChanges && suggestNonce > 0,
     staleTime: 0,
     gcTime: 0,
   });
@@ -219,33 +215,8 @@ export function ChangesTab({
     }
   }, [suggestQuery.isSuccess, suggestQuery.data?.message, suggestNonce]);
 
-  const commitMutation = useMutation({
-    mutationFn: (message: string) =>
-      diff?.changeSections
-        ? commitConversationChanges(project_id, conversation_id, message, true)
-        : commitConversationChanges(project_id, conversation_id, message),
-    onSuccess: () => {
-      setChangeForm(null);
-      setCommitMessage('');
-      setCommitMessageError(null);
-      setSuggestNonce(0);
-      setRefreshSeq((n) => n + 1);
-      queryClient.invalidateQueries({
-        queryKey: diffQueryKey,
-      });
-      queryClient.invalidateQueries({
-        queryKey: diffConversationId
-          ? queryKeys.repoFiles.all(project_id, diffConversationId)
-          : queryKeys.repoFiles.shared(project_id),
-      });
-    },
-    onError: (err: Error) => {
-      setCommitMessageError(err.message || 'Commit failed');
-    },
-  });
-
   const refreshAfterWorktreeAction = (worktreeRemoved: boolean) => {
-    setChangeForm(null);
+    setMergeFormOpen(false);
     setDiscardOpen(false);
     setCommitMessage('');
     setCommitMessageError(null);
@@ -279,12 +250,12 @@ export function ChangesTab({
       refreshAfterWorktreeAction(result.worktreeRemoved);
       toast.success(
         result.worktreeRemoved
-          ? `Merged into ${result.base} and removed worktree`
-          : `Merged into ${result.base}`,
+          ? t('changesTab.mergedAndRemoved', { base: result.base })
+          : t('changesTab.merged', { base: result.base }),
       );
     },
     onError: (err: Error) => {
-      setCommitMessageError(err.message || 'Merge failed');
+      setCommitMessageError(err.message || t('changesTab.mergeFailed'));
     },
   });
 
@@ -295,71 +266,49 @@ export function ChangesTab({
       refreshAfterWorktreeAction(false);
       toast.success(
         result.updated
-          ? `Updated from ${result.base}`
-          : `Already up to date with ${result.base}`,
+          ? t('changesTab.updated', { base: result.base })
+          : t('changesTab.upToDate', { base: result.base }),
       );
     },
-    onError: (err: Error) => toast.error(err.message || 'Update failed'),
+    onError: (err: Error) =>
+      toast.error(err.message || t('changesTab.updateFailed')),
   });
 
-  const indexMutation = useMutation({
-    mutationFn: ({
-      path,
-      action,
-      previousPath,
-    }: {
-      path?: string;
-      action: 'stage' | 'unstage' | 'stageAll';
-      previousPath?: string;
-    }) =>
-      updateConversationGitIndex(
-        project_id,
-        // A working-tree diff is project-scoped; the conversation index
-        // endpoint rejects non-worktree conversations.
-        diff?.scope === 'working-tree' ? null : diffConversationId,
-        path,
-        action,
-        previousPath,
-      ),
-    onSuccess: () => {
-      setRefreshSeq((n) => n + 1);
-      queryClient.invalidateQueries({ queryKey: diffQueryKey });
-    },
-    onError: (error: Error) =>
-      toast.error(error.message || 'Could not update Git index'),
-  });
+  // Reload the diff (and the repo file tree) after a block-level action.
+  const refreshDiff = () => {
+    setRefreshSeq((n) => n + 1);
+    queryClient.invalidateQueries({ queryKey: diffQueryKey });
+    queryClient.invalidateQueries({
+      queryKey: diffConversationId
+        ? queryKeys.repoFiles.all(project_id, diffConversationId)
+        : queryKeys.repoFiles.shared(project_id),
+    });
+  };
 
   const requestCommitSuggestion = () => {
     setCommitMessageError(null);
     setSuggestNonce((n) => n + 1);
   };
 
+  const mergeOpen = mergeFormOpen;
+  const mergeTarget = diff?.base || t('changesTab.defaultBranchTarget');
+  const openStateClassName = 'bg-accent text-accent-foreground';
+
   const workflowActions = (
     <>
-      {canCommit && (
-        <Button
-          type="button"
-          variant="outline"
-          size="xs"
+      {canManageWorktree && (
+        <ToolbarIconButton
+          label={t('changesTab.merge.label')}
+          tooltip={
+            hasChanges
+              ? t('changesTab.merge.into', { target: mergeTarget })
+              : t('changesTab.merge.noChanges')
+          }
+          disabled={!hasChanges}
+          aria-pressed={hasChanges ? mergeOpen : undefined}
+          className={cn(hasChanges && mergeOpen && openStateClassName)}
           onClick={() => {
-            setChangeForm((form) => (form === 'commit' ? null : 'commit'));
-            setCommitMessage(isFirstCommit ? 'Initial commit' : '');
-            setCommitMessageError(null);
-            setSuggestNonce(0);
-          }}
-          data-ui="commit-conversation-changes"
-        >
-          <GitCommit className="size-3.5" />
-          {isFirstCommit ? 'Create first commit' : 'Commit'}
-        </Button>
-      )}
-      {canManageWorktree && hasChanges && (
-        <Button
-          type="button"
-          variant="outline"
-          size="xs"
-          onClick={() => {
-            setChangeForm((form) => (form === 'merge' ? null : 'merge'));
+            setMergeFormOpen((open) => !open);
             setCommitMessage('');
             setCommitMessageError(null);
             setRemoveWorktreeAfterMerge(false);
@@ -368,14 +317,12 @@ export function ChangesTab({
           data-ui="merge-conversation-worktree"
         >
           <GitMerge className="size-3.5" />
-          Merge
-        </Button>
+        </ToolbarIconButton>
       )}
       {canManageWorktree && (
-        <Button
-          type="button"
-          variant="outline"
-          size="xs"
+        <ToolbarIconButton
+          label={t('changesTab.discard.label')}
+          tooltip={t('changesTab.discard.worktree')}
           onClick={() => {
             resetDiscard();
             setDiscardOpen(true);
@@ -384,14 +331,13 @@ export function ChangesTab({
           data-ui="discard-conversation-worktree"
         >
           <Trash2 className="size-3.5" />
-          Discard
-        </Button>
+        </ToolbarIconButton>
       )}
     </>
   );
   const refreshButton = (
     <ToolbarIconButton
-      label="Refresh changes"
+      label={t('changesTab.refresh')}
       onClick={() => setRefreshSeq((n) => n + 1)}
     >
       <RefreshCw
@@ -399,7 +345,7 @@ export function ChangesTab({
       />
     </ToolbarIconButton>
   );
-  const hasWorkflowActions = canCommit || canManageWorktree;
+  const hasWorkflowActions = canManageWorktree;
 
   return (
     <div data-ui="changes-tab" className="flex flex-col min-h-0">
@@ -446,18 +392,20 @@ export function ChangesTab({
             data-ahead={diff.defaultBranchAhead}
           >
             <span className="min-w-0 max-w-full">
-              {diff.base || 'Default branch'} is {diff.defaultBranchAhead}{' '}
-              {diff.defaultBranchAhead === 1 ? 'commit' : 'commits'} ahead
+              {t('changesTab.ahead', {
+                base: diff.base || t('changesTab.defaultBranch'),
+                count: diff.defaultBranchAhead,
+              })}
             </span>
             <span
               className="ml-auto"
               title={
                 !canManageWorktree
-                  ? 'Only the conversation that owns this worktree can update it'
+                  ? t('changesTab.update.ownerOnly')
                   : conversationRunning
-                    ? 'Wait for the active conversation run to finish first'
+                    ? t('changesTab.update.waitForRun')
                     : diff.uncommitted
-                      ? 'Commit or discard changes first'
+                      ? t('changesTab.update.commitFirst')
                       : undefined
               }
             >
@@ -479,185 +427,142 @@ export function ChangesTab({
                 ) : (
                   <GitPullRequestArrow className="size-3.5" />
                 )}
-                Update from {diff.base || 'default'}
+                {t('changesTab.update.from', {
+                  base: diff.base || t('changesTab.update.defaultBase'),
+                })}
               </Button>
             </span>
           </div>
         )}
 
-      {changeForm &&
-        ((changeForm === 'commit' && canCommit) ||
-          (changeForm === 'merge' && canManageWorktree && hasChanges)) && (
-          <div
-            className="mb-3 rounded-lg border border-border p-3 space-y-2 bg-muted/30"
-            data-ui={`${changeForm}-conversation-changes-form`}
-          >
-            <p className="text-xs font-medium">
-              {changeForm === 'merge'
-                ? `Merge into ${diff?.base || 'the default branch'}`
-                : isFirstCommit
-                  ? `Create first commit on ${diff?.branch}`
-                  : diff?.scope === 'worktree'
-                    ? 'Commit conversation changes'
-                    : 'Commit working-tree changes'}
-            </p>
-            <p className="text-[11px] text-muted-foreground">
-              {changeForm === 'merge'
-                ? diff?.uncommitted
-                  ? 'Commit the uncommitted changes with this message, then merge the conversation branch.'
-                  : 'Merge the committed conversation changes into the default branch.'
-                : diff?.scope === 'worktree'
-                  ? diff?.changeSections
-                    ? 'Commits staged changes on this conversation branch without merging them.'
-                    : 'Commits all uncommitted changes on this conversation branch without merging them.'
-                  : diff?.changeSections
-                    ? 'Commits staged changes in the shared repo checkout (not isolated to this chat).'
-                    : 'Commits all uncommitted changes in the shared repo checkout (not isolated to this chat).'}
-            </p>
-            {(changeForm === 'commit' || diff?.uncommitted) && (
-              <Textarea
-                value={commitMessage}
-                onChange={(e) => setCommitMessage(e.target.value)}
-                rows={4}
-                className="resize-y min-h-[72px]"
-                placeholder="Commit message"
-                disabled={commitMutation.isPending || mergeMutation.isPending}
-              />
-            )}
-            {changeForm === 'merge' && (
-              <label className="flex items-center gap-2 text-xs cursor-pointer">
-                <Checkbox
-                  checked={removeWorktreeAfterMerge}
-                  onCheckedChange={(checked) =>
-                    setRemoveWorktreeAfterMerge(checked === true)
-                  }
-                  disabled={mergeMutation.isPending}
-                />
-                Remove worktree after merge
-              </label>
-            )}
-            {suggestQuery.isError && (
-              <p className="text-[11px] text-amber-700 dark:text-amber-600">
-                Could not generate a message — write one manually.
-              </p>
-            )}
-            {commitMessageError && (
+      {mergeFormOpen && canManageWorktree && hasChanges && (
+        <div
+          className="mb-3 rounded-lg border border-border p-3 space-y-2 bg-muted/30"
+          data-ui="merge-conversation-changes-form"
+        >
+          <p className="text-xs font-medium">
+            {t('changesTab.merge.into', { target: mergeTarget })}
+          </p>
+          <p className="text-[11px] text-muted-foreground">
+            {diff?.uncommitted
+              ? t('changesTab.form.hint.mergeWithCommit')
+              : t('changesTab.form.hint.merge')}
+          </p>
+          {diff?.uncommitted && (
+            <Textarea
+              value={commitMessage}
+              onChange={(e) => setCommitMessage(e.target.value)}
+              rows={4}
+              className="resize-y min-h-[72px]"
+              placeholder={t('changesTab.form.messagePlaceholder')}
+              disabled={mergeMutation.isPending}
+            />
+          )}
+          <label className="flex items-center gap-2 text-xs cursor-pointer">
+            <Checkbox
+              checked={removeWorktreeAfterMerge}
+              onCheckedChange={(checked) =>
+                setRemoveWorktreeAfterMerge(checked === true)
+              }
+              disabled={mergeMutation.isPending}
+            />
+            {t('changesTab.form.removeWorktree')}
+          </label>
+          {!removeWorktreeAfterMerge &&
+            (diff?.repositories?.length ?? 0) > 0 && (
               <p
-                role="alert"
-                className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words text-[11px] text-destructive"
+                data-ui="linked-repositories-merge-note"
+                className="text-[11px] text-amber-700 dark:text-amber-600"
               >
-                {commitMessageError}
+                {t('changesTab.form.linkedRepositoriesNote')}
               </p>
             )}
-            <div className="flex justify-between items-center gap-2">
-              {changeForm === 'commit' || diff?.uncommitted ? (
-                <button
-                  type="button"
-                  onClick={requestCommitSuggestion}
-                  disabled={
-                    commitMutation.isPending ||
-                    mergeMutation.isPending ||
-                    suggestQuery.isFetching
-                  }
-                  className={cn(
-                    'p-1.5 rounded hover:bg-muted text-muted-foreground hover:text-foreground',
-                    'disabled:opacity-50 disabled:pointer-events-none',
-                  )}
-                  title="Generate commit message with AI"
-                >
-                  {suggestQuery.isFetching ? (
+          {suggestQuery.isError && (
+            <p className="text-[11px] text-amber-700 dark:text-amber-600">
+              {t('changesTab.form.suggestFailed')}
+            </p>
+          )}
+          {commitMessageError && (
+            <p
+              role="alert"
+              className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words text-[11px] text-destructive"
+            >
+              {commitMessageError}
+            </p>
+          )}
+          <div className="flex justify-between items-center gap-2">
+            {diff?.uncommitted ? (
+              <button
+                type="button"
+                onClick={requestCommitSuggestion}
+                disabled={mergeMutation.isPending || suggestQuery.isFetching}
+                className={cn(
+                  'p-1.5 rounded hover:bg-muted text-muted-foreground hover:text-foreground',
+                  'disabled:opacity-50 disabled:pointer-events-none',
+                )}
+                title={t('changesTab.form.suggest')}
+              >
+                {suggestQuery.isFetching ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="size-3.5" />
+                )}
+              </button>
+            ) : (
+              <span />
+            )}
+            <div className="flex gap-2">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setMergeFormOpen(false);
+                  setCommitMessage('');
+                  setCommitMessageError(null);
+                  setRemoveWorktreeAfterMerge(false);
+                  setSuggestNonce(0);
+                }}
+                disabled={mergeMutation.isPending}
+              >
+                {t('common:cancel')}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => mergeMutation.mutate()}
+                disabled={
+                  mergeMutation.isPending ||
+                  (diff?.uncommitted && !commitMessage.trim())
+                }
+              >
+                {mergeMutation.isPending ? (
+                  <>
                     <Loader2 className="size-3.5 animate-spin" />
-                  ) : (
-                    <Sparkles className="size-3.5" />
-                  )}
-                </button>
-              ) : (
-                <span />
-              )}
-              <div className="flex gap-2">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    setChangeForm(null);
-                    setCommitMessage('');
-                    setCommitMessageError(null);
-                    setRemoveWorktreeAfterMerge(false);
-                    setSuggestNonce(0);
-                  }}
-                  disabled={commitMutation.isPending || mergeMutation.isPending}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  onClick={() =>
-                    changeForm === 'merge'
-                      ? mergeMutation.mutate()
-                      : commitMutation.mutate(commitMessage.trim())
-                  }
-                  disabled={
-                    commitMutation.isPending ||
-                    mergeMutation.isPending ||
-                    ((changeForm === 'commit' || diff?.uncommitted) &&
-                      !commitMessage.trim())
-                  }
-                >
-                  {commitMutation.isPending || mergeMutation.isPending ? (
-                    <>
-                      <Loader2 className="size-3.5 animate-spin" />
-                      {changeForm === 'merge' ? 'Merging…' : 'Committing…'}
-                    </>
-                  ) : changeForm === 'merge' ? (
-                    'Merge changes'
-                  ) : isFirstCommit ? (
-                    'Create first commit'
-                  ) : (
-                    'Commit changes'
-                  )}
-                </Button>
-              </div>
+                    {t('changesTab.form.merging')}
+                  </>
+                ) : (
+                  t('changesTab.form.mergeChanges')
+                )}
+              </Button>
             </div>
           </div>
-        )}
+        </div>
+      )}
 
       <ChangesView
         diff={diffQuery.data}
         isLoading={diffQuery.isLoading && !diffQuery.data}
         isRefreshing={diffQuery.isFetching && !!diffQuery.data}
         enableFileDrag
-        onIndexAction={
-          diff?.changeSections &&
-          (diff.scope === 'working-tree' || canManageWorktree)
-            ? (path, action, previousPath) =>
-                indexMutation.mutate({ path, action, previousPath })
+        block={
+          renderBlocks
+            ? { project_id, conversation_id, onChanged: refreshDiff }
             : undefined
         }
-        onStageAll={
-          diff?.changeSections &&
-          (diff.scope === 'working-tree' || canManageWorktree)
-            ? () => indexMutation.mutate({ action: 'stageAll' })
-            : undefined
-        }
-        pendingIndexPath={
-          indexMutation.isPending ? indexMutation.variables?.path : undefined
-        }
-        indexBusy={indexMutation.isPending || diffQuery.isFetching}
+        linkedRepositoryBlocks
         onProjectSetup={onProjectSetup}
       />
-      {diff?.changeSections &&
-        hasChanges &&
-        !canCommit &&
-        (diff.scope === 'working-tree' || canManageWorktree) && (
-          <p
-            className="mt-2 text-xs text-muted-foreground"
-            data-ui="stage-before-commit"
-          >
-            Stage files to include them in a commit.
-          </p>
-        )}
 
       <Dialog
         open={discardOpen}
@@ -670,18 +575,16 @@ export function ChangesTab({
           data-ui="conversation-worktree-action-dialog"
         >
           <DialogHeader>
-            <DialogTitle>Discard this worktree?</DialogTitle>
+            <DialogTitle>{t('changesTab.discard.title')}</DialogTitle>
             <DialogDescription>
-              All committed and uncommitted changes on this conversation branch
-              will be permanently discarded, and the worktree will be removed.
-              The conversation itself will remain.
+              {t('changesTab.discard.description')}
             </DialogDescription>
           </DialogHeader>
           {discardMutation.isError && (
             <p className="text-sm text-destructive">
               {discardMutation.error instanceof Error
                 ? discardMutation.error.message
-                : 'The worktree action failed'}
+                : t('changesTab.discard.failed')}
             </p>
           )}
           <DialogFooter>
@@ -691,7 +594,7 @@ export function ChangesTab({
               onClick={closeDiscard}
               disabled={discardMutation.isPending}
             >
-              Cancel
+              {t('common:cancel')}
             </Button>
             <Button
               type="button"
@@ -702,7 +605,7 @@ export function ChangesTab({
               {discardMutation.isPending && (
                 <Loader2 className="size-4 animate-spin" />
               )}
-              Discard worktree
+              {t('changesTab.discard.worktree')}
             </Button>
           </DialogFooter>
         </DialogContent>

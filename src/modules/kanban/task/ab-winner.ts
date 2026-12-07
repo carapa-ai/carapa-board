@@ -3,6 +3,7 @@ import {
   claimAbWinner,
   clearAbWinner,
   getTask,
+  getTaskMergeRequest,
   updateTask,
 } from '../db-kanban.js';
 import {
@@ -14,7 +15,8 @@ import {
   isAbExperimentParent,
 } from '../stages.js';
 import type { Task } from '../types.js';
-import { broadcast } from '../../objectives/ws-events.js';
+import { broadcast } from '../../../ws-events.js';
+import { writeBackImportedIssue } from '../issue-write-back.js';
 import { logger } from '../../../logger.js';
 import {
   publishEvent,
@@ -40,6 +42,7 @@ export class AbWinnerError extends Error {
 
 export interface AbWinnerDependencies {
   getTask: typeof getTask;
+  getTaskMergeRequest: typeof getTaskMergeRequest;
   updateTask: typeof updateTask;
   claimAbWinner: typeof claimAbWinner;
   clearAbWinner: typeof clearAbWinner;
@@ -54,6 +57,7 @@ export interface AbWinnerDependencies {
 
 const defaultDependencies: Omit<AbWinnerDependencies, 'drainQueue'> = {
   getTask,
+  getTaskMergeRequest,
   updateTask,
   claimAbWinner,
   clearAbWinner,
@@ -123,7 +127,14 @@ export async function pickAbWinner(
   }
 
   let merged = false;
+  // PR/MR mode publishes the winner's branch instead of merging it. The merge
+  // path reports when it took that route (the mode is read there, after the
+  // checkpoint, not here). Whatever the outcome, the claim and the variant's
+  // park then stay: the claim keeps any other variant from being published,
+  // and moving the variant to Done again repeats the publication.
+  let published = false;
   let approval: MergeApprovalDetails | undefined;
+  let settled = false;
   try {
     merged = await deps.mergeBranchForDeploy(
       winner,
@@ -135,10 +146,44 @@ export async function pickAbWinner(
         onApprovalRequired: (held) => {
           approval = held;
         },
+        onMergeRequest: () => {
+          published = true;
+        },
       },
     );
+    settled = true;
   } finally {
-    if (!merged) await deps.clearAbWinner(parent.id, winner.id);
+    // A merge that threw leaves no publication to protect — unless the open
+    // request was already recorded, in which case the claim stays so no second
+    // variant is published while that request is open.
+    if (!merged && !(published && settled)) {
+      // undefined means the lookup itself failed: the claim stays, since a
+      // recorded open request must not be left unprotected. It is cleared
+      // only on a confirmed read of no open request.
+      let publicationRecorded: boolean | undefined;
+      try {
+        publicationRecorded =
+          (await deps.getTaskMergeRequest(winner.id))?.state === 'open';
+      } catch {
+        // The read must not mask the original merge error.
+      }
+      if (publicationRecorded === false) {
+        await deps.clearAbWinner(parent.id, winner.id);
+      }
+    }
+  }
+  if (!merged && published) {
+    if ((await deps.getTaskMergeRequest(winner.id))?.state === 'open') {
+      logger.info(
+        { parent_id: parent.id, winner_id: winner.id },
+        '[ab] Winner published as a merge request; experiment waits for the host merge',
+      );
+      return (await deps.getTask(parent.id)) ?? parent;
+    }
+    throw new AbWinnerError(
+      409,
+      'The winning variant could not be published as a merge request; it stays parked with the cause on its card. Move it to Done to try again.',
+    );
   }
   if (!merged) {
     await restoreVariantAfterEnvironmentFailure(deps, group, winner);
@@ -149,6 +194,45 @@ export async function pickAbWinner(
     );
   }
 
+  return (
+    (await completeAbExperimentParent(group, parent, winner, deps)) ?? parent
+  );
+}
+
+/** Collaborators for the experiment-parent completion tail. */
+export type AbParentCompletionDependencies = Pick<
+  AbWinnerDependencies,
+  | 'getTask'
+  | 'updateTask'
+  | 'broadcast'
+  | 'publishEvent'
+  | 'resolveBrainUrl'
+  | 'resolveBrainContainer'
+  | 'drainQueue'
+>;
+
+/**
+ * Complete an A/B experiment parent once its winner merged: move the parent to
+ * its done stage, emit the winner's `ab_winner` completion event, write back
+ * the imported issue for the parent and drain the queue so the parent's
+ * dependents start. Shared by a local-merge pick and, with no re-publication,
+ * by the merge-request poller after the host merged the winner's request.
+ * Resolves undefined when the project has no done stage for the parent.
+ */
+export async function completeAbExperimentParent(
+  group: RegisteredGroup,
+  parent: Task,
+  winner: Task,
+  deps: AbParentCompletionDependencies,
+): Promise<Task | undefined> {
+  const doneStageId = resolveParentDoneStageId(group, getGroupStages(group));
+  if (!doneStageId) {
+    logger.warn(
+      { parent_id: parent.id, winner_id: winner.id },
+      '[ab] Experiment parent has no done stage to complete in',
+    );
+    return undefined;
+  }
   await deps.updateTask(parent.id, {
     status: doneStageId,
     completed_at: new Date().toISOString(),
@@ -158,8 +242,7 @@ export async function pickAbWinner(
     '[ab] Winner merged; experiment parent completed',
   );
 
-  // The variants' own task_completed events carry merged: false; tell the
-  // owning objective that the winner merged (no deploy runs to publish it).
+  // Tell the owning objective which variant won; no deploy runs to publish it.
   const winnerNow = (await deps.getTask(winner.id)) ?? winner;
   deps.publishEvent(
     deps.resolveBrainUrl(deps.resolveBrainContainer(group)),
@@ -185,6 +268,8 @@ export async function pickAbWinner(
     type: 'task_completed',
     payload: { task_id: parent.id, project_id: parent.project_id },
   });
+  // The imported card is the experiment parent; the winner carries the merge.
+  void writeBackImportedIssue(parent.id, winner.id);
   // Dependents of the parent are gated on its done status; start them now.
   deps.drainQueue(parent.project_id, group);
   return updatedParent;

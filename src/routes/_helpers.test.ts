@@ -315,9 +315,13 @@ describe('userCanAccessGroup', () => {
     const now = new Date().toISOString();
     if (handle) {
       for (const id of [PROJECT, OTHER_PROJECT]) {
+        // Unique jid per project: loadState keys the in-memory registry by
+        // jid, so a shared jid would leave the folder unregistered and the
+        // admin-bypass assertions below would not exercise a registered
+        // ownerless project.
         await handle.exec(
           `INSERT INTO projects (id, jid, name, folder, trigger, added_at, is_main)
-           VALUES ('${id}', 'helper@kanban', 'Helper', '${id}', '!', '${now}', 0)
+           VALUES ('${id}', '${id}@kanban', 'Helper', '${id}', '!', '${now}', 0)
            ON CONFLICT (id) DO NOTHING`,
         );
       }

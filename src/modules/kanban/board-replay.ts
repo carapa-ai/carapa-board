@@ -78,6 +78,11 @@ export interface BoardReplayData {
   initialTasks: ReplayTaskSnapshot[];
   events: TaskBoardEvent[];
   runs: BoardReplayRun[];
+  /**
+   * Newest run per task that ended before the range start. Used only for a
+   * card's agent/model label; never part of the runs/overlay data.
+   */
+  labelRuns: BoardReplayRun[];
   reviewMilestones: BoardReplayReviewMilestone[];
   exactHistoryAvailableFrom: string | null;
   runHistoryAvailableFrom: string | null;
@@ -117,9 +122,15 @@ export async function getBoardReplay(
   from: string,
   to: string,
 ): Promise<BoardReplayData> {
-  const [priorRows, eventRows, runRows, exactBoundary, runBoundary] =
-    await Promise.all([
-      drizzleDbRef.current.execute(sql`
+  const [
+    priorRows,
+    eventRows,
+    runRows,
+    labelRunRows,
+    exactBoundary,
+    runBoundary,
+  ] = await Promise.all([
+    drizzleDbRef.current.execute(sql`
       SELECT DISTINCT ON (task_id)
         id, project_id, task_id, event_type, occurred_at, snapshot
       FROM task_board_events
@@ -133,62 +144,77 @@ export async function getBoardReplay(
         )
       ORDER BY task_id, occurred_at DESC, id DESC
     `),
-      drizzleDbRef.current
-        .select()
-        .from(taskBoardEvents)
-        .where(
-          and(
-            eq(taskBoardEvents.project_id, projectId),
-            gt(taskBoardEvents.occurred_at, from),
-            lte(taskBoardEvents.occurred_at, to),
-          ),
-        )
-        .orderBy(asc(taskBoardEvents.occurred_at), asc(taskBoardEvents.id)),
-      drizzleDbRef.current
-        .select({
-          id: activeRuns.id,
-          task_id: activeRuns.task_id,
-          started_at: activeRuns.started_at,
-          completed_at: activeRuns.completed_at,
-          status: activeRuns.status,
-          stage: activeRuns.stage,
-          agent_name: activeRuns.agent_name,
-          model: activeRuns.model,
-          model_name: activeRuns.model_name,
-        })
-        .from(activeRuns)
-        .where(
-          and(
-            eq(activeRuns.group_folder, projectId),
-            isNotNull(activeRuns.task_id),
-            lte(activeRuns.started_at, to),
-            or(
-              gte(activeRuns.completed_at, from),
-              eq(activeRuns.status, 'running'),
-              gte(activeRuns.started_at, from),
-            ),
-          ),
-        )
-        .orderBy(asc(activeRuns.started_at)),
-      drizzleDbRef.current
-        .select({
-          value: sql<string | null>`min(${taskBoardEvents.occurred_at})`,
-        })
-        .from(taskBoardEvents)
-        .where(eq(taskBoardEvents.project_id, projectId)),
-      drizzleDbRef.current
-        .select({ value: sql<string | null>`min(${activeRuns.started_at})` })
-        .from(activeRuns)
-        .where(
-          and(
-            eq(activeRuns.group_folder, projectId),
-            isNotNull(activeRuns.task_id),
+    drizzleDbRef.current
+      .select()
+      .from(taskBoardEvents)
+      .where(
+        and(
+          eq(taskBoardEvents.project_id, projectId),
+          gt(taskBoardEvents.occurred_at, from),
+          lte(taskBoardEvents.occurred_at, to),
+        ),
+      )
+      .orderBy(asc(taskBoardEvents.occurred_at), asc(taskBoardEvents.id)),
+    drizzleDbRef.current
+      .select({
+        id: activeRuns.id,
+        task_id: activeRuns.task_id,
+        started_at: activeRuns.started_at,
+        completed_at: activeRuns.completed_at,
+        status: activeRuns.status,
+        stage: activeRuns.stage,
+        agent_name: activeRuns.agent_name,
+        model: activeRuns.model,
+        model_name: activeRuns.model_name,
+      })
+      .from(activeRuns)
+      .where(
+        and(
+          eq(activeRuns.group_folder, projectId),
+          isNotNull(activeRuns.task_id),
+          lte(activeRuns.started_at, to),
+          or(
+            gte(activeRuns.completed_at, from),
+            eq(activeRuns.status, 'running'),
+            gte(activeRuns.started_at, from),
           ),
         ),
-    ]);
+      )
+      .orderBy(asc(activeRuns.started_at)),
+    // One row per task: the newest run that already ended before the range
+    // start, so a card with no run inside the range still labels with the
+    // agent/model of its last finished run.
+    drizzleDbRef.current.execute(sql`
+      SELECT DISTINCT ON (task_id)
+        id, task_id, started_at, completed_at, status, stage, agent_name, model, model_name
+      FROM active_runs
+      WHERE group_folder = ${projectId}
+        AND task_id IS NOT NULL
+        AND completed_at IS NOT NULL
+        AND completed_at < ${from}
+      ORDER BY task_id, completed_at DESC, id DESC
+    `),
+    drizzleDbRef.current
+      .select({
+        value: sql<string | null>`min(${taskBoardEvents.occurred_at})`,
+      })
+      .from(taskBoardEvents)
+      .where(eq(taskBoardEvents.project_id, projectId)),
+    drizzleDbRef.current
+      .select({ value: sql<string | null>`min(${activeRuns.started_at})` })
+      .from(activeRuns)
+      .where(
+        and(
+          eq(activeRuns.group_folder, projectId),
+          isNotNull(activeRuns.task_id),
+        ),
+      ),
+  ]);
 
   const rawPrior =
     (priorRows as unknown as { rows?: unknown[] }).rows ?? priorRows;
+  const rawLabelRuns =
+    (labelRunRows as unknown as { rows?: unknown[] }).rows ?? labelRunRows;
   const initialTasks = (rawPrior as any[])
     .filter((row) => row.event_type !== 'deleted')
     .map((row) => row.snapshot as ReplayTaskSnapshot);
@@ -201,6 +227,12 @@ export async function getBoardReplay(
       .map((run) => ({
         ...run,
         task_id: run.task_id,
+        status: run.status ?? 'error',
+      })),
+    labelRuns: (rawLabelRuns as any[])
+      .filter((run) => !!run.task_id)
+      .map((run) => ({
+        ...run,
         status: run.status ?? 'error',
       })),
     reviewMilestones: [],

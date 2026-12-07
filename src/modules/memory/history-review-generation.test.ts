@@ -2,7 +2,6 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import fs from 'fs';
 import path from 'path';
 import { GROUPS_DIR } from '../../config.js';
-import { getGroupDir } from '../../group-dir.js';
 import {
   HISTORY_CANDIDATE_PROMPT_VERSION,
   HISTORY_MANIFEST_VERSION,
@@ -434,8 +433,10 @@ describe('Board history proposal generation', () => {
     const root = path.join(recoveryFixtureRoot, 'traversal-batches');
     fs.mkdirSync(root, { recursive: true });
     // '../../<name>' from GROUPS_DIR is a sibling of the test data root.
+    // (getGroupDir itself now refuses traversal values; build the fixture
+    // path directly.)
     const escaped = `history-traversal-victim-${process.pid}`;
-    const victimProject = path.resolve(getGroupDir(`../../${escaped}`));
+    const victimProject = path.resolve(GROUPS_DIR, `../../${escaped}`);
     expect(victimProject.startsWith(GROUPS_DIR)).toBe(false);
     const victimArtifacts = path.join(
       victimProject,

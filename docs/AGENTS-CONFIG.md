@@ -108,7 +108,7 @@ The required format is a versioned object. It separates reusable endpoint config
 }
 ```
 
-All v2 names use camelCase. `defaults.chat` controls new chat conversations. `defaults.reflector` selects the runtime of the Board memory reflector, which runs after chats and tasks once `ENABLE_MEMORY_REFLECTOR=true` (off by default) and for DirectLLM's manual `/reflect` command. `defaults.observer` selects the runtime of History Review candidate extraction. `defaults.transcription` optionally selects an audio-capable runtime for Live Mode transcription; Whisper remains the fallback. `defaults.imageOcr` optionally selects the runtime `web_fetch_image` uses to transcribe and screen text in downloaded images; it must be a local runtime with `image: true` (a remote or non-image runtime is never called), and without it image text is neither transcribed nor screened. `defaults.peekFiles` optionally selects the HTTP/direct runtime used to condense file previews; when omitted, `peek_files` uses the current conversation runtime if it is HTTP-capable. `defaults.commitMessage` optionally selects the HTTP/direct runtime used to generate Git commit messages; when omitted, the board chooses a compatible direct binding from the conversation, project, or chat default. `defaults.kanban.fallback` controls task execution when no more specific choice exists, while `defaults.kanban.stages` applies a runtime per stage. A key is either a stage _type_ (`active`, `testing`, `review`), which covers every stage of that type including renamed, custom, and alternative stages, or an exact stage ID (for example `in_progress`), which overrides the type key for that one stage. Lookup order is stage ID, then stage type, then `defaults.kanban.fallback`.
+All v2 names use camelCase. `defaults.chat` controls new chat conversations. `defaults.reflector` selects the runtime of the Board memory reflector, which runs after chats and tasks while `ENABLE_MEMORY_REFLECTOR` is on (the default; set it to `false` to turn automatic memory off) and for DirectLLM's manual `/reflect` command. When `defaults.reflector` is unset, the automatic reflector does not run: the board logs one warning per process start and records no error or retry per chat or task, while manual `/reflect` and History Review keep answering that the runtime must be configured. A fresh `quick-install.sh` seeds `defaults.reflector` and `defaults.observer` with `gpt-6-luna` through a `direct` binding on the `codex-relay` connection; existing catalogs are never changed. **Upgrading:** automatic memory is now on wherever `.env` does not set `ENABLE_MEMORY_REFLECTOR`. An existing install without `defaults.reflector` stays quiet apart from that one warning; set `defaults.reflector` (and `defaults.observer`) to a `direct` binding to use it, or set `ENABLE_MEMORY_REFLECTOR=false` to keep it off. `defaults.observer` selects the runtime of History Review candidate extraction. `defaults.transcription` optionally selects an audio-capable runtime for Live Mode transcription; Whisper remains the fallback. `defaults.imageOcr` optionally selects the runtime `web_fetch_image` uses to transcribe and screen text in downloaded images; it must be a local runtime with `image: true` (a remote or non-image runtime is never called), and without it image text is neither transcribed nor screened. `defaults.peekFiles` optionally selects the HTTP/direct runtime used to condense file previews; when omitted, `peek_files` uses the current conversation runtime if it is HTTP-capable. `defaults.commitMessage` optionally selects the HTTP/direct runtime used to generate Git commit messages; when omitted, the board chooses a compatible direct binding from the conversation, project, or chat default. `defaults.kanban.fallback` controls task execution when no more specific choice exists, while `defaults.kanban.stages` applies a runtime per stage. A key is either a stage _type_ (`active`, `testing`, `review`), which covers every stage of that type including renamed, custom, and alternative stages, or an exact stage ID (for example `in_progress`), which overrides the type key for that one stage. Lookup order is stage ID, then stage type, then `defaults.kanban.fallback`.
 
 Harness selection is only the execution choice. It does not select the
 persistent scope or decide whether a project has a repository. DirectLLM has no
@@ -162,7 +162,7 @@ hand-written entry per model:
     "account": "anthropic",       // provider account whose models it uses
     "model": "${id}[1m]",         // binding model; ${id} is the discovered name
     "capabilities": ["image"],
-    "reasoning": { "options": ["low", "medium", "high"], "default": "medium" },
+    "reasoning": { "options": ["low", "medium", "high", "xhigh", "max"], "default": "medium" },
     "env": { "CLAUDE_CODE_SUBAGENT_MODEL": "haiku" }, // any other binding setting
   },
 },
@@ -199,19 +199,157 @@ model that defaults, presets, Auto tiers, or `fallbackModel` name. A model the
 account stops offering stays when something names it and is marked
 unavailable in the picker; new models are marked discovered.
 
+`discover` is one block or an array of blocks. Each block generates bindings
+exactly as a single block does; the blocks run in order. When two blocks of one
+harness generate the same model id, the first block's binding is kept. A
+`direct` harness takes blocks too: each generated binding carries the block's
+`connection` and the discovered id as `model`, so one Direct harness can list
+the models of several accounts, each reached through its own connection:
+
+```jsonc
+"direct": {
+  "label": "Direct LLM",
+  "kind": "direct",
+  "discover": [
+    { "account": "codex", "connection": "codex-relay" },
+    { "account": "anthropic-api", "connection": "anthropic-api" },
+    { "account": "openai", "connection": "openai" },
+    { "account": "mistral-eu", "connection": "mistral-eu" },
+  ],
+},
+```
+
+A fresh quick install seeds this block list. An existing file is never
+rewritten: add the connections and the block list by hand
+(`.agent/skills/setup/references/agent-runtimes.md`, section 4). Accounts of
+Google, OpenRouter and NVIDIA keys give no list for Direct; declare those
+models by hand.
+
 Antigravity lists one model per effort (`gemini-3.8-flash-low`, `-medium`,
 `-high`) and its harness takes the effort as part of the model name. Set
 `"effortVariants": ["low", "medium", "high"]` on its `discover` block to merge
-those into one model (`gemini-3.8-flash`) with a reasoning picker. The merged
+those into one model (`gemini-3.8-flash`) with a reasoning picker. The known
+effort suffixes (`none` through `ultra`, e.g. `-xhigh`) are always merged; the
+list only adds extra suffixes. The merged
 binding's `reasoning.models` maps each choice to the harness model to run, and
 only choices the account serves are offered. A tier map names the merged model
 (`gemini-3.8-flash`), not its variants.
+
+Reasoning levels come from, in order: a curated model entry in
+`board_agents.jsonc`, the levels discovery reports for the model (and its
+default; otherwise `discover.reasoning.default` when it is one of them), then
+`discover.reasoning` for models that report none.
 
 `board_agents.jsonc` still wins: a model entry with the same id overrides the
 generated fields, and its binding settings are merged over the generated
 binding (`env` key by key). A failed lookup keeps the previous lists.
 
 When a `fallbackModel` does not support the requested reasoning level, it uses its own reasoning default.
+
+### Runtimes without a provider account
+
+A fresh install lists runtimes before any provider account is connected, and a
+message to them fails at the api-relay with `No credentials configured for
+<provider>`. `GET /api/runtime-catalog` therefore marks each binding that cannot
+run with `needsProviderAccount` (the provider it needs, or `null` when it has no
+endpoint), and the pickers hide those bindings; a stored selection stays listed.
+`src/lib/runtime-availability.ts` decides per catalog harness + model binding, in
+this order:
+
+1. `PROVIDER_ACCOUNT_GATING=false` in the board environment: every runtime is
+   available. Set it when the relay serves its routes from environment keys
+   instead of provider accounts (default: on).
+2. No provider-accounts listing has been fetched since the board started (Box
+   unreachable, no `CARAPA_BOX_API_TOKEN`): every runtime is available. After
+   one fetch the last listing stays in use while Box is unreachable.
+3. A `local` runtime (see `PRIVACY_LOCAL_ENDPOINT_PREFIXES`): available.
+4. A resolved endpoint (the Direct base URL, or `OPENAI_BASE_URL` /
+   `ANTHROPIC_BASE_URL` in `env`): on host `api-relay` with the first path
+   segment `codex`, `anthropic`, `anthropic-api`, `openai`, `google`,
+   `openrouter`, `mistral-eu`, `mistral-vibe` or `nvidia`, it needs the provider
+   of that name; any other endpoint is available.
+5. No endpoint, Direct harness: not available (it has no URL to call).
+6. No endpoint, CLI harness: needs `discover.account` of the harness, else the
+   harness's provider (`claude` `anthropic`, `codex` `codex`, `antigravity`,
+   `muse` `meta`, `grok` `xai`, `cursor`); available when neither names one.
+
+A needed provider is satisfied by any account of it in any state, an expired
+sign-in (`loginRequired`) included: that keeps the Kanban hold and admin
+notification, and hides nothing. An Auto binding is available only when every one of its
+tier candidates is, because it may route a request to any of them. The snapshot is refreshed when a listing arrives (60-second
+poll, admin page) and right after a sign-in, saved key or deleted account made
+through the board's provider-accounts routes; clients learn through
+`runtime_catalog_changed`.
+
+While a listing is known and no runtime is available, the chat shows a welcome
+panel instead of the composer: administrators get a button to Provider accounts,
+other users are asked to contact an administrator, and when the listing already
+holds an account the panel says the catalog has no model that uses it. A new
+conversation starts on the catalog's chat default when it is available, else on
+the first available runtime. The server does not refuse a message sent to an
+unavailable runtime (API callers, scheduled tasks, Kanban); it fails as before.
+
+**Default models follow the connected providers.** A role's default (the file
+default, then the admin override) that cannot run, by the availability rules
+above, resolves to a replacement instead, so a board with only another provider
+connected (for example a Claude subscription) does not start Kanban cards and
+new chats on a runtime that fails with `No credentials configured for codex`.
+`src/lib/automatic-defaults.ts` picks it per role, `chat`, `kanban.fallback`
+and every `kanban.stages.*` entry independently, from the available runtimes
+that satisfy the role's constraint (HTTP-capable Direct for `publicSafetyJudge`,
+`peekFiles` and `commitMessage`, local image Direct for `imageOcr`, audio for
+`transcription`). Every role except `chat` and `kanban.*` also needs the same
+harness kind (Direct or CLI) as its configured selection. The first candidate
+wins: a runtime on the configured harness, otherwise harnesses in catalog
+order; inside a harness, the model its Auto tier map names for `balanced` (see
+_tier map_ below), otherwise the first model in picker order. The replacement is
+always a concrete model, never `auto`.
+
+- Nothing is stored. The replacement is recomputed from the availability
+  snapshot and the catalog; when the configured runtime becomes available (its
+  account is connected) the configured selection applies again at once.
+  `board_agents.jsonc` and the override table are never written.
+- Nothing is replaced while availability is unknown or switched off (rules 1
+  and 2), nor for a provider that has an account in any state: an expired
+  sign-in keeps the Kanban provider-login hold.
+- A personal default (account preferences) whose runtime is unavailable is
+  ignored, so the board-wide resolved default applies; the saved preference is
+  kept.
+- Every reader gets the resolved value: `getDefaultRuntimeSelection`,
+  `resolveKanbanRuntimeSelection`, `getRuntimeCatalog().defaults` (and so
+  `GET /api/runtime-catalog`) and the role readers.
+- `GET /api/admin/runtime-defaults` keeps `effectiveDefaults` as the file plus
+  override merge and adds `automaticDefaults`: per replaced role path
+  (`chat`, `kanban.fallback`, ...) the `configured` selection, the `provider` it
+  needs (`null` when its binding has no endpoint) and the `replacement` in use.
+  The Default models overlay marks those rows, and Provider accounts links to it
+  while any role is replaced. Saving an override works as before.
+- Accepted limit: a role without a candidate keeps its configured selection and
+  fails as before. With only a Claude subscription this includes automatic memory
+  (`observer`, `reflector` on Direct): no Direct runtime is available, because
+  the subscription serves Claude Code only. Automatic memory is paused instead of
+  failing (see _Paused roles_ below). The replacement can change when the
+  catalog order, the discovered models or the accounts change; save an override
+  on a connected provider for a fixed choice. Conversations, cards and scheduled
+  tasks with an explicitly stored runtime, and runs that already started, are
+  not changed.
+
+**Paused roles.** A role whose resolved default (replacement applied) still
+cannot run, because the provider it needs has no account, is reported by
+`GET /api/admin/runtime-defaults` as `unavailableDefaults`: per role path the
+`selection` and the `provider` it needs (`null` when its binding has no
+endpoint). The Default models overlay shows a "Paused" badge on those rows; a
+replaced row keeps its automatic badge and never shows both. Only automatic
+memory acts on it: while the `reflector` role, or the `observer` role when set,
+cannot run, the automatic reflection is skipped with the reason
+`reflector_provider_not_connected`, treated like `reflector_not_configured`
+(one warning per process naming the role and provider, no transcript content,
+nothing recorded per chat; History Review, `/reflect` and explicit reviews are not
+gated). It resumes without a restart when an account connects or an override
+selects an available runtime; a later outage logs the warning again. Other
+roles that cannot run (`commitMessage`, `peekFiles`, `transcription`, `imageOcr`,
+`curator`, `auditMemories`, `publicSafetyJudge`) get the badge but still fail
+when used. An account in `loginRequired` counts as connected.
 
 The loader validates references, bindings, defaults, stage IDs, presets, and reasoning values. Hot reload publishes a new catalog only after it validates; a malformed edit logs an actionable error and leaves the last known-good catalog active. The original single-selection v2 `defaults` shape remains accepted and is treated as both the chat and kanban fallback with no stage mappings.
 
@@ -267,7 +405,7 @@ A catalog may declare one pseudo-model with the id `auto` and `"auto": true`. Ea
 
 When the effective Kanban selection for a run (task → stage → project → catalog default) is Auto and `MODEL_ROUTING_ENGINE=jev`, the executor applies it as follows (`src/modules/kanban/task/pipeline.ts`, `auto-routing.ts`):
 
-- **Only fresh sessions are routed.** A run that starts a new session (automatic stage entry, a requested fresh session, an agent change, or a Testing/Review run that does not resume a persisted session) calls `routeText(title + description)` once. A run that continues a session, including restart recovery, keeps the concrete model and harness recorded for that stage and never calls the router, so the model is pinned for the life of the session. If that candidate is no longer enabled, a run that resumes its session, or a recovery or transient retry, fails rather than switching, but only when the stage's newest session belongs to that candidate. Any other run, including one requested with a fresh session, routes again among the currently enabled candidates. A record without `sessionAgentKey` cannot prove ownership, so its resumed session fails.
+- **Only fresh sessions are routed.** A run that starts a new session (automatic stage entry, a requested fresh session, an agent change, or a run of a stage whose `persistSession` setting does not resume its session, by default a Testing/Review run) calls `routeText(title + description)` once. A run that continues a session, including restart recovery, keeps the concrete model and harness recorded for that stage and never calls the router, so the model is pinned for the life of the session. If that candidate is no longer enabled, a run that resumes its session, or a recovery or transient retry, fails rather than switching, but only when the stage's newest session belongs to that candidate. Any other run, including one requested with a fresh session, routes again among the currently enabled candidates. A record without `sessionAgentKey` cannot prove ownership, so its resumed session fails.
 - **The decision is recorded** in `custom_values.routing[stageId]` as `{ tier, rawTier, harnessId, modelId, sessionAgentKey, confidence, sensitive, latencyMs, reason, at }`, plus the `rejection_count` and `testing_failure_count` seen at the time (`rejectionCount`, `testingFailureCount`). Other custom values are left untouched. Records written before `harnessId` existed run on the Auto selection's harness. If the router returns nothing, the run uses `balanced` and the reason is `router-unavailable`. With the engine `off`, Auto resolves to `balanced` without a router call or a record.
 - **Stage minimum tier.** A stage may set `minTier` (`fast`, `balanced` or `frontier`) through `set_project_stages` or the project settings API (the stage editor does not show it). The effective tier is the higher of the routed tier and `minTier`, and the reason becomes `stage-min-tier` when `minTier` raised it. The floor also applies with the engine `off`: the stage then records a decision only when `minTier` is above `balanced`, and the router is never called.
 - **Escalation after a rejection or testing failure.** If a fresh session in a stage follows an increase in `rejection_count` or `testing_failure_count` since the stored decision, the tier is chosen from the latest review comparison (`review_history`) instead of simply asking the router again:

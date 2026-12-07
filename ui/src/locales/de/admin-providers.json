@@ -1,0 +1,170 @@
+{
+  "page": {
+    "title": "Anbieterkonten",
+    "subtitle": "Einmal anmelden. Zugangsdaten bleiben außerhalb der Agent-Sandboxes.",
+    "adminRequired": "Administratorzugriff erforderlich.",
+    "intro": "Du bestätigst die Anmeldung auf der Website des Anbieters oder fügst einen API-Schlüssel ein, den CarapaBox beim Anbieter prüft. CarapaBox speichert die Zugangsdaten und das Relay erneuert sie unabhängig vom Board. Bestehende funktionierende Zugangsdaten bleiben aktiv, bis eine neue Anmeldung gelingt.",
+    "loading": "Anbieterkonten werden geladen…",
+    "tabInference": "Inferenz-Anbieter",
+    "tabCode": "Code-Hosting",
+    "automaticDefaults": "Einige Standardmodelle wurden automatisch gewählt, weil ihr Anbieter nicht verbunden ist.",
+    "reviewDefaults": "Standardmodelle prüfen"
+  },
+  "providerSuffix": {
+    "key": "Schlüssel",
+    "token": "Token"
+  },
+  "keyHelp": {
+    "mistral-vibe": "Mistral-Konsole → Code → Vibe CLI. Wird über das Vibe-Code-Kontingent des Tarifs abgerechnet.",
+    "mistral-eu": "Mistral-Konsole → API-Schlüssel. Wird über das API-Kontingent abgerechnet.",
+    "openrouter": "openrouter.ai → Keys. Verbraucht Guthaben.",
+    "anthropic-api": "Claude Console → API-Schlüssel. Wird als API-Nutzung abgerechnet, nicht über das Abo.",
+    "anthropic-admin": "Claude Console → Admin-Schlüssel. Dient nur zur Anzeige der API-Ausgaben; Agents erhalten ihn nie.",
+    "openai": "platform.openai.com → API-Schlüssel. Wird als OpenAI-API-Nutzung abgerechnet.",
+    "google": "Google AI Studio → API-Schlüssel. Bedient die Route /google des Relays.",
+    "nvidia": "build.nvidia.com → API-Schlüssel (nvapi-…). Bedient die Route /nvidia.",
+    "jev": "Typesafe-Konsole → API-Schlüssel. Bedient die Route /jev des Relays.",
+    "gitlab": "GitLab → Einstellungen → Zugriffstoken (read_api). Agents nutzen ihn über die Route /gitlab des Relays; CarapaBox importiert damit außerdem die Issues des Projekts.",
+    "github": "GitHub → Settings → Developer settings → Personal access tokens (fine-grained: Issues und Contents nur lesend). Agents nutzen ihn über die Route /github des Relays; CarapaBox importiert damit außerdem die Issues des Projekts."
+  },
+  "states": {
+    "connected": "Verbunden",
+    "refreshPending": "Warte auf Relay-Erneuerung",
+    "loginRequired": "Anmeldung erforderlich",
+    "starting": "Anmeldung wird gestartet…",
+    "waiting": "Warte auf deine Bestätigung",
+    "authorizing": "Anmeldung wird abgeschlossen…",
+    "failed": "Anmeldung fehlgeschlagen – abbrechen und erneut versuchen",
+    "expired": "Anmeldung abgelaufen – abbrechen und erneut versuchen",
+    "keyRequired": "Schlüssel erforderlich"
+  },
+  "connect": {
+    "title": "Konto verbinden",
+    "provider": "Anbieter",
+    "accountLabel": "Kontobezeichnung",
+    "accountLabelPlaceholder": "Mein Abo",
+    "useFor": "Verwenden für",
+    "scopeShared": "Gemeinsamer Standard",
+    "isolationStrict": "strikte Isolation",
+    "isolationClient": "clientspezifische Zugangsdaten",
+    "helpKey": "Beim Speichern ersetzt der Schlüssel den bisherigen Schlüssel dieses Anbieters für den gewählten Bereich.",
+    "helpLogin": "Verbinden fügt ein Konto hinzu; mit „Neu verbinden“ meldest du ein Konto erneut an. Mehrere Konten eines Anbieters im selben Bereich teilen sich die Arbeit: Eine Unterhaltung bleibt bei einem Konto, neue Unterhaltungen nutzen das Konto, dessen Nutzung als Nächstes zurückgesetzt wird, und eine Unterhaltung wechselt nur dann zu einem anderen Konto, wenn ihr eigenes 100 % erreicht.",
+    "helpRoutes": "Explizite Client-Routen haben Vorrang vor gemeinsamen Standards. Vollständige Isolation erfordert außerdem einen strikten Relay-Client und getrennte Sandbox-Mounts.",
+    "accessToken": "Zugriffstoken",
+    "apiKey": "API-Schlüssel",
+    "keyExpiresOn": "Schlüssel läuft ab am (optional)",
+    "hostLabel": "{{name}}-URL",
+    "workspaceId": "Workspace-ID (wenn der Schlüssel keinem zugeordnet ist)",
+    "antigravityHint": "Antigravity-Agenten müssen den /antigravity-Endpunkt des Relays mit einem Platzhalter-API-Schlüssel verwenden. Nach der Google-Anmeldung landet der Browser auf einer antigravity.google-Seite; fügen Sie deren vollständige Adresse unten ein, um die Anmeldung abzuschließen.",
+    "checkingKey": "Schlüssel wird geprüft…",
+    "starting": "Wird gestartet…",
+    "saveKey": "Schlüssel speichern",
+    "connect": "Verbinden",
+    "keySaved": "Schlüssel geprüft und gespeichert"
+  },
+  "harnessMissing": {
+    "title": "Die CLI „{{harness}}“ ist in der Sandbox nicht installiert, daher kann diese Anmeldung nicht gestartet werden.",
+    "command": ". ~/.carapa/install.env && python3 \"$STACKS_DIR/carapa-bot/harness.py\" install {{harness}}",
+    "otherSetup": "Bei anderen Setups führe <code>harness.py install {{harness}}</code> im Stack-Verzeichnis von carapa-bot aus.",
+    "copy": "Befehl kopieren",
+    "copied": "Befehl kopiert",
+    "copyFailed": "Kopieren fehlgeschlagen",
+    "checkAgain": "Erneut prüfen"
+  },
+  "accounts": {
+    "title": "Verwaltete Konten",
+    "empty": "Noch keine verwalteten Konten. Manuell konfigurierte Relay-Zugangsdaten bleiben unverändert.",
+    "capacity": "Kapazität {{value}}",
+    "serviceIntegration": "Dienst-Integration",
+    "projectScope": "Projekt {{stack}}/{{instance}}",
+    "moveUp": "{{label}} nach oben",
+    "moveDown": "{{label}} nach unten",
+    "projectManaged": "Verwaltet in Projekteinstellungen → Integrationen",
+    "reconnect": "Neu verbinden",
+    "continueLogin": "Anmeldung fortsetzen",
+    "usageKey": "Nutzungsschlüssel · {{label}} · schreibgeschützter Admin-Schlüssel für API-Ausgaben"
+  },
+  "edit": {
+    "label": "Bezeichnung",
+    "tier": "Stufe",
+    "tierPlaceholder": "z. B. Max 20x",
+    "capacity": "Kapazität",
+    "capacityPlaceholder": "Unbekannt",
+    "reportedByProvider": "Vom Anbieter gemeldet",
+    "capacityHint": "Die Kapazität ist eine relative Schätzung, kein Kontingent: Claude Max 20x ≈ 1000, Claude Pro ≈ 100, kostenlose Stufe ≈ 1. Leere ein Feld, um den Wert zu entfernen.",
+    "removeAccount": "Konto entfernen",
+    "removing": "Wird entfernt…",
+    "saving": "Wird gespeichert…",
+    "removed": "Konto entfernt",
+    "removeConfirm": {
+      "message": "Die gespeicherte Anmeldung oder der Schlüssel wird aus dieser Installation gelöscht. Agents nutzen das Konto nicht mehr; ein anderes Konto desselben Anbieters übernimmt, falls vorhanden. Das Konto selbst wird beim Anbieter nicht geschlossen.",
+      "title": "Konto „{{label}}“ entfernen?"
+    }
+  },
+  "badge": {
+    "keyRejected": "Schlüssel abgelehnt",
+    "expired": "Abgelaufen",
+    "expiresToday": "Läuft heute ab",
+    "expiresIn_one": "Läuft in {{count}} Tag ab",
+    "expiresIn_other": "Läuft in {{count}} Tagen ab",
+    "tooltipExpired": "Abgelaufen am {{date}} UTC",
+    "tooltipExpires": "Läuft ab am {{date}} UTC",
+    "sourceProvider": "vom Anbieter gemeldet",
+    "sourceManual": "manuell festgelegt",
+    "lastChecked": "Zuletzt geprüft: {{when}}"
+  },
+  "usage": {
+    "loading": "Nutzung wird geladen…",
+    "unavailable": "Nutzung nicht verfügbar: {{error}}",
+    "limitResets_one": "{{count}} Limit-Reset verfügbar",
+    "limitResets_other": "{{count}} Limit-Resets verfügbar",
+    "resetExpires_one": "läuft ab am {{date}}",
+    "resetExpires_other": "der erste läuft ab am {{date}}",
+    "used": "{{label}} · {{percent}} % genutzt",
+    "capacityLeft": "≈ {{remaining}} von {{capacity}} übrig",
+    "barLabel": "Nutzung {{label}}",
+    "resetsInMinutes": "Reset in {{minutes}} Min.",
+    "resetsInHours": "Reset in {{hours}} Std. {{minutes}} Min.",
+    "resetsInDays": "Reset in {{days}} T."
+  },
+  "credits": {
+    "prepaid": "Guthaben",
+    "prepaidFile": "Guthaben · Schlüssel aus der Secret-Datei des Relays",
+    "left": "{{amount}} übrig",
+    "usedOf": "{{used}} von {{total}} genutzt",
+    "noReset": "kein Reset",
+    "barLabel": "Genutztes OpenRouter-Guthaben",
+    "modelPrices": "Modellpreise ({{number}}) · pro Million Tokens",
+    "free": "kostenlos",
+    "price": "{{input}} Ein · {{output}} Aus"
+  },
+  "spend": {
+    "inline": "Anthropic-API-Ausgaben",
+    "credits": "API-Guthaben · Admin-Schlüssel aus der Secret-Datei des Relays",
+    "spent": "{{amount}} diesen Monat ausgegeben",
+    "since": "Seit {{date}} (UTC), gesamte Organisation · das verbleibende Guthaben wird nur in der Anthropic Console angezeigt",
+    "byModel": "Nach Modell ({{number}})"
+  },
+  "mistral": {
+    "title": "Mistral-Tarif",
+    "subtitle": "Monatlich enthaltene Nutzung · aus der Mistral-Abrechnung gelesen"
+  },
+  "login": {
+    "title": "Anmelden bei {{provider}}: {{label}}",
+    "stepOpen": "Klicke auf <strong>Anbieter-Anmeldung öffnen</strong>. Die Anmeldeseite öffnet sich in einem neuen Tab.",
+    "stepApprove": "Melde dich dort an und bestätige den Zugriff.",
+    "stepUserCode": "Wenn die Seite nach einem Code fragt, gib den Code unten ein.",
+    "stepCode": "Die Seite zeigt dann einen Autorisierungscode. Kopiere ihn, füge ihn in das Feld unten ein und klicke auf <strong>Anmeldung abschließen</strong>.",
+    "stepCallback": "Nach der Anmeldung öffnet der Browser eine Seite, deren Adresse mit <code>https://antigravity.google/oauth-callback</code> beginnt. Kopieren Sie die gesamte Adresse aus der Adressleiste, fügen Sie sie in das Feld unten ein und klicken Sie auf <strong>Anmeldung abschließen</strong>.",
+    "stepNone": "Dieses Feld aktualisiert sich von selbst, sobald du bestätigt hast.",
+    "expiresAt": "Diese Anmeldung läuft um {{time}} ab.",
+    "openSignIn": "Anbieter-Anmeldung öffnen",
+    "verificationCode": "Bestätigungscode:",
+    "callbackLabel": "Finale localhost-Callback-URL",
+    "codeLabel": "Autorisierungscode des Anbieters",
+    "complete": "Anmeldung abschließen",
+    "cancel": "Anmeldung abbrechen",
+    "rejected": "Die Anmeldeantwort wurde nicht akzeptiert. Prüfe den Code oder die Callback-URL.",
+    "cancelFailed": "Anmeldung konnte nicht abgebrochen werden"
+  }
+}

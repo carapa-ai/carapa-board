@@ -40,4 +40,22 @@ describe('stripToolActivityMarkers', () => {
       ['> **webFetch**', '<!-- authored note -->', '> 7 files'].join('\n'),
     );
   });
+
+  test('removes markers carrying the mcp-app attribute too', () => {
+    const markdown = [
+      '<!-- carapa-tool:request tool-id="call-1" -->',
+      '> **mcp__notes__show_board**',
+      '<!-- carapa-tool:result tool-id="call-1" mcp-app="1" -->',
+      '> board output',
+      '<!-- authored note -->',
+    ].join('\n');
+
+    expect(stripToolActivityMarkers(markdown)).toBe(
+      [
+        '> **mcp__notes__show_board**',
+        '> board output',
+        '<!-- authored note -->',
+      ].join('\n'),
+    );
+  });
 });

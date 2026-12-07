@@ -359,10 +359,86 @@ export function cleanupSandboxRoot(root: string, keep: boolean): boolean {
   return true;
 }
 
+/**
+ * The catalog `quick-install.sh` seeds on a fresh install: Direct LLM (one
+ * discover block per account that lists models) and Codex on the api-relay's
+ * `/codex` route, which need a connected ChatGPT account, plus a Claude Code
+ * harness (no endpoint, so it needs an `anthropic` account) to show the
+ * defaults following the first connected provider.
+ */
+const FIRST_RUN_CATALOG = {
+  version: 2,
+  connections: {
+    'codex-relay': {
+      baseUrl: 'http://api-relay:8080/codex',
+      wireApi: 'responses',
+    },
+    'anthropic-api': {
+      baseUrl: 'http://api-relay:8080/anthropic-api/v1',
+      env: { ANTHROPIC_BASE_URL: 'http://api-relay:8080/anthropic-api' },
+    },
+    openai: { baseUrl: 'http://api-relay:8080/openai/v1' },
+    'mistral-eu': { baseUrl: 'http://api-relay:8080/mistral-eu/v1' },
+  },
+  harnesses: {
+    direct: {
+      label: 'Direct LLM',
+      kind: 'direct',
+      discover: [
+        { account: 'codex', connection: 'codex-relay' },
+        { account: 'anthropic-api', connection: 'anthropic-api' },
+        { account: 'openai', connection: 'openai' },
+        { account: 'mistral-eu', connection: 'mistral-eu' },
+      ],
+    },
+    codex: {
+      label: 'Codex',
+      kind: 'cli',
+      agentCmd: 'codex',
+      icon: '/harness-icons/codex.svg',
+      discover: { account: 'codex' },
+    },
+    claude: {
+      label: 'Claude Code',
+      kind: 'cli',
+      agentCmd: 'claude',
+      icon: '/harness-icons/anthropic.svg',
+    },
+  },
+  models: {
+    'gpt-6.2-sol': {
+      label: 'GPT-6.2 Sol',
+      bindings: {
+        codex: { model: 'gpt-6.2-sol' },
+        direct: { connection: 'codex-relay', model: 'gpt-6.2-sol' },
+      },
+    },
+    'gpt-6-luna': {
+      label: 'GPT-6 Luna',
+      bindings: {
+        direct: { connection: 'codex-relay', model: 'gpt-6-luna' },
+      },
+    },
+    'claude-sonnet-4.6': {
+      label: 'Claude Sonnet 4.6',
+      bindings: { claude: { model: 'claude-sonnet-4.6' } },
+    },
+  },
+  defaults: {
+    chat: { harnessId: 'codex', modelId: 'gpt-6.2-sol' },
+    reflector: { harnessId: 'direct', modelId: 'gpt-6-luna' },
+    observer: { harnessId: 'direct', modelId: 'gpt-6-luna' },
+    kanban: {
+      fallback: { harnessId: 'codex', modelId: 'gpt-6.2-sol' },
+      stages: {},
+    },
+  },
+};
+
 export function writeSandboxDirectLlmConfig(
   root: string,
   baseUrl: string,
-  options: { imageInput?: boolean } = {},
+  options: { imageInput?: boolean; firstRun?: boolean } = {},
 ): string {
   const parsed = new URL(baseUrl);
   if (parsed.protocol !== 'http:' || parsed.hostname !== '127.0.0.1') {
@@ -371,6 +447,10 @@ export function writeSandboxDirectLlmConfig(
   const dataDir = path.join(root, 'data');
   fs.mkdirSync(dataDir, { recursive: true });
   const configPath = path.join(dataDir, 'board_agents.jsonc');
+  if (options.firstRun) {
+    fs.writeFileSync(configPath, JSON.stringify(FIRST_RUN_CATALOG, null, 2));
+    return configPath;
+  }
   fs.writeFileSync(
     configPath,
     JSON.stringify(

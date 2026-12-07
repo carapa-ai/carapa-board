@@ -34,7 +34,7 @@
       "max": 3
     },
     "components/board/kanban-card.tsx": {
-      "max": 24
+      "max": 25
     },
     "components/board/kanban-column.tsx": {
       "max": 3
@@ -49,7 +49,7 @@
       "max": 6
     },
     "components/board/task-detail-dialog.tsx": {
-      "max": 41
+      "max": 30
     },
     "components/board/task-review-testing-summary.tsx": {
       "max": 1
@@ -82,7 +82,7 @@
       "max": 8
     },
     "components/chat/chat-page.tsx": {
-      "max": 39
+      "max": 24
     },
     "components/chat/conversation-explorer.tsx": {
       "max": 1
@@ -105,9 +105,6 @@
     "components/chat/live-mode-panel.tsx": {
       "max": 5
     },
-    "components/chat/mail-tab.tsx": {
-      "max": 3
-    },
     "components/chat/meeting-recording-overlay.tsx": {
       "max": 1
     },
@@ -119,27 +116,6 @@
     },
     "components/chat/runtime-picker.tsx": {
       "max": 2
-    },
-    "components/chat/scheduled-tasks-sidebar.tsx": {
-      "max": 2
-    },
-    "components/knowledge/knowledge-document-reader.tsx": {
-      "max": 1
-    },
-    "components/knowledge/knowledge-documents.tsx": {
-      "max": 5
-    },
-    "components/knowledge/knowledge-hub.tsx": {
-      "max": 4
-    },
-    "components/knowledge/knowledge-source-link.tsx": {
-      "max": 1
-    },
-    "components/layout/project-settings/prompts-tab.tsx": {
-      "max": 3
-    },
-    "components/layout/project-settings/repository-tab.tsx": {
-      "max": 1
     },
     "components/layout/project-tree-multi-select.tsx": {
       "max": 1

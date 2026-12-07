@@ -11,7 +11,7 @@ function utcDateDaysFromNow(days: number): string {
 
 const port = Number(process.env.UI_SANDBOX_BOX_PORT);
 // Disposable provider-login UI fixture. No native CLI or provider is contacted.
-const providerAccounts: any[] = [
+const seededProviderAccounts: any[] = [
   {
     id: '11111111-1111-4111-8111-111111111111',
     provider: 'mistral-vibe',
@@ -49,7 +49,23 @@ const providerAccounts: any[] = [
     state: 'connected',
   },
 ];
+// UI_SANDBOX_FIRST_RUN=1 starts with no account, as a fresh install does.
+const providerAccounts: any[] =
+  process.env.UI_SANDBOX_FIRST_RUN === '1' ? [] : seededProviderAccounts;
 const providerLogins = new Map<string, any>();
+// Model lists Box reports per provider (`GET /models`, keyed by account id).
+const providerModels: Record<string, { id: string; name: string }[]> = {
+  codex: [
+    { id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol' },
+    { id: 'gpt-6-luna', name: 'GPT-6 Luna' },
+    { id: 'gpt-6.1-terra', name: 'GPT-6.1 Terra' },
+  ],
+  'anthropic-api': [
+    { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5' },
+    { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5' },
+  ],
+  'mistral-eu': [{ id: 'mistral-large-latest', name: 'Mistral Large' }],
+};
 if (!Number.isInteger(port) || port <= 0) {
   throw new Error('UI_SANDBOX_BOX_PORT must be a positive integer');
 }
@@ -69,6 +85,16 @@ const server = Bun.serve({
         return Response.json({ error: 'Unauthorized' }, { status: 401 });
       if (request.method === 'GET' && url.pathname.endsWith('/usage'))
         return Response.json({ usage: {} });
+      if (request.method === 'GET' && url.pathname.endsWith('/models'))
+        return Response.json({
+          models: Object.fromEntries(
+            providerAccounts.flatMap((account) =>
+              providerModels[account.provider]
+                ? [[account.id, { models: providerModels[account.provider] }]]
+                : [],
+            ),
+          ),
+        });
       if (request.method === 'GET')
         return Response.json({
           accounts: providerAccounts,
@@ -80,6 +106,16 @@ const server = Bun.serve({
               patterns: ['carapa-bot-private-agent-1'],
             },
           ],
+          // Sign-in CLIs present in the harness volume; Meta's muse CLI is
+          // deliberately missing so the install notice can be exercised.
+          loginHarnesses: {
+            anthropic: { harness: 'claude', installed: true },
+            codex: { harness: 'codex', installed: true },
+            antigravity: { harness: 'antigravity', installed: true },
+            meta: { harness: 'muse', installed: false },
+            xai: { harness: 'grok', installed: true },
+            cursor: { harness: 'cursor', installed: true },
+          },
         });
       if (url.pathname.endsWith('/login') && request.method === 'POST') {
         const body: any = await request.json();

@@ -14,6 +14,7 @@ import { ProviderAccountsPage } from './admin.provider-accounts';
 const api = vi.hoisted(() => ({
   fetchProviderAccounts: vi.fn(),
   fetchProviderUsage: vi.fn(),
+  fetchRuntimeDefaults: vi.fn(async () => ({ automaticDefaults: [] })),
   startProviderLogin: vi.fn(),
   completeProviderLogin: vi.fn(),
   cancelProviderLogin: vi.fn(),

@@ -14,6 +14,7 @@ import type { RegisteredGroup } from '../types.js';
 import {
   appendUntrackedDiffFromList,
   getDefaultCheckoutBlockers,
+  getBlockersDiff,
   getWorkingTreeDiff,
 } from './git-ops.js';
 
@@ -217,6 +218,41 @@ describe('untracked symlink diff inspection', () => {
       ]),
     );
     expect(blockers.some((file) => file.path === 'ignored-link')).toBe(false);
+  });
+
+  test('enriches blockers with checkout diffs and falls back on failure', async () => {
+    const blockers = await getDefaultCheckoutBlockers(
+      group,
+      undefined,
+      runLocalGit,
+    );
+    const result = await getBlockersDiff(
+      group,
+      undefined,
+      blockers,
+      runLocalGit,
+    );
+    expect(
+      result.blockers.find((file) => file.path === 'deleted-after-commit.txt')
+        ?.deletions,
+    ).toBe(1);
+    expect(
+      result.blockers.find((file) => file.path === 'ordinary.txt')?.additions,
+    ).toBe(1);
+    expect(result.blockersPatch).toContain('-deleted');
+    expect(result.blockersPatch).toContain('+ordinary text');
+    let calls = 0;
+    const fail = async () => {
+      calls++;
+      throw new Error('diff failed');
+    };
+    expect(await getBlockersDiff(group, undefined, [], fail)).toEqual({
+      blockers: [],
+    });
+    expect(calls).toBe(0);
+    expect(await getBlockersDiff(group, undefined, blockers, fail)).toEqual({
+      blockers,
+    });
   });
 
   test('keeps an isolated worktree symlink in task-attributable scope', async () => {

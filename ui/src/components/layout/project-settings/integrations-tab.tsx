@@ -1,4 +1,6 @@
 import { useRef, useState } from 'react';
+import i18next from 'i18next';
+import { useTranslation } from 'react-i18next';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -16,32 +18,40 @@ import {
   type FormProps,
 } from './shared';
 import { confirmAction } from '@/components/confirm-dialog';
+import { PluginSlot } from '@/components/plugin-slot';
 import { ProjectIntegrationsSection } from './project-integrations-section';
 
 type BrainTestState = BrainConnectionTestResult | { result: 'request-failed' };
 
 function brainTestMessage(test: BrainTestState, container?: string): string {
+  const t = i18next.getFixedT(null, 'project-infra');
   switch (test.result) {
     case 'accepted':
-      return 'The brain accepted this token. Save to keep it.';
+      return t('integrations.brain.test.accepted');
     case 'rejected':
-      return `The brain rejected this token (HTTP ${test.status}).`;
+      return t('integrations.brain.test.rejected', { status: test.status });
     case 'error':
-      return `The brain answered with HTTP ${test.status}.`;
+      return t('integrations.brain.test.error', { status: test.status });
     case 'no-container':
-      return 'Enter a brain container name to test the token.';
+      return t('integrations.brain.test.noContainer');
     case 'no-token':
-      return 'Enter a brain token to test the connection.';
+      return t('integrations.brain.test.noToken');
     case 'not-found':
-      return `No running container ${container?.trim() ? `named "${container.trim()}"` : 'with the configured name'} was found in CarapaBox. Check the name, or start the brain's stack.`;
+      return container?.trim()
+        ? t('integrations.brain.test.notFoundNamed', {
+            name: container.trim(),
+          })
+        : t('integrations.brain.test.notFound');
     case 'no-endpoint':
-      return 'The container is running but has no reachable brain endpoint: its stack publishes no port and has no HTTP ingress for it. Publish the brain port (for example 3100) or add an ingress.';
+      return t('integrations.brain.test.noEndpoint');
     case 'discovery-failed':
-      return 'Could not list running containers from CarapaBox. Check that CarapaBox is reachable.';
+      return t('integrations.brain.test.discoveryFailed');
     case 'unreachable':
-      return `The brain container was found, but the connection failed${test.code ? ` (${test.code})` : ''}. Check that the brain listens on its published port or ingress address.`;
+      return test.code
+        ? t('integrations.brain.test.unreachableCode', { code: test.code })
+        : t('integrations.brain.test.unreachable');
     case 'request-failed':
-      return 'The connection test request to the board failed.';
+      return t('integrations.brain.test.requestFailed');
     default: {
       const unhandled: never = test;
       return unhandled;
@@ -64,6 +74,7 @@ export function IntegrationsTab({
   config,
   unlinkMutation,
 }: IntegrationsTabProps) {
+  const { t } = useTranslation('project-infra');
   const [brainTest, setBrainTest] = useState<BrainTestState | 'testing' | null>(
     null,
   );
@@ -103,7 +114,8 @@ export function IntegrationsTab({
           <SettingsSection
             name="whatsapp"
             title="WhatsApp"
-            description="Link this project to a WhatsApp group to receive and respond to messages."
+            appliesImmediately
+            description={t('integrations.whatsapp.description')}
           >
             {project?.jid ? (
               <div className="flex items-center justify-between rounded-md border border-border px-3 py-2">
@@ -119,10 +131,10 @@ export function IntegrationsTab({
                   className="text-destructive hover:text-destructive hover:bg-destructive/10 shrink-0 ml-2"
                   onClick={async () => {
                     const confirmed = await confirmAction(
-                      'The project will stop receiving messages from this group.',
+                      t('integrations.whatsapp.disconnectBody'),
                       {
-                        title: 'Disconnect this WhatsApp group?',
-                        confirmLabel: 'Disconnect',
+                        title: t('integrations.whatsapp.disconnectTitle'),
+                        confirmLabel: t('integrations.whatsapp.disconnect'),
                         destructive: true,
                       },
                     );
@@ -135,7 +147,7 @@ export function IntegrationsTab({
                   {unlinkMutation.isPending ? (
                     <Loader2 className="size-3.5 animate-spin" />
                   ) : (
-                    'Disconnect'
+                    t('integrations.whatsapp.disconnect')
                   )}
                 </Button>
               </div>
@@ -152,7 +164,7 @@ export function IntegrationsTab({
                 }}
               >
                 <LinkIcon className="size-3.5 mr-1.5" />
-                Link to WhatsApp Group
+                {t('integrations.whatsapp.link')}
               </Button>
             )}
           </SettingsSection>
@@ -165,7 +177,7 @@ export function IntegrationsTab({
                 className="text-sm font-medium"
                 htmlFor="settings-brain-container"
               >
-                Brain Container
+                {t('integrations.brain.container.label')}
               </label>
               <Input
                 id="settings-brain-container"
@@ -180,7 +192,7 @@ export function IntegrationsTab({
                 }}
               />
               <p className="text-xs text-muted-foreground">
-                CarapaBrain container name for the objectives API
+                {t('integrations.brain.container.hint')}
               </p>
             </div>
             {form.brainContainer && (
@@ -189,15 +201,15 @@ export function IntegrationsTab({
                   className="text-sm font-medium"
                   htmlFor="settings-brain-auth-token"
                 >
-                  Brain Auth Token
+                  {t('integrations.brain.token.label')}
                 </label>
                 <Input
                   id="settings-brain-auth-token"
                   type="password"
                   placeholder={
                     form.brainAuthTokenSet
-                      ? '••••••••  (configured — enter to replace)'
-                      : 'Bearer token for CarapaBrain API'
+                      ? t('integrations.configuredPlaceholder')
+                      : t('integrations.brain.token.placeholder')
                   }
                   value={form.brainAuthToken ?? ''}
                   onChange={(e) => {
@@ -210,7 +222,7 @@ export function IntegrationsTab({
                   onBlur={() => void runBrainTest()}
                 />
                 <p className="text-xs text-muted-foreground">
-                  CarapaBrain API token (encrypted at rest)
+                  {t('integrations.brain.token.hint')}
                 </p>
                 {brainTest && (
                   <p
@@ -224,7 +236,7 @@ export function IntegrationsTab({
                     data-ui="brain-connection-test-result"
                   >
                     {brainTest === 'testing'
-                      ? 'Testing connection…'
+                      ? t('integrations.brain.testing')
                       : brainTestMessage(brainTest, form.brainContainer)}
                   </p>
                 )}
@@ -233,11 +245,10 @@ export function IntegrationsTab({
                     className="text-xs text-destructive"
                     data-ui="brain-auth-rejected-warning"
                   >
-                    The brain rejected this token (HTTP{' '}
-                    {form.brainAuthRejected.status},{' '}
-                    {formatRelativeTime(form.brainAuthRejected.at)}). Its
-                    CARAPA_BRAIN_AUTH_TOKEN does not match: enter the brain's
-                    token here, or update the brain container's env.
+                    {t('integrations.brain.authRejected', {
+                      status: form.brainAuthRejected.status,
+                      when: formatRelativeTime(form.brainAuthRejected.at),
+                    })}
                   </p>
                 )}
               </div>
@@ -245,60 +256,13 @@ export function IntegrationsTab({
           </div>
         </SettingsSection>
 
-        <SettingsSection name="carapa-mail" title="Carapa-Mail">
-          <div className="flex items-start space-x-2 pt-1">
-            <Checkbox
-              id="settings-carapamail-enabled"
-              checked={form.carapaMailEnabled ?? false}
-              onCheckedChange={(checked) =>
-                setForm({ ...form, carapaMailEnabled: !!checked })
-              }
-            />
-            <div>
-              <label
-                htmlFor="settings-carapamail-enabled"
-                className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70"
-              >
-                Carapa-Mail
-              </label>
-              <p className="text-xs text-muted-foreground mt-1">
-                Give this project's agents the carapa-mail MCP tools (injected
-                via api-relay).
-              </p>
-            </div>
-          </div>
-          {form.carapaMailEnabled && (
-            <div className="space-y-2">
-              <label
-                className="text-sm font-medium"
-                htmlFor="settings-carapamail-token"
-              >
-                Carapa-Mail Token
-              </label>
-              <Input
-                id="settings-carapamail-token"
-                type="password"
-                placeholder={
-                  form.carapaMailTokenSet
-                    ? '••••••••  (configured — enter to replace)'
-                    : 'Per-account MCP token from the carapa-mail setup UI'
-                }
-                value={form.carapaMailToken ?? ''}
-                onChange={(e) =>
-                  setForm({
-                    ...form,
-                    carapaMailToken: e.target.value,
-                  })
-                }
-              />
-              <p className="text-xs text-muted-foreground">
-                Per-account carapa-mail MCP token (encrypted at rest)
-              </p>
-            </div>
-          )}
-        </SettingsSection>
-
         {project_id && <ProjectIntegrationsSection projectId={project_id} />}
+
+        <PluginSlot
+          name="project-settings.integrations-fields"
+          config={config}
+          props={{ form, setForm }}
+        />
       </div>
     </TabsContent>
   );

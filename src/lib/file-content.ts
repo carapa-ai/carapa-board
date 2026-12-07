@@ -23,6 +23,7 @@ import type { Response } from 'express';
 import { lookup as lookupMime } from 'mime-types';
 import { logger } from '../logger.js';
 import { GroupFsError, openGroupDirAbs, readFileAt } from './group-fs.js';
+import { sha256Hex } from './hash.js';
 import { isPathInside, resolveInside } from './path-containment.js';
 
 // ---------------------------------------------------------------------------
@@ -786,6 +787,20 @@ export function isActiveContentMimetype(mimetype: string): boolean {
     essence === 'text/mathml' ||
     essence === 'text/xsl'
   );
+}
+
+/**
+ * Opaque change validator for an opened file: it changes when the size, the
+ * mtime or the inode does, so in-place writes and atomic rename replacement
+ * are both noticed. Sent as `ETag` on the HEAD and GET of the content routes;
+ * the preview pane polls HEAD and refetches the body when it changes.
+ */
+export function fileValidator(stat: {
+  size: number;
+  mtimeMs: number;
+  ino: number;
+}): string {
+  return `W/"${sha256Hex(`${stat.size}:${stat.mtimeMs}:${stat.ino}`).slice(0, 20)}"`;
 }
 
 /**

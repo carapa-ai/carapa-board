@@ -1,5 +1,6 @@
 import { useState, useRef, useCallback } from 'react';
 import { Check, Copy, ExternalLink } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import type { SandboxInstance } from '@/lib/api';
 
@@ -11,6 +12,7 @@ export function CopyableText({
   text: string;
   className?: string;
 }) {
+  const { t } = useTranslation('project-infra');
   const [copied, setCopied] = useState(false);
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -33,7 +35,7 @@ export function CopyableText({
   return (
     <button
       onClick={handleClick}
-      title={`Click to copy: ${text}`}
+      title={t('endpoints.clickToCopy', { text })}
       className={cn(
         'inline-flex items-center gap-1 min-w-0 text-left cursor-pointer hover:text-foreground transition-colors group/copy',
         className,
@@ -81,6 +83,7 @@ export function SandboxServicePorts({
   instance: SandboxInstance;
   service: SandboxInstance['services'][number];
 }) {
+  const { t } = useTranslation('project-infra');
   const ingress = instance.ingress?.filter(
     (endpoint) => endpoint.service === service.service,
   );
@@ -110,7 +113,9 @@ export function SandboxServicePorts({
           key={`${endpoint.host}:${endpoint.port}`}
           data-ui="sandbox-ingress-endpoint"
           className="min-w-0 max-w-full"
-          title={`HTTP ingress to ${service.service}:${endpoint.targetPort}. Approved clients only; use the website link to open the app.`}
+          title={t('endpoints.ingressTitle', {
+            target: `${service.service}:${endpoint.targetPort}`,
+          })}
         >
           <div className="flex min-w-0 items-center gap-1">
             <CopyableText
@@ -121,9 +126,7 @@ export function SandboxServicePorts({
               → {endpoint.targetPort}
             </span>
           </div>
-          <span className="text-muted-foreground">
-            Proxy · approved clients only
-          </span>
+          <span className="text-muted-foreground">{t('endpoints.proxy')}</span>
         </div>
       ))}
       {legacyPorts.map((port) => (
@@ -133,7 +136,7 @@ export function SandboxServicePorts({
           target="_blank"
           rel="noopener noreferrer"
           className="inline-flex items-center gap-0.5 text-cyan-700 dark:text-cyan-400 hover:underline"
-          title={`Open http://localhost:${port}`}
+          title={t('endpoints.open', { url: `http://localhost:${port}` })}
         >
           <ExternalLink className="size-2.5" />:{port}
         </a>
@@ -147,18 +150,21 @@ export function SandboxWorktreePreview({
 }: {
   worktree: { slug: string; port: number };
 }) {
+  const { t } = useTranslation('project-infra');
   return (
     <div
       data-ui="sandbox-worktree-preview"
       data-worktree={worktree.slug}
       className="mt-1 min-w-0 text-xs"
-      title={`Worktree: ${worktree.slug}. Open from within this sandbox.`}
+      title={t('endpoints.worktreeTitle', { slug: worktree.slug })}
     >
       <CopyableText
         text={`http://nginx:${worktree.port}/`}
         className="max-w-full font-mono"
       />
-      <span className="ml-1 text-muted-foreground">Sandbox only</span>
+      <span className="ml-1 text-muted-foreground">
+        {t('endpoints.sandboxOnly')}
+      </span>
     </div>
   );
 }

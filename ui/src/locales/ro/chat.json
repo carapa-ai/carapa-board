@@ -1,0 +1,287 @@
+{
+  "conversationList": {
+    "new": "Nou",
+    "newConversation": "Conversație nouă",
+    "hide": "Ascunde conversațiile",
+    "show": "Arată conversațiile",
+    "close": "Închide lista de conversații",
+    "drawerLabel": "Lista de conversații",
+    "markAllViewed": "Marchează toate conversațiile finalizate ca văzute",
+    "search": {
+      "placeholder": "Caută conversații...",
+      "clear": "Șterge căutarea conversațiilor",
+      "searching": "Se caută...",
+      "noMatches": "Nicio conversație potrivită."
+    },
+    "filters": {
+      "owner": "Proprietar",
+      "triggeredBy": "Declanșat de",
+      "allOwners": "Toți proprietarii",
+      "allTriggerers": "Toți declanșatorii",
+      "button": "Filtrează conversațiile",
+      "title": "Filtre",
+      "clear": "Șterge filtrele",
+      "removeOwner": "Elimină filtrul după proprietar: {{name}}",
+      "removeTriggeredBy": "Elimină filtrul după declanșator: {{name}}"
+    },
+    "pinned": "Fixate",
+    "public": "Publice",
+    "loadMore": {
+      "loading": "Se încarcă mai multe conversații",
+      "failed": "Nu s-au putut încărca mai multe conversații",
+      "idle": "Încarcă mai multe conversații",
+      "retry": "Încărcarea a eșuat. Încearcă din nou"
+    },
+    "resizeHandle": "Trage pentru a redimensiona",
+    "project": {
+      "pickerLabel": "Proiect pentru conversația nouă",
+      "title": "Proiect: {{name}}",
+      "newConversationTitle": "Conversația nouă va începe în {{name}}"
+    },
+    "objectiveHint": "Rulează în folderul obiectivului, cu regulile lui; costul se adaugă obiectivului."
+  },
+  "composer": {
+    "runtimeUnavailable": {
+      "text": "Modelul acestei conversații nu mai poate rula, deoarece contul furnizorului nu este conectat. Treci la un mediu de rulare disponibil pentru a continua conversația.",
+      "switch": "Treci la {{runtime}}"
+    },
+    "placeholder": "Mesaj…",
+    "forkPlaceholder": "Descrie cum ar trebui să continue fork-ul…",
+    "fork": {
+      "heading": "Fork de aici",
+      "headingWithReply": "Fork de aici (inclusiv răspunsul asistentului)",
+      "cancel": "Anulează fork-ul"
+    },
+    "clearInput": "Șterge textul",
+    "dictationLanguage": "Limba dictării",
+    "dictation": {
+      "stopVoice": "Oprește și atașează mesajul vocal",
+      "stop": "Oprește dictarea",
+      "recordVoice": "Înregistrează mesaj vocal",
+      "start": "Începe dictarea"
+    },
+    "status": {
+      "recordingVoice": "Se înregistrează mesajul vocal",
+      "transcribing": "Dictarea se transcrie",
+      "hearing": "Dictarea aude vorbire",
+      "listening": "Dictarea ascultă",
+      "stopped": "Dictarea s-a oprit"
+    },
+    "stop": {
+      "label": "Oprește agentul în execuție"
+    },
+    "send": {
+      "label": "Trimite mesajul",
+      "title": "Trimite (↵)",
+      "forkLabel": "Creează fork și trimite",
+      "forkTitle": "Fork și trimite (↵)",
+      "steerLabel": "Ghidează tura curentă",
+      "steerTitle": "Ghidează tura curentă (↵)",
+      "queueLabel": "Pune în coadă ca tură următoare",
+      "queueTitle": "Pune în coadă ca tură următoare (↵)"
+    },
+    "add": {
+      "label": "Adaugă",
+      "takePhoto": "Fă o fotografie",
+      "attachFiles": "Atașează fișiere",
+      "addKnowledge": "Adaugă document de cunoștințe",
+      "liveModePersona": "Mod live · Persona",
+      "liveModePersonaHint": "Alege o persona principală pentru a folosi modul live Persona",
+      "liveModeWork": "Mod live · Lucru",
+      "newConversationSameSettings": "Conversație nouă cu aceleași setări",
+      "continueInProject": "Continuă în proiect…",
+      "continueInProjectHeading": "Începe o sesiune nouă în",
+      "noOtherProjects": "Niciun alt proiect disponibil",
+      "mode": "Mod",
+      "recordMeeting": "Înregistrează ședința"
+    },
+    "clearMode": "Elimină modul",
+    "runtime": "Mediu de rulare",
+    "memory": {
+      "label": "Context de memorie",
+      "labelWithLevel": "Context de memorie: {{level}}",
+      "sliderTitle": "Alege contextul de memorie pentru această tură",
+      "sliderTitleDeep": "Include memoriile curente și ale proiectelor înrudite autorizate",
+      "levels": {
+        "off": "Oprit",
+        "minimal": "Minim",
+        "standard": "Standard · subproiecte",
+        "deep": "Profund · proiecte părinte și înrudite"
+      }
+    },
+    "participants": {
+      "label": "Participanți",
+      "labelWithSummary": "Participanți: {{summary}}",
+      "noPersona": "Fără persona"
+    },
+    "hint": "↵ pentru trimitere · ⇧↵ pentru rând nou"
+  },
+  "dateGroups": {
+    "today": "Azi",
+    "yesterday": "Ieri",
+    "previous-7-days": "Ultimele 7 zile",
+    "previous-30-days": "Ultimele 30 zile",
+    "older": "Mai vechi"
+  },
+  "modes": {
+    "ask": "Întreabă",
+    "plan": "Planifică",
+    "code": "Cod",
+    "debug": "Debug"
+  },
+  "titleBar": {
+    "objectiveChat": "Chat obiectiv",
+    "newObjectiveChat": "Chat obiectiv nou",
+    "conversationNamePlaceholder": "Numele conversației",
+    "conversationFallback": "Conversație",
+    "newConversation": "Conversație nouă",
+    "ownerLabel": "Proprietar:",
+    "ownerTitle": "Proprietar: {{name}}",
+    "ownerUnavailable": "Proprietar indisponibil",
+    "unknown": "Necunoscut",
+    "triggeredByTitle": "Declanșat de: {{name}}",
+    "automation": "Automatizare",
+    "sessionPrefix": "sesiune:",
+    "sessionIdTitle": "ID sesiune: {{id}}",
+    "conversationIdTitle": "ID conversație: {{id}}",
+    "copySessionId": "Copiază ID-ul complet al sesiunii",
+    "copyConversationId": "Copiază ID-ul conversației",
+    "worktreeUnavailableTitle": "Worktree-ul „{{branch}}” este indisponibil și va fi recreat la reluare",
+    "worktreeWithPathTitle": "Worktree: {{branch}} ({{path}})",
+    "worktreeTitle": "Worktree: {{branch}}",
+    "unavailable": "(indisponibil)",
+    "copyWorktreeBranch": "Copiază branch-ul worktree",
+    "estimatedTokensTitle": "Tokeni estimați în conversația curentă",
+    "tokens": "tokeni",
+    "estimatedCostTitle": "Cost estimat al conversației; unele ture anterioare au înregistrat doar tokenii de ieșire",
+    "measuredCostTitle": "Cost total măsurat pentru această conversație",
+    "cacheWarm": "cache cald {{time}}",
+    "cacheCold": "cache rece",
+    "cacheWarmTitle": "Răspunsurile trimise înainte de expirare reutilizează conversația din cache, ceea ce este mai rapid și mai ieftin.",
+    "cacheColdTitle": "Conversația din cache a expirat, așa că următorul răspuns va reconstrui cache-ul."
+  },
+  "actions": {
+    "label": "Acțiuni conversație",
+    "pin": "Fixează conversația",
+    "unpin": "Anulează fixarea conversației",
+    "rename": "Redenumește conversația",
+    "askAgentToRename": "Cere agentului să redenumească",
+    "naming": "Se redenumește conversația…",
+    "share": "Partajează conversația",
+    "exportHtml": "Exportă ca HTML",
+    "exporting": "Se exportă…",
+    "fork": "Creează fork al conversației",
+    "copyId": "Copiază ID-ul conversației",
+    "delete": "Șterge conversația",
+    "untitledConversation": "Conversație fără titlu"
+  },
+  "conversationItem": {
+    "publicBadge": "Public",
+    "publicTitle": "Conversație partajată public",
+    "worktreeAriaLabel": "Conversație worktree",
+    "worktreeBadge": "WT",
+    "worktreeUnavailableTitle": "Worktree indisponibil: {{branch}} (se recreează la reluare)",
+    "pinnedAriaLabel": "Conversație fixată",
+    "saveName": "Salvează numele",
+    "forkTitle": "Această conversație este un fork",
+    "forkAriaLabel": "Conversație fork",
+    "titleAriaLabel": "Titlul conversației",
+    "moreParticipants_one": "+{{count}} altul",
+    "moreParticipants_few": "+{{count}} alții",
+    "moreParticipants_other": "+{{count}} de alții"
+  },
+  "status": {
+    "working": "Conversație în lucru",
+    "finished": "Conversație finalizată",
+    "failed": "Conversație eșuată",
+    "failedBadge": "Ups!",
+    "pending": "Conversație în așteptare",
+    "pendingBadge": "în așteptare"
+  },
+  "messages": {
+    "dropFilesToAttach": "Plasează fișiere pentru a le atașa",
+    "logAriaLabel": "Conversație",
+    "loadingEarlier": "Se încarcă mesajele anterioare",
+    "emptyTitle": "Niciun mesaj încă.",
+    "emptySubtitle": "Trimite un mesaj pentru a începe conversația.",
+    "worktreeHeading": "Rulează acest chat într-un worktree",
+    "noWorktree": "Fără worktree",
+    "newWorktree": "Worktree nou",
+    "existingWorktrees": "Worktree-uri existente",
+    "worktreeCreatedHint": "Worktree-ul este creat la primul mesaj.",
+    "showEarlierResponses": "Arată răspunsurile anterioare ({{count}})",
+    "steering": {
+      "applying": "Se aplică turei curente…",
+      "applied": "Aplicat turei curente",
+      "queued": "În coadă pentru tura următoare",
+      "unconfirmed": "Livrarea nu a fost confirmată"
+    },
+    "stall": {
+      "heading": "Agentul nu mai răspunde",
+      "countdown": "Nicio activitate de ceva timp. Se oprește în {{seconds}} s.",
+      "keepWaiting": "Continuă să aștepți"
+    },
+    "failureRecovery": {
+      "timedOut": "Tura anterioară a expirat. Continui de unde s-a oprit?",
+      "partialResponse": "Tura anterioară s-a oprit după un răspuns parțial. Continui de unde s-a oprit?",
+      "failed": "Ultimul răspuns a eșuat. Reîncerci ultimul mesaj?",
+      "continue": "Continuă",
+      "retryLastPrompt": "Reîncearcă ultimul mesaj"
+    },
+    "memoryCapsule": {
+      "used": "Capsulă de memorie ({{level}}) folosită",
+      "notProduced": "{{level}} solicitat · nicio capsulă generată",
+      "ephemeral": "efemer · nu apare în transcriere"
+    },
+    "announcement": {
+      "responding": "Asistentul răspunde",
+      "complete": "Răspuns complet"
+    },
+    "milestoneUnknownTask": "necunoscut",
+    "senderYou": "Tu",
+    "senderAgent": "Agent",
+    "conversationShortFallback": "Conversație {{id}}"
+  },
+  "toasts": {
+    "updatePromptCacheFailed": "Nu s-a putut actualiza cache-ul de prompt",
+    "updateContinuousLoopFailed": "Nu s-a putut actualiza bucla continuă",
+    "startPersonaRoundFailed": "Nu s-a putut porni runda de persona",
+    "markViewedFailed": "Nu s-a putut marca conversația „{{conversation}}” ca văzută în proiectul „{{project}}”: {{error}}",
+    "markAllViewedFailed": "Nu s-au putut marca conversațiile ca văzute: {{error}}",
+    "addedAnnotatedScreenshots_one": "S-a adăugat {{count}} captură de ecran adnotată în câmpul de mesaj",
+    "addedAnnotatedScreenshots_few": "S-au adăugat {{count}} capturi de ecran adnotate în câmpul de mesaj",
+    "addedAnnotatedScreenshots_other": "S-au adăugat {{count}} de capturi de ecran adnotate în câmpul de mesaj",
+    "addedAnnotatedScreenshotsWithFeedback_one": "S-a adăugat {{count}} captură de ecran adnotată și feedback în câmpul de mesaj",
+    "addedAnnotatedScreenshotsWithFeedback_few": "S-au adăugat {{count}} capturi de ecran adnotate și feedback în câmpul de mesaj",
+    "addedAnnotatedScreenshotsWithFeedback_other": "S-au adăugat {{count}} de capturi de ecran adnotate și feedback în câmpul de mesaj",
+    "createConversationFailed": "Nu s-a putut crea conversația.",
+    "uploadAttachmentFailed_one": "Nu s-a putut încărca atașamentul: {{error}}",
+    "uploadAttachmentFailed_few": "Nu s-au putut încărca atașamentele: {{error}}",
+    "uploadAttachmentFailed_other": "Nu s-au putut încărca atașamentele: {{error}}",
+    "forkFailed": "Crearea fork-ului a eșuat: {{error}}",
+    "codexImported": "Conversație Codex importată",
+    "codexAlreadyImported": "S-a deschis conversația Codex importată anterior",
+    "codexImportFailed": "Nu s-a putut importa firul Codex {{threadId}}",
+    "steeringNotReady": "Tura activă nu este încă pregătită să primească ghidare.",
+    "conversationGoneRestored": "Acea conversație nu mai există — mesajul tău a fost restaurat; trimite din nou pentru a începe o conversație nouă.",
+    "emptySavedPlan": "Planul salvat este gol",
+    "addedToKanban": "„{{title}}” a fost adăugat în Kanban",
+    "createTaskFailed": "Nu s-a putut crea sarcina",
+    "queuedAlreadySent": "Acest mesaj a fost deja trimis.",
+    "queuedNoLongerPending": "Acest mesaj din coadă nu mai este în așteptare.",
+    "updateQueuedPromptFailed": "Nu s-a putut actualiza mesajul din coadă.",
+    "pinFailed": "Nu s-a putut fixa conversația: {{error}}",
+    "renameFailed": "Nu s-a putut redenumi conversația: {{error}}",
+    "renamed": "Conversație redenumită în „{{title}}”",
+    "nameFailed": "Nu s-a putut denumi conversația: {{error}}",
+    "forkConversationFailed": "Nu s-a putut crea fork al conversației: {{error}}",
+    "sessionIdCopied": "ID sesiune copiat",
+    "conversationIdCopied": "ID conversație copiat",
+    "copyConversationIdFailed": "Nu s-a putut copia ID-ul conversației",
+    "worktreeBranchCopied": "Branch-ul worktree a fost copiat",
+    "continuedInProject": "Continuat în {{project}}",
+    "handoffFailed": "Nu s-a putut crea transferul: {{error}}",
+    "exportHtmlUnsupported": "Exportul ca HTML nu este suportat pe acest dispozitiv",
+    "exportFailed": "Nu s-a putut exporta conversația"
+  }
+}

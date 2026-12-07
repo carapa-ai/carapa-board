@@ -1,3 +1,4 @@
+import i18next from 'i18next';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { API_BASE_URL } from '@/lib/api-config';
@@ -136,8 +137,6 @@ function pcm16(chunks: Float32Array[], length: number): ArrayBuffer {
   return output;
 }
 
-/** Shown when Stop finds no words in anything captured. */
-const NO_WORDS_MESSAGE = 'No words were recognized.';
 /** Longest silence from the server while finish() waits for `stopped` or the
  * next final; past it the composer is freed with a failure instead of staying
  * pending. A phrase may take the server's whole budget: the GPU attempt times
@@ -246,13 +245,20 @@ function showModelProgress(status: LocalTranscriptionStatus): void {
   const size = Math.round(status.model.sizeBytes / 1_000_000);
   if (status.state === 'downloading') {
     toast.loading(
-      `Downloading on-device voice model (${size} MB)… ${Math.floor((status.progress ?? 0) * 100)}%`,
+      i18next.t('notices:voice.modelDownloading', {
+        size,
+        percent: Math.floor((status.progress ?? 0) * 100),
+      }),
       { id: MODEL_TOAST_ID },
     );
   } else if (status.state === 'verifying') {
-    toast.loading('Verifying on-device voice model…', { id: MODEL_TOAST_ID });
+    toast.loading(i18next.t('notices:voice.modelVerifying'), {
+      id: MODEL_TOAST_ID,
+    });
   } else if (status.state === 'loading') {
-    toast.loading('Loading on-device voice model…', { id: MODEL_TOAST_ID });
+    toast.loading(i18next.t('notices:voice.modelLoading'), {
+      id: MODEL_TOAST_ID,
+    });
   }
 }
 
@@ -286,6 +292,9 @@ export function useLiveVoice(
     reconnect?: boolean;
     /** Microphone level (frame RMS, 0..1) for a recording indicator. */
     onLevel?: (rms: number) => void;
+    /** Live Mode only (`suppressReplyEcho`): called when the reply-audio echo
+     * guard turns on or off, not per frame. */
+    onEchoGuard?: (active: boolean) => void;
     /** Voiced audio a phrase needs before it counts as speech (detector
      * default 300 ms). Dictation lowers it so one-word answers survive. */
     minSpeechMs?: number;
@@ -456,7 +465,7 @@ export function useLiveVoice(
     const notice =
       finishFailure.current ??
       (lastFinalEmpty.current || emptyDuringFinish.current
-        ? NO_WORDS_MESSAGE
+        ? i18next.t('notices:voice.noWords')
         : null);
     finishFailure.current = null;
     stop();
@@ -472,7 +481,7 @@ export function useLiveVoice(
     finishTimer.current = window.setTimeout(
       () => {
         finishTimer.current = null;
-        finishFailure.current ??= 'Voice transcription timed out';
+        finishFailure.current ??= i18next.t('notices:voice.timedOut');
         settleFinish();
       },
       resources.current.local
@@ -513,7 +522,7 @@ export function useLiveVoice(
     if (!socket || socket.readyState !== WebSocket.OPEN) {
       // The connection is already going away (its close event may not have
       // fired yet): report it like a close during the drain, not a silent stop.
-      finishFailure.current ??= 'Voice connection closed';
+      finishFailure.current ??= i18next.t('notices:voice.connectionClosed');
       settleFinish();
       return Promise.resolve();
     }
@@ -621,7 +630,7 @@ export function useLiveVoice(
           // soft-hint status as the idle case, so `hearing` stays
           // reserved for the actionable recoverable backend error.
           status: 'empty',
-          error: `${NO_WORDS_MESSAGE} Keep talking or try again.`,
+          error: i18next.t('notices:voice.noWordsRetry'),
         }));
         return;
       }
@@ -639,7 +648,9 @@ export function useLiveVoice(
       Promise.resolve(onFinalRef.current(text)).catch((error) => {
         if (!isCurrent()) return;
         const message =
-          error instanceof Error ? error.message : 'Voice message failed';
+          error instanceof Error
+            ? error.message
+            : i18next.t('notices:voice.messageFailed');
         if (finishing.current) {
           // Stop still drains the other phrases; its exit reports this.
           finishFailure.current = message;
@@ -723,7 +734,9 @@ export function useLiveVoice(
             deliverFinal(requestId, result.text);
           } else if (result.code !== 'cancelled') {
             reportError(
-              `On-device transcription failed: ${result.message}`,
+              i18next.t('notices:voice.transcriptionFailed', {
+                message: result.message,
+              }),
               result.code === 'failed',
               requestId,
             );
@@ -790,7 +803,9 @@ export function useLiveVoice(
         if (!isCurrent()) return;
         if (!prepared.ok) {
           throw new Error(
-            `On-device transcription unavailable: ${prepared.message}`,
+            i18next.t('notices:voice.transcriptionUnavailable', {
+              message: prepared.message,
+            }),
           );
         }
         localStallTimeoutMs.current =
@@ -834,14 +849,10 @@ export function useLiveVoice(
           },
         }));
         if (!config.streamingConfigured && !config.transcriptionConfigured) {
-          throw new Error(
-            'Voice input unavailable: configure local transcription',
-          );
+          throw new Error(i18next.t('notices:voice.configureLocal'));
         }
         if (config.streamingTransport !== LIVE_VOICE_PROTOCOL) {
-          throw new Error(
-            'Voice input unavailable: CarapaBoard backend is outdated',
-          );
+          throw new Error(i18next.t('notices:voice.backendOutdated'));
         }
 
         const socketUrl = await liveVoiceWebSocketUrl(
@@ -856,7 +867,7 @@ export function useLiveVoice(
           new Promise<void>((resolve, reject) => {
             const timer = window.setTimeout(
               () =>
-                reject(new Error('Local voice service did not become ready')),
+                reject(new Error(i18next.t('notices:voice.serviceNotReady'))),
               6_000,
             );
             const rejectAndClear = (error: Error) => {
@@ -883,7 +894,9 @@ export function useLiveVoice(
               );
             };
             socket.onerror = () =>
-              rejectAndClear(new Error('Local voice socket failed'));
+              rejectAndClear(
+                new Error(i18next.t('notices:voice.socketFailed')),
+              );
             socket.onmessage = (event) => {
               if (typeof event.data !== 'string') return;
               let message: Record<string, unknown>;
@@ -943,7 +956,7 @@ export function useLiveVoice(
             reportError(
               typeof message.message === 'string'
                 ? message.message
-                : 'Transcription failed',
+                : i18next.t('notices:voice.transcriptionFailedFallback'),
               message.recoverable === true,
               typeof message.utteranceId === 'string'
                 ? message.utteranceId
@@ -956,7 +969,9 @@ export function useLiveVoice(
           if (finishing.current) {
             // Stop was waiting for the last phrases: end at idle with a notice
             // like a timeout; capture-time disconnects stay `unavailable`.
-            finishFailure.current ??= 'Voice connection closed';
+            finishFailure.current ??= i18next.t(
+              'notices:voice.connectionClosed',
+            );
             settleFinish();
             return;
           }
@@ -970,7 +985,7 @@ export function useLiveVoice(
             ...current,
             capturing: false,
             status: 'unavailable',
-            error: current.error || 'Voice connection closed',
+            error: current.error || i18next.t('notices:voice.connectionClosed'),
           }));
         };
         serverSocket = socket;
@@ -1003,9 +1018,7 @@ export function useLiveVoice(
       };
       if (context.state !== 'running') await context.resume();
       if (context.state !== 'running') {
-        throw new Error(
-          'Audio capture could not start. Tap the microphone and try again.',
-        );
+        throw new Error(i18next.t('notices:voice.audioCaptureFailed'));
       }
       const source = context.createMediaStreamSource(stream);
       resources.current = {
@@ -1100,6 +1113,7 @@ export function useLiveVoice(
           replyActive = replyAudioActive();
           if (replyActive !== replyWasActive) {
             replyWasActive = replyActive;
+            optionsRef.current.onEchoGuard?.(replyActive);
             if (!replyActive) {
               // The reply and its echo tail just ended. A long playback pins
               // the detector's adaptive noise floor at the speaker echo it
@@ -1220,8 +1234,7 @@ export function useLiveVoice(
           capturing: false,
           partial: '',
           lastFinal: null,
-          error:
-            'Microphone started but no audio was received. Tap the microphone and try again.',
+          error: i18next.t('notices:voice.noAudio'),
         });
       }, 3_000);
       resources.current = {
@@ -1250,7 +1263,9 @@ export function useLiveVoice(
         partial: '',
         lastFinal: null,
         error:
-          error instanceof Error ? error.message : 'Microphone unavailable',
+          error instanceof Error
+            ? error.message
+            : i18next.t('notices:voice.microphoneUnavailable'),
       });
     }
   }, [
@@ -1309,7 +1324,10 @@ export function useDictationFailureToast(
 ): void {
   const finishNotice = dictation.finishNotice;
   useEffect(() => {
-    if (finishNotice) toast.error(`Dictation stopped: ${finishNotice}`);
+    if (finishNotice)
+      toast.error(
+        i18next.t('notices:voice.dictationStopped', { reason: finishNotice }),
+      );
   }, [finishNotice]);
   const wasActive = useRef(false);
   const previousError = useRef<string | null>(null);
@@ -1332,9 +1350,11 @@ export function useDictationFailureToast(
         dictation.status === 'hearing' ||
         dictation.status === 'error');
     if (captureDied) {
-      toast.error(`Dictation stopped: ${error}`);
+      toast.error(
+        i18next.t('notices:voice.dictationStopped', { reason: error }),
+      );
     } else if (lingering) {
-      toast.error(`Dictation issue: ${error}`);
+      toast.error(i18next.t('notices:voice.dictationIssue', { reason: error }));
     }
   }, [dictation.capturing, dictation.status, dictation.error]);
 }

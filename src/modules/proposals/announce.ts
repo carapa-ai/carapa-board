@@ -4,7 +4,7 @@
  * they go into that existing conversation instead. Shared by agent proposals
  * and the Board's own merge approvals.
  */
-import { broadcast } from '../objectives/ws-events.js';
+import { broadcast } from '../../ws-events.js';
 import {
   createConversation,
   createObjectiveConversation,

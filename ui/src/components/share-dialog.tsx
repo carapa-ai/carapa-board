@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import {
   Copy,
   Globe2,
@@ -109,6 +110,7 @@ async function removeMember(
 }
 
 export function ShareDialog({ open, onOpenChange, target }: Props) {
+  const { t } = useTranslation('share');
   const queryClient = useQueryClient();
   const [members, setMembers] = useState<ShareMember[]>([]);
   const [query, setQuery] = useState('');
@@ -143,12 +145,10 @@ export function ShareDialog({ open, onOpenChange, target }: Props) {
   const searchRef = useRef<HTMLInputElement>(null);
 
   const title = useMemo(() => {
-    if (target.kind === 'project')
-      return `Share project${target.label ? ` "${target.label}"` : ''}`;
-    if (target.kind === 'kb')
-      return `Share knowledge base${target.label ? ` "${target.label}"` : ''}`;
-    return `Share conversation${target.label ? ` "${target.label}"` : ''}`;
-  }, [target]);
+    return target.label
+      ? t(`dialog.title.${target.kind}Named`, { label: target.label })
+      : t(`dialog.title.${target.kind}`);
+  }, [target, t]);
 
   useEffect(() => {
     if (!open) return;
@@ -169,7 +169,7 @@ export function ShareDialog({ open, onOpenChange, target }: Props) {
           // Do not keep presenting a previous list as the current one.
           setMembers([]);
           setMembersLoadFailed(true);
-          setError(e?.message || 'Failed to load members');
+          setError(e?.message || t('dialog.errors.loadMembers'));
         }
       })
       .finally(() => {
@@ -200,7 +200,7 @@ export function ShareDialog({ open, onOpenChange, target }: Props) {
             message:
               error instanceof Error
                 ? error.message
-                : 'Failed to load public link',
+                : t('dialog.public.loadFailed'),
           });
         }
       });
@@ -302,8 +302,8 @@ export function ShareDialog({ open, onOpenChange, target }: Props) {
   function handleAdd(user: UserSummary) {
     return mutateThenReload(
       () => addMember(target, user.id, accessLevel),
-      'Failed to share',
-      `Added ${user.username}, but the member list could not be refreshed.`,
+      t('dialog.errors.share'),
+      t('dialog.warnings.added', { username: user.username }),
       () => setQuery(''),
     );
   }
@@ -318,16 +318,16 @@ export function ShareDialog({ open, onOpenChange, target }: Props) {
     // `members` is unchanged on API failure, so the select reverts to the old level.
     await mutateThenReload(
       () => addMember(target, member.user_id, level),
-      'Failed to change access level',
-      'Access level changed, but the member list could not be refreshed.',
+      t('dialog.errors.changeLevel'),
+      t('dialog.warnings.levelChanged'),
     );
   }
 
   function handleRemove(user_id: string) {
     return mutateThenReload(
       () => removeMember(target, user_id),
-      'Failed to remove',
-      'Removed, but the member list could not be refreshed.',
+      t('dialog.errors.remove'),
+      t('dialog.warnings.removed'),
     );
   }
 
@@ -355,7 +355,7 @@ export function ShareDialog({ open, onOpenChange, target }: Props) {
           updatedAt: null,
           allowVisitorPrompts: false,
           visitorPromptingAvailable: false,
-          visitorPromptingUnavailableReason: 'Create a public link first.',
+          visitorPromptingUnavailableReason: t('dialog.public.createFirst'),
         });
       } else {
         const next =
@@ -377,7 +377,7 @@ export function ShareDialog({ open, onOpenChange, target }: Props) {
         queryKey: ['objectiveConversations', target.projectId],
       });
     } catch (e: any) {
-      setError(e?.message || 'Failed to update public link');
+      setError(e?.message || t('dialog.errors.updatePublicLink'));
     } finally {
       setBusy(false);
     }
@@ -396,7 +396,7 @@ export function ShareDialog({ open, onOpenChange, target }: Props) {
         ),
       );
     } catch (e: any) {
-      setError(e?.message || 'Failed to update visitor prompting');
+      setError(e?.message || t('dialog.errors.updateVisitorPrompting'));
     } finally {
       setBusy(false);
     }
@@ -406,6 +406,7 @@ export function ShareDialog({ open, onOpenChange, target }: Props) {
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         className="max-h-[90vh] max-w-md overflow-hidden"
+        closeLabel={t('common:close')}
         // Focus the search field here rather than with `autoFocus`: that would
         // run during commit, before the dialog records the element to return
         // focus to when it closes.
@@ -419,8 +420,8 @@ export function ShareDialog({ open, onOpenChange, target }: Props) {
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>
             {target.kind === 'conversation'
-              ? 'Create a public view-only link or share with an authenticated user.'
-              : 'Pick a user, choose access level, then click Add.'}
+              ? t('dialog.description.conversation')
+              : t('dialog.description.other')}
           </DialogDescription>
         </DialogHeader>
 
@@ -428,21 +429,25 @@ export function ShareDialog({ open, onOpenChange, target }: Props) {
           <div className="flex gap-2">
             <SearchInput
               wrapperClassName="flex-1"
-              placeholder="Find a user by username"
+              placeholder={t('dialog.search.label')}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              aria-label="Find a user by username"
+              aria-label={t('dialog.search.label')}
               ref={searchRef}
             />
             <Select
-              aria-label="Access level"
+              aria-label={t('dialog.access.label')}
               value={accessLevel}
               onValueChange={(nextValue) =>
                 setAccessLevel(nextValue as ShareAccessLevel)
               }
             >
-              <SelectItem value="viewer">Viewer</SelectItem>
-              <SelectItem value="editor">Editor</SelectItem>
+              <SelectItem value="viewer">
+                {t('dialog.access.viewer')}
+              </SelectItem>
+              <SelectItem value="editor">
+                {t('dialog.access.editor')}
+              </SelectItem>
             </Select>
           </div>
 
@@ -451,11 +456,13 @@ export function ShareDialog({ open, onOpenChange, target }: Props) {
               role="alert"
               className="text-sm text-red-600 dark:text-red-500"
             >
-              Search failed
+              {t('dialog.search.failed')}
             </div>
           )}
           {searchStatus === 'ok' && results.length === 0 && (
-            <div className="text-sm text-muted-foreground">No users found</div>
+            <div className="text-sm text-muted-foreground">
+              {t('dialog.search.empty')}
+            </div>
           )}
           {results.length > 0 && (
             <div className="max-h-40 overflow-auto rounded border divide-y">
@@ -471,7 +478,9 @@ export function ShareDialog({ open, onOpenChange, target }: Props) {
                     disabled={busy || memberIds.has(u.id)}
                     onClick={() => handleAdd(u)}
                   >
-                    {memberIds.has(u.id) ? 'Already shared' : 'Add'}
+                    {memberIds.has(u.id)
+                      ? t('dialog.search.alreadyShared')
+                      : t('dialog.search.add')}
                   </Button>
                 </div>
               ))}
@@ -479,21 +488,23 @@ export function ShareDialog({ open, onOpenChange, target }: Props) {
           )}
 
           <div>
-            <div className="text-sm font-medium mb-2">People with access</div>
+            <div className="text-sm font-medium mb-2">
+              {t('dialog.members.heading')}
+            </div>
             {membersStale && members.length > 0 && (
               <div
                 data-ui="share-members-stale"
                 className="mb-2 text-xs text-muted-foreground"
               >
-                List may be out of date
+                {t('dialog.members.stale')}
               </div>
             )}
             <div className="rounded border divide-y">
               {members.length === 0 && (
                 <div className="px-3 py-2 text-sm text-muted-foreground">
                   {membersLoadFailed
-                    ? 'Could not load members.'
-                    : 'No one yet — add a user above.'}
+                    ? t('dialog.members.loadFailed')
+                    : t('dialog.members.empty')}
                 </div>
               )}
               {members.map((m) => (
@@ -505,7 +516,7 @@ export function ShareDialog({ open, onOpenChange, target }: Props) {
                     <span>{m.username}</span>
                     {m.access_level === 'owner' ? (
                       <span className="text-xs text-muted-foreground capitalize">
-                        {m.access_level}
+                        {t('dialog.access.owner')}
                       </span>
                     ) : (
                       <Select
@@ -513,7 +524,9 @@ export function ShareDialog({ open, onOpenChange, target }: Props) {
                         compact
                         data-ui="share-member-access-level"
                         data-user-id={m.user_id}
-                        aria-label={`Access level for ${m.username}`}
+                        aria-label={t('dialog.access.labelFor', {
+                          username: m.username,
+                        })}
                         value={m.access_level}
                         disabled={busy}
                         onValueChange={(nextValue) =>
@@ -523,8 +536,12 @@ export function ShareDialog({ open, onOpenChange, target }: Props) {
                           )
                         }
                       >
-                        <SelectItem value="viewer">Viewer</SelectItem>
-                        <SelectItem value="editor">Editor</SelectItem>
+                        <SelectItem value="viewer">
+                          {t('dialog.access.viewer')}
+                        </SelectItem>
+                        <SelectItem value="editor">
+                          {t('dialog.access.editor')}
+                        </SelectItem>
                       </Select>
                     )}
                   </div>
@@ -535,7 +552,7 @@ export function ShareDialog({ open, onOpenChange, target }: Props) {
                       disabled={busy}
                       onClick={() => handleRemove(m.user_id)}
                     >
-                      Remove
+                      {t('dialog.members.remove')}
                     </Button>
                   )}
                 </div>
@@ -551,13 +568,10 @@ export function ShareDialog({ open, onOpenChange, target }: Props) {
             >
               <div className="flex items-center gap-2 text-sm font-medium">
                 <Globe2 className="size-4" />
-                Public conversation link
+                {t('dialog.public.heading')}
               </div>
               <p className="text-xs text-muted-foreground">
-                Anyone with this link can watch this conversation and future
-                messages until you revoke it. You can optionally let visitors
-                prompt tool-free personas after safety review. Project files,
-                tools, and telemetry stay private.
+                {t('dialog.public.description')}
               </p>
               {publicShare?.active && absolutePublicUrl ? (
                 <>
@@ -565,13 +579,13 @@ export function ShareDialog({ open, onOpenChange, target }: Props) {
                     <Input
                       value={absolutePublicUrl}
                       readOnly
-                      aria-label="Public conversation URL"
+                      aria-label={t('dialog.public.urlLabel')}
                     />
                     <Button
                       type="button"
                       size="icon"
                       variant="outline"
-                      title="Copy public link"
+                      title={t('dialog.public.copy')}
                       onClick={() =>
                         navigator.clipboard.writeText(absolutePublicUrl)
                       }
@@ -596,14 +610,11 @@ export function ShareDialog({ open, onOpenChange, target }: Props) {
                       />
                       <span className="space-y-1">
                         <span className="flex items-center gap-1.5 text-sm font-medium">
-                          <ShieldCheck className="size-3.5" /> Allow visitors to
-                          prompt personas
+                          <ShieldCheck className="size-3.5" />{' '}
+                          {t('dialog.public.allowPrompts')}
                         </span>
                         <span className="block text-xs leading-relaxed text-muted-foreground">
-                          Prompts are safety-reviewed, strictly limited, and
-                          sent only to direct-LLM personas with no tools.
-                          Persona replies are reviewed and scrubbed before
-                          publication.
+                          {t('dialog.public.allowPromptsHelp')}
                         </span>
                       </span>
                     </label>
@@ -613,7 +624,7 @@ export function ShareDialog({ open, onOpenChange, target }: Props) {
                         className="mt-2 text-xs text-amber-700 dark:text-amber-400"
                       >
                         {publicShare.visitorPromptingUnavailableReason ||
-                          'Visitor prompting is unavailable.'}
+                          t('dialog.public.promptingUnavailable')}
                       </p>
                     )}
                   </div>
@@ -625,7 +636,8 @@ export function ShareDialog({ open, onOpenChange, target }: Props) {
                       disabled={busy}
                       onClick={() => updatePublicShare('regenerate')}
                     >
-                      <RefreshCw className="size-3.5" /> Regenerate
+                      <RefreshCw className="size-3.5" />{' '}
+                      {t('dialog.public.regenerate')}
                     </Button>
                     <Button
                       type="button"
@@ -634,7 +646,8 @@ export function ShareDialog({ open, onOpenChange, target }: Props) {
                       disabled={busy}
                       onClick={() => updatePublicShare('revoke')}
                     >
-                      <Trash2 className="size-3.5" /> Revoke
+                      <Trash2 className="size-3.5" />{' '}
+                      {t('dialog.public.revoke')}
                     </Button>
                   </div>
                 </>
@@ -645,7 +658,7 @@ export function ShareDialog({ open, onOpenChange, target }: Props) {
                   disabled={busy}
                   onClick={() => updatePublicShare('enable')}
                 >
-                  <Link2 className="size-3.5" /> Create public link
+                  <Link2 className="size-3.5" /> {t('dialog.public.create')}
                 </Button>
               )}
             </div>
@@ -662,8 +675,10 @@ export function ShareDialog({ open, onOpenChange, target }: Props) {
               }`}
             >
               {publicShareError.forbidden
-                ? 'Only the conversation owner or a project owner can create a public link.'
-                : `Public link unavailable: ${publicShareError.message}`}
+                ? t('dialog.public.forbidden')
+                : t('dialog.public.unavailable', {
+                    message: publicShareError.message,
+                  })}
             </div>
           )}
 
@@ -688,7 +703,7 @@ export function ShareDialog({ open, onOpenChange, target }: Props) {
                 disabled={busy}
                 onClick={() => void handleRetryReload()}
               >
-                Retry
+                {t('common:retry')}
               </Button>
             </div>
           )}
@@ -696,7 +711,7 @@ export function ShareDialog({ open, onOpenChange, target }: Props) {
 
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
-            Done
+            {t('dialog.done')}
           </Button>
         </DialogFooter>
       </DialogContent>

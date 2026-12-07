@@ -4,7 +4,7 @@ Automatically deploy carapa-board (or any managed service) when a kanban task co
 
 ## How it works
 
-The deploy triggers whenever a task's status becomes `deploy`, regardless of how it got there:
+The deploy triggers when a task reaches the deploy stage resolved by `getDeployStageId`: `settings.deployStage` when set, otherwise the first active done-type stage. For a stage named `deploy`, examples include:
 
 1. **Manual drag**: user drags a card to the `deploy` column in the UI
 2. **Agent completion**: agent finishes in `in_progress` and `deploy` is the next done stage
@@ -33,6 +33,17 @@ Task status becomes 'deploy'
         +---> Success: stay in deploy stage (completed_at set)
         +---> Failure: move to failed stage with error
 ```
+
+## Builds are deduplicated by commit
+
+After merging, task deploys read the default branch commit. Deploys for the
+same service and commit share an in-flight build and its result; a commit that
+was last built successfully is marked deployed without another build when no
+build is running. A failed build can be retried. Host-request receipts survive
+a board restart and recovery settles all attached cards. Synchronous builds
+share only while the board process is running. If the commit cannot be read,
+the deploy builds as before and logs a warning. Administrator builds and manual
+restarts are unaffected.
 
 ## Setup
 

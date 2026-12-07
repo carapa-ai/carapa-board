@@ -57,7 +57,7 @@
       "reason": "board-owned only (seeded from GFS-10 counts, audit pending)"
     },
     "src/modules/transcripts/chat-transcript-erase.ts": {
-      "max": 5,
+      "max": 2,
       "reason": "board-owned only (seeded from GFS-10 counts, audit pending)"
     },
     "src/modules/transcripts/codex-thread-import.ts": {
@@ -72,8 +72,12 @@
       "max": 9,
       "reason": "board-owned only (seeded from GFS-10 counts, audit pending)"
     },
+    "src/modules/transcripts/session-transcript-erase.ts": {
+      "max": 2,
+      "reason": "board-owned temp space only (DATA_DIR/tmp/transcripts for the streamed archive rewrite); every groups/<folder>/ access is pinned through group-fs"
+    },
     "src/modules/transcripts/transcript-append-service.ts": {
-      "max": 23,
+      "max": 21,
       "reason": "mixed descriptor-based and path-based calls (audit pending)"
     },
     "src/modules/transcripts/transcript-fs-safe.ts": {
@@ -89,15 +93,15 @@
       "reason": "board-owned only (seeded from GFS-10 counts, audit pending)"
     },
     "src/recovery.ts": {
-      "max": 31,
+      "max": 28,
       "reason": "ipc (pending IPC chain)"
     },
     "src/routes/conversations.ts": {
-      "max": 8,
+      "max": 6,
       "reason": "board-owned only (seeded from GFS-10 counts, audit pending)"
     },
     "src/routes/objectives.ts": {
-      "max": 7,
+      "max": 6,
       "reason": "board-owned only (seeded from GFS-10 counts, audit pending)"
     },
     "src/routes/projects.ts": {
@@ -113,7 +117,7 @@
       "reason": "board-owned replica state, marker and tree enumeration"
     },
     "src/sandbox/process.ts": {
-      "max": 54,
+      "max": 22,
       "reason": "ipc (pending IPC chain)"
     },
     "src/state-manager.ts": {

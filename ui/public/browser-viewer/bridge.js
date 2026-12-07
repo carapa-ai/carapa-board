@@ -5,6 +5,7 @@
   const viewerId = params.get('viewerId');
   const ticket = params.get('ticket');
   const parentOrigin = params.get('parentOrigin');
+  const stateKey = params.get('stateKey');
   history.replaceState(null, '', location.pathname + '?ws=carapa');
   if (!viewerId || !ticket || !parentOrigin) return;
   window.__carapaBrowserViewerBridge = true;
@@ -235,6 +236,187 @@
       parentOrigin,
     );
   });
+  // The dashboard keeps its toolbar toggles in memory. Remember interactive mode
+  // and maximize per browser session and re-apply them with the toolbar buttons.
+  // Sound is deliberately not remembered: it needs a fresh user gesture.
+  const toolbarToggles = [
+    ['maximize', '.mode-viewport-maximize'],
+    ['interactive', '.mode-interactive'],
+  ];
+  let attached = false;
+  let attachmentChanged = () => {};
+  if (stateKey) {
+    const storageKey = `carapa-browser-viewer-toolbar:${stateKey}`;
+    const read = () => {
+      try {
+        return JSON.parse(localStorage.getItem(storageKey));
+      } catch {
+        return null; // Storage unavailable or malformed: use dashboard defaults.
+      }
+    };
+    const write = (value) => {
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(value));
+      } catch {
+        /* Remembering is best effort. */
+      }
+    };
+    // A maximized viewer resizes the shared remote viewport to its own pane, so
+    // two maximized viewers of one session would resize it against each other.
+    // The viewer owns the viewport (a Web Lock, atomic across tabs and released
+    // when the page closes) while it is attached and maximized, and acquires it
+    // before it restores maximize.
+    let claim = null;
+    let owned = false;
+    const setOwnership = (want) => {
+      if (!navigator.locks) {
+        owned = want;
+        return;
+      }
+      if (want && !claim) {
+        const current = (claim = {
+          abort: new AbortController(),
+          release: null,
+        });
+        navigator.locks
+          .request(
+            `${storageKey}:viewport`,
+            { signal: current.abort.signal },
+            () => {
+              if (claim !== current) return;
+              return new Promise((release) => {
+                current.release = release;
+                owned = true;
+                queueMicrotask(check);
+              });
+            },
+          )
+          .catch(() => {});
+      } else if (!want && claim) {
+        const current = claim;
+        claim = null;
+        owned = false;
+        current.abort.abort();
+        current.release?.();
+      }
+    };
+    // Restores stay pending until their control is usable (the attachment may
+    // take a while to expose its tab), and read the preference at that moment so
+    // a newer choice made in another viewer wins. A disabled control never
+    // blocks the other one: maximize is only enabled while interactive mode is
+    // on. A restore whose result did not arrive is clicked again on a later
+    // check. A toggle changed by the user or the dashboard first is no longer
+    // restored.
+    const pending = new Set(toolbarToggles.map(([name]) => name));
+    const replaying = {};
+    const last = {};
+    // The dashboard commits a click's toggle asynchronously, so a class change
+    // alone cannot tell the restore's own result from a later manual click;
+    // the source of the last click on each button can. A click issued by this
+    // bridge (selfClick around its own button.click()) is the restore. Any
+    // other click is the user taking the control over: the restore stops
+    // replaying right away, so no retry click can overtake the user's click
+    // before its result arrives, and the result is saved as a user choice.
+    const clickSource = {};
+    let selfClick = false;
+    document.addEventListener(
+      'click',
+      (event) => {
+        for (const [name, selector] of toolbarToggles) {
+          if (!event.target.closest?.(selector)) continue;
+          if (selfClick) clickSource[name] = 'self';
+          else {
+            clickSource[name] = 'external';
+            delete replaying[name];
+            pending.delete(name);
+          }
+        }
+      },
+      true,
+    );
+    const check = () => {
+      const buttons = Object.fromEntries(
+        toolbarToggles.map(([name, selector]) => [
+          name,
+          document.querySelector(selector),
+        ]),
+      );
+      if (!buttons.maximize || !buttons.interactive) return setOwnership(false);
+      // Persist per toggle so a stale value in this viewer cannot overwrite the
+      // other toggle's newer choice made in another viewer of the session.
+      const changed = {};
+      for (const [name] of toolbarToggles) {
+        const on = buttons[name].classList.contains('toggled');
+        changed[name] = last[name] !== undefined && last[name] !== on;
+        if (changed[name]) {
+          // The result of our own restore click is not a user choice; a
+          // change caused by any other click (the user) is.
+          const ownResult =
+            replaying[name] === on && clickSource[name] !== 'external';
+          delete replaying[name];
+          if (!ownResult) {
+            pending.delete(name);
+            write({ ...read(), [name]: on });
+          }
+        }
+        last[name] = on;
+      }
+      // A restore click whose result has not arrived (the dashboard commits it
+      // asynchronously, or ignores it while the pane has no size) changed
+      // nothing here: put the control back into pending so a later check
+      // retries it once it can take effect. Until a change arrives nothing is
+      // replaying, so a disabled control releases the viewport lock.
+      for (const [name] of toolbarToggles) {
+        if (replaying[name] !== undefined && !changed[name]) {
+          delete replaying[name];
+          pending.add(name);
+        }
+      }
+      const preference = read();
+      // Maximize only resizes the shared viewport while interactive mode is on,
+      // and its button is disabled otherwise.
+      const restoreMaximize =
+        pending.has('maximize') &&
+        preference?.maximize === true &&
+        last.maximize !== true &&
+        !buttons.maximize.disabled;
+      setOwnership(
+        attached &&
+          (replaying.maximize === true ||
+            restoreMaximize ||
+            (last.maximize === true && last.interactive === true)),
+      );
+      for (const name of pending) {
+        const button = buttons[name];
+        if (button.disabled) continue;
+        const wanted = preference?.[name];
+        if (typeof wanted === 'boolean' && last[name] !== wanted) {
+          // Maximize resizes the shared viewport: wait to be its only owner.
+          if (name === 'maximize' && !owned) continue;
+          // Turning interactive mode off disables maximize: apply maximize first.
+          if (name === 'interactive' && restoreMaximize) continue;
+          pending.delete(name);
+          replaying[name] = wanted;
+          selfClick = true;
+          button.click();
+          selfClick = false;
+          return;
+        }
+        pending.delete(name);
+      }
+    };
+    attachmentChanged = check;
+    window.addEventListener('DOMContentLoaded', () => {
+      new MutationObserver(check).observe(document.body, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        attributeFilter: ['class', 'disabled'],
+      });
+      // The dashboard may have rendered before the observer started.
+      check();
+    });
+  }
   window.WebSocket = class extends NativeWebSocket {
     constructor() {
       super(endpoint.toString());
@@ -253,8 +435,19 @@
           /* The upstream client validates protocol data. */
         }
       });
-      this.addEventListener('close', () => notify('disconnected'));
-      this.addEventListener('error', () => notify('disconnected'));
+      const attachment = (live) => {
+        attached = live;
+        attachmentChanged();
+      };
+      this.addEventListener('open', () => attachment(true));
+      this.addEventListener('close', () => {
+        attachment(false);
+        notify('disconnected');
+      });
+      this.addEventListener('error', () => {
+        attachment(false);
+        notify('disconnected');
+      });
     }
   };
 })();

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import { CronExpressionParser } from 'cron-parser';
 import {
@@ -14,6 +15,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { RuntimePicker } from '@/components/chat/runtime-picker';
+import { useRuntimePickerLabels } from '@/components/board/runtime-picker-labels';
 import { ChatMessageBubble } from '@/components/chat/chat-message-bubble';
 import { RunHistoryEntryPresentation } from '@/components/board/task-run-history-entry';
 import { fetchRuntimeCatalog } from '@/lib/api';
@@ -41,6 +43,8 @@ export function ScheduledTaskDetailsDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const { t } = useTranslation('board-automations');
+  const runtimePickerLabels = useRuntimePickerLabels();
   const { data: project } = useProject(project_id);
   const toolCallDisplay = resolveToolCallDisplay(
     project?.settings?.toolCallDisplay,
@@ -144,13 +148,13 @@ export function ScheduledTaskDetailsDialog({
     scheduleType !== source.scheduleType ||
     scheduleValue !== source.scheduleValue;
   const error = !prompt.trim()
-    ? 'Prompt is required.'
+    ? t('scheduled.details.errors.promptRequired')
     : scheduleType === 'cron' && !cronValid
-      ? 'Use a valid cron expression.'
+      ? t('scheduled.details.errors.cron')
       : scheduleType === 'interval' &&
           (!/^[1-9]\d*$/.test(scheduleValue) ||
             !Number.isSafeInteger(Number(scheduleValue)))
-        ? 'Use a positive safe integer in milliseconds.'
+        ? t('scheduled.details.errors.interval')
         : scheduleType === 'once' &&
             cadenceChanged &&
             (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.test(
@@ -158,7 +162,7 @@ export function ScheduledTaskDetailsDialog({
             ) ||
               !Number.isFinite(Date.parse(scheduleValue)) ||
               Date.parse(scheduleValue) <= Date.now())
-          ? 'Use a future ISO timestamp.'
+          ? t('scheduled.details.errors.once')
           : '';
   const dirty =
     prompt !== source.prompt ||
@@ -213,15 +217,15 @@ export function ScheduledTaskDetailsDialog({
         className="sm:max-w-3xl"
       >
         <DialogHeader>
-          <DialogTitle>Scheduled task details</DialogTitle>
+          <DialogTitle>{t('scheduled.details.title')}</DialogTitle>
         </DialogHeader>
         <Tabs defaultValue="details">
           <TabsList>
             <TabsTrigger data-ui="scheduled-task-details-tab" value="details">
-              Details
+              {t('scheduled.details.tabDetails')}
             </TabsTrigger>
             <TabsTrigger data-ui="scheduled-task-runs-tab" value="runs">
-              Runs
+              {t('scheduled.details.tabRuns')}
             </TabsTrigger>
           </TabsList>
           <TabsContent
@@ -234,8 +238,7 @@ export function ScheduledTaskDetailsDialog({
                 data-ui="scheduled-task-running-lock"
                 className="text-sm text-muted-foreground"
               >
-                This task is currently running. Editing and deletion unlock
-                after it finishes.
+                {t('scheduled.details.runningLock')}
               </p>
             )}
             <fieldset
@@ -247,7 +250,7 @@ export function ScheduledTaskDetailsDialog({
                   htmlFor={`scheduled-task-prompt-${task.id}`}
                   className="text-sm font-medium"
                 >
-                  Prompt
+                  {t('scheduled.details.prompt')}
                 </label>
                 <Textarea
                   id={`scheduled-task-prompt-${task.id}`}
@@ -262,7 +265,7 @@ export function ScheduledTaskDetailsDialog({
                     htmlFor={`scheduled-task-schedule-type-${task.id}`}
                     className="text-sm font-medium"
                   >
-                    Schedule type
+                    {t('scheduled.details.scheduleType')}
                   </label>
                   <Select
                     id={`scheduled-task-schedule-type-${task.id}`}
@@ -275,9 +278,15 @@ export function ScheduledTaskDetailsDialog({
                     }
                     className="w-full"
                   >
-                    <SelectItem value="cron">Cron</SelectItem>
-                    <SelectItem value="interval">Interval</SelectItem>
-                    <SelectItem value="once">One time</SelectItem>
+                    <SelectItem value="cron">
+                      {t('scheduled.details.typeCron')}
+                    </SelectItem>
+                    <SelectItem value="interval">
+                      {t('scheduled.details.typeInterval')}
+                    </SelectItem>
+                    <SelectItem value="once">
+                      {t('scheduled.details.typeOnce')}
+                    </SelectItem>
                   </Select>
                 </div>
                 <div className="space-y-1.5">
@@ -285,7 +294,7 @@ export function ScheduledTaskDetailsDialog({
                     htmlFor={`scheduled-task-schedule-value-${task.id}`}
                     className="text-sm font-medium"
                   >
-                    Schedule value
+                    {t('scheduled.details.scheduleValue')}
                   </label>
                   <Input
                     id={`scheduled-task-schedule-value-${task.id}`}
@@ -296,15 +305,14 @@ export function ScheduledTaskDetailsDialog({
                 </div>
               </div>
               <p className="text-xs text-muted-foreground">
-                Cron: 0 9 * * 1 · Interval: milliseconds · One time: future ISO
-                timestamp
+                {t('scheduled.details.scheduleHint')}
               </p>
               <div className="space-y-1.5">
                 <label
                   htmlFor={`scheduled-task-context-mode-${task.id}`}
                   className="text-sm font-medium"
                 >
-                  Context mode
+                  {t('scheduled.details.contextMode')}
                 </label>
                 <Select
                   id={`scheduled-task-context-mode-${task.id}`}
@@ -315,25 +323,36 @@ export function ScheduledTaskDetailsDialog({
                   }
                   className="w-full"
                 >
-                  <SelectItem value="isolated">Fresh context</SelectItem>
-                  <SelectItem value="group">Group context</SelectItem>
+                  <SelectItem value="isolated">
+                    {t('scheduled.details.contextFresh')}
+                  </SelectItem>
+                  <SelectItem value="group">
+                    {t('scheduled.details.contextGroup')}
+                  </SelectItem>
                 </Select>
               </div>
               <RuntimePicker
+                {...runtimePickerLabels}
                 projectId={project_id}
                 catalog={catalog}
                 value={runtimeSelection}
                 onChange={setRuntimeSelection}
               />
               <p className="text-xs text-muted-foreground">
-                Created {formatRelativeTime(source.createdAt)}
+                {t('scheduled.details.created', {
+                  time: formatRelativeTime(source.createdAt),
+                })}
                 {source.lastRun
-                  ? ` · Last run ${formatRelativeTime(source.lastRun)}`
+                  ? ` · ${t('scheduled.details.lastRun', {
+                      time: formatRelativeTime(source.lastRun),
+                    })}`
                   : ''}
                 {source.nextRun &&
                 status === 'active' &&
                 new Date(source.nextRun).getTime() > Date.now()
-                  ? ` · Next run ${formatRelativeTime(source.nextRun)}`
+                  ? ` · ${t('scheduled.details.nextRun', {
+                      time: formatRelativeTime(source.nextRun),
+                    })}`
                   : ''}
               </p>
               {error && (
@@ -352,7 +371,7 @@ export function ScheduledTaskDetailsDialog({
                   setStatus(status === 'paused' ? 'active' : 'paused')
                 }
               >
-                {status === 'paused' ? 'Resume' : 'Pause'}
+                {status === 'paused' ? t('actions.resume') : t('actions.pause')}
               </Button>
             </fieldset>
           </TabsContent>
@@ -361,10 +380,10 @@ export function ScheduledTaskDetailsDialog({
             data-ui="scheduled-task-runs"
             className="space-y-2"
           >
-            {runs.isLoading && <p>Loading runs…</p>}
-            {runs.isError && <p>Unable to load runs.</p>}
+            {runs.isLoading && <p>{t('scheduled.details.runs.loading')}</p>}
+            {runs.isError && <p>{t('scheduled.details.runs.loadError')}</p>}
             {!runs.isLoading && !runs.isError && !runRows?.length && (
-              <p>No runs yet.</p>
+              <p>{t('scheduled.details.runs.empty')}</p>
             )}
             {runRows?.length ? (
               <div className="divide-y divide-border border rounded-lg overflow-hidden bg-muted/20">
@@ -412,12 +431,16 @@ export function ScheduledTaskDetailsDialog({
                           }}
                           details={
                             run.status === 'running' ? (
-                              <div>Running…</div>
+                              <div>{t('scheduled.details.runs.running')}</div>
                             ) : run.status === 'finalizing' ? (
-                              <div>Finalizing…</div>
+                              <div>
+                                {t('scheduled.details.runs.finalizing')}
+                              </div>
                             ) : !run.runId ? (
                               <div data-ui="scheduled-task-transcript-unavailable">
-                                Transcript unavailable
+                                {t(
+                                  'scheduled.details.runs.transcriptUnavailable',
+                                )}
                               </div>
                             ) : null
                           }
@@ -433,11 +456,13 @@ export function ScheduledTaskDetailsDialog({
                           >
                             {transcript.isLoading ? (
                               <p data-ui="scheduled-task-transcript-loading">
-                                Loading transcript…
+                                {t('scheduled.details.runs.transcriptLoading')}
                               </p>
                             ) : transcript.isError ? (
                               <p data-ui="scheduled-task-transcript-error">
-                                Transcript unavailable
+                                {t(
+                                  'scheduled.details.runs.transcriptUnavailable',
+                                )}
                               </p>
                             ) : (
                               <>
@@ -489,7 +514,7 @@ export function ScheduledTaskDetailsDialog({
                             data-ui="scheduled-task-transcript-unavailable"
                             className="border-t p-3 text-sm text-muted-foreground"
                           >
-                            Transcript unavailable
+                            {t('scheduled.details.runs.transcriptUnavailable')}
                           </p>
                         ))}
                     </div>
@@ -516,7 +541,9 @@ export function ScheduledTaskDetailsDialog({
               });
             }}
           >
-            {deleteConfirm ? 'Confirm delete' : 'Delete'}
+            {deleteConfirm
+              ? t('scheduled.details.confirmDelete')
+              : t('common:delete')}
           </Button>
           <Button
             data-ui="scheduled-task-save"
@@ -529,7 +556,9 @@ export function ScheduledTaskDetailsDialog({
             }
             onClick={save}
           >
-            {update.isPending ? 'Saving…' : 'Save'}
+            {update.isPending
+              ? t('scheduled.details.saving')
+              : t('common:save')}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -1,0 +1,252 @@
+{
+  "overlay": {
+    "close": "Schließen",
+    "title": {
+      "runtime-defaults": "Standardmodelle",
+      "provider-accounts": "Anbieterkonten",
+      "mcp-connections": "MCP-Verbindungen",
+      "boxes": "CarapaBox-Hosts",
+      "ai-users": "KI-Benutzer",
+      "memory-review": "Gedächtnis-Review",
+      "costs": "API-Kostenbericht",
+      "users": "Benutzer & Rollen",
+      "devices": "Geräte"
+    }
+  },
+  "runtimeDefaults": {
+    "loading": "Standardmodelle werden geladen…",
+    "loadError": "Standardmodelle konnten nicht geladen werden.",
+    "saveError": "Standardmodelle konnten nicht gespeichert werden. Prüfe deine Verbindung und Berechtigungen und versuche es erneut.",
+    "invalidRoles": "Ungültige Auswahl für {{roles}}. Prüfe die verfügbaren Laufzeitumgebungen und Rollenanforderungen.",
+    "invalidSelection": "Ungültige Standardmodelle. Prüfe die verfügbaren Laufzeitumgebungen und Rollenanforderungen.",
+    "audioRequirement": "Die Transkription benötigt eine audiofähige Laufzeitumgebung.",
+    "imageRequirement": "Bild-OCR benötigt eine lokale, bildfähige direkte HTTP-Laufzeitumgebung.",
+    "directRequirement": "Dateien prüfen, Commit-Nachricht und Sicherheitsprüfung benötigen direkte HTTP-fähige Laufzeitumgebungen.",
+    "chat": "Chat",
+    "kanban": "Kanban",
+    "fallback": "Ausweichmodell",
+    "auxiliary": "Hintergrund & Hilfsfunktionen",
+    "setOverride": "Überschreibung festlegen",
+    "override": "Admin-Überschreibung",
+    "config": "Konfigurationsdatei",
+    "stale": "Veraltete Überschreibung",
+    "automatic": "Automatisch gewählt, weil kein {{provider}}-Konto verbunden ist.",
+    "automaticNoEndpoint": "Automatisch gewählt, weil die konfigurierte Runtime nicht laufen kann.",
+    "paused": "Pausiert: Es ist kein {{provider}}-Konto verbunden.",
+    "pausedNoEndpoint": "Pausiert: Die konfigurierte Runtime kann nicht laufen.",
+    "reset": "Auf Konfigurationsdatei zurücksetzen",
+    "resetAll": "Alle zurücksetzen",
+    "save": "Speichern",
+    "stagePlaceholder": "Exakte Phasen-ID",
+    "addStage": "Phase hinzufügen",
+    "constraints": "Einige Rollen benötigen direkte, lokale bildfähige oder audiofähige Laufzeitumgebungen. Ungültige Auswahlen können nicht gespeichert werden.",
+    "roles": {
+      "observer": "Beobachter",
+      "curator": "Kurator",
+      "reflector": "Reflektor",
+      "transcription": "Transkription",
+      "imageOcr": "Bild-OCR",
+      "peekFiles": "Dateien prüfen",
+      "commitMessage": "Commit-Nachricht",
+      "auditMemories": "Gedächtnisprüfung",
+      "publicSafetyJudge": "Sicherheitsprüfung"
+    }
+  },
+  "adminRequired": "Administratorzugriff erforderlich.",
+  "mcp": {
+    "title": "MCP-Verbindungen",
+    "subtitle": "Entfernte MCP-Dienste, die über das CarapaBox-Relay angemeldet sind, pro Projekt.",
+    "intro": "Du bestätigst die Anmeldung auf der Website des Dienstes. CarapaBox speichert die Tokens; sie werden hier nie angezeigt und nie an Agent-Sandboxes weitergegeben.",
+    "loading": "MCP-Verbindungen werden geladen…",
+    "noServices": "Keine mcp-oauth-Dienste in den CarapaBox-relay-clients konfiguriert.",
+    "noProjects": "Noch keine Projekte.",
+    "columns": {
+      "project": "Projekt",
+      "state": "Status",
+      "actions": "Aktionen"
+    },
+    "state": {
+      "connected": "Verbunden",
+      "loginRequired": "Login nötig",
+      "refreshFailed": "Update-Fehler"
+    },
+    "connect": "Verbinden",
+    "revoke": "Widerrufen",
+    "addService": "Dienst hinzufügen",
+    "hostConfigured": "Auf dem Host konfiguriert",
+    "removeService": "Entfernen",
+    "serviceDialog": {
+      "addTitle": "MCP-Dienst hinzufügen",
+      "editTitle": "MCP-Dienst bearbeiten",
+      "description": "Registriere einen HTTPS-OAuth-MCP-Server in CarapaBox und wähle aus, welche Projekte darauf zugreifen dürfen.",
+      "name": "Name",
+      "namePlaceholder": "z. B. cloudinary",
+      "nameHint": "Buchstaben, Ziffern, Unterstriche und Bindestriche.",
+      "url": "URL",
+      "urlPlaceholder": "https://mcp.example.com/mcp",
+      "projects": "Projekte",
+      "projectsEmpty": "Projekte auswählen",
+      "projectsHint": "Ausgewählte Projekte können sich verbinden und diesen MCP-Server nutzen.",
+      "noBoardProjects": "Keine Projekte verfügbar.",
+      "advanced": "Erweitert",
+      "authHosts": "Auth-Hosts",
+      "authHostsPlaceholder": "auth.example.com",
+      "authHostsHint": "Optionale zusätzliche OAuth-Hostnamen, einer pro Zeile.",
+      "clientId": "Client-ID",
+      "clientIdPlaceholder": "Optionale OAuth-Client-ID",
+      "scopes": "Scopes",
+      "scopesPlaceholder": "read write",
+      "scopesHint": "Optionale OAuth-Scopes, durch Leerzeichen getrennt.",
+      "saving": "Wird gespeichert…",
+      "nameExistsAdmin": "Ein Dienst mit dem Namen „{{name}}“ existiert bereits. Nutze stattdessen „Bearbeiten“ bei diesem Dienst.",
+      "nameExistsOperator": "Ein auf dem Host konfigurierter Dienst mit dem Namen „{{name}}“ existiert bereits. Wähle einen anderen Namen.",
+      "editExisting": "{{name}} bearbeiten",
+      "removedWhileEditing": "Dieser Dienst wurde entfernt und kann nicht mehr gespeichert werden. Schließe diesen Dialog.",
+      "checkingServices": "Vorhandene Dienste werden geprüft…",
+      "servicesCheckFailed": "Vorhandene Dienste konnten nicht geprüft werden. Versuche es vor dem Speichern erneut.",
+      "mediateElicitation": "Benutzer um Bestätigung der von diesem Dienst angeforderten Aktionen bitten",
+      "mediateElicitationHint": "Der Relay holt die Antwort vom Projekteigentümer ein; der Agent kann nicht antworten",
+      "loginMethod": "Anmeldemethode",
+      "loginMethodOauth": "OAuth",
+      "loginMethodToken": "Zugriffstoken",
+      "loginMethodTokenHint": "Mit einem Zugriffstoken fügst du beim Verbinden für jedes Projekt ein Token ein. Die OAuth-Einstellungen werden nicht verwendet.",
+      "loginMethodChanged": "Wenn du die Anmeldemethode änderst, müssen sich alle Projekte dieses Dienstes erneut verbinden."
+    },
+    "removeDialog": {
+      "title": "MCP-Dienst entfernen?",
+      "description": "Der Dienst „{{service}}“ wird aus CarapaBox entfernt und seine Projekte verlieren den Zugriff.",
+      "removing": "Wird entfernt…",
+      "confirm": "Dienst entfernen"
+    },
+    "revokeDialog": {
+      "title": "Verbindung widerrufen?",
+      "description": "Projekt „{{project}}“ verliert den Zugriff auf {{service}}. Es muss sich zum Verbinden erneut anmelden.",
+      "keep": "Verbunden lassen",
+      "revoking": "Wird widerrufen…",
+      "confirm": "Widerruf bestätigen"
+    },
+    "login": {
+      "starting": "Anmeldung wird gestartet…",
+      "awaiting": "Warte auf deine Bestätigung",
+      "failed": "Anmeldung fehlgeschlagen",
+      "openSignIn": "Anmeldung öffnen",
+      "callbackLabel": "Callback-URL",
+      "callbackHelp": "Nach der Bestätigung öffnet dein Browser http://127.0.0.1:33418/callback?… – die Seite lädt nicht. Füge die vollständige URL hier ein.",
+      "completing": "Wird abgeschlossen…",
+      "complete": "Anmeldung abschließen",
+      "dismiss": "Schließen",
+      "cancel": "Anmeldung abbrechen",
+      "tokenLabel": "Zugriffstoken",
+      "tokenHelp": "Füge das für diesen MCP-Server ausgestellte Zugriffstoken ein. CarapaBox speichert es und zeigt es nie wieder an.",
+      "saveToken": "Token speichern",
+      "boardHelp": "Nach deiner Freigabe kehrt der Anbieter zu diesem Board zurück und die Anmeldung wird automatisch abgeschlossen.",
+      "manualToggle": "Callback-URL manuell einfügen"
+    },
+    "toast": {
+      "startFailed": "Anmeldung konnte nicht gestartet werden",
+      "revoked": "Verbindung widerrufen",
+      "revokeFailed": "Verbindung konnte nicht widerrufen werden",
+      "loginRejected": "Die Anmeldeantwort wurde nicht akzeptiert. Prüfe die eingefügte URL.",
+      "cancelFailed": "Anmeldung konnte nicht abgebrochen werden",
+      "serviceSaved": "MCP-Dienst gespeichert",
+      "serviceRemoved": "MCP-Dienst entfernt"
+    },
+    "tokenLogin": "Zugriffstoken",
+    "callback": {
+      "working": "Anmeldung wird abgeschlossen…",
+      "successTitle": "Angemeldet",
+      "success": "Angemeldet. Du kannst diesen Tab schließen.",
+      "openConnections": "MCP-Verbindungen öffnen",
+      "failedTitle": "Anmeldung nicht abgeschlossen",
+      "manualHelp": "Kopiere diese Callback-URL und füge sie unter Admin → MCP-Verbindungen in das Feld „Callback-URL“ der Anmeldekarte ein.",
+      "copy": "Kopieren",
+      "copied": "Kopiert"
+    }
+  },
+  "boxes": {
+    "title": "CarapaBox-Hosts",
+    "subtitle": "Rechner, die Projekt-Sandboxes ausführen und sich mit diesem Board verbinden.",
+    "loading": "Boxen werden geladen…",
+    "credential": {
+      "title": "Verbindungsgeheimnis für {{boxId}}",
+      "help": "Wird nur einmal angezeigt. Konfiguriere die Box mit CARAPA_HUB_URL, CARAPA_BOX_ID={{boxId}} und diesem Wert als CARAPA_HUB_BOX_SECRET.",
+      "copy": "Kopieren",
+      "copied": "Kopiert",
+      "done": "Fertig"
+    },
+    "register": {
+      "title": "Box registrieren",
+      "idLabel": "Box-ID",
+      "idPlaceholder": "ID (z. B. lab-pc)",
+      "labelLabel": "Bezeichnung",
+      "labelPlaceholder": "Bezeichnung",
+      "kindLabel": "Typ",
+      "kindDocker": "Linux-CarapaBox (Docker)",
+      "kindNative": "Nativer Runner (reduzierte Isolation)",
+      "submit": "Registrieren",
+      "submitting": "Wird registriert…",
+      "note": "Das Gruppenverzeichnis und der IPC-Baum eines Projekts liegen auf der Box, die es ausführt. Beende laufende Arbeit des Projekts, bevor du es verschiebst; Dateien werden nicht zwischen Boxen kopiert."
+    },
+    "row": {
+      "online": "verbunden",
+      "offline": "getrennt",
+      "isolation": "Isolation: {{level}}",
+      "revokedSuffix": "widerrufen",
+      "reducedIsolation": "Reduzierte Isolation: Agenten laufen nativ, nur mit der Sandbox des Harness.",
+      "reachedOverUrl": "Erreichbar über CARAPA_BOX_URL",
+      "connectedSince": "Verbunden seit {{date}}",
+      "offlineStatus": "Offline",
+      "lastSeen": "Offline · zuletzt gesehen {{date}}",
+      "projects": "Projekte: {{list}}",
+      "projectsNone": "keine",
+      "assignAria": "{{boxId}} ein Projekt zuweisen",
+      "moveHere": "Projekt hierher verschieben…",
+      "assign": "Zuweisen",
+      "rotate": "Geheimnis erneuern",
+      "revoke": "Widerrufen",
+      "delete": "Löschen",
+      "assignConfirm": {
+        "message": "{{label}} führt Agenten ohne Container-Isolation aus.",
+        "title": "{{project}} dieser Box zuweisen?",
+        "confirm": "Zuweisen"
+      },
+      "revokeConfirm": {
+        "message": "Die Verbindung wird sofort getrennt.",
+        "title": "{{boxId}} widerrufen?",
+        "confirm": "Widerrufen"
+      },
+      "deleteConfirm": {
+        "message": "Das kann nicht rückgängig gemacht werden.",
+        "title": "{{boxId}} löschen?",
+        "confirm": "Löschen"
+      }
+    }
+  },
+  "devices": {
+    "title": "Geräte",
+    "subtitle": "Geräteschlüssel aller Benutzer freigeben oder widerrufen.",
+    "loading": "Geräte werden geladen…",
+    "loadFailed": "Geräte konnten nicht geladen werden: {{message}}",
+    "unknownError": "Unbekannter Fehler",
+    "retrying": "Neuer Versuch…",
+    "pendingTitle": "Wartet auf Freigabe ({{count}})",
+    "pendingEmpty": "Keine Geräte warten auf Freigabe.",
+    "approvedTitle": "Freigegebene Geräte ({{count}})",
+    "approvedEmpty": "Noch keine freigegebenen Geräte.",
+    "badge": {
+      "pending": "Ausstehend",
+      "inactive": "Inaktiv"
+    },
+    "unassigned": "nicht zugewiesen ({{userId}})",
+    "lastUsed": "Zuletzt genutzt {{lastUsed}} · Registriert {{registered}}",
+    "approve": "Freigeben",
+    "remove": "Entfernen",
+    "removeConfirm": "Dieses Gerät entfernen? Der Besitzer muss sich beim nächsten Login neu registrieren.",
+    "toast": {
+      "approved": "Gerät freigegeben",
+      "approveFailed": "Gerät konnte nicht freigegeben werden",
+      "removed": "Gerät entfernt",
+      "removeFailed": "Gerät konnte nicht entfernt werden"
+    }
+  }
+}

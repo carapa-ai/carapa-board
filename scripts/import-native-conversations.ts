@@ -300,46 +300,24 @@ function projectLocations(
   rows: Awaited<ReturnType<typeof getImportProjects>>,
 ): ImportProject[] {
   const projects: ImportProject[] = [];
-  const commonParent = (locations: string[]): string | null => {
-    if (locations.length === 0) return null;
-    let candidate = path.resolve(locations[0]);
-    for (const location of locations.slice(1)) {
-      const target = path.resolve(location);
-      while (
-        target !== candidate &&
-        !target.startsWith(`${candidate}${path.sep}`)
-      ) {
-        const parent = path.dirname(candidate);
-        if (parent === candidate) return null;
-        candidate = parent;
-      }
-    }
-    return candidate;
-  };
+  const isNonBlank = (value: unknown): value is string =>
+    typeof value === 'string' && value.trim().length > 0;
   for (const row of rows) {
     try {
       const settings =
         typeof row.settings === 'string'
           ? JSON.parse(row.settings)
           : row.settings;
-      let repositoryLocation = settings?.repositoryLocation;
-      if (
-        (!repositoryLocation || !String(repositoryLocation).trim()) &&
-        settings?.isParent === true &&
-        Array.isArray(settings.relatedRepositories)
-      ) {
-        repositoryLocation = commonParent(
-          settings.relatedRepositories.filter(
-            (value: unknown): value is string =>
-              typeof value === 'string' && value.length > 0,
-          ),
-        );
-      }
+      const repositoryLocation = isNonBlank(settings?.repositoryLocation)
+        ? settings.repositoryLocation
+        : settings?.isParent === true &&
+            isNonBlank(settings.sharedWorkspaceHostLocation)
+          ? settings.sharedWorkspaceHostLocation
+          : '';
       projects.push({
         id: row.id,
         folder: row.folder,
-        repositoryLocation:
-          typeof repositoryLocation === 'string' ? repositoryLocation : '',
+        repositoryLocation,
       });
     } catch {
       projects.push({ id: row.id, folder: row.folder, repositoryLocation: '' });

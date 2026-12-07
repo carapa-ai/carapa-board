@@ -4,7 +4,7 @@ The Browser tab shares a sandbox Playwright browser through Board →
 CarapaBox → an approved exec stream. Applications load inside the sandbox browser
 with its existing cookies and network access. The iframe hosts only the trusted
 Playwright viewer. No application port, CDP endpoint or dashboard port is
-published, and no app headers, URLs or DNS records need changing.
+published, and no app headers, URLs or DNS records need changing. A project with a published app can instead be viewed directly in the App tab, while Browser remains the agent-controlled screencast. App authors can send `window.parent.postMessage({ type: 'carapa:view-context', fields: { selectedName: '…' } }, '*')` (or `fields: null` to clear) to provide identifier-only view context — the same message may carry an optional top-level `location: '/path?query#hash'` string that the App tab follows as the frame's current location when it resolves to the app's own origin; see Workspace view context in `SPEC.md`. An agent can also point the App tab at a link of the published app with the `show_in_app` tool, so the user who has that conversation open sees the place the agent means.
 
 ## Interface and authorization
 
@@ -25,6 +25,8 @@ configured workspace.
 Conversation browsers say **Shared with agent**: keyboard,
 mouse, navigation and tab changes do not pause automation. The viewport is a
 stream; host DevTools inspect the viewer.
+The Browser tab remembers the viewer's interactive mode and maximize toggles per
+session in this browser.
 
 - `GET /api/projects/:projectId/browser/sessions` discovers the default workspace, authorized persistent conversations, and active task runs; optional `?conversationId=` includes an idle selected conversation.
 - `POST /api/projects/:projectId/browser/viewers` accepts `{sessionId}` and issues an
@@ -117,9 +119,11 @@ protected while any agent is running in that project.
 
 Activity and completed cleanup persist across Board restarts. Expiry retains the
 conversation, browser descriptor, and worktree, but releases browser tabs and
-cookies. **Start** reopens the preview; new agent turns receive the managed
-`browser-open <sessionId> start` instruction to resume it without starting a
-duplicate server. Starts and agent launches wait for any cleanup already in
+cookies. **Start** reopens the preview; new agent turns receive a `[Shared browser: …]`
+prompt note telling them to run the managed `browser-open <sessionId> start`
+before using playwright-cli, to keep the managed session and not launch a
+duplicate server, and that the user sees this browser only in the Browser tab,
+not in the App tab. Starts and agent launches wait for any cleanup already in
 progress. `BROWSER_IDLE_TIMEOUT_MS` changes the timeout (`900000` by default;
 `0` disables expiry).
 
@@ -172,6 +176,24 @@ pins `@playwright/cli@0.1.24`, which uses that `playwright-core`, so the viewer
 frontend and the runtime backend come from the same upstream source. The helper
 rejects a mismatched runtime explicitly.
 Any runtime version update must update the stack pin and repeat live checks.
+
+### Viewer files missing
+
+Symptom: the Browser tab shows "The browser viewer is missing from this Board
+build", or (older builds) "Connecting to the agent browser…" forever. The Board
+logs `Browser viewer files are missing, so the Browser tab cannot connect` at
+startup, naming the checked `.../ui/dist/browser-viewer/bridge.js` path. Check
+`ls /app/ui/dist/browser-viewer` in the container: an empty directory usually
+means the optional `BROWSER_VIEWER_DIR` mount points at an empty or missing host
+directory. Replacing or recreating the mounted host directory while the Board
+runs (a `git checkout` or rebase in that checkout, or `rm` and recreate) also
+empties the mount inside the running container: the bind mount keeps pointing at
+the old, deleted directory. The startup check cannot see this; the Browser tab
+shows the missing-viewer message instead. Restart the Board container to fix it,
+and update the files in place instead of replacing the directory. Otherwise run
+`npm run build:browser-viewer` on the host or remove the mount, or rebuild the
+Board image (the image build fails when the files are absent). Missing
+`/browser-viewer/*` files answer 404.
 
 ### Updating the iframe without rebuilding Board
 

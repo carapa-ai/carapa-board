@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Select, SelectItem } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -42,6 +43,8 @@ interface AvailableAiUser {
 interface StageEditorProps {
   stages: StageDefinition[];
   onChange: (stages: StageDefinition[]) => void;
+  defaults?: Record<string, string> | null;
+  onDefaultsChange?: (defaults: Record<string, string>) => void;
   runtimeCatalog?: RuntimeCatalog;
   availableAiUsers?: AvailableAiUser[];
   occupancy?: StageOccupancy[];
@@ -60,27 +63,13 @@ interface StageEditorProps {
   onSuffixInvalidChange?: (invalid: boolean) => void;
 }
 
-const STAGE_TYPES: { value: StageType; label: string; description: string }[] =
-  [
-    { value: 'queue', label: 'Queue', description: 'Manual / waiting' },
-    { value: 'active', label: 'Active', description: 'Triggers execution' },
-    {
-      value: 'testing',
-      label: 'Testing',
-      description: 'Read-only validation with programmatic transitions',
-    },
-    {
-      value: 'review',
-      label: 'Review',
-      description:
-        'QA review — runs agent, tracks quality score and rejections',
-    },
-    { value: 'done', label: 'Done', description: 'Terminal' },
-  ];
-
-function stageName(stage: StageDefinition): string {
-  return stage.title || '(untitled)';
-}
+const STAGE_TYPES: StageType[] = [
+  'queue',
+  'active',
+  'testing',
+  'review',
+  'done',
+];
 
 function slugify(title: string): string {
   return title
@@ -169,6 +158,8 @@ function originOf(row: StageDefinition): string | null {
 export function StageEditor({
   stages,
   onChange,
+  defaults,
+  onDefaultsChange,
   runtimeCatalog,
   availableAiUsers,
   occupancy = [],
@@ -182,9 +173,12 @@ export function StageEditor({
   onRemovalApplied,
   onRemovalCancelled,
   resetStages,
-  resetLabel = 'Reset',
+  resetLabel,
   onSuffixInvalidChange,
 }: StageEditorProps) {
+  const { t } = useTranslation('misc');
+  const stageName = (stage: StageDefinition): string =>
+    stage.title || t('stageEditor.untitled');
   const invalidSuffixBases = useRef(new Set<string>());
   const reportSuffixInvalid = useCallback(
     (baseId: string, invalid: boolean) => {
@@ -335,9 +329,9 @@ export function StageEditor({
     const origin = originOf(rows[index]);
     if (origin === null) return null;
     const count = stageCardCount(origin);
-    if (count === null) return 'Checking cards...';
+    if (count === null) return t('stageEditor.idLocked.checking');
     if (count === 0) return null;
-    return `${count} ${count === 1 ? 'card is' : 'cards are'} in this stage; move them before renaming its id.`;
+    return t('stageEditor.idLocked.cards', { count });
   };
   const isIdLocked = (index: number) => idLockHint(index) !== null;
 
@@ -431,7 +425,7 @@ export function StageEditor({
 
   const confirmRemoval = () => {
     if (!pendingRemoval || !destinationStageId) {
-      setRemovalError('Choose a destination stage.');
+      setRemovalError(t('stageEditor.removal.chooseError'));
       return;
     }
     const migrations = [
@@ -489,7 +483,7 @@ export function StageEditor({
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between">
-        <label className="text-sm font-medium">Stages</label>
+        <label className="text-sm font-medium">{t('stageEditor.title')}</label>
         <Button
           variant="ghost"
           size="sm"
@@ -497,7 +491,7 @@ export function StageEditor({
           className="h-7 text-xs"
         >
           <RotateCcw className="size-3" />
-          {resetLabel}
+          {resetLabel ?? t('stageEditor.reset')}
         </Button>
       </div>
 
@@ -508,8 +502,8 @@ export function StageEditor({
             className="rounded-md border border-amber-700 bg-amber-500/10 p-3 text-sm dark:border-amber-500/40"
           >
             {occupancyStatus === 'loading'
-              ? 'Checking stage card usage…'
-              : 'Could not check stage card usage. Stage removal is disabled until occupancy can be checked.'}
+              ? t('stageEditor.occupancy.loading')
+              : t('stageEditor.occupancy.error')}
             {occupancyStatus === 'error' && onRetryOccupancy && (
               <Button
                 type="button"
@@ -518,7 +512,7 @@ export function StageEditor({
                 className="ml-2"
                 onClick={onRetryOccupancy}
               >
-                Retry
+                {t('common:retry')}
               </Button>
             )}
           </div>
@@ -535,7 +529,9 @@ export function StageEditor({
               <input
                 type="color"
                 value={stage.color}
-                aria-label={`Colour of stage ${stageName(stage)}`}
+                aria-label={t('stageEditor.colourOf', {
+                  name: stageName(stage),
+                })}
                 onChange={(e) => updateStage(index, { color: e.target.value })}
                 className="size-5 shrink-0 rounded border-0 cursor-pointer p-0"
               />
@@ -559,17 +555,31 @@ export function StageEditor({
                 >
                   {stageName(stage)}
                 </span>
+                {defaults?.[stage.id] &&
+                  defaults[stage.id] !== 'a' &&
+                  stages.some(
+                    (item) => item.id === `${stage.id}.${defaults[stage.id]}`,
+                  ) && (
+                    <span
+                      data-ui="stage-default-variant-badge"
+                      className="text-xs"
+                    >
+                      {t('stageAlternatives.defaultBadge', {
+                        variant: defaults[stage.id].toUpperCase(),
+                      })}
+                    </span>
+                  )}
                 <StageRuntimeLabel
                   selection={stage.runtimeSelection}
                   catalog={runtimeCatalog}
                 />
                 {stage.inactive && (
                   <span className="text-[10px] bg-muted px-1.5 py-0.5 rounded uppercase tracking-wider text-muted-foreground mr-2 shrink-0">
-                    Inactive
+                    {t('stageEditor.inactive')}
                   </span>
                 )}
                 <span className="shrink-0 text-[10px] text-muted-foreground uppercase tracking-wide">
-                  {stage.type}
+                  {t(`stageEditor.typeBadge.${stage.type}`)}
                 </span>
               </button>
               <div className="flex gap-0.5">
@@ -577,7 +587,9 @@ export function StageEditor({
                   variant="ghost"
                   size="sm"
                   className="h-6 w-6 p-0"
-                  aria-label={`Move ${stageName(stage)} up`}
+                  aria-label={t('stageEditor.moveUp', {
+                    name: stageName(stage),
+                  })}
                   onClick={() => moveStage(index, -1)}
                   disabled={index === 0}
                 >
@@ -587,7 +599,9 @@ export function StageEditor({
                   variant="ghost"
                   size="sm"
                   className="h-6 w-6 p-0"
-                  aria-label={`Move ${stageName(stage)} down`}
+                  aria-label={t('stageEditor.moveDown', {
+                    name: stageName(stage),
+                  })}
                   onClick={() => moveStage(index, 1)}
                   disabled={index === rows.length - 1}
                 >
@@ -599,7 +613,9 @@ export function StageEditor({
                   variant="ghost"
                   size="sm"
                   className="h-6 w-6 p-0 text-destructive hover:text-destructive"
-                  aria-label={`Remove stage ${stageName(stage)}`}
+                  aria-label={t('stageEditor.removeStage', {
+                    name: stageName(stage),
+                  })}
                   onClick={() => removeStage(index)}
                   disabled={rows.length <= 1 || occupancyStatus !== 'ready'}
                 >
@@ -614,7 +630,7 @@ export function StageEditor({
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1">
                     <label className="text-xs text-muted-foreground">
-                      Title
+                      {t('stageEditor.fields.title')}
                     </label>
                     <Input
                       value={stage.title}
@@ -643,12 +659,12 @@ export function StageEditor({
                         }
                         updateStage(index, updates);
                       }}
-                      placeholder="Stage title"
+                      placeholder={t('stageEditor.fields.titlePlaceholder')}
                     />
                   </div>
                   <div className="space-y-1">
                     <label className="text-xs text-muted-foreground">
-                      ID (slug)
+                      {t('stageEditor.fields.id')}
                     </label>
                     <Input
                       value={stage.id}
@@ -678,8 +694,7 @@ export function StageEditor({
                         role="alert"
                         className="text-[11px] text-destructive"
                       >
-                        Stage ID is required: start with a letter, then
-                        lowercase letters, digits or underscores
+                        {t('stageEditor.fields.idInvalid')}
                       </p>
                     )}
                     {isDuplicateId(index) && (
@@ -688,7 +703,7 @@ export function StageEditor({
                         role="alert"
                         className="text-[11px] text-destructive"
                       >
-                        Stage ID already used
+                        {t('stageEditor.fields.idDuplicate')}
                       </p>
                     )}
                   </div>
@@ -697,28 +712,26 @@ export function StageEditor({
                 <div className="flex items-center justify-between">
                   <div className="space-y-1 flex-1 mr-4">
                     <label className="text-xs text-muted-foreground">
-                      Type
+                      {t('stageEditor.fields.type')}
                     </label>
                     <div
                       data-ui="stage-type-options"
                       className="grid grid-cols-2 gap-1 sm:flex"
                     >
-                      {STAGE_TYPES.map((t) => (
+                      {STAGE_TYPES.map((type) => (
                         <Button
-                          key={t.value}
+                          key={type}
                           data-ui="stage-type-option"
-                          data-stage-type={t.value}
-                          variant={
-                            stage.type === t.value ? 'default' : 'outline'
-                          }
+                          data-stage-type={type}
+                          variant={stage.type === type ? 'default' : 'outline'}
                           size="sm"
                           className="h-7 text-xs flex-1"
                           onClick={() =>
-                            updateStage(index, stageTypeUpdates(t.value))
+                            updateStage(index, stageTypeUpdates(type))
                           }
-                          title={t.description}
+                          title={t(`stageEditor.types.${type}.description`)}
                         >
-                          {t.label}
+                          {t(`stageEditor.types.${type}.label`)}
                         </Button>
                       ))}
                     </div>
@@ -728,7 +741,7 @@ export function StageEditor({
                       htmlFor={`stage-inactive-${index}-${stage.id}`}
                       className="text-xs text-muted-foreground"
                     >
-                      Inactive
+                      {t('stageEditor.inactive')}
                     </label>
                     <Checkbox
                       id={`stage-inactive-${index}-${stage.id}`}
@@ -749,25 +762,21 @@ export function StageEditor({
                 >
                   <p className="text-xs text-muted-foreground font-medium">
                     {stage.type === 'review'
-                      ? 'Review Configuration'
+                      ? t('stageEditor.config.review')
                       : stage.type === 'testing'
-                        ? 'Testing Configuration'
+                        ? t('stageEditor.config.testing')
                         : stage.type === 'active'
-                          ? 'Worker Configuration'
-                          : 'Entry Agent Configuration'}
+                          ? t('stageEditor.config.worker')
+                          : t('stageEditor.config.entry')}
                   </p>
                   {stage.type === 'review' && (
                     <p className="text-[11px] text-muted-foreground bg-muted/40 rounded px-2 py-1.5">
-                      Write your review criteria below. The system automatically
-                      appends the required JSON output format and MCP tool
-                      instructions.
+                      {t('stageEditor.config.reviewHint')}
                     </p>
                   )}
                   {stage.type === 'testing' && (
                     <p className="text-[11px] text-muted-foreground bg-muted/40 rounded px-2 py-1.5">
-                      Testing runs are read-only. The system parses
-                      pass/fail/blocked verdicts and owns every stage
-                      transition.
+                      {t('stageEditor.config.testingHint')}
                     </p>
                   )}
                   <div
@@ -789,12 +798,10 @@ export function StageEditor({
                         htmlFor={`stage-persist-session-${index}`}
                         className="text-xs font-medium leading-none"
                       >
-                        Persist agent session
+                        {t('stageEditor.persistSession.label')}
                       </label>
                       <p className="text-[11px] text-muted-foreground mt-1">
-                        Resume this stage’s compatible agent session when the
-                        task returns here. Disable for fresh-eyes testing or
-                        review.
+                        {t('stageEditor.persistSession.hint')}
                       </p>
                     </div>
                   </div>
@@ -817,19 +824,17 @@ export function StageEditor({
                         htmlFor={`stage-run-on-entry-${index}`}
                         className="text-xs font-medium leading-none"
                       >
-                        Run one-shot agent on entry
+                        {t('stageEditor.runOnEntry.label')}
                       </label>
                       <p className="text-[11px] text-muted-foreground mt-1">
                         {stage.type === 'active' ||
                         stage.type === 'testing' ||
                         stage.type === 'review'
-                          ? 'Adds a one-shot entry run without changing this stage’s normal execution. A stage prompt alone does not enable entry automation.'
-                          : 'When enabled, entering this stage starts one agent run. A stage prompt alone does not enable entry automation.'}
+                          ? t('stageEditor.runOnEntry.hintExecutable')
+                          : t('stageEditor.runOnEntry.hintQueue')}
                       </p>
                       <p className="text-[11px] text-muted-foreground mt-1">
-                        The agent should leave a concise resolution or handoff,
-                        then move resolved work to an Active, Testing, or Review
-                        stage.
+                        {t('stageEditor.runOnEntry.handoff')}
                       </p>
                     </div>
                   </div>
@@ -849,7 +854,7 @@ export function StageEditor({
                       className="text-xs text-muted-foreground"
                       htmlFor={`stage-main-persona-${index}`}
                     >
-                      Main persona
+                      {t('stageEditor.mainPersona')}
                     </label>
                     <Select
                       compact
@@ -864,7 +869,9 @@ export function StageEditor({
                       }
                       className="w-full"
                     >
-                      <SelectItem value="">No persona</SelectItem>
+                      <SelectItem value="">
+                        {t('stageEditor.noPersona')}
+                      </SelectItem>
                       {availableAiUsers?.map((aiUser) => (
                         <SelectItem key={aiUser.id} value={aiUser.id}>
                           {aiUser.name}
@@ -878,10 +885,10 @@ export function StageEditor({
                       htmlFor={`stage-worker-prompt-${index}`}
                     >
                       {stage.type === 'review'
-                        ? 'Review Criteria (Worker Prompt)'
+                        ? t('stageEditor.prompt.reviewLabel')
                         : stage.type === 'queue' || stage.type === 'done'
-                          ? 'Entry Prompt'
-                          : 'Worker Prompt'}
+                          ? t('stageEditor.prompt.entryLabel')
+                          : t('stageEditor.prompt.workerLabel')}
                     </label>
                     <Textarea
                       id={`stage-worker-prompt-${index}`}
@@ -895,10 +902,10 @@ export function StageEditor({
                       }
                       placeholder={
                         stage.type === 'review'
-                          ? 'Describe the review criteria (e.g. correctness, scope, style). The output format is appended automatically.'
+                          ? t('stageEditor.prompt.reviewPlaceholder')
                           : stage.type === 'queue' || stage.type === 'done'
-                            ? 'Instructions for the one-shot entry agent (does not enable automation)'
-                            : 'Stage-specific worker prompt (falls back to project default)'
+                            ? t('stageEditor.prompt.entryPlaceholder')
+                            : t('stageEditor.prompt.workerPlaceholder')
                       }
                       rows={stage.type === 'review' ? 6 : 3}
                     />
@@ -910,11 +917,10 @@ export function StageEditor({
                         htmlFor={`stage-record-session-${index}`}
                         className="text-xs text-muted-foreground"
                       >
-                        Record session
+                        {t('stageEditor.recordSession.label')}
                       </label>
                       <p className="text-[11px] text-muted-foreground">
-                        Capture a Playwright video of the agent&apos;s browser
-                        session for tasks in this stage.
+                        {t('stageEditor.recordSession.hint')}
                       </p>
                     </div>
                     <Checkbox
@@ -936,6 +942,8 @@ export function StageEditor({
               <div className="border-t border-border px-3 py-3">
                 <StageAlternatives
                   base={stage}
+                  defaults={defaults}
+                  onDefaultsChange={onDefaultsChange}
                   stages={stages}
                   onChange={onChange}
                   runtimeCatalog={runtimeCatalog}
@@ -950,7 +958,7 @@ export function StageEditor({
 
       <Button variant="outline" size="sm" onClick={addStage} className="w-full">
         <Plus className="size-3.5" />
-        Add Stage
+        {t('stageEditor.addStage')}
       </Button>
 
       <Dialog
@@ -968,14 +976,19 @@ export function StageEditor({
       >
         <DialogContent data-ui="stage-removal-dialog">
           <DialogHeader>
-            <DialogTitle>Move cards before removing stage</DialogTitle>
+            <DialogTitle>{t('stageEditor.removal.title')}</DialogTitle>
             <DialogDescription>
               {(() => {
                 const usage =
                   pendingRemoval &&
                   occupancy.find((item) => item.stageId === pendingRemoval.id);
-                if (!usage) return 'Cards use this stage.';
-                return `${usage.total} ${usage.total === 1 ? 'card uses' : 'cards use'} ${pendingRemoval.title || pendingRemoval.id} (${usage.active} active, ${usage.archived} archived). Choose where they should go.`;
+                if (!usage) return t('stageEditor.removal.usageFallback');
+                return t('stageEditor.removal.usage', {
+                  count: usage.total,
+                  name: pendingRemoval.title || pendingRemoval.id,
+                  active: usage.active,
+                  archived: usage.archived,
+                });
               })()}
             </DialogDescription>
           </DialogHeader>
@@ -984,7 +997,7 @@ export function StageEditor({
               htmlFor="stage-removal-destination"
               className="text-sm font-medium"
             >
-              Destination stage
+              {t('stageEditor.removal.destination')}
             </label>
             <Select
               id="stage-removal-destination"
@@ -1003,7 +1016,7 @@ export function StageEditor({
               className="w-full"
             >
               <SelectItem value="" disabled>
-                Choose a destination stage
+                {t('stageEditor.removal.choose')}
               </SelectItem>
               {(pendingPipeline ?? rows)
                 .filter((stage) => stage.id !== pendingRemoval?.id)
@@ -1030,10 +1043,10 @@ export function StageEditor({
               data-ui="stage-removal-cancel"
               onClick={cancelRemoval}
             >
-              Cancel
+              {t('common:cancel')}
             </Button>
             <Button data-ui="stage-removal-confirm" onClick={confirmRemoval}>
-              Move cards and remove
+              {t('stageEditor.removal.confirm')}
             </Button>
           </DialogFooter>
         </DialogContent>

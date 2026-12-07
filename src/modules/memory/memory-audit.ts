@@ -1498,7 +1498,7 @@ function queueAudit(auditId: string, rerunIfActive = false): void {
 onBackgroundWorkResumed(drainAuditQueue);
 
 // Late imports avoid coupling the DB-only helpers to HTTP/push initialization.
-import { broadcast } from '../objectives/ws-events.js';
+import { broadcast } from '../../ws-events.js';
 import { notifyUserSystem } from '../tools/push-tools.js';
 
 function broadcastAuditUpdate(audit: MemoryAudit): void {

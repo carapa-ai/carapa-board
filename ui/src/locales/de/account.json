@@ -1,0 +1,35 @@
+{
+  "title": "Konto",
+  "signedInAs": "Angemeldet als {{username}}",
+  "nav": {
+    "groups": {
+      "account": "Konto",
+      "access": "Zugriff & Geräte"
+    },
+    "tabs": {
+      "general": "Allgemein",
+      "chat": "Chat-Einstellungen",
+      "models": "Standard-Modelle",
+      "security": "Sicherheit",
+      "devices": "Geräte",
+      "mcpClients": "MCP-Clients",
+      "danger": "Gefahr"
+    },
+    "unsaved": "Nicht gespeicherte Änderungen in diesem Tab",
+    "dangerPending": "Kontolöschantrag ausstehend"
+  },
+  "appearance": {
+    "title": "Darstellung",
+    "description": "Wähle aus, wie CarapaBoard auf diesem Gerät aussieht. „System“ folgt der Einstellung deines Betriebssystems und wird live aktualisiert.",
+    "deviceOnly": "Nur dieses Gerät",
+    "system": "System",
+    "theme": {
+      "label": "Design",
+      "light": "Hell",
+      "dark": "Dunkel"
+    },
+    "language": {
+      "label": "Sprache"
+    }
+  }
+}

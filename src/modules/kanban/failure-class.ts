@@ -9,6 +9,7 @@ import { isRecord } from '../../lib/type-guards.js';
 const FAILURE_CLASSES = [
   'agent_error',
   'infra_transient',
+  'sandbox_oom',
   'timeout',
   'config',
   'deploy',
@@ -22,6 +23,10 @@ export type FailureClass = (typeof FAILURE_CLASSES)[number];
 
 export const FAILURE_REASON_MAX_LENGTH = 300;
 
+/** Start of the error text for a run whose sandbox was OOM-killed. */
+export const SANDBOX_OOM_MESSAGE_PREFIX =
+  'Sandbox was killed for running out of memory';
+
 // eslint-disable-next-line no-control-regex
 const ANSI_PATTERN =
   /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g;
@@ -31,6 +36,7 @@ function classify(error: string): FailureClass {
   if (!text) return 'unknown';
   if (text.startsWith('⚠️ Configuration error')) return 'config';
   if (/^Deploy\s/.test(text)) return 'deploy';
+  if (text.startsWith(SANDBOX_OOM_MESSAGE_PREFIX)) return 'sandbox_oom';
   if (/^Timed out/i.test(text)) return 'timeout';
   if (
     /^Interrupted:/.test(text) ||

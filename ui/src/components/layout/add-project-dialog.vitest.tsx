@@ -19,6 +19,7 @@ const hoisted = vi.hoisted(() => ({
 // Real react-query mutation state (isPending, rejection) around a stubbed API.
 vi.mock('@/hooks/use-projects', () => ({
   useCreateProject: () => useMutation({ mutationFn: hoisted.createProject }),
+  useProjects: () => ({ data: [] }),
 }));
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => hoisted.navigate,

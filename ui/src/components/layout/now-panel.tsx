@@ -1,7 +1,22 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+} from 'react';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
-import { useQueryClient } from '@tanstack/react-query';
-import { Bell, Check, KanbanSquare, MessageSquare, Target } from 'lucide-react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  Bell,
+  Check,
+  KanbanSquare,
+  MessageSquare,
+  Pin,
+  Target,
+} from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { useAttention, useAttentionPartition } from '@/hooks/use-attention';
 import { useProjects } from '@/hooks/use-projects';
@@ -11,27 +26,30 @@ import {
   acknowledgeUnreadNotifications,
   dismissAttentionGroup,
   dismissAttentionItems,
+  fetchRuntimeCatalog,
   markConversationRead,
   type AttentionResponse,
+  type RuntimeCatalog,
   type UnreadNotification,
 } from '@/lib/api';
 import { queryKeys } from '@/lib/query-keys';
 import {
   groupForState,
   NOW_GROUP_IDS,
-  NOW_GROUP_LABELS,
   type NowGroupId,
   type NowGroups,
   type NowRowModel,
 } from '@/lib/attention';
 import { openNotification } from '@/lib/notification-overlay';
+import { RuntimeHarnessIcon } from '@/components/chat/runtime-harness-icon';
 import { useStore } from '@/store';
 import { Tooltip, isTextClipped } from '@/components/ui/tooltip';
 import { cn, formatExactTime, formatRelativeTime } from '@/lib/utils';
 import { rovingKeyDown, rovingRowOf } from './roving-list';
 
 const MAX_VISIBLE_ROWS = 5;
-const DISMISS_COOLDOWN_MS = 300;
+const RECENT_MOVE_GUARD_MS = 500;
+const MOVE_TOLERANCE_PX = 1;
 
 type UnreadNotificationsData = { items: UnreadNotification[]; count: number };
 type DismissableNowGroupId = Exclude<NowGroupId, 'running'>;
@@ -89,7 +107,7 @@ function StateMarker({ row }: { row: NowRowModel }) {
       aria-hidden="true"
       className={cn(
         'mt-[7px] size-1.5 shrink-0 rounded-full',
-        row.state === 'running' && 'animate-pulse bg-blue-600 dark:bg-blue-500',
+        row.state === 'running' && 'bg-blue-600 dark:bg-blue-500',
         (row.state === 'pending' || row.state === 'question') &&
           'bg-amber-600 dark:bg-amber-500',
         row.state === 'failed' && 'bg-red-600 dark:bg-red-500',
@@ -103,8 +121,11 @@ function StateMarker({ row }: { row: NowRowModel }) {
   );
 }
 
+type CatalogHarness = RuntimeCatalog['harnesses'][number];
+
 function NowRow({
   row,
+  harness,
   projectName,
   current,
   onOpen,
@@ -113,6 +134,8 @@ function NowRow({
   rovingTabStop,
 }: {
   row: NowRowModel;
+  /** The catalog harness the row runs on; nothing is shown without one. */
+  harness?: CatalogHarness;
   projectName?: string;
   /** False removes the open button from the Tab order (roving tabindex). */
   rovingTabStop: boolean;
@@ -120,8 +143,13 @@ function NowRow({
   current: boolean;
   onOpen: (row: NowRowModel) => void;
   onOpenNotification: (id: string) => void;
-  onDismiss: (row: NowRowModel) => void;
+  onDismiss: (
+    row: NowRowModel,
+    event: ReactMouseEvent<HTMLButtonElement>,
+  ) => void;
 }) {
+  const { t } = useTranslation('now');
+  const { t: tChat } = useTranslation('chat');
   const KindIcon =
     row.kind === 'task'
       ? KanbanSquare
@@ -177,10 +205,26 @@ function NowRow({
           className="flex min-w-0 flex-1 items-start gap-1.5 rounded-md px-2 py-1 max-md:min-h-11 [@media(hover:none)]:mr-1.5 [@media(hover:none)]:min-h-11 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
         >
           <StateMarker row={row} />
-          <KindIcon
-            aria-hidden="true"
-            className="mt-[3px] size-3.5 shrink-0 text-muted-foreground"
-          />
+          <span className="mt-[3px] flex shrink-0 flex-col gap-0.5">
+            <KindIcon
+              aria-hidden="true"
+              className="size-3.5 text-muted-foreground"
+            />
+            {harness && (
+              <Tooltip content={harness.label} side="right" redundant={false}>
+                <span
+                  data-ui="sidebar-now-item-harness"
+                  data-harness-id={harness.id}
+                  className="flex size-3.5"
+                >
+                  <RuntimeHarnessIcon
+                    icon={harness.icon}
+                    className="size-3.5"
+                  />
+                </span>
+              </Tooltip>
+            )}
+          </span>
           <span className="min-w-0 flex-1">
             <span
               ref={titleRef}
@@ -196,6 +240,13 @@ function NowRow({
               {row.title}
             </span>
             <span className="flex min-w-0 items-baseline gap-2 text-[10px] md:text-[11px] text-muted-foreground">
+              {row.pinned && (
+                <Pin
+                  data-ui="sidebar-now-item-pinned"
+                  aria-label={tChat('conversationItem.pinnedAriaLabel')}
+                  className="size-3 shrink-0 self-center text-muted-foreground/60"
+                />
+              )}
               {projectName && (
                 <span ref={projectRef} className="min-w-0 truncate">
                   {projectName}
@@ -217,13 +268,13 @@ function NowRow({
           </span>
         </button>
         {formNotificationId && (
-          <Tooltip content="Open notification" side="right">
+          <Tooltip content={t('item.openNotification')} side="right">
             <button
               type="button"
               data-ui="sidebar-now-item-notification"
               data-roving-item
               tabIndex={-1}
-              aria-label={`Open notification: ${row.title}`}
+              aria-label={t('item.openNotificationFor', { title: row.title })}
               onClick={() => onOpenNotification(formNotificationId)}
               className="mr-1 inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-amber-700 hover:text-amber-600 dark:text-amber-500 dark:hover:text-amber-400 max-md:size-11 [@media(hover:none)]:size-11 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
             >
@@ -232,14 +283,14 @@ function NowRow({
           </Tooltip>
         )}
         {canDismiss && (
-          <Tooltip content="Dismiss" side="right">
+          <Tooltip content={t('item.dismiss')} side="right">
             <button
               type="button"
               data-ui="sidebar-now-item-dismiss"
               data-roving-item
               tabIndex={-1}
-              aria-label={`Dismiss ${row.title}`}
-              onClick={() => onDismiss(row)}
+              aria-label={t('item.dismissItem', { title: row.title })}
+              onClick={(event) => onDismiss(row, event)}
               className="mr-1 inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground max-md:size-11 [@media(hover:none)]:size-11 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 focus-visible:opacity-100"
             >
               <Check aria-hidden="true" className="size-3.5" />
@@ -254,6 +305,7 @@ function NowRow({
 function NowGroup({
   id,
   rows,
+  harnesses,
   projectNames,
   currentConversationId,
   onOpen,
@@ -265,31 +317,37 @@ function NowGroup({
 }: {
   id: NowGroupId;
   rows: NowRowModel[];
+  harnesses: ReadonlyMap<string, CatalogHarness>;
   projectNames: Map<string, string>;
   currentConversationId: string | null;
   onOpen: (row: NowRowModel) => void;
   onOpenNotification: (id: string) => void;
-  onDismiss: (row: NowRowModel) => void;
+  onDismiss: (
+    row: NowRowModel,
+    event: ReactMouseEvent<HTMLButtonElement>,
+  ) => void;
   /** Rows of this group the server did not return. */
   hiddenCount: number;
-  onDismissAll?: () => void;
+  onDismissAll?: (event: ReactMouseEvent<HTMLButtonElement>) => void;
   /** Key of the row that is the list's single Tab stop. */
   rovingKey: string | undefined;
 }) {
+  const { t } = useTranslation('now');
   const [showAll, setShowAll] = useState(false);
+  const groupLabel = t(`groups.${id}`);
   const visible = showAll ? rows : rows.slice(0, MAX_VISIBLE_ROWS);
   const hidden = rows.length - visible.length + hiddenCount;
   const total = rows.length + hiddenCount;
   return (
     <div data-ui="sidebar-now-group" data-group={id}>
       <div className="flex items-center gap-1 px-2 pt-1.5 pb-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-        <span className="min-w-0 truncate">{NOW_GROUP_LABELS[id]}</span>
+        <span className="min-w-0 truncate">{groupLabel}</span>
         <span data-ui="sidebar-now-group-count" className="tabular-nums">
           {total}
         </span>
         {onDismissAll && (
           <Tooltip
-            content={`Check off all ${total}`}
+            content={t('group.checkOffAllCount', { count: total })}
             side="right"
             redundant={false}
           >
@@ -297,21 +355,22 @@ function NowGroup({
               type="button"
               data-ui="sidebar-now-group-dismiss-all"
               data-group={id}
-              aria-label={`Check off all ${NOW_GROUP_LABELS[id]}`}
+              aria-label={t('group.checkOffAllLabel', { group: groupLabel })}
               onClick={onDismissAll}
               className="-my-1 ml-auto flex min-h-6 shrink-0 items-center gap-0.5 rounded-sm px-1 max-md:my-0 max-md:min-h-11 [@media(hover:none)]:my-0 [@media(hover:none)]:min-h-11 normal-case tracking-normal hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
             >
               <Check aria-hidden="true" className="size-3" />
-              Check all
+              {t('group.checkAll')}
             </button>
           </Tooltip>
         )}
       </div>
-      <div role="list" aria-label={NOW_GROUP_LABELS[id]}>
+      <div role="list" aria-label={groupLabel}>
         {visible.map((row) => (
           <NowRow
             key={row.key}
             row={row}
+            harness={row.harnessId ? harnesses.get(row.harnessId) : undefined}
             rovingTabStop={row.key === rovingKey}
             projectName={
               row.projectId
@@ -336,9 +395,9 @@ function NowGroup({
         >
           {showAll
             ? hiddenCount > 0
-              ? `Show less · ${hiddenCount} older not listed`
-              : 'Show less'
-            : `+${hidden} more`}
+              ? t('group.showLessOlderNotListed', { count: hiddenCount })
+              : t('group.showLess')
+            : t('group.more', { count: hidden })}
         </button>
       )}
     </div>
@@ -348,11 +407,21 @@ function NowGroup({
 export function NowPanel({ groups }: { groups: NowGroups }) {
   // Row times are relative to now; re-render once a minute to keep them current.
   useWallClockRefresh();
+  const { t } = useTranslation('now');
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { data: attention } = useAttention();
   const { data: projects } = useProjects();
   const currentConversationId = useCurrentConversationId();
+  const { data: runtimeCatalog } = useQuery({
+    queryKey: queryKeys.runtimeCatalog,
+    queryFn: fetchRuntimeCatalog,
+    staleTime: Infinity,
+  });
+  const harnesses = useMemo(
+    () => new Map(runtimeCatalog?.harnesses.map((h) => [h.id, h])),
+    [runtimeCatalog],
+  );
   const projectNames = useMemo(
     () =>
       new Map((projects ?? []).map((project) => [project.id, project.name])),
@@ -464,7 +533,10 @@ export function NowPanel({ groups }: { groups: NowGroups }) {
       queryClient.setQueryData(queryKeys.attention.all, previousAttention);
       queryClient.setQueryData(queryKeys.unreadNotifications, previousUnread);
       toast.error(
-        `${failureMessage}: ${error instanceof Error ? error.message : 'unknown error'}`,
+        t('errors.withReason', {
+          message: failureMessage,
+          reason: error instanceof Error ? error.message : t('errors.unknown'),
+        }),
       );
     } finally {
       void queryClient.invalidateQueries({ queryKey: queryKeys.attention.all });
@@ -474,18 +546,88 @@ export function NowPanel({ groups }: { groups: NowGroups }) {
     }
   };
 
-  // A mouse that double-clicks by fault would otherwise dismiss the row that
-  // slides under the cursor after the first dismiss. One cooldown for the whole panel.
-  const lastDismissAt = useRef(0);
-  const dismissCoolingDown = () => {
+  // Rows slide under the pointer whenever the list reorders (a new item, a
+  // changed time, a row changing group), so a click aimed at one row's ✓
+  // Dismiss can check off the row that slid into its place. After every render,
+  // record each row's and group header's vertical offset relative to the list
+  // root — relative, so scrolling the Now list does not count as a move, with
+  // sub-pixel differences ignored because of scroll rounding in real browsers — and
+  // the time it last changed; a key with no previous record (just mounted, or
+  // back after being absent — records of rows and headers that left the list
+  // are dropped) counts as moved now. A pointer click (detail !== 0) on
+  // Dismiss / Check all is ignored while that row's or header's
+  // RECENT_MOVE_GUARD_MS window is still open. Keyboard activation (Enter/Space,
+  // detail === 0) targets the focused element, not whatever is under the
+  // pointer, so it never is.
+  const moveRecords = useRef(
+    new Map<string, { offset: number; changedAt: number }>(),
+  );
+  useLayoutEffect(() => {
+    const root = listRef.current;
+    // The empty panel renders no list root; drop every record so rows shown
+    // again afterwards count as just moved.
+    if (!root) {
+      moveRecords.current.clear();
+      return;
+    }
+    const rootTop = root.getBoundingClientRect().top;
     const now = Date.now();
-    if (now - lastDismissAt.current < DISMISS_COOLDOWN_MS) return true;
-    lastDismissAt.current = now;
-    return false;
+    const seen = new Set<string>();
+    const record = (key: string, el: HTMLElement) => {
+      seen.add(key);
+      const offset = el.getBoundingClientRect().top - rootTop;
+      const previous = moveRecords.current.get(key);
+      if (!previous || Math.abs(previous.offset - offset) >= MOVE_TOLERANCE_PX)
+        moveRecords.current.set(key, { offset, changedAt: now });
+    };
+    for (const row of root.querySelectorAll<HTMLElement>('[data-roving-row]'))
+      record(`row:${row.dataset.rovingRow ?? ''}`, row);
+    for (const group of root.querySelectorAll<HTMLElement>(
+      '[data-ui="sidebar-now-group"]',
+    )) {
+      // The header row (label, count, "Check all") is the group's first child.
+      const header = group.firstElementChild as HTMLElement | null;
+      if (header) record(`group:${group.dataset.group ?? ''}`, header);
+    }
+    for (const key of [...moveRecords.current.keys()])
+      if (!seen.has(key)) moveRecords.current.delete(key);
+  });
+
+  // True when a click on `el` must be ignored because it moved recently. A
+  // click whose current offset differs from the recorded one moved without a
+  // render (e.g. the group's "Show more/less"): record it as moved now and
+  // ignore the click once. detail === 0 (keyboard, programmatic) never ignores.
+  const recentlyMoved = (
+    key: string,
+    el: HTMLElement | null,
+    detail: number,
+  ): boolean => {
+    if (detail === 0 || !el) return false;
+    const root = listRef.current;
+    if (!root) return false;
+    const offset =
+      el.getBoundingClientRect().top - root.getBoundingClientRect().top;
+    const now = Date.now();
+    const previous = moveRecords.current.get(key);
+    if (!previous || Math.abs(previous.offset - offset) >= MOVE_TOLERANCE_PX) {
+      moveRecords.current.set(key, { offset, changedAt: now });
+      return true;
+    }
+    return now - previous.changedAt < RECENT_MOVE_GUARD_MS;
   };
 
-  const dismiss = (row: NowRowModel) => {
-    if (dismissCoolingDown()) return;
+  const dismiss = (
+    row: NowRowModel,
+    event: ReactMouseEvent<HTMLButtonElement>,
+  ) => {
+    if (
+      recentlyMoved(
+        `row:${row.key}`,
+        event.currentTarget.closest<HTMLElement>('[data-roving-row]'),
+        event.detail,
+      )
+    )
+      return;
     return checkOff({
       keepItem: (item) => `${item.kind}:${item.id}` !== row.key,
       ackIds: new Set(row.notificationIds),
@@ -508,15 +650,29 @@ export function NowPanel({ groups }: { groups: NowGroups }) {
         }
         await dismissAttentionItems([{ kind: row.kind, id: row.id }]);
       },
-      failureMessage: 'Failed to dismiss',
+      failureMessage: t('errors.dismissFailed'),
     });
   };
 
   // Check off a whole group, including rows beyond the returned cap. Rows
   // with an unanswered form stay, as does activity newer than this list.
-  const dismissGroup = (id: DismissableNowGroupId) => {
+  const dismissGroup = (
+    id: DismissableNowGroupId,
+    event: ReactMouseEvent<HTMLButtonElement>,
+  ) => {
     const asOf = attention?.generatedAt;
-    if (!asOf || dismissCoolingDown()) return;
+    if (!asOf) return;
+    const group = event.currentTarget.closest<HTMLElement>(
+      '[data-ui="sidebar-now-group"]',
+    );
+    if (
+      recentlyMoved(
+        `group:${id}`,
+        group?.firstElementChild as HTMLElement | null,
+        event.detail,
+      )
+    )
+      return;
     const asOfMs = Date.parse(asOf);
     const protectedRows = NOW_GROUP_IDS.flatMap(
       (groupId) => groups[groupId],
@@ -556,7 +712,7 @@ export function NowPanel({ groups }: { groups: NowGroups }) {
         );
         invalidateReadConversations(readRows);
       },
-      failureMessage: `Failed to check off ${NOW_GROUP_LABELS[id]}`,
+      failureMessage: t('errors.checkOffFailed', { group: t(`groups.${id}`) }),
     });
   };
 
@@ -611,7 +767,7 @@ export function NowPanel({ groups }: { groups: NowGroups }) {
         data-ui="sidebar-now-empty"
         className="px-3 py-2 text-xs text-muted-foreground"
       >
-        All caught up
+        {t('empty')}
       </p>
     );
   }
@@ -631,6 +787,7 @@ export function NowPanel({ groups }: { groups: NowGroups }) {
           key={id}
           id={id}
           rows={groups[id]}
+          harnesses={harnesses}
           projectNames={projectNames}
           currentConversationId={currentConversationId}
           onOpen={open}
@@ -646,7 +803,7 @@ export function NowPanel({ groups }: { groups: NowGroups }) {
             id !== 'running' &&
             attention?.generatedAt &&
             groups[id].some((row) => !row.formNotificationId)
-              ? () => void dismissGroup(id)
+              ? (event) => void dismissGroup(id, event)
               : undefined
           }
         />

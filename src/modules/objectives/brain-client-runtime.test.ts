@@ -31,6 +31,7 @@ import {
 import { truncateTestDb } from '../../test-helpers.js';
 import {
   attachObjectiveAgentRuntime,
+  fetchBrain,
   getBrainAuthStatus,
   objectiveStateEventOutboxPath,
   publishEvent,
@@ -1554,6 +1555,133 @@ describe('publishEvent brain auth status', () => {
       expect(getBrainAuthStatus(`auth-${status}`)).toBeUndefined();
       mock.restore();
       fastRetries();
+    }
+  });
+});
+
+describe('fetchBrain logBrainUrl option', () => {
+  const brainPs = (hostname: string) => ({
+    stdout: JSON.stringify([
+      {
+        name: 'stack',
+        services: [{ service: 'carapa-brain', hostname, status: 'running' }],
+        ingress: [
+          {
+            service: 'carapa-brain',
+            kind: 'http',
+            host: 'box.test',
+            port: 43111,
+            direct: true,
+          },
+        ],
+      },
+    ]),
+    isError: false,
+  });
+
+  /** Seed the port cache so resolveBrainUrl('fetch-brain') is the test URL. */
+  async function seedBrainPortCache() {
+    const sandboxPs = spyOn(getSandboxClient(), 'sandboxPs');
+    sandboxPs.mockResolvedValue(brainPs('fetch-brain'));
+    await refreshBrainPortCache();
+    expect(resolveBrainUrl('fetch-brain')).toBe('http://box.test:43111');
+  }
+
+  test('logBrainUrl:false keeps auth tracking and logging but never logs the brain URL on a 401', async () => {
+    await seedBrainPortCache();
+    spyOn(globalThis, 'fetch').mockImplementation(
+      (async () =>
+        new Response('nope', { status: 401 })) as unknown as typeof fetch,
+    );
+    const warn = spyOn(logger, 'warn');
+
+    const res = await fetchBrain(
+      'fetch-brain',
+      '/mcp',
+      undefined,
+      'redaction-project',
+      {
+        logBrainUrl: false,
+      },
+    );
+
+    expect(res?.status).toBe(401);
+    // Auth-status tracking still runs.
+    expect(getBrainAuthStatus('redaction-project')).toMatchObject({
+      ok: false,
+      status: 401,
+    });
+    // The rejection is still logged, with no brainUrl field.
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'brain_auth_rejected',
+        project: 'redaction-project',
+        status: 401,
+      }),
+      expect.any(String),
+    );
+    for (const call of warn.mock.calls) {
+      expect(JSON.stringify(call)).not.toContain('box.test:43111');
+      expect(JSON.stringify(call)).not.toContain('brainUrl');
+    }
+  });
+
+  test('the default still logs the brain URL on a 401 (dashboard behavior unchanged)', async () => {
+    await seedBrainPortCache();
+    spyOn(globalThis, 'fetch').mockImplementation(
+      (async () =>
+        new Response('nope', { status: 401 })) as unknown as typeof fetch,
+    );
+    const warn = spyOn(logger, 'warn');
+
+    const res = await fetchBrain(
+      'fetch-brain',
+      '/mcp',
+      undefined,
+      'default-project',
+    );
+
+    expect(res?.status).toBe(401);
+    expect(getBrainAuthStatus('default-project')).toMatchObject({
+      ok: false,
+      status: 401,
+    });
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'brain_auth_rejected',
+        brainUrl: 'http://box.test:43111',
+      }),
+      expect.any(String),
+    );
+  });
+
+  test('logBrainUrl:false redacts the brain host:port from the stale-port retry log', async () => {
+    await seedBrainPortCache();
+    spyOn(globalThis, 'fetch').mockImplementation((async () => {
+      const err = new Error('fetch failed') as Error & {
+        cause?: { code?: string; address?: string; port?: number };
+      };
+      err.cause = { code: 'ECONNREFUSED', address: 'box.test', port: 43111 };
+      throw err;
+    }) as unknown as typeof fetch);
+    const info = spyOn(logger, 'info');
+
+    await expect(
+      fetchBrain('fetch-brain', '/mcp', undefined, undefined, {
+        logBrainUrl: false,
+      }),
+    ).rejects.toThrow('fetch failed');
+
+    expect(info).toHaveBeenCalledWith(
+      expect.objectContaining({
+        brainContainer: 'fetch-brain',
+        errCode: 'ECONNREFUSED',
+      }),
+      expect.any(String),
+    );
+    for (const call of info.mock.calls) {
+      expect(JSON.stringify(call)).not.toContain('box.test');
+      expect(JSON.stringify(call)).not.toContain('43111');
     }
   });
 });

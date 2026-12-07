@@ -1,0 +1,153 @@
+{
+  "dialog": {
+    "title": {
+      "project": "Projekt teilen",
+      "projectNamed": "Projekt „{{label}}“ teilen",
+      "kb": "Wissensdatenbank teilen",
+      "kbNamed": "Wissensdatenbank „{{label}}“ teilen",
+      "conversation": "Unterhaltung teilen",
+      "conversationNamed": "Unterhaltung „{{label}}“ teilen"
+    },
+    "description": {
+      "conversation": "Erstelle einen öffentlichen Nur-Lese-Link oder teile mit einem angemeldeten Nutzer.",
+      "other": "Wähle einen Nutzer, lege die Zugriffsstufe fest und klicke dann auf Hinzufügen."
+    },
+    "done": "Fertig",
+    "search": {
+      "label": "Nutzer nach Benutzername suchen",
+      "failed": "Suche fehlgeschlagen",
+      "empty": "Keine Nutzer gefunden",
+      "add": "Hinzufügen",
+      "alreadyShared": "Bereits geteilt"
+    },
+    "access": {
+      "label": "Zugriffsstufe",
+      "labelFor": "Zugriffsstufe für {{username}}",
+      "viewer": "Betrachter",
+      "editor": "Bearbeiter",
+      "owner": "Eigentümer"
+    },
+    "members": {
+      "heading": "Personen mit Zugriff",
+      "stale": "Die Liste ist möglicherweise veraltet",
+      "loadFailed": "Mitglieder konnten nicht geladen werden.",
+      "empty": "Noch niemand – füge oben einen Nutzer hinzu.",
+      "remove": "Entfernen"
+    },
+    "errors": {
+      "loadMembers": "Mitglieder konnten nicht geladen werden",
+      "share": "Teilen fehlgeschlagen",
+      "changeLevel": "Zugriffsstufe konnte nicht geändert werden",
+      "remove": "Entfernen fehlgeschlagen",
+      "updatePublicLink": "Öffentlicher Link konnte nicht aktualisiert werden",
+      "updateVisitorPrompting": "Besucher-Prompts konnten nicht aktualisiert werden"
+    },
+    "warnings": {
+      "added": "{{username}} wurde hinzugefügt, aber die Mitgliederliste konnte nicht aktualisiert werden.",
+      "levelChanged": "Die Zugriffsstufe wurde geändert, aber die Mitgliederliste konnte nicht aktualisiert werden.",
+      "removed": "Entfernt, aber die Mitgliederliste konnte nicht aktualisiert werden."
+    },
+    "public": {
+      "heading": "Öffentlicher Unterhaltungslink",
+      "description": "Jeder mit diesem Link kann diese Unterhaltung und künftige Nachrichten ansehen, bis du den Link widerrufst. Optional können Besucher Personas ohne Werkzeuge nach einer Sicherheitsprüfung Prompts senden. Projektdateien, Werkzeuge und Telemetrie bleiben privat.",
+      "urlLabel": "URL der öffentlichen Unterhaltung",
+      "copy": "Öffentlichen Link kopieren",
+      "allowPrompts": "Besuchern erlauben, Personas Prompts zu senden",
+      "allowPromptsHelp": "Prompts werden sicherheitsgeprüft, strikt begrenzt und nur an Direct-LLM-Personas ohne Werkzeuge gesendet. Antworten der Personas werden vor der Veröffentlichung geprüft und bereinigt.",
+      "promptingUnavailable": "Besucher-Prompts sind nicht verfügbar.",
+      "createFirst": "Erstelle zuerst einen öffentlichen Link.",
+      "regenerate": "Neu erzeugen",
+      "revoke": "Widerrufen",
+      "create": "Öffentlichen Link erstellen",
+      "forbidden": "Nur der Eigentümer der Unterhaltung oder ein Projekteigentümer kann einen öffentlichen Link erstellen.",
+      "unavailable": "Öffentlicher Link nicht verfügbar: {{message}}",
+      "loadFailed": "Öffentlicher Link konnte nicht geladen werden"
+    }
+  },
+  "action": {
+    "title": "Mit Carapa teilen",
+    "continueLast": "Letzte Unterhaltung fortsetzen",
+    "newConversation": "Neue Unterhaltung",
+    "inProject": "In {{name}}",
+    "selectAnother": "Anderes Projekt auswählen",
+    "browseAll": "Alle Projekte durchsuchen",
+    "selectProject": "Projekt auswählen"
+  },
+  "page": {
+    "title": "Geteilte Unterhaltung · CarapaBoard",
+    "loading": "Geteilte Unterhaltung wird geladen…",
+    "label": "Öffentliche Unterhaltung",
+    "watchingLive": "Live dabei",
+    "reconnecting": "Verbindung wird wiederhergestellt",
+    "soundOn": "Ton an",
+    "enableSound": "Ton einschalten",
+    "sound": "Ton",
+    "replay": "Wiedergabe",
+    "liveBanner": "Der <strong>Live-Modus</strong> ist aktiv. Neue Antworten der Personas werden gesprochen, sobald der Ton eingeschaltet ist.",
+    "participant": "Teilnehmer",
+    "assistant": "Assistent",
+    "persona": "Persona",
+    "personaLower": "Persona",
+    "thisMessage": "dieser Nachricht",
+    "avatarAlt": "Avatar von {{name}}",
+    "attachment": {
+      "imageAlt": "Angehängtes Bild",
+      "download": "Anhang herunterladen"
+    },
+    "replayControls": {
+      "label": "Steuerung der Unterhaltungswiedergabe",
+      "reading": "Liest",
+      "phase": {
+        "preparing": "Vorbereitung",
+        "playing": "Wiedergabe",
+        "paused": "Pausiert",
+        "error": "Fehler"
+      },
+      "retryCurrent": "Aktuelle Nachricht der Wiedergabe erneut versuchen",
+      "pause": "Pausieren",
+      "resume": "Fortsetzen",
+      "pauseAria": "Wiedergabe pausieren",
+      "resumeAria": "Wiedergabe fortsetzen",
+      "stop": "Wiedergabe beenden"
+    },
+    "dismissError": "Fehler ausblenden",
+    "loadEarlier": "Frühere Nachrichten laden",
+    "replayHelp": "Nutze das Wiedergabe-Symbol neben einem Beitrag, um ab dieser Stelle abzuspielen.",
+    "messagesLabel": "Nachrichten der Unterhaltung",
+    "empty": "Diese Unterhaltung hat noch keine öffentlichen Nachrichten.",
+    "replayFromHere": "Unterhaltung ab hier abspielen",
+    "replayFrom": "Unterhaltung ab {{name}} abspielen",
+    "stopSpeech": "Sprachausgabe beenden",
+    "hear": "{{name}} anhören",
+    "playSpeech": "Sprachausgabe von {{name}} abspielen",
+    "visitor": {
+      "heading": "Den Personas der Unterhaltung eine Frage stellen",
+      "appearAs": "Du erscheinst als {{name}}.",
+      "note": "Prompts und Antworten werden sicherheitsgeprüft; Personas können keine Werkzeuge verwenden.",
+      "inputLabel": "Nachricht an die Personas",
+      "placeholder": "Schreibe eine Nachricht an die Personas…",
+      "judging": "Dein Prompt wird geprüft…",
+      "running": "Die Personas antworten…",
+      "completed": "Die Antworten der Personas sind da.",
+      "send": "Senden"
+    },
+    "footer": {
+      "interactive": "Öffentlicher Unterhaltungslink",
+      "viewOnly": "Öffentlicher Nur-Lese-Link",
+      "sharedFrom": "Geteilt über CarapaBoard"
+    },
+    "errors": {
+      "unavailable": "Dieser öffentliche Link ist nicht verfügbar.",
+      "loadFailed": "Die Unterhaltung konnte nicht geladen werden.",
+      "revoked": "Dieser öffentliche Link wurde widerrufen.",
+      "speechUnavailable": "Für diese Nachricht ist keine Sprachausgabe verfügbar.",
+      "speechFailed": "Die Sprachausgabe ist fehlgeschlagen.",
+      "visitorUnavailable": "Besucher-Prompts sind nicht verfügbar.",
+      "promptGone": "Dieser Prompt ist nicht mehr verfügbar. Lade die Seite neu und versuche es erneut.",
+      "promptRejected": "Dieser Prompt konnte nicht sicher gesendet werden.",
+      "personasFailed": "Die Personas konnten diese Anfrage nicht abschließen.",
+      "promptSubmitFailed": "Der Prompt konnte nicht gesendet werden.",
+      "olderFailed": "Ältere Nachrichten konnten nicht geladen werden."
+    }
+  }
+}

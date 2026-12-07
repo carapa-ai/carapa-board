@@ -30,7 +30,7 @@ import {
   resolveBrainContainer,
   resolveBrainSandboxInstance,
 } from '../modules/objectives/brain-client.js';
-import { broadcast } from '../modules/objectives/ws-events.js';
+import { broadcast } from '../ws-events.js';
 import { countActiveServiceBuilds } from './service-builds.js';
 import { countSandboxRestartHolds } from './restart-holds.js';
 import { getGroupByFolder, registeredGroups } from '../state-manager.js';

@@ -10,7 +10,8 @@ import { buildObserverChunks } from '../modules/memory/transcript-observe.js';
 import { MAX_REFLECTOR_TRANSCRIPT_BYTES } from '../modules/memory/transcript-read.js';
 import { GroupFsError, readGroupFile } from '../lib/group-fs.js';
 import { isPathInside } from '../lib/path-containment.js';
-import { getGroupDir } from '../group-dir.js';
+import { getGroupByFolder } from '../state-manager.js';
+import { getGroupDir, isSafeGroupFolderSegment } from '../group-dir.js';
 import { userHasExplicitGroupAccess } from './_helpers.js';
 
 const router = Router();
@@ -95,6 +96,15 @@ router.post(
   '/groups/:group_folder/extract-observations',
   async (req: any, res) => {
     const { group_folder } = req.params;
+    // The folder must name a registered group as a single safe path segment
+    // (Express decodes %2F, so `x/../victim` arrives as one param). Refuse
+    // before any access check or filesystem use.
+    if (
+      !isSafeGroupFolderSegment(group_folder) ||
+      !getGroupByFolder(group_folder)
+    ) {
+      return res.status(404).json({ error: 'Group not found' });
+    }
     if (
       !(await userHasExplicitGroupAccess(req, group_folder, { write: true }))
     ) {

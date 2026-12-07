@@ -1154,3 +1154,380 @@ describe('llama.cpp cache-stable persona turns', () => {
     },
   );
 });
+
+describe('empty assistant messages never reach the provider wire', () => {
+  // Stored history of a conversation whose reasoning-only step persisted
+  // assistant entries with empty content (the 2026-11-29 incident).
+  const brickedHistory = [
+    { role: 'user', content: 'move the mails' },
+    { role: 'assistant', content: null },
+    { role: 'assistant', content: '' },
+    { role: 'assistant', content: '   ' },
+    { role: 'user', content: 'done?' },
+  ] as any[];
+
+  test('Responses input drops stored empty assistant messages', () => {
+    const request = buildDirectLlmResponsesRequest(
+      'qwen3.8',
+      brickedHistory,
+      [],
+      { wireApi: 'responses', baseUrl: 'http://llama-proxy:8881/v1' },
+    );
+    expect(request.input).toEqual([
+      {
+        type: 'message',
+        role: 'user',
+        content: [{ type: 'input_text', text: 'move the mails' }],
+      },
+      {
+        type: 'message',
+        role: 'user',
+        content: [{ type: 'input_text', text: 'done?' }],
+      },
+    ]);
+  });
+
+  test.each([
+    ['empty string', ''],
+    ['whitespace-only', '   '],
+    ['null', null],
+  ])(
+    'Responses keeps function_call items for a tool-call assistant with %s content and drops its empty message item',
+    (_label, assistantContent) => {
+      const request = buildDirectLlmResponsesRequest(
+        'qwen3.8',
+        [
+          { role: 'user', content: 'hi' },
+          {
+            role: 'assistant',
+            content: assistantContent,
+            tool_calls: [
+              {
+                id: 'call-1',
+                type: 'function',
+                function: { name: 'lookup', arguments: '{}' },
+              },
+            ],
+          },
+          { role: 'tool', tool_call_id: 'call-1', content: 'result' },
+          { role: 'user', content: 'next' },
+        ],
+        [],
+        { wireApi: 'responses', baseUrl: 'http://llama-proxy:8881/v1' },
+        [
+          { type: 'reasoning', id: 'rs-1', encrypted_content: 'opaque' },
+          {
+            type: 'message',
+            role: 'assistant',
+            content: [{ type: 'output_text', text: '' }],
+          },
+          {
+            type: 'function_call',
+            call_id: 'call-1',
+            name: 'lookup',
+            arguments: '{}',
+          },
+        ],
+      );
+      expect(request.input).toEqual([
+        {
+          type: 'message',
+          role: 'user',
+          content: [{ type: 'input_text', text: 'hi' }],
+        },
+        { type: 'reasoning', id: 'rs-1', encrypted_content: 'opaque' },
+        {
+          type: 'function_call',
+          call_id: 'call-1',
+          name: 'lookup',
+          arguments: '{}',
+        },
+        { type: 'function_call_output', call_id: 'call-1', output: 'result' },
+        {
+          type: 'message',
+          role: 'user',
+          content: [{ type: 'input_text', text: 'next' }],
+        },
+      ]);
+    },
+  );
+
+  test.each([
+    ['llama.cpp', { baseUrl: 'http://llama-proxy:8881/v1' }],
+    ['generic OpenAI-compatible', { baseUrl: 'https://api.openai.com/v1' }],
+  ] as const)(
+    'Chat Completions wire drops empty assistant messages but keeps tool calls (%s)',
+    (_label, options) => {
+      const toolCall = {
+        id: 'call-1',
+        type: 'function',
+        function: { name: 'lookup', arguments: '{}' },
+      };
+      const wire = finalizeChatCompletionWireMessages(
+        [
+          { role: 'system', content: 'base' },
+          ...brickedHistory,
+          { role: 'assistant', content: '', tool_calls: [toolCall] },
+          { role: 'tool', tool_call_id: 'call-1', content: 'result' },
+        ] as any[],
+        options as any,
+      );
+      expect(wire.map((m: any) => m.role)).toEqual([
+        'system',
+        'user',
+        'user',
+        'assistant',
+        'tool',
+      ]);
+      expect(wire[3]).toEqual({
+        role: 'assistant',
+        content: '',
+        tool_calls: [toolCall],
+      });
+    },
+  );
+
+  test('a stored empty assistant history no longer bricks the next turn', async () => {
+    const group = `test-direct-empty-history-${randomUUID()}`;
+    const conversation = 'bricked';
+    const bodies: any[] = [];
+    const server = Bun.serve({
+      port: 0,
+      fetch: async (req) => {
+        bodies.push(await req.json());
+        return new Response(
+          `data: ${JSON.stringify({ choices: [{ delta: { content: 'all good' } }] })}\n\ndata: [DONE]\n\n`,
+          { headers: { 'content-type': 'text/event-stream' } },
+        );
+      },
+    });
+    try {
+      const result = await runDirectLlm(
+        'system',
+        'what now',
+        'test-model',
+        () => {},
+        [],
+        brickedHistory,
+        {
+          baseUrl: `http://127.0.0.1:${server.port}/v1`,
+          allowedToolNames: [],
+          disableSteering: true,
+        },
+        undefined,
+        (entry) => appendChatTranscriptEntry(group, conversation, entry),
+      );
+      expect(result.result).toBe('all good');
+      const sent = bodies[0].messages as any[];
+      expect(sent.map((m) => m.role)).toEqual([
+        'system',
+        'user',
+        'user',
+        'user',
+      ]);
+      expect(
+        sent.some(
+          (m) =>
+            m.role === 'assistant' &&
+            !(typeof m.content === 'string' && m.content.trim()),
+        ),
+      ).toBe(false);
+    } finally {
+      server.stop(true);
+      rmSync(path.join(GROUPS_DIR, group), { recursive: true, force: true });
+    }
+  });
+
+  test('a reasoning-only turn shows a notice instead of ending silently', async () => {
+    const group = `test-direct-empty-turn-${randomUUID()}`;
+    const conversation = 'reasoning-only';
+    const server = Bun.serve({
+      port: 0,
+      fetch: () =>
+        new Response(
+          `data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: 'I will move all 16 mails now.' } }] })}\n\ndata: [DONE]\n\n`,
+          { headers: { 'content-type': 'text/event-stream' } },
+        ),
+    });
+    const live: string[] = [];
+    const notice =
+      'The model ended its turn without an answer or action. Nothing further was done.';
+    try {
+      const result = await runDirectLlm(
+        'system',
+        'move the mails',
+        'test-model',
+        (chunk) => {
+          if (chunk.type === 'text') live.push(chunk.content);
+        },
+        [],
+        [],
+        {
+          baseUrl: `http://127.0.0.1:${server.port}/v1`,
+          allowedToolNames: [],
+          disableSteering: true,
+        },
+        undefined,
+        (entry) => appendChatTranscriptEntry(group, conversation, entry),
+      );
+      expect(result.result).toContain(notice);
+      expect(live.join('')).toContain(notice);
+      const stored = readChatTranscript(group, conversation) as any[];
+      const assistantMessages = stored.filter(
+        (entry) => entry.type === 'message' && entry.role === 'assistant',
+      );
+      expect(
+        assistantMessages.some((entry) => !String(entry.content ?? '').trim()),
+      ).toBe(false);
+      expect(
+        assistantMessages.map((entry) => entry.content).join(''),
+      ).toContain(notice);
+    } finally {
+      server.stop(true);
+      rmSync(path.join(GROUPS_DIR, group), { recursive: true, force: true });
+    }
+  });
+});
+
+describe('DirectLLM optional sampling parameter fallback', () => {
+  const okStream = () =>
+    new Response(
+      `data: ${JSON.stringify({ choices: [{ delta: { content: 'ok' } }] })}\n\ndata: [DONE]\n\n`,
+      { headers: { 'content-type': 'text/event-stream' } },
+    );
+
+  const rejectParam = (param: string) =>
+    Response.json(
+      { error: { message: `unknown parameter: ${param}` } },
+      { status: 400 },
+    );
+
+  /** Each case gets its own endpoint so the remembered removals stay apart. */
+  const run = (baseUrl: string, modelId: string) =>
+    runDirectLlm('system', 'hello', modelId, () => {}, [], [], {
+      baseUrl,
+      presence_penalty: 0.4,
+      allowedToolNames: [],
+      disableSteering: true,
+    });
+
+  test('retries once without the rejected parameter, then remembers it', async () => {
+    const requests: any[] = [];
+    let attempts = 0;
+    const server = Bun.serve({
+      port: 0,
+      fetch: async (req) => {
+        requests.push(await req.json());
+        return ++attempts === 1 ? rejectParam('presence_penalty') : okStream();
+      },
+    });
+    try {
+      const baseUrl = `http://127.0.0.1:${server.port}/v1`;
+      const result = await run(baseUrl, 'sampling-retry');
+      expect(result.result).toBe('ok');
+      expect(requests).toHaveLength(2);
+      expect(requests[0].presence_penalty).toBe(0.4);
+      expect(requests[1].presence_penalty).toBeUndefined();
+
+      // The removal is remembered, so the next run leaves it out at once.
+      requests.length = 0;
+      const second = await run(baseUrl, 'sampling-retry');
+      expect(second.result).toBe('ok');
+      expect(requests).toHaveLength(1);
+      expect(requests[0].presence_penalty).toBeUndefined();
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test('drops a parameter the request only carried through extra_body', async () => {
+    const requests: any[] = [];
+    let attempts = 0;
+    const server = Bun.serve({
+      port: 0,
+      fetch: async (req) => {
+        requests.push(await req.json());
+        return ++attempts === 1 ? rejectParam('presence_penalty') : okStream();
+      },
+    });
+    try {
+      const result = await runDirectLlm(
+        'system',
+        'hello',
+        'sampling-extra-body',
+        () => {},
+        [],
+        [],
+        {
+          baseUrl: `http://127.0.0.1:${server.port}/v1`,
+          extra_body: { presence_penalty: 0.7 },
+          allowedToolNames: [],
+          disableSteering: true,
+        },
+      );
+      expect(result.result).toBe('ok');
+      expect(requests).toHaveLength(2);
+      expect(requests[0].extra_body?.presence_penalty).toBe(0.7);
+      expect(requests[1].extra_body?.presence_penalty).toBeUndefined();
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test('does not retry a 400 that names another reason', async () => {
+    const requests: any[] = [];
+    const server = Bun.serve({
+      port: 0,
+      fetch: async (req) => {
+        requests.push(await req.json());
+        return Response.json(
+          { error: { message: "The model 'nope' does not exist" } },
+          { status: 400 },
+        );
+      },
+    });
+    try {
+      const err = await run(
+        `http://127.0.0.1:${server.port}/v1`,
+        'sampling-model',
+      )
+        .then(() => null)
+        .catch((caught) => caught);
+      expect(err).not.toBeNull();
+      expect(requests).toHaveLength(1);
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test('surfaces the original error when the retry fails too', async () => {
+    const requests: any[] = [];
+    const server = Bun.serve({
+      port: 0,
+      fetch: async (req) => {
+        requests.push(await req.json());
+        return requests.length === 1
+          ? rejectParam('presence_penalty')
+          : Response.json(
+              { error: { message: "The model 'nope' does not exist" } },
+              { status: 400 },
+            );
+      },
+    });
+    try {
+      const err = await run(
+        `http://127.0.0.1:${server.port}/v1`,
+        'sampling-broken',
+      )
+        .then(() => null)
+        .catch((caught) => caught);
+      // The rejection that named the parameter is what the caller sees, not
+      // the retry's unrelated 400.
+      expect(err?.message).toContain('unknown parameter: presence_penalty');
+      expect(requests).toHaveLength(2);
+      expect(requests[1].presence_penalty).toBeUndefined();
+    } finally {
+      server.stop(true);
+    }
+  });
+});

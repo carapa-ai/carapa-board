@@ -6,7 +6,10 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { createHash, randomBytes } from 'node:crypto';
-import type { Server } from 'node:http';
+import type { Server, IncomingMessage } from 'node:http';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
+import { metadataTransport } from './lib/oauth/client-metadata.js';
 import { and, eq, isNotNull } from 'drizzle-orm';
 import { createSigningPayload } from './crypto-verify.js';
 import { initDatabase, registerDeviceKey } from './db.js';
@@ -389,6 +392,8 @@ describe('origin allowlist and discovery', () => {
     const as = await http(A, '/.well-known/oauth-authorization-server');
     expect(as.json).toMatchObject({
       issuer: A,
+      authorization_response_iss_parameter_supported: true,
+      client_id_metadata_document_supported: true,
       authorization_endpoint: `${A}/oauth/authorize`,
       token_endpoint: `${A}/oauth/token`,
       registration_endpoint: `${A}/oauth/register`,
@@ -401,6 +406,7 @@ describe('origin allowlist and discovery', () => {
     // The second allowlisted hostname gets its own issuer.
     const asB = await http(B, '/.well-known/oauth-authorization-server');
     expect(asB.json.issuer).toBe(B);
+    expect(asB.json.authorization_response_iss_parameter_supported).toBe(true);
 
     const guide = await http(A, '/auth.md');
     expect(guide.status).toBe(200);
@@ -539,9 +545,11 @@ describe('registration and authorization checks', () => {
       new URL(r.headers.get('location') ?? 'http://x/').searchParams.get(
         'error',
       );
-    expect(errorOf(await go({ code_challenge: undefined }))).toBe(
-      'invalid_request',
-    );
+    const missingPkce = await go({ code_challenge: undefined });
+    expect(errorOf(missingPkce)).toBe('invalid_request');
+    expect(
+      new URL(missingPkce.headers.get('location')!).searchParams.get('iss'),
+    ).toBe(A);
     expect(errorOf(await go({ code_challenge_method: 'plain' }))).toBe(
       'invalid_request',
     );
@@ -562,10 +570,143 @@ describe('registration and authorization checks', () => {
     expect(ok.headers.get('location')).toStartWith('/oauth/consent?request=');
   });
 
+  test('metadata clients fetch safely, cache, consent and exchange a code', async () => {
+    const original = { ...metadataTransport };
+    const id = 'https://client.example/metadata';
+    let addresses = ['93.184.216.34'];
+    let status = 200;
+    let body = JSON.stringify({
+      client_id: id,
+      client_name: 'Metadata client',
+      redirect_uris: [REDIRECT],
+    });
+    let fetches = 0;
+    let pinned = '';
+    metadataTransport.resolve = async () => addresses;
+    metadataTransport.request = ((
+      options: any,
+      callback: (response: IncomingMessage) => void,
+    ) => {
+      fetches++;
+      expect(options.hostname).toBe('client.example');
+      expect(options.servername).toBe('client.example');
+      expect(options.agent).toBe(false);
+      options.lookup(
+        'client.example',
+        { all: true },
+        (_err: unknown, result: Array<{ address: string }>) => {
+          pinned = result[0].address;
+        },
+      );
+      const req = new EventEmitter() as EventEmitter & { end(): void };
+      req.end = () =>
+        queueMicrotask(() => {
+          const response = new PassThrough() as PassThrough & {
+            statusCode: number;
+            headers: Record<string, string>;
+          };
+          response.statusCode = status;
+          response.headers = {
+            'content-type': 'application/json',
+            'cache-control': 'max-age=600',
+            age: '10',
+          };
+          callback(response as unknown as IncomingMessage);
+          response.end(body);
+        });
+      return req;
+    }) as typeof metadataTransport.request;
+    try {
+      const { verifier, challenge } = pkce();
+      const resource = `${A}/mcp/carapa-board`;
+      const query = (clientId: string, redirect = REDIRECT) =>
+        new URLSearchParams({
+          response_type: 'code',
+          client_id: clientId,
+          redirect_uri: redirect,
+          code_challenge: challenge,
+          code_challenge_method: 'S256',
+          resource,
+        });
+      const authorize = (clientId: string, redirect?: string) =>
+        http(A, `/oauth/authorize?${query(clientId, redirect)}`);
+      addresses = ['10.0.0.1'];
+      expect((await authorize(id)).json.error).toBe('invalid_client');
+      addresses = ['::ffff:127.0.0.1'];
+      expect((await authorize(id)).json.error).toBe('invalid_client');
+      expect((await authorize('https://127.0.0.1/metadata')).json.error).toBe(
+        'invalid_client',
+      );
+      expect(fetches).toBe(0);
+      addresses = ['93.184.216.34'];
+      status = 302;
+      expect((await authorize(id)).json.error).toBe('invalid_client');
+      status = 200;
+      body = 'x'.repeat(5121);
+      expect((await authorize(id)).json.error).toBe('invalid_client');
+      body = JSON.stringify({
+        client_id: 'https://wrong.example/metadata',
+        client_name: 'Client',
+        redirect_uris: [REDIRECT],
+      });
+      expect((await authorize(id)).json.error).toBe('invalid_client');
+      body = JSON.stringify({
+        client_id: id,
+        client_name: 'Metadata client',
+        redirect_uris: [REDIRECT],
+      });
+      expect(
+        (await authorize(id, 'https://unlisted.example/callback')).status,
+      ).toBe(400);
+      const response = await authorize(id);
+      expect(response.status).toBe(302);
+      expect(pinned).toBe(addresses[0]);
+      const count = fetches;
+      expect((await authorize(id)).status).toBe(302);
+      expect(fetches).toBe(count);
+      const requestId = new URL(
+        response.headers.get('location')!,
+        A,
+      ).searchParams.get('request');
+      const consent = await api('GET', `/api/oauth/requests/${requestId}`);
+      expect(consent.json.client).toEqual({
+        id,
+        name: 'Metadata client',
+        metadataHost: 'client.example',
+      });
+      const decision = await api(
+        'POST',
+        `/api/oauth/requests/${requestId}/decision`,
+        {
+          decision: 'approve',
+          targets: [{ kind: 'main', access: 'write' }],
+          days: 7,
+        },
+        { sign: true },
+      );
+      const code = new URL(decision.json.redirectUrl).searchParams.get('code')!;
+      const token = await tokenRequest(A, {
+        grant_type: 'authorization_code',
+        client_id: id,
+        code,
+        redirect_uri: REDIRECT,
+        code_verifier: verifier,
+        resource,
+      });
+      expect(token.status).toBe(200);
+      expect(fetches).toBe(count);
+    } finally {
+      Object.assign(metadataTransport, original);
+    }
+  });
+
   test('consent API describes the request and approval needs a fresh signature', async () => {
     const f = await authorizeFlow();
     expect(f.decision.status).toBe(200);
     expect(f.state).toBe('st-1');
+    expect(new URL(f.decision.json.redirectUrl).searchParams.get('iss')).toBe(
+      A,
+    );
 
     // A second request: unsigned approval is rejected and the request survives.
     const client = f.client;
@@ -625,6 +766,7 @@ describe('registration and authorization checks', () => {
     expect(new URL(denied.json.redirectUrl).searchParams.get('error')).toBe(
       'access_denied',
     );
+    expect(new URL(denied.json.redirectUrl).searchParams.get('iss')).toBe(A);
     expect((await api('GET', `/api/oauth/requests/${id}`)).status).toBe(404);
   });
 });

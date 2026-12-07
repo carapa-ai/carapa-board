@@ -1,0 +1,88 @@
+{
+  "title": "Raport costuri API",
+  "denied": "Este necesar accesul de administrator.",
+  "heading": "Costuri zilnice ale rulărilor",
+  "intro": "Costul echivalent API al tuturor rulărilor înregistrate, grupat după fusul tău orar local.",
+  "filters": {
+    "project": "Proiect",
+    "projectLabel": "Filtrează după proiect",
+    "allProjects": "Toate proiectele",
+    "type": "Tip",
+    "allTypes": "Toate tipurile",
+    "chat": "Chat",
+    "task": "Sarcină",
+    "event": "Procesare de evenimente",
+    "days_one": "{{count}} zi",
+    "days_few": "{{count}} zile",
+    "days_other": "{{count}} de zile",
+    "year": "1 an"
+  },
+  "error": "Raportul de costuri nu a putut fi încărcat",
+  "summary": {
+    "cost": "Cost echivalent API",
+    "runs": "Rulări cu cost"
+  },
+  "table": {
+    "day": "Zi",
+    "other": "Altele",
+    "total": "Total",
+    "runs": "Rulări",
+    "runCount_one": "{{count}} rulare",
+    "runCount_few": "{{count}} rulări",
+    "runCount_other": "{{count}} de rulări",
+    "pricedOnly_one": "{{count}} cu preț",
+    "pricedOnly_few": "{{count}} cu preț",
+    "pricedOnly_other": "{{count}} cu preț",
+    "pricedAndUnpriced_one": "$t(costs:table.pricedOnly, {\"count\": {{priced}}}), {{count}} fără date de cost",
+    "pricedAndUnpriced_few": "$t(costs:table.pricedOnly, {\"count\": {{priced}}}), {{count}} fără date de cost",
+    "pricedAndUnpriced_other": "$t(costs:table.pricedOnly, {\"count\": {{priced}}}), {{count}} fără date de cost",
+    "unpriced_one": "{{count}} fără preț",
+    "unpriced_few": "{{count}} fără preț",
+    "unpriced_other": "{{count}} fără preț",
+    "empty": "Nicio rulare cu cost în această perioadă."
+  },
+  "unpriced": {
+    "title": "Rulări fără preț",
+    "source": "Sursă",
+    "agentModel": "Agent / model",
+    "stage": "Etapă",
+    "status": "Stare",
+    "reason": "Motiv",
+    "examples": "Exemple",
+    "noModel": "fără model"
+  },
+  "source": {
+    "chat": "chat",
+    "task": "sarcină",
+    "event": "eveniment",
+    "brain": "brain",
+    "external": "extern"
+  },
+  "stage": {
+    "backlog": "Backlog",
+    "question": "Întrebare",
+    "in_progress": "În lucru",
+    "testing": "Testare",
+    "review": "Review",
+    "completed": "Finalizat",
+    "failed": "Eșuat"
+  },
+  "status": {
+    "running": "Rulează",
+    "success": "Reușit",
+    "error": "Eroare",
+    "completed": "Finalizat",
+    "failed": "Eșuat",
+    "stopped": "Oprit",
+    "cancelled": "Anulat"
+  },
+  "reason": {
+    "running": "Încă rulează",
+    "no_model": "Niciun model înregistrat",
+    "pricing_file_missing": "Fișierul de prețuri lipsește sau nu este în USD",
+    "model_not_priced": "Modelul nu este în fișierul de prețuri",
+    "no_usage_telemetry": "Nu s-a înregistrat consum de tokeni (rulare blocată/cu eroare)",
+    "other": "Altele (tokeni înregistrați, dar fără cost)"
+  },
+  "footnote": "Totalurile de cost includ doar rulările cu preț înregistrat. Zilele goale sunt afișate; rulările fără preț sunt marcate separat și listate mai sus cu motivul pentru care nu au putut fi evaluate (cele mai mari 50 de grupuri). Selectarea unui proiect părinte include toți descendenții. Modelele al căror nume conține „gemini” sunt atribuite Gemini."
+}

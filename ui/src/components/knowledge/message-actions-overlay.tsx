@@ -1,4 +1,5 @@
 import { useState, useEffect, useId, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Notebook, Check, Loader2, Copy, GitFork, X } from 'lucide-react';
 import { copyToClipboard } from '@/lib/utils';
 import {
@@ -24,6 +25,7 @@ export function MessageActionsOverlay({
   anchorY,
   hasFork,
 }: MessageActionsOverlayProps) {
+  const { t } = useTranslation('knowledge');
   const { data: kbs = [], isLoading } = useSharedKnowledgeBases(project_id);
   const overlayRef = useRef<HTMLDivElement>(null);
   const { mutate: saveMessage, isPending: isSaving } =
@@ -74,13 +76,13 @@ export function MessageActionsOverlay({
     const success = await copyToClipboard(content);
     if (success) {
       setCopied(true);
-      toast.success('Copied to clipboard');
+      toast.success(t('messageActions.copied'));
       setTimeout(() => {
         setCopied(false);
         onClose();
       }, 500);
     } else {
-      toast.error('Could not copy to clipboard');
+      toast.error(t('messageActions.copyFailed'));
     }
   };
 
@@ -95,7 +97,7 @@ export function MessageActionsOverlay({
   return (
     <div
       // bg-black/60 is a modal scrim, dark in both themes.
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-md animate-in fade-in duration-300"
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 animate-in fade-in duration-300"
       onClick={onClose}
     >
       <div
@@ -121,12 +123,12 @@ export function MessageActionsOverlay({
               id={titleId}
               className="text-sm font-bold text-foreground dark:text-white uppercase tracking-widest"
             >
-              Message Actions
+              {t('messageActions.title')}
             </span>
           </div>
           <button
             type="button"
-            aria-label="Close"
+            aria-label={t('common:close')}
             onClick={onClose}
             className="p-1 hover:bg-black/10 dark:hover:bg-white/10 rounded-full transition-colors"
           >
@@ -149,7 +151,7 @@ export function MessageActionsOverlay({
                 )}
               </div>
               <span className="text-xs font-medium text-foreground dark:text-white group-hover:text-white">
-                Copy Text
+                {t('messageActions.copy')}
               </span>
             </button>
 
@@ -160,7 +162,7 @@ export function MessageActionsOverlay({
                   if (info?.onFork) {
                     info.onFork();
                   } else {
-                    toast.info('Forking is coming to mobile soon!');
+                    toast.info(t('messageActions.forkSoon'));
                   }
                   onClose();
                 }}
@@ -170,14 +172,14 @@ export function MessageActionsOverlay({
                   <GitFork className="size-5 text-foreground dark:text-white group-hover:text-white" />
                 </div>
                 <span className="text-xs font-medium text-foreground dark:text-white group-hover:text-white">
-                  Fork Chat
+                  {t('messageActions.fork')}
                 </span>
               </button>
             )}
           </div>
 
           <div className="px-2 py-1 text-[10px] font-bold text-muted-foreground dark:text-white/30 uppercase tracking-widest">
-            Save to Knowledge Base
+            {t('messageActions.saveHeading')}
           </div>
 
           {isLoading ? (
@@ -187,7 +189,7 @@ export function MessageActionsOverlay({
             </div>
           ) : kbs.length === 0 ? (
             <div className="py-4 px-3 text-center text-sm text-muted-foreground dark:text-zinc-500 bg-black/5 dark:bg-white/5 rounded-2xl italic">
-              No shared knowledge bases
+              {t('messageActions.none')}
             </div>
           ) : (
             <div className="flex flex-col gap-1.5 max-h-[40vh] overflow-y-auto pr-1">
@@ -217,7 +219,7 @@ export function MessageActionsOverlay({
 
         <div className="p-4 bg-black/5 dark:bg-white/5 text-center">
           <p className="text-[10px] text-muted-foreground dark:text-white/20 font-medium italic">
-            Select an action to perform on this message
+            {t('messageActions.hint')}
           </p>
         </div>
       </div>

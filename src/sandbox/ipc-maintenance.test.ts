@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -133,4 +134,66 @@ test('active or recoverable runs preserve browsers while sandbox session pruning
     `browser-close ${id}`,
   ]);
   expect(await fs.readFile(file, 'utf8')).toContain(id);
+});
+
+test('the descriptor sweep skips FIFOs, links and a linked folder without reading or deleting through them', async () => {
+  const { root, ipc } = await fixture();
+  const orphan = (char: string) => ({
+    id: `browser-${char.repeat(40)}`,
+    projectId: 'gone',
+    conversationId: null,
+    stack: 'carapa-bot',
+    instance: 'demo',
+    service: 'agent',
+  });
+  const outside = path.join(root, 'outside');
+  await fs.mkdir(outside);
+  const victim = path.join(outside, 'victim.json');
+  await fs.writeFile(victim, JSON.stringify(orphan('a')));
+  await fs.utimes(victim, old, old);
+
+  const browsers = path.join(ipc, 'browser-sessions');
+  await fs.mkdir(browsers);
+  const link = path.join(browsers, `${orphan('a').id}.json`);
+  await fs.symlink(victim, link);
+  const fifo = path.join(browsers, `${orphan('b').id}.json`);
+  const hasFifo = spawnSync('mkfifo', [fifo]).status === 0;
+
+  // A second stack whose folder is a link to a folder holding an aged orphan.
+  const other = path.join(root, 'ipc', 'carapa-bot-other');
+  await fs.mkdir(other, { recursive: true });
+  await fs.symlink(outside, path.join(other, 'browser-sessions'));
+  const planted = path.join(outside, `${orphan('c').id}.json`);
+  await fs.writeFile(
+    planted,
+    JSON.stringify({ ...orphan('c'), instance: 'other' }),
+  );
+  await fs.utimes(planted, old, old);
+
+  // A regular stack is still processed.
+  const good = path.join(root, 'ipc', 'carapa-bot-third', 'browser-sessions');
+  await fs.mkdir(good, { recursive: true });
+  const goodFile = path.join(good, `${orphan('d').id}.json`);
+  await fs.writeFile(
+    goodFile,
+    JSON.stringify({ ...orphan('d'), instance: 'third' }),
+  );
+  await fs.utimes(goodFile, old, old);
+
+  const commands: string[] = [];
+  const result = await maintainIpc([group], {
+    dataDir: root,
+    activeIpc: async () => new Set(),
+    conversationExists: async () => false,
+    exec: async (_target, command) => {
+      commands.push(command);
+    },
+  });
+  expect(result.errors).toEqual([]);
+  expect(result.browserDescriptors).toBe(1);
+  expect(commands).toEqual([`browser-close ${orphan('d').id}`]);
+  expect(await fs.readdir(outside)).toHaveLength(2);
+  await fs.lstat(link);
+  if (hasFifo) await fs.lstat(fifo);
+  await expect(fs.lstat(goodFile)).rejects.toThrow();
 });

@@ -1,8 +1,10 @@
+import { useState } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { TabsContent } from '@/components/ui/tabs';
-import { Loader2, RefreshCw } from 'lucide-react';
+import { ChevronDown, ChevronRight, Loader2, RefreshCw } from 'lucide-react';
 import type { Project, RepositoryDiscoveryReport } from '@/types';
 import { discoveryReportSummary } from '@/lib/repository-discovery';
 import { SandboxSshSettings } from '../sandbox-ssh';
@@ -73,6 +75,58 @@ export function SandboxTab({
   discoveryAvailability,
   handleRepositoryDiscovery,
 }: SandboxTabProps) {
+  const { t } = useTranslation('project-infra');
+  // Effective override values as shown in the inputs below (inherited values
+  // come from the sandbox owner when this project inherits its sandbox).
+  const effectiveService = inheritedSandbox
+    ? (inheritedEffectiveSandbox?.service ?? '')
+    : (form.defaultSandboxService ?? '');
+  const effectiveInstance = inheritedSandbox
+    ? (inheritedEffectiveSandbox?.instance ?? '')
+    : (form.defaultSandboxInstance ?? '');
+  const effectiveRoots = inheritedSandbox
+    ? (inheritedEffectiveSandbox?.workspaceRoots.slice(1).join(', ') ?? '')
+    : workspaceRootsText;
+  const effectiveMounts = inheritedSandbox
+    ? (sandboxOwner?.settings?.extraMounts?.join(', ') ?? '')
+    : extraMountsText;
+  const effectiveAliases = inheritedSandbox
+    ? (inheritedEffectiveSandbox?.proxyHostnameAliases.join(', ') ?? '')
+    : proxyHostnameAliasesText;
+  // The disclosure opens on its own when the project carries a non-default
+  // override; until the user toggles it, the open state follows the draft.
+  const hasOwnOverrides =
+    !inheritedSandbox &&
+    Boolean(
+      form.defaultSandboxService?.trim() ||
+      form.defaultSandboxInstance?.trim() ||
+      form.workspacePath?.trim() ||
+      workspaceRootsText.trim() ||
+      extraMountsText.trim() ||
+      (config?.enableNginxProxy && proxyHostnameAliasesText.trim()),
+    );
+  const [advancedToggled, setAdvancedToggled] = useState<boolean | null>(null);
+  const advancedOpen = advancedToggled ?? hasOwnOverrides;
+  const overrideSummaryParts: string[] = [];
+  const addSummaryPart = (labelKey: string, value: string) => {
+    if (value.trim()) {
+      overrideSummaryParts.push(`${t(labelKey)}: ${value}`);
+    }
+  };
+  addSummaryPart('sandbox.selection.service', effectiveService);
+  addSummaryPart('sandbox.selection.instance', effectiveInstance);
+  addSummaryPart('sandbox.paths.workspacePath', form.workspacePath ?? '');
+  addSummaryPart('sandbox.paths.extraRoots', effectiveRoots);
+  addSummaryPart('sandbox.paths.extraMounts', effectiveMounts);
+  if (config?.enableNginxProxy) {
+    addSummaryPart('sandbox.web.aliases', effectiveAliases);
+  }
+  const advancedSummary =
+    overrideSummaryParts.length > 0
+      ? overrideSummaryParts.join(' · ')
+      : t('sandbox.advanced.defaultsSummary');
+  const showSharedWorkspaceInputs =
+    (form.isParent && form.sandboxOwnership === 'shared') || inheritedSandbox;
   return (
     <TabsContent
       value="sandbox"
@@ -82,99 +136,42 @@ export function SandboxTab({
       <div className="space-y-4">
         {inheritedSandbox && (
           <div className="rounded-md border bg-muted/30 p-3 text-sm">
-            Sandbox lifecycle and workspace mount settings are inherited from{' '}
-            <span className="font-medium">
-              {sandboxOwner?.name ?? inheritedEffectiveSandbox?.ownerProjectId}
-            </span>
-            . Repository-specific settings remain editable.
+            <Trans
+              i18nKey="sandbox.inherited"
+              ns="project-infra"
+              values={{
+                owner:
+                  sandboxOwner?.name ??
+                  inheritedEffectiveSandbox?.ownerProjectId,
+              }}
+              components={{ owner: <span className="font-medium" /> }}
+            />
           </div>
         )}
-        <SettingsSection name="sandbox-selection" title="Sandbox selection">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div className="space-y-2">
-              <label className="text-sm font-medium" htmlFor="settings-sandbox">
-                Default Sandbox
-              </label>
-              <Input
-                id="settings-sandbox"
-                placeholder="carapa-bot"
-                value={
-                  inheritedSandbox
-                    ? (inheritedEffectiveSandbox?.stack ?? '')
-                    : (form.defaultSandbox ?? '')
-                }
-                disabled={inheritedSandbox || !canEditSandboxBinding}
-                onChange={(e) =>
-                  setForm({ ...form, defaultSandbox: e.target.value })
-                }
-              />
-              <p className="text-xs text-muted-foreground">
-                Sandbox stack name (overrides global default)
-              </p>
-            </div>
-            <div className="space-y-2">
-              <label
-                className="text-sm font-medium"
-                htmlFor="settings-sandbox-service"
-              >
-                Sandbox Service
-              </label>
-              <Input
-                id="settings-sandbox-service"
-                placeholder="agent"
-                value={
-                  inheritedSandbox
-                    ? (inheritedEffectiveSandbox?.service ?? '')
-                    : (form.defaultSandboxService ?? '')
-                }
-                disabled={inheritedSandbox || !canEditSandboxBinding}
-                onChange={(e) =>
-                  setForm({
-                    ...form,
-                    defaultSandboxService: e.target.value,
-                  })
-                }
-              />
-              <p className="text-xs text-muted-foreground">
-                Service inside the stack where agents run (default: agent)
-              </p>
-            </div>
-          </div>
-
+        <SettingsSection
+          name="sandbox-selection"
+          title={t('sandbox.sections.selection')}
+        >
           <div className="space-y-2">
-            <label
-              className="text-sm font-medium"
-              htmlFor="settings-sandbox-instance"
-            >
-              Sandbox Instance
+            <label className="text-sm font-medium" htmlFor="settings-sandbox">
+              {t('sandbox.selection.defaultSandbox')}
             </label>
             <Input
-              id="settings-sandbox-instance"
-              placeholder={group_folder || 'project-folder'}
+              id="settings-sandbox"
+              placeholder="carapa-bot"
               value={
                 inheritedSandbox
-                  ? (inheritedEffectiveSandbox?.instance ?? '')
-                  : (form.defaultSandboxInstance ?? '')
+                  ? (inheritedEffectiveSandbox?.stack ?? '')
+                  : (form.defaultSandbox ?? '')
               }
               disabled={inheritedSandbox || !canEditSandboxBinding}
               onChange={(e) =>
-                setForm({
-                  ...form,
-                  defaultSandboxInstance: e.target.value,
-                })
+                setForm({ ...form, defaultSandbox: e.target.value })
               }
             />
             <p className="text-xs text-muted-foreground">
-              {form.sandboxOwnership === 'shared'
-                ? 'Managed instance shared by this parent and its children.'
-                : 'Optional fixed instance. Standalone fixed instances remain externally managed.'}
+              {t('sandbox.selection.defaultSandboxHint')}
             </p>
-            {!canEditSandboxBinding && (
-              <p className="text-xs text-muted-foreground">
-                Only a board admin can change the sandbox stack, service,
-                instance and shared ownership.
-              </p>
-            )}
           </div>
 
           <div className="flex items-center space-x-2 pt-1">
@@ -195,11 +192,10 @@ export function SandboxTab({
                 htmlFor="settings-auto-start-stack"
                 className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70"
               >
-                Auto-start Sandbox Stack
+                {t('sandbox.selection.autoStart')}
               </label>
               <p className="text-xs text-muted-foreground mt-1">
-                Start the sandbox stack when the app launches (disable for
-                on-demand-only projects)
+                {t('sandbox.selection.autoStartHint')}
               </p>
             </div>
           </div>
@@ -208,18 +204,21 @@ export function SandboxTab({
         <SandboxSshSettings
           project={project}
           disabled={inheritedSandbox || sandboxDraftChanged}
+          saveFirst={sandboxDraftChanged}
         />
 
-        <SettingsSection name="paths-mounts" title="Paths & mounts">
-          {((form.isParent && form.sandboxOwnership === 'shared') ||
-            inheritedSandbox) && (
+        {showSharedWorkspaceInputs && (
+          <SettingsSection
+            name="paths-mounts"
+            title={t('sandbox.sections.pathsMounts')}
+          >
             <div className="grid grid-cols-1 gap-4 rounded-md border p-3 sm:grid-cols-2">
               <div className="space-y-2">
                 <label
                   className="text-sm font-medium"
                   htmlFor="settings-shared-host-workspace"
                 >
-                  Host Workspace Location
+                  {t('sandbox.paths.hostWorkspace')}
                 </label>
                 <Input
                   id="settings-shared-host-workspace"
@@ -235,8 +234,8 @@ export function SandboxTab({
                 />
                 <p className="text-xs text-muted-foreground">
                   {inheritedSandbox
-                    ? 'Inherited host directory containing the shared child repositories.'
-                    : 'Host directory containing child repositories.'}
+                    ? t('sandbox.paths.hostWorkspaceHintInherited')
+                    : t('sandbox.paths.hostWorkspaceHint')}
                 </p>
               </div>
               <div className="space-y-2">
@@ -244,7 +243,7 @@ export function SandboxTab({
                   className="text-sm font-medium"
                   htmlFor="settings-shared-container-root"
                 >
-                  Container Workspace Root
+                  {t('sandbox.paths.containerRoot')}
                 </label>
                 <Input
                   id="settings-shared-container-root"
@@ -260,120 +259,21 @@ export function SandboxTab({
                 />
                 <p className="text-xs text-muted-foreground">
                   {inheritedSandbox
-                    ? 'Inherited container root for the shared workspace mount.'
-                    : 'Container path where the host workspace is mounted.'}
+                    ? t('sandbox.paths.containerRootHintInherited')
+                    : t('sandbox.paths.containerRootHint')}
                 </p>
               </div>
             </div>
-          )}
+          </SettingsSection>
+        )}
 
-          <div className="space-y-2">
-            <label
-              className="text-sm font-medium"
-              htmlFor="settings-workspace-path"
-            >
-              Workspace Path
-            </label>
-            <Input
-              id="settings-workspace-path"
-              placeholder={`/workspace/${group_folder || 'project-folder'}`}
-              value={form.workspacePath ?? ''}
-              onChange={(e) =>
-                setForm({
-                  ...form,
-                  workspacePath: e.target.value,
-                })
-              }
-            />
-            <p className="text-xs text-muted-foreground">
-              Primary repo path inside the sandbox container. Absolute paths
-              (e.g. <code>/srv/my-repo</code>) are used as-is; a bare slug (e.g.{' '}
-              <code>my-repo</code>) is mounted under <code>/workspace/</code>.
-              Defaults to the project folder slug.
-            </p>
-          </div>
-
-          <div className="space-y-2">
-            <label
-              className="text-sm font-medium"
-              htmlFor="settings-workspace-roots"
-            >
-              Extra Workspace Roots
-            </label>
-            <Input
-              id="settings-workspace-roots"
-              placeholder="/workspace/shared"
-              value={
-                inheritedSandbox
-                  ? (inheritedEffectiveSandbox?.workspaceRoots
-                      .slice(1)
-                      .join(', ') ?? '')
-                  : workspaceRootsText
-              }
-              disabled={inheritedSandbox || !canEditMounts}
-              onChange={(e) => {
-                const text = e.target.value;
-                setWorkspaceRootsText(text);
-                setForm((f) => ({
-                  ...f,
-                  workspaceRoots: text
-                    .split(',')
-                    .map((s) => s.trim())
-                    .filter(Boolean),
-                }));
-              }}
-            />
-            <p className="text-xs text-muted-foreground">
-              Extra absolute paths the fs tools may read (comma-separated). Must
-              match what's bind-mounted into the sandbox; the primary workspace
-              root is always allowed implicitly.
-              {!canEditMounts && ' Only a board admin can change this.'}
-            </p>
-          </div>
-
-          <div className="space-y-2">
-            <label
-              className="text-sm font-medium"
-              htmlFor="settings-extra-mounts"
-            >
-              Extra Read-only Mounts
-            </label>
-            <Input
-              id="settings-extra-mounts"
-              placeholder="/home/me/reference-docs"
-              value={
-                inheritedSandbox
-                  ? (sandboxOwner?.settings?.extraMounts?.join(', ') ?? '')
-                  : extraMountsText
-              }
-              disabled={inheritedSandbox || !canEditMounts}
-              onChange={(e) => {
-                const text = e.target.value;
-                setExtraMountsText(text);
-                setForm((f) => ({
-                  ...f,
-                  extraMounts: text
-                    .split(',')
-                    .map((s) => s.trim())
-                    .filter(Boolean),
-                }));
-              }}
-            />
-            <p className="text-xs text-muted-foreground">
-              Up to two host folders (comma-separated), available read-only
-              inside the sandbox at <code>/workspace/&lt;folder name&gt;</code>{' '}
-              (a <code>-1</code>/<code>-2</code> suffix is added if the name is
-              already used). CarapaBox only allows folders listed in its mount
-              allowlist; restart the sandbox to apply changes.
-              {!canEditMounts && ' Only a board admin can change this.'}
-            </p>
-          </div>
-        </SettingsSection>
-
-        <SettingsSection name="web-access" title="Web access">
+        <SettingsSection
+          name="web-access"
+          title={t('sandbox.sections.webAccess')}
+        >
           <div className="space-y-2">
             <label className="text-sm font-medium" htmlFor="settings-web-root">
-              Web Root Path
+              {t('sandbox.web.rootPath')}
             </label>
             <Input
               id="settings-web-root"
@@ -389,55 +289,231 @@ export function SandboxTab({
               }
             />
             <p className="text-xs text-muted-foreground">
-              Relative to the sandbox workspace. For a shared PHP workspace, use
-              a path such as child-repo/public. Changing it requires restarting
-              the sandbox.
+              {t('sandbox.web.rootPathHint')}
             </p>
           </div>
-
-          {config?.enableNginxProxy && (
-            <div className="space-y-2">
-              <label
-                className="text-sm font-medium"
-                htmlFor="settings-proxy-hostname-aliases"
-              >
-                Proxy Hostname Aliases
-              </label>
-              <Input
-                id="settings-proxy-hostname-aliases"
-                placeholder="project.example.com, demo.example.com"
-                value={
-                  inheritedSandbox
-                    ? (inheritedEffectiveSandbox?.proxyHostnameAliases.join(
-                        ', ',
-                      ) ?? '')
-                    : proxyHostnameAliasesText
-                }
-                disabled={inheritedSandbox}
-                onChange={(e) => {
-                  const text = e.target.value;
-                  setProxyHostnameAliasesText(text);
-                  setForm({
-                    ...form,
-                    proxyHostnameAliases: text
-                      .split(',')
-                      .map((hostname) => hostname.trim())
-                      .filter(Boolean),
-                  });
-                }}
-              />
-              <p className="text-xs text-muted-foreground">
-                Optional comma-separated public hostnames accepted by the
-                generated nginx route. DNS and Cloudflare Tunnel mappings remain
-                manually managed. Changes apply immediately while the sandbox is
-                running, or on its next start.
-              </p>
-            </div>
-          )}
         </SettingsSection>
 
+        <div
+          data-ui="sandbox-advanced-overrides"
+          className="rounded-md border border-border"
+        >
+          <button
+            type="button"
+            data-ui="sandbox-advanced-toggle"
+            aria-expanded={advancedOpen}
+            aria-controls="sandbox-advanced-overrides-content"
+            onClick={() => setAdvancedToggled(!advancedOpen)}
+            className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {advancedOpen ? (
+              <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
+            ) : (
+              <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+            )}
+            <span className="shrink-0 text-sm font-semibold">
+              {t('sandbox.advanced.title')}
+            </span>
+            <span
+              data-ui="sandbox-advanced-summary"
+              className="min-w-0 flex-1 truncate text-xs text-muted-foreground"
+            >
+              {advancedSummary}
+            </span>
+          </button>
+          {advancedOpen && (
+            <div
+              id="sandbox-advanced-overrides-content"
+              data-ui="sandbox-advanced-overrides-content"
+              className="space-y-4 border-t border-border px-3 py-3"
+            >
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="space-y-2">
+                  <label
+                    className="text-sm font-medium"
+                    htmlFor="settings-sandbox-service"
+                  >
+                    {t('sandbox.selection.service')}
+                  </label>
+                  <Input
+                    id="settings-sandbox-service"
+                    placeholder="agent"
+                    value={effectiveService}
+                    disabled={inheritedSandbox || !canEditSandboxBinding}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        defaultSandboxService: e.target.value,
+                      })
+                    }
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    {t('sandbox.selection.serviceHint')}
+                  </p>
+                </div>
+                <div className="space-y-2">
+                  <label
+                    className="text-sm font-medium"
+                    htmlFor="settings-sandbox-instance"
+                  >
+                    {t('sandbox.selection.instance')}
+                  </label>
+                  <Input
+                    id="settings-sandbox-instance"
+                    placeholder={group_folder || 'project-folder'}
+                    value={effectiveInstance}
+                    disabled={inheritedSandbox || !canEditSandboxBinding}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        defaultSandboxInstance: e.target.value,
+                      })
+                    }
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    {form.sandboxOwnership === 'shared'
+                      ? t('sandbox.selection.instanceHintShared')
+                      : t('sandbox.selection.instanceHintFixed')}
+                  </p>
+                  {!canEditSandboxBinding && (
+                    <p className="text-xs text-muted-foreground">
+                      {t('sandbox.selection.adminOnly')}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <label
+                  className="text-sm font-medium"
+                  htmlFor="settings-workspace-path"
+                >
+                  {t('sandbox.paths.workspacePath')}
+                </label>
+                <Input
+                  id="settings-workspace-path"
+                  placeholder={`/workspace/${group_folder || 'project-folder'}`}
+                  value={form.workspacePath ?? ''}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      workspacePath: e.target.value,
+                    })
+                  }
+                />
+                <p className="text-xs text-muted-foreground">
+                  <Trans
+                    i18nKey="sandbox.paths.workspacePathHint"
+                    ns="project-infra"
+                    components={{ code: <code /> }}
+                  />
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                <label
+                  className="text-sm font-medium"
+                  htmlFor="settings-workspace-roots"
+                >
+                  {t('sandbox.paths.extraRoots')}
+                </label>
+                <Input
+                  id="settings-workspace-roots"
+                  placeholder="/workspace/shared"
+                  value={effectiveRoots}
+                  disabled={inheritedSandbox || !canEditMounts}
+                  onChange={(e) => {
+                    const text = e.target.value;
+                    setWorkspaceRootsText(text);
+                    setForm((f) => ({
+                      ...f,
+                      workspaceRoots: text
+                        .split(',')
+                        .map((s) => s.trim())
+                        .filter(Boolean),
+                    }));
+                  }}
+                />
+                <p className="text-xs text-muted-foreground">
+                  {t('sandbox.paths.extraRootsHint')}
+                  {!canEditMounts && ` ${t('sandbox.adminOnlyChange')}`}
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                <label
+                  className="text-sm font-medium"
+                  htmlFor="settings-extra-mounts"
+                >
+                  {t('sandbox.paths.extraMounts')}
+                </label>
+                <Input
+                  id="settings-extra-mounts"
+                  placeholder="/home/me/reference-docs"
+                  value={effectiveMounts}
+                  disabled={inheritedSandbox || !canEditMounts}
+                  onChange={(e) => {
+                    const text = e.target.value;
+                    setExtraMountsText(text);
+                    setForm((f) => ({
+                      ...f,
+                      extraMounts: text
+                        .split(',')
+                        .map((s) => s.trim())
+                        .filter(Boolean),
+                    }));
+                  }}
+                />
+                <p className="text-xs text-muted-foreground">
+                  <Trans
+                    i18nKey="sandbox.paths.extraMountsHint"
+                    ns="project-infra"
+                    values={{ folderPath: '/workspace/<folder name>' }}
+                    components={{ code: <code /> }}
+                  />
+                  {!canEditMounts && ` ${t('sandbox.adminOnlyChange')}`}
+                </p>
+              </div>
+
+              {config?.enableNginxProxy && (
+                <div className="space-y-2">
+                  <label
+                    className="text-sm font-medium"
+                    htmlFor="settings-proxy-hostname-aliases"
+                  >
+                    {t('sandbox.web.aliases')}
+                  </label>
+                  <Input
+                    id="settings-proxy-hostname-aliases"
+                    placeholder="project.example.com, demo.example.com"
+                    value={effectiveAliases}
+                    disabled={inheritedSandbox}
+                    onChange={(e) => {
+                      const text = e.target.value;
+                      setProxyHostnameAliasesText(text);
+                      setForm({
+                        ...form,
+                        proxyHostnameAliases: text
+                          .split(',')
+                          .map((hostname) => hostname.trim())
+                          .filter(Boolean),
+                      });
+                    }}
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    {t('sandbox.web.aliasesHint')}
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
         {form.isParent && (
-          <SettingsSection name="child-projects" title="Child projects">
+          <SettingsSection
+            name="child-projects"
+            title={t('sandbox.sections.childProjects')}
+          >
             {form.isParent && (
               <div className="flex items-start space-x-2 rounded-md border p-3">
                 <Checkbox
@@ -456,11 +532,10 @@ export function SandboxTab({
                     htmlFor="settings-shared-sandbox-owner"
                     className="text-sm font-medium"
                   >
-                    Own a shared sandbox for child projects
+                    {t('sandbox.children.ownShared')}
                   </label>
                   <p className="text-xs text-muted-foreground mt-1">
-                    Children inherit this stack, instance, service, lifecycle
-                    policy, and workspace mount.
+                    {t('sandbox.children.ownSharedHint')}
                   </p>
                 </div>
               </div>
@@ -470,12 +545,10 @@ export function SandboxTab({
               <div className="space-y-3 rounded-md border p-3">
                 <div>
                   <h3 className="text-sm font-semibold">
-                    Child repository discovery
+                    {t('sandbox.children.discoveryTitle')}
                   </h3>
                   <p className="text-xs text-muted-foreground">
-                    Scan the configured shared workspace and add repositories
-                    that are not registered as children. Discovery never removes
-                    or detaches projects and does not follow symlinks.
+                    {t('sandbox.children.discoveryHint')}
                   </p>
                 </div>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-[8rem_1fr]">
@@ -484,7 +557,7 @@ export function SandboxTab({
                       className="text-sm font-medium"
                       htmlFor="settings-discovery-depth"
                     >
-                      Max depth
+                      {t('sandbox.children.maxDepth')}
                     </label>
                     <Input
                       id="settings-discovery-depth"
@@ -507,7 +580,7 @@ export function SandboxTab({
                       className="text-sm font-medium"
                       htmlFor="settings-discovery-exclusions"
                     >
-                      Excluded directory names
+                      {t('sandbox.children.excluded')}
                     </label>
                     <Input
                       id="settings-discovery-exclusions"
@@ -531,7 +604,7 @@ export function SandboxTab({
                   ) : (
                     <RefreshCw className="mr-2 h-4 w-4" />
                   )}
-                  Discover now
+                  {t('sandbox.children.discover')}
                 </Button>
                 {!discoveryAvailability.enabled &&
                   discoveryAvailability.reason && (
@@ -556,7 +629,9 @@ export function SandboxTab({
                       (category) =>
                         discoveryReport[category].length > 0 && (
                           <div key={category}>
-                            <p className="font-medium capitalize">{category}</p>
+                            <p className="font-medium capitalize">
+                              {t(`sandbox.children.categories.${category}`)}
+                            </p>
                             <ul className="list-disc space-y-1 pl-5 text-muted-foreground">
                               {discoveryReport[category].map((entry, index) => (
                                 <li key={`${entry.relativePath}-${index}`}>

@@ -4,7 +4,7 @@ import { logger } from '../../logger.js';
 import { resolveEffectiveSandbox } from '../../sandbox/effective-settings.js';
 import { getGroupByFolder, registeredGroups } from '../../state-manager.js';
 import type { RegisteredGroup } from '../../types.js';
-import { broadcast } from '../objectives/ws-events.js';
+import { broadcast } from '../../ws-events.js';
 import { notifyUserSystem } from '../tools/push-tools.js';
 import {
   createImportedIssueTask,
@@ -28,6 +28,14 @@ const authFailures = new Map<
   string,
   { consecutiveAuthFailures: number; nextAttemptAt: number }
 >();
+
+/** Wait after the n-th consecutive 401/403: 1 h, doubling, at most 6 h. */
+export function authBackoffMs(consecutiveAuthFailures: number): number {
+  return Math.min(
+    AUTH_BACKOFF_BASE_MS * 2 ** Math.min(consecutiveAuthFailures - 1, 3),
+    AUTH_BACKOFF_MAX_MS,
+  );
+}
 
 type IssueProvider = ExternalIssueIdentity['provider'];
 const providerNames: Record<IssueProvider, string> = {
@@ -194,12 +202,14 @@ function repositoryUrl(group: RegisteredGroup): string {
   return value;
 }
 
-async function callIssueTool(
+/** Call a CarapaBox issue tool for the group's repository; returns stdout. */
+export async function callIssueBoxTool(
   group: RegisteredGroup,
+  tool: 'sandbox_issues' | 'sandbox_code_host',
   input: Record<string, unknown>,
-): Promise<unknown> {
+): Promise<string> {
   const sandbox = resolveEffectiveSandbox(group);
-  const result = await getSandboxClient().callTool('sandbox_issues', {
+  const result = await getSandboxClient().callTool(tool, {
     name: sandbox.stack,
     instance: sandbox.instance,
     // CarapaBox uses the GitLab or GitHub account its relay serves to this
@@ -211,8 +221,16 @@ async function callIssueTool(
   if (result.isError) {
     throw new Error(result.stdout || 'CarapaBox issue request failed');
   }
+  return result.stdout;
+}
+
+async function callIssueTool(
+  group: RegisteredGroup,
+  input: Record<string, unknown>,
+): Promise<unknown> {
+  const stdout = await callIssueBoxTool(group, 'sandbox_issues', input);
   try {
-    return JSON.parse(result.stdout);
+    return JSON.parse(stdout);
   } catch {
     throw new Error('CarapaBox returned invalid JSON for issues');
   }
@@ -466,13 +484,9 @@ async function runIssueImportPoll(
       if (/API error \(HTTP (401|403)\)/.test(message)) {
         const consecutiveAuthFailures =
           (previous?.consecutiveAuthFailures ?? 0) + 1;
-        const delay = Math.min(
-          AUTH_BACKOFF_BASE_MS * 2 ** Math.min(consecutiveAuthFailures - 1, 3),
-          AUTH_BACKOFF_MAX_MS,
-        );
         authFailures.set(group.folder, {
           consecutiveAuthFailures,
-          nextAttemptAt: Date.now() + delay,
+          nextAttemptAt: Date.now() + authBackoffMs(consecutiveAuthFailures),
         });
         if (!previous && group.user_id) {
           void notifyUserSystem(group.user_id, group.folder, {
@@ -489,15 +503,17 @@ async function runIssueImportPoll(
   }
 }
 
-export function startIssueImportPoller(
-  intervalMs = ISSUE_IMPORT_POLL_INTERVAL_MS,
+/** Run `run` now and then every `intervalMs`, never two at once. Returns the stop function. */
+export function startPollLoop(
+  run: () => Promise<void>,
+  intervalMs: number,
 ): () => void {
   let running = false;
   const tick = async () => {
     if (running) return;
     running = true;
     try {
-      await runIssueImportPoll();
+      await run();
     } finally {
       running = false;
     }
@@ -506,4 +522,10 @@ export function startIssueImportPoller(
   const timer = setInterval(() => void tick(), intervalMs);
   timer.unref?.();
   return () => clearInterval(timer);
+}
+
+export function startIssueImportPoller(
+  intervalMs = ISSUE_IMPORT_POLL_INTERVAL_MS,
+): () => void {
+  return startPollLoop(() => runIssueImportPoll(), intervalMs);
 }

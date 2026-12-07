@@ -1,0 +1,219 @@
+{
+  "loadingTasks": "Loading tasks...",
+  "loadTasksError": "Could not load tasks",
+  "connectionError": "Failed to fetch",
+  "unknownError": "Unknown error",
+  "search": {
+    "placeholder": "Search tasks...",
+    "clear": "Clear search"
+  },
+  "filters": {
+    "toggleTitle": "Filter by owner, triggerer, or objective",
+    "label": "Filters",
+    "active": "Filters (active)",
+    "owner": "Owner",
+    "allOwners": "All owners",
+    "triggeredBy": "Triggered by",
+    "allTriggerers": "All triggerers",
+    "objective": "Objective",
+    "allObjectives": "All objectives"
+  },
+  "actions": {
+    "more": "More board actions",
+    "moreWithArchived": "More board actions (archived tasks shown)",
+    "replayHistory": "Replay board history",
+    "showArchived": "Show Archived",
+    "cleanBoard": "Clean Board"
+  },
+  "sections": {
+    "automations_one": "Automations ({{count}})",
+    "automations_other": "Automations ({{count}})",
+    "archived_one": "Archived ({{count}})",
+    "archived_other": "Archived ({{count}})",
+    "scheduledTasks_one": "Scheduled Tasks ({{count}})",
+    "scheduledTasks_other": "Scheduled Tasks ({{count}})",
+    "objectives_one": "Objectives ({{count}})",
+    "objectives_other": "Objectives ({{count}})",
+    "objectivesLoadError": "Couldn't load objectives"
+  },
+  "cleanBoard": {
+    "noneFound": "No non-archived completed tasks found.",
+    "confirmTitle": "Clean board?",
+    "confirmMessage_one": "{{count}} completed task will be archived. You can bring them back with Show Archived.",
+    "confirmMessage_other": "{{count}} completed tasks will be archived. You can bring them back with Show Archived."
+  },
+  "bulk": {
+    "selected_one": "{{count}} selected",
+    "selected_other": "{{count}} selected",
+    "execute": "Execute",
+    "stop": "Stop",
+    "archive": "Archive",
+    "restore": "Restore",
+    "moveTo": "Move to…",
+    "clear": "Clear",
+    "startOver": {
+      "label": "Start over",
+      "firstActiveStage": "the first active stage",
+      "skipNote_one": " {{count}} selected card is not in a queue stage and will be skipped.",
+      "skipNote_other": " {{count}} selected cards are not in a queue stage and will be skipped.",
+      "confirmTitle_one": "Start over {{count}} card?",
+      "confirmTitle_other": "Start over {{count}} cards?",
+      "confirmMessage": "Each card's worktree, branch and chat history will be discarded, and the cards move to {{stage}}.{{skipNote}}"
+    },
+    "delete": {
+      "stopNote_one": " {{count}} running task will be stopped first.",
+      "stopNote_other": " {{count}} running tasks will be stopped first.",
+      "confirmTitle_one": "Delete {{count}} selected item?",
+      "confirmTitle_other": "Delete {{count}} selected items?",
+      "confirmMessage": "This cannot be undone.{{stopNote}}"
+    },
+    "announce": {
+      "move_one": "Requested move of {{count}} task to {{stage}}",
+      "move_other": "Requested move of {{count}} tasks to {{stage}}",
+      "start_one": "Requested start of {{count}} task",
+      "start_other": "Requested start of {{count}} tasks",
+      "stop_one": "Requested stop of {{count}} task",
+      "stop_other": "Requested stop of {{count}} tasks",
+      "startOver_one": "Requested start over of {{count}} task",
+      "startOver_other": "Requested start over of {{count}} tasks",
+      "delete_one": "Requested delete of {{count}} task",
+      "delete_other": "Requested delete of {{count}} tasks",
+      "archive_one": "Requested archive of {{count}} task",
+      "archive_other": "Requested archive of {{count}} tasks",
+      "restore_one": "Requested restore of {{count}} task",
+      "restore_other": "Requested restore of {{count}} tasks"
+    }
+  },
+  "dnd": {
+    "instructions": "To pick up a draggable item, press the space bar. While dragging, use the arrow keys to move the item. Press space again to drop the item in its new position, or press escape to cancel.",
+    "task": "task",
+    "taskNamed": "task \"{{title}}\"",
+    "pickedUp": "Picked up {{task}}.",
+    "pickedUpFrom": "Picked up {{task}} from stage {{stage}}.",
+    "overStage": "{{task}} is over stage {{stage}}.",
+    "notOverStage": "{{task}} is not over a stage.",
+    "droppedNoChange": "{{task}} was dropped. No change.",
+    "droppedInStage": "{{task}} dropped in stage {{stage}}.",
+    "movedToStage": "{{task}} moved to stage {{stage}}.",
+    "cancelled": "Drag cancelled. {{task}} returned.",
+    "cancelledToStage": "Drag cancelled. {{task}} returned to stage {{stage}}."
+  },
+  "column": {
+    "expand": "Expand {{title}}",
+    "collapse": "Collapse {{title}}",
+    "selectAll": "Select all in {{title}}",
+    "empty": "No tasks",
+    "emptySearch": "No results for \"{{query}}\"",
+    "emptyObjective": "No tasks in {{objective}}",
+    "emptySearchInObjective": "No results for \"{{query}}\" in {{objective}}"
+  },
+  "pipelineNotice": {
+    "setupPrompt": "Use the project-setup skill to set up this project",
+    "body": "Cards on this board are run by one agent, and nothing checks the result. If this project needs it, you can add Testing and Review stages, a verification command and prompts that fit it, also for projects that are not about code. In the project chat, ask: <code>{{prompt}}</code>, or edit the stages in Project Settings.",
+    "copyPrompt": "Copy prompt",
+    "copied": "Copied",
+    "openSettings": "Open Project Settings",
+    "dismiss": "Dismiss"
+  },
+  "card": {
+    "sortableRole": "sortable",
+    "owner": "Owner: {{username}}",
+    "taskId": "Task ID: {{id}}",
+    "createdByAgent": "Created by agent",
+    "createdByCronjob": "Created by cronjob",
+    "cannotExecuteBlocked": "Cannot execute. Blocked by: {{titles}}",
+    "unmergedBranch": "Unmerged branch: {{branch}}",
+    "totalCost": "Total measured task cost",
+    "totalExecutionTime": "Total execution time across all runs",
+    "runs_one": "{{count}} run",
+    "runs_other": "{{count}} runs",
+    "executionRuns_one": "{{count}} execution run",
+    "executionRuns_other": "{{count}} execution runs",
+    "ranAt": "ran {{time}}",
+    "latestRunTooltip": "Latest run completed {{completedAt}} · task created {{createdAt}}",
+    "createdAtTooltip": "Task created {{createdAt}}",
+    "objective": {
+      "heldTooltip": "{{label}} ({{status}}) — its work will not start automatically",
+      "aria": "Objective: {{label}}",
+      "ariaHeld": "Objective: {{label}}, {{status}}"
+    },
+    "status": {
+      "running": "Running",
+      "preparingWorktree": "Preparing worktree",
+      "preparingWorktreeShort": "Preparing worktree…",
+      "waitingToStart": "Waiting to start",
+      "mergingBranch": "Merging task branch",
+      "merging": "Merging…"
+    },
+    "badges": {
+      "archived": "Archived",
+      "blockedBy": "Blocked by: {{titles}}",
+      "blockedCount_one": "Blocked by {{count}} tasks",
+      "blockedCount_other": "Blocked by {{count}} tasks",
+      "skipStagesTitle": "Auto-advance skips: {{stages}}",
+      "skipStages": "skip: {{stages}}",
+      "stalled": "Stalled",
+      "stalledTimeout": "Killed by idle timeout (no agent output)"
+    },
+    "review": {
+      "openForTask": "Open latest review for {{title}}",
+      "openTranscript": "Open latest review transcript"
+    },
+    "actions": {
+      "selectTask": "Select {{title}}",
+      "copyId": "Copy task ID",
+      "mergeParked": "Merge into default branch",
+      "stop": "Stop task",
+      "runManually": "Run task manually",
+      "blockedTooltip": "Blocked by unmet dependencies",
+      "retry": "Retry task",
+      "archive": "Archive task",
+      "restore": "Restore task"
+    }
+  },
+  "addDialog": {
+    "title": "Add Task",
+    "description": "Create a new task for this project.",
+    "loadingRuntimes": "Loading runtimes…",
+    "loadRuntimesError": "Couldn't load runtimes.",
+    "loadObjectivesError": "Couldn't load objectives.",
+    "objectiveNone": "None",
+    "attachFiles": "Attach files",
+    "create": "Create",
+    "createAndExecute": "Create & Execute",
+    "runtime": {
+      "label": "Runtime",
+      "default": "Default runtime",
+      "model": "Model",
+      "reasoning": "Reasoning",
+      "inheritReasoning": "Inherit reasoning",
+      "preset": "Preset",
+      "unavailableSuffix": " (unavailable)"
+    },
+    "fields": {
+      "title": "Title",
+      "titlePlaceholder": "Task title",
+      "description": "Description",
+      "descriptionPlaceholder": "Describe what the agent should do… (paste screenshots with Ctrl+V or use the paperclip)",
+      "objective": "Objective (optional)",
+      "dependsOn": "Depends on (optional)",
+      "executeStage": "Execute in stage",
+      "priority": "Priority"
+    },
+    "priority": {
+      "next": "Next in line",
+      "top": "Top priority"
+    },
+    "dependencies": {
+      "select": "Select dependency…",
+      "addAnother": "Add another dependency…",
+      "projectTasks": "Project Tasks",
+      "showingCurrent": "Showing only current tasks",
+      "showingAll": "Showing all tasks",
+      "clearAll": "Clear all",
+      "noMatches": "No tasks found matching \"{{query}}\"",
+      "tryDisablingFilter": "Try disabling \"Current Only\" filter",
+      "remove": "Remove dependency {{title}}"
+    }
+  }
+}

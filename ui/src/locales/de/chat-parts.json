@@ -1,0 +1,353 @@
+{
+  "aiUsers": {
+    "pauseNamed": "{{name}} pausieren",
+    "resumeNamed": "{{name}} fortsetzen",
+    "removeNamed": "{{name}} entfernen",
+    "continueAutomatically": "Automatisch fortfahren",
+    "starting": "Wird gestartet…",
+    "startNextRound": "Nächste Runde starten",
+    "mainParticipant": "Hauptteilnehmer",
+    "projectDefault": "Projektstandard",
+    "noPersona": "Keine Persona",
+    "invite": "Einladen",
+    "noInviteDefaults": "Keine Projekt-Einladungsvorgaben verwenden",
+    "teamAvailable_one": "{{count}} verfügbar",
+    "teamAvailable_other": "{{count}} verfügbar",
+    "teamAllInvited": "Alle Mitglieder sind bereits eingeladen",
+    "pause": "Pausieren",
+    "resume": "Fortsetzen",
+    "remove": "Entfernen",
+    "none": "Keine KI-Nutzer eingerichtet"
+  },
+  "bubble": {
+    "attachment": {
+      "openFailed": "Datei konnte nicht geöffnet werden",
+      "loadFailed": "{{type}} konnte nicht geladen werden.",
+      "type": {
+        "image": "Das Bild",
+        "audio": "Das Audio",
+        "video": "Das Video",
+        "document": "Das Dokument"
+      },
+      "image": "Bild",
+      "openImage": "Bild öffnen",
+      "viewOriginal": "Original ansehen",
+      "pauseAudio": "Audio pausieren",
+      "playAudio": "Audio abspielen",
+      "audioProgress": "Audiofortschritt",
+      "document": "Dokument"
+    },
+    "telemetry": {
+      "context": "Kontext: {{used}} / {{size}}k ({{percent}}%)",
+      "total": "Gesamt: ↑{{input}} ↓{{output}}"
+    },
+    "sentWhatsApp": "Über WhatsApp gesendet",
+    "sentAndroid": "Aus der Android-App gesendet",
+    "sentIos": "Aus der iOS-App gesendet",
+    "requestFailed": "Anfrage fehlgeschlagen ({{status}})",
+    "earlierOutputFailedWithReason": "Frühere Ausgabe konnte nicht geladen werden: {{reason}}",
+    "earlierOutputFailed": "Frühere Ausgabe konnte nicht geladen werden",
+    "loadingEarlierOutput": "Frühere Ausgabe wird geladen…",
+    "loadEarlierOutput": "Frühere Ausgabe laden",
+    "copyTitle": "In die Zwischenablage kopieren",
+    "copyLabel": "Nachricht kopieren",
+    "stop": "Stopp",
+    "replayNarration": "Live-Ansage erneut abspielen",
+    "playLabel": "Nachricht vorlesen",
+    "playTitle": "Abspielen (Text-to-Speech)",
+    "forkTitle": "Ab hier verzweigen",
+    "forkLabel": "Unterhaltung ab dieser Nachricht verzweigen",
+    "saveToKbTitle": "In Wissensdatenbank speichern",
+    "saveToKbLabel": "Nachricht in Wissensdatenbank speichern",
+    "inspect": "Prompt und Transkript prüfen",
+    "inspection": {
+      "title": "Prüfung des Persona-Durchgangs",
+      "description": "Der exakt erfasste Prompt, die Übergabe-Metadaten und das Transkript des Anbieters für diesen Durchgang.",
+      "loading": "Details des Durchgangs werden geladen…",
+      "loadFailed": "Details des Durchgangs konnten nicht geladen werden.",
+      "handoff": "Übergabe",
+      "systemPrompt": "System-Prompt",
+      "turnPrompt": "Prompt des Durchgangs",
+      "history": "Dem Modell übergebener Unterhaltungsverlauf",
+      "transcript": "Transkript des Laufs (V1-Ereignisse)",
+      "noTranscript": "Es wurde kein Anbieter-Transkript ausgegeben."
+    },
+    "actions": "Nachrichtenaktionen",
+    "links": "Links der Nachricht",
+    "avatar": "Avatar von {{name}}",
+    "agent": "Agent",
+    "speakingTitle": "Spricht…",
+    "streamingTitle": "Wird gestreamt…",
+    "speaking": "Spricht",
+    "streaming": "Wird gestreamt",
+    "preparingMemory": "Gedächtnis wird vorbereitet…",
+    "thinking": "Denkt nach…",
+    "waitingToSpeak": "Wartet aufs Sprechen…",
+    "preparingVoice": "Stimme wird vorbereitet…",
+    "note": "Notiz",
+    "you": "Du"
+  },
+  "htmlEditorHelp": {
+    "button": "Editor-Hilfe",
+    "title": "Hilfe zum HTML-Editor",
+    "description": "Tasten und Gesten des Visual-Editors und was Source und Visual gemeinsam haben."
+  },
+  "liveMode": {
+    "autoDetected": "automatisch erkannte Sprache",
+    "listeningIn": "Hört zu auf {{language}} · {{engine}}",
+    "engine": {
+      "server": "CarapaBoard-Transkription",
+      "whisper": "Whisper auf diesem Gerät",
+      "system": "Android-Spracherkennung"
+    },
+    "echoGuard": "Antwort wird abgespielt: Nur deutlich lautere Sprache wird erkannt",
+    "stopLabel": "Live-Modus beenden",
+    "startLabel": "Live-Modus starten",
+    "stop": "Stopp",
+    "stopSuffix": " Live-Modus",
+    "title": "Live-Modus",
+    "policy": "Sprachausgabe-Richtlinie des Live-Modus",
+    "personaPolicy": "Persona · vollständige Antworten",
+    "workPolicy": "Arbeit · kurze Ansagen",
+    "startsWithFirst": "Startet mit der ersten Nachricht",
+    "otherDevice": "Live-Modus auf einem anderen Gerät aktiv",
+    "listeningTitle": "{{description}} · für diese Unterhaltung ändern",
+    "listeningAria": "{{description}}. Sprache für diese Unterhaltung",
+    "muteMicLabel": "Mikrofon des Live-Modus stummschalten",
+    "unmuteMicLabel": "Mikrofon des Live-Modus einschalten",
+    "muteMic": "Mikrofon stummschalten",
+    "unmuteMic": "Mikrofon einschalten",
+    "unmuteSpeechLabel": "Sprachausgabe des Live-Modus einschalten",
+    "muteSpeechLabel": "Sprachausgabe des Live-Modus stummschalten",
+    "unmuteSpeech": "Sprachausgabe einschalten",
+    "muteSpeech": "Sprachausgabe stummschalten",
+    "announceOff": "Ansagen für abgeschlossene Hintergrundaufgaben deaktivieren",
+    "announceOn": "Abschluss im Hintergrund ansagen",
+    "enableAudioTitle": "Diesem Gerät erlauben, die Sprachausgabe des Live-Modus abzuspielen",
+    "enableAudio": "Audio aktivieren",
+    "audioState": "Status des Live-Audios",
+    "audioSummary": "Mikrofon {{mic}}{{echo}}. Sprachausgabe {{speech}}.",
+    "echoNote": " ({{hint}})",
+    "off": "aus",
+    "speechError": "Fehler: {{error}}",
+    "voiceStatus": {
+      "idle": "inaktiv",
+      "initializing": "wird initialisiert",
+      "ready": "bereit",
+      "hearing": "hört",
+      "transcribing": "transkribiert",
+      "no-speech": "keine Sprache",
+      "empty": "leer",
+      "unavailable": "nicht verfügbar",
+      "reconnecting": "verbindet neu",
+      "error": "Fehler"
+    },
+    "speechStatus": {
+      "idle": "inaktiv",
+      "synthesizing": "wird erzeugt",
+      "speaking": "spricht"
+    }
+  },
+  "markdown": {
+    "imageUnavailableAlt": "Bild nicht verfügbar: {{alt}}",
+    "imageUnavailable": "Bild nicht verfügbar",
+    "plan": {
+      "openArtifact": "Artefakt im rechten Bereich öffnen",
+      "startImplementing": "Umsetzung starten",
+      "sentToKanban": "An Kanban gesendet",
+      "sendToKanban": "An Kanban senden"
+    },
+    "question": {
+      "noPreview": "Keine Vorschau für diese Option.",
+      "customPlaceholder": "Eigene Antwort eingeben…",
+      "sendCustom": "Eigene Antwort senden",
+      "submit": "Absenden"
+    },
+    "tool": {
+      "expandResult": "Werkzeugergebnis aufklappen",
+      "collapseResult": "Werkzeugergebnis zuklappen",
+      "expandFailedResult": "Fehlgeschlagenes Werkzeugergebnis aufklappen",
+      "collapseFailedResult": "Fehlgeschlagenes Werkzeugergebnis zuklappen",
+      "showLess": "Weniger anzeigen",
+      "showMore": "Mehr Ausgabe anzeigen",
+      "calls_one": "{{formatted}} Werkzeugaufruf",
+      "calls_other": "{{formatted}} Werkzeugaufrufe",
+      "failedCount_one": "{{formatted}} fehlgeschlagen",
+      "failedCount_other": "{{formatted}} fehlgeschlagen",
+      "failedSuffix": ", {{failed}}",
+      "expandGroup": "{{calls}} aufklappen{{failed}}",
+      "collapseGroup": "{{calls}} zuklappen{{failed}}",
+      "collapseReasoning": "Denkprozess zuklappen",
+      "expandReasoning": "Denkprozess aufklappen",
+      "toolResult": "Werkzeugergebnis",
+      "error": "Fehler",
+      "tool": "Werkzeug",
+      "status": {
+        "failed": "Fehlgeschlagen",
+        "completed": "Abgeschlossen",
+        "running": "Läuft",
+        "requested": "Angefordert"
+      },
+      "collapseActivity": "Werkzeugaktivität {{label}} zuklappen",
+      "expandActivity": "Werkzeugaktivität {{label}} aufklappen",
+      "collapseResultShort": "Ergebnis zuklappen",
+      "expandResultShort": "Ergebnis aufklappen"
+    },
+    "copyCode": "Code kopieren",
+    "mermaidFailed": "Mermaid-Diagramm konnte nicht dargestellt werden",
+    "frontmatter": {
+      "key": "Schlüssel",
+      "value": "Wert"
+    }
+  },
+  "meetingRecording": {
+    "recording": "Aufnahme läuft… {{duration}}",
+    "stop": "Stopp",
+    "transcribing": "wird transkribiert…",
+    "awaiting": "Warte auf Transkript…",
+    "noTranscript": "Kein Transkript aufgezeichnet.",
+    "language": "Sprache: {{language}}",
+    "resume": "Fortsetzen",
+    "summarize": "Zusammenfassen",
+    "actionItems": "Aufgabenpunkte",
+    "askAgent": "Agent fragen…",
+    "dismiss": "Schließen",
+    "openTranscript": "Transkriptdatei öffnen",
+    "openRecordingN": "Aufnahme {{number}} öffnen",
+    "openRecording": "Aufnahme öffnen"
+  },
+  "runtimePicker": {
+    "reasoningLevel": {
+      "off": "Aus",
+      "none": "Keine",
+      "minimal": "Minimal",
+      "low": "Niedrig",
+      "medium": "Mittel",
+      "high": "Hoch",
+      "xhigh": "Sehr hoch",
+      "max": "Maximal"
+    },
+    "runtime": "Laufzeitumgebung",
+    "defaultRuntime": "Standard-Laufzeitumgebung",
+    "model": "Modell",
+    "reasoning": "Denktiefe",
+    "inheritReasoning": "Denktiefe übernehmen",
+    "preset": "Vorlage",
+    "unavailableSuffix": " (nicht verfügbar)",
+    "harness": "Agent-Programm",
+    "unavailable": "nicht verfügbar",
+    "providerMissing": "Anbieter nicht verbunden: {{provider}}",
+    "cannotRun": "nicht lauffähig",
+    "cacheTitle": "Nur Claude. Hält die zwischengespeicherte Unterhaltung 1 Stunde statt 5 Minuten, sodass Antworten nach einer längeren Pause schnell und günstig bleiben. Jeder Cache-Schreibvorgang kostet mehr (2× statt 1,25× des Eingabepreises).",
+    "cache1h": "1-Stunden-Cache",
+    "cache5m": "5-Minuten-Cache",
+    "appliesNext": "Gilt ab der nächsten Nachricht.",
+    "presets": "Vorlagen"
+  },
+  "scheduledTasks": {
+    "open": "Geplante Aufgabe öffnen: {{prompt}}",
+    "running": "Läuft",
+    "status": {
+      "active": "aktiv",
+      "paused": "pausiert",
+      "completed": "abgeschlossen"
+    },
+    "resume": "Geplante Aufgabe fortsetzen",
+    "pause": "Geplante Aufgabe pausieren",
+    "delete": "Geplante Aufgabe löschen",
+    "deleteBody": "Das lässt sich nicht rückgängig machen.",
+    "deleteTitle": "Diese geplante Aufgabe löschen?",
+    "title": "Geplante Aufgaben",
+    "empty": "Keine geplanten Aufgaben."
+  },
+  "forkDivider": {
+    "forked": "Verzweigt",
+    "from": "von"
+  },
+  "conversationListEmpty": {
+    "loadFailed": "Unterhaltungen konnten nicht geladen werden.",
+    "empty": "Noch keine Unterhaltungen."
+  },
+  "jumpToLatest": {
+    "label": "Zur neuesten Nachricht springen",
+    "button": "Zur neuesten"
+  },
+  "promptRail": {
+    "label": "Prompt-Navigator",
+    "loading": "Nachricht wird geladen…",
+    "bookmark": "Diesen Prompt als Lesezeichen merken",
+    "bookmarkFilter": "Nur Prompts mit Lesezeichen anzeigen",
+    "bookmarkFailed": "Lesezeichen konnte nicht aktualisiert werden",
+    "bookmarkLimit_one": "Höchstens {{count}} Lesezeichen pro Unterhaltung",
+    "bookmarkLimit_other": "Höchstens {{count}} Lesezeichen pro Unterhaltung"
+  },
+  "queuedPrompts": {
+    "summary_one": "{{count}} Prompt in der Warteschlange wird als Nächstes gesendet.",
+    "summary_other": "{{count}} Prompts in der Warteschlange werden als Nächstes gesendet.",
+    "attachments_one": "{{count}} Anhang",
+    "attachments_other": "{{count}} Anhänge",
+    "sendNowTitle": "Diesen Prompt aus der Warteschlange nutzen, um den laufenden Durchgang zu steuern",
+    "sendNow": "Jetzt senden",
+    "editTitle": "Diesen Prompt in der Warteschlange bearbeiten",
+    "delete": "Prompt aus der Warteschlange löschen"
+  },
+  "runtimeCatalog": {
+    "loading": "Laufzeitumgebungen werden geladen…",
+    "loadFailed": "Laufzeitumgebungen konnten nicht geladen werden."
+  },
+  "selectedElement": {
+    "line": "Z. {{line}}",
+    "lines": "Z. {{start}}–{{end}}",
+    "clear": "Ausgewähltes Element entfernen",
+    "saveError": "Die Nachricht wurde nicht gesendet: {{file}} konnte nicht gespeichert werden. Löse das im Dateieditor und sende dann erneut."
+  },
+  "workspaceViewContext": {
+    "clear": "Kontext der Arbeitsbereichsansicht entfernen"
+  },
+  "deleteConversation": {
+    "title": "Unterhaltung löschen?",
+    "description": "„{{title}}“ und ihre Nachrichten werden gelöscht. Das lässt sich nicht rückgängig machen.",
+    "failed": "Unterhaltung konnte nicht gelöscht werden: {{error}}"
+  },
+  "repositorySetup": {
+    "title": "Richte ein Zuhause für deine App ein",
+    "notInitialized": "Dein Code-Ordner ist verbunden, aber Git ist noch nicht initialisiert. Bitte den Agenten, ihn für gespeicherte Versionen und getrennte Arbeitskopien vorzubereiten.",
+    "noRepo": "Dieses Code-Projekt hat keinen verbundenen Ordner für Code und gespeicherte Versionen. Bitte den Agenten, dir bei der Einrichtung zu helfen.",
+    "setUp": "Dieses Projekt einrichten",
+    "chatOnly": "Nur chatten und Dateien speichern?",
+    "openSettings": "Projekteinstellungen öffnen",
+    "turnOff": "und schalte „Code-Projekt“ aus. Ein Code-Repository ist nicht nötig."
+  },
+  "knowledge": {
+    "insertLinkTo": "Link zu {{filename}} einfügen",
+    "insertLink": "Link einfügen",
+    "projectUnavailable": "Das Projekt ist nicht verfügbar",
+    "baseUnavailable": "Die Wissensdatenbank ist nicht verfügbar",
+    "label": "Wissen",
+    "pickerTitle": "Wissensdokument hinzufügen",
+    "pickerDescription": "Durchsuche die mit diesem Projekt geteilten Dokumente. Öffne ein Dokument für die Vorschau oder füge seinen Link ein.",
+    "search": "Wissensdokumente durchsuchen"
+  },
+  "htmlVisual": {
+    "cannotShow": "Diese Datei kann im Visual-Modus nicht angezeigt werden.",
+    "url": "URL",
+    "imageSource": "Bildquelle",
+    "altText": "Alternativtext",
+    "path": "Pfad des ausgewählten Elements",
+    "editLink": "Link bearbeiten",
+    "editImage": "Bild bearbeiten",
+    "deleteElement": "Element löschen",
+    "undo": "Rückgängig",
+    "undoTooltip": "Rückgängig (Strg+Z)",
+    "redo": "Wiederholen",
+    "redoTooltip": "Wiederholen (Strg+Umschalt+Z)",
+    "apply": "Anwenden"
+  },
+  "welcome": {
+    "heading": "Verbinde ein Anbieterkonto, um zu chatten",
+    "connectAccount": "Der Chat braucht ein Anbieterkonto: Melde dich mit einem Abonnement an oder speichere einen API-Schlüssel.",
+    "accountWithoutRuntime": "Ein Anbieterkonto ist verbunden, aber der Runtime-Katalog enthält kein Modell, das es nutzt. Trage eines in board_agents.jsonc ein.",
+    "connectButton": "Anbieterkonto verbinden",
+    "contactAdmin": "Bitte einen Administrator, ein Anbieterkonto zu verbinden."
+  }
+}

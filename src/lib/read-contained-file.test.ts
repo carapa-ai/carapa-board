@@ -60,11 +60,10 @@ describe('readContainedFile', () => {
   it('rejects a FIFO promptly', async () => {
     const fifo = path.join(root, 'pipe.png');
     execFileSync('mkfifo', [fifo]);
-    const started = Date.now();
+    // A regression blocks on the FIFO open and hits the test timeout.
     expect(await codeOf(readContainedFile(root, fifo, 100))).toBe(
       'not_regular_file',
     );
-    expect(Date.now() - started).toBeLessThan(1000);
   });
 
   it('rejects an oversize file without reading it', async () => {

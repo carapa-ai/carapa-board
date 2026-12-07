@@ -3,10 +3,12 @@
 import {
   getRuntimeCatalog,
   getRuntimeLocality,
+  directRuntimeBaseUrl,
   resolveRuntimeSelection,
   type ChatAgentOption,
 } from '../../lib/chat-agents.js';
 import { logger } from '../../logger.js';
+import { openAiErrorBodyFetch } from '../../lib/openai-error-body.js';
 import {
   wrapUntrustedWebContent,
   type WebScreeningDeps,
@@ -51,7 +53,8 @@ async function createOpenAiClient(
   const OpenAI = (await import('openai')).default;
   return new OpenAI({
     apiKey: agent.apiKey || 'sk-no-key-required',
-    baseURL: agent.baseUrl,
+    baseURL: directRuntimeBaseUrl(agent),
+    fetch: openAiErrorBodyFetch(),
   }) as unknown as ImageOcrClient;
 }
 
@@ -71,7 +74,7 @@ export async function transcribeImageText(
   if (
     !agent ||
     agent.image !== true ||
-    !agent.baseUrl ||
+    !directRuntimeBaseUrl(agent) ||
     getRuntimeLocality(agent) !== 'local'
   ) {
     return null;

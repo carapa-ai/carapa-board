@@ -4,7 +4,10 @@
  * Handles three attachment types:
  *   - audio:    transcribed via OpenAI Whisper (or compatible endpoint)
  *               otherwise falls back to a "[Image: filename]" placeholder
- *   - document: text is inlined for plain-text mimetypes; all others become a placeholder
+ *   - document: text is inlined for plain-text mimetypes; all others are converted to
+ *               Markdown by the registered document converter (capped, see
+ *               document-conversion.ts), or become a placeholder when no converter is
+ *               registered or the conversion fails
  *
  * carapa-wa-link contract:
  *   Each RemoteMessage may include an `attachments` array. Every attachment must supply
@@ -13,16 +16,18 @@
  *     GET /api/media/:messageId   → raw binary body
  */
 
-import fs from 'fs';
 import path from 'path';
 import { logger } from '../logger.js';
+import { writeFileAtSync } from './group-fs.js';
+import { openIpcDirSync } from './ipc-fs.js';
 import {
   CARAPA_WA_LINK_TOKEN,
   MCP_WHATSAPP_BASE_URL,
   ENABLE_VIDEO,
 } from '../config.js';
 import type { RemoteMessage } from '../modules/messaging/types.js';
-import { getTranscriber } from '../modules/whisper/index.js';
+import { convertDocumentForChat } from './document-conversion.js';
+import { getTranscriber } from './transcription.js';
 import type { ChatMessageAttachment } from '../modules/chat/types.js';
 
 export interface EnrichOptions {
@@ -99,8 +104,15 @@ async function extractDocumentText(
     return `${label}${text}`;
   }
 
-  // Future: add PDF text extraction here (e.g. pdf-parse) without heavy deps.
-  // For now, emit a clear placeholder so the agent knows a file was attached.
+  const markdown = await convertDocumentForChat({
+    buffer,
+    filename: displayName,
+    mimetype,
+  });
+  if (markdown !== null) return `[Document: ${displayName}]\n${markdown}`;
+
+  // No converter or it failed: emit a clear placeholder so the agent knows a
+  // file was attached.
   return `[Document: ${displayName}${captionNote}]`;
 }
 
@@ -197,14 +209,19 @@ export async function enrichMessageContent(
       // Save media to IPC so the agent container can access the actual file
       if (options?.saveDir && options?.containerPrefix) {
         try {
-          fs.mkdirSync(options.saveDir, { recursive: true });
           const ext = extFromMimetype(attachment.mimetype);
           const safeName = (
             attachment.filename || `${attachment.type}.${ext}`
           ).replace(/[^a-zA-Z0-9._\-]/g, '_');
           const nameToStore = `${Date.now()}-${safeName}`;
           const pathToStore = path.join(options.saveDir, nameToStore);
-          fs.writeFileSync(pathToStore, buffer);
+          const dir = openIpcDirSync(options.saveDir, { create: true });
+          if (!dir) throw new Error('IPC directory unavailable');
+          try {
+            writeFileAtSync(dir, nameToStore, buffer);
+          } finally {
+            dir.closeSync();
+          }
           storedName = nameToStore;
           localPath = pathToStore;
           const containerPath = `${options.containerPrefix}/${storedName}`;

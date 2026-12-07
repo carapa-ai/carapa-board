@@ -33,7 +33,9 @@ import {
   readContainedFile,
   writeContainedFileVerified,
 } from '../lib/read-contained-file.js';
-import { PROMPTS_DIR } from '../config.js';
+import { ENABLE_CHAT, PROMPTS_DIR } from '../config.js';
+import type { RegisteredGroup } from '../types.js';
+import { COMPACT_COMMAND } from '../lib/compact-command.js';
 import {
   GroupFsError,
   openGroupDir,
@@ -311,6 +313,18 @@ export async function canAccessProject(
   return opts.implicit
     ? access !== null
     : explicitLevelAtLeast(access, opts.min);
+}
+
+/**
+ * Whether the project can host a chat conversation the UI can open: chat is
+ * enabled globally and the project's `enabledModes` includes chat (a missing
+ * list defaults to both modes).
+ */
+export function chatModeEnabled(group: RegisteredGroup): boolean {
+  return (
+    ENABLE_CHAT &&
+    (group.settings?.enabledModes ?? ['kanban', 'chat']).includes('chat')
+  );
 }
 
 /**
@@ -918,6 +932,9 @@ async function loadProjectCommands(
       }
     }
 
+    // Board-native commands are intercepted by the board, so they win.
+    mergedMap.set(COMPACT_COMMAND.name, { ...COMPACT_COMMAND });
+
     const data = Array.from(mergedMap.values()).sort((a, b) =>
       a.name.localeCompare(b.name),
     );
@@ -925,12 +942,13 @@ async function loadProjectCommands(
     return data;
   } catch (err) {
     logger.warn({ pid, stack, instance, err }, 'sandbox_commands failed');
+    const data: SlashCommand[] = [{ ...COMPACT_COMMAND }];
     commandsCache.set(pid, {
-      data: [],
+      data,
       timestamp: Date.now(),
       ttl: COMMANDS_CACHE_ERROR_TTL,
     });
-    return [];
+    return data;
   }
 }
 

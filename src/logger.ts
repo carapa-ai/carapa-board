@@ -246,6 +246,73 @@ export function serializeError(error: unknown): Record<string, unknown> {
   };
 }
 
+// logger.ts lives at <repo root>/src/logger.ts; stack frame files are reported
+// relative to that root so log lines stay stable across checkouts and hosts.
+const REPO_ROOT = dirname(import.meta.dir);
+const STACK_FRAME_PATTERN = /^\s*at\s+(?:(.*)\s+\((.+)\)|(.+))$/;
+const STACK_LOCATION_PATTERN = /^(.+):(\d+):(\d+)$/;
+
+function formatStackFile(file: string): string {
+  if (file === 'native' || file.startsWith('node:')) return file;
+  const path = file.startsWith('file://') ? file.slice('file://'.length) : file;
+  return path.startsWith(`${REPO_ROOT}/`)
+    ? path.slice(REPO_ROOT.length + 1)
+    : path;
+}
+
+/**
+ * Parses `error.stack` into at most `max` `functionName file:line:col` frames.
+ * The whole `name: message` header is stripped before parsing (Bun omits the
+ * `": "` when the message is empty), so no part of the error message — even a
+ * multi-line message containing frame-shaped lines — can be parsed as a
+ * frame. Frame files inside the repo are made relative to the repo root;
+ * `native` and `node:*` locations are kept as Bun reports them. A non-Error
+ * value, a missing stack, or a stack whose header does not match the current
+ * name/message (e.g. the message was mutated after the stack was read)
+ * returns [].
+ */
+export function stackLocations(error: unknown, max = 5): string[] {
+  if (!(error instanceof Error) || typeof error.stack !== 'string') return [];
+  const stack = error.stack;
+  const header =
+    error.message === '' ? `${error.name}` : `${error.name}: ${error.message}`;
+  if (!stack.startsWith(header)) return [];
+  const locations: string[] = [];
+  for (const line of stack.slice(header.length).split('\n')) {
+    if (locations.length >= max) break;
+    const frame = STACK_FRAME_PATTERN.exec(line);
+    if (!frame) continue;
+    const name = (frame[1] ?? '').replace(/^async\s+/, '') || '<anonymous>';
+    const location = STACK_LOCATION_PATTERN.exec(frame[2] ?? frame[3] ?? '');
+    if (!location) continue;
+    locations.push(
+      `${name} ${formatStackFile(location[1])}:${location[2]}:${location[3]}`,
+    );
+  }
+  return locations;
+}
+
+/**
+ * Origin + pathname of a failed request when a fetch error exposes its URL
+ * (Bun sets `path`/`url` on fetch failures). The query string and headers are
+ * never included; a `path` that is not an http(s) URL (e.g. a filesystem path)
+ * yields undefined.
+ */
+export function fetchRequestTarget(error: unknown): string | undefined {
+  if (!(error instanceof Error)) return undefined;
+  const exposed = error as Error & { path?: unknown; url?: unknown };
+  const candidate = exposed.path ?? exposed.url;
+  if (typeof candidate !== 'string' || candidate === '') return undefined;
+  let url: URL;
+  try {
+    url = new URL(candidate);
+  } catch {
+    return undefined;
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return undefined;
+  return scrubSecretText(`${url.origin}${url.pathname}`);
+}
+
 /** Recursively redact sensitive fields and bound all provider/user-controlled values. */
 export function sanitizeLogValue(
   value: unknown,
@@ -378,8 +445,11 @@ export function readLogFileOptions(
  * Each record is a single writeSync on an append-mode fd, so records are never
  * lost or interleaved across a rotation (which is just a few renames). On any
  * I/O failure the sink disables itself and reports once via `onError`.
+ *
+ * Shared by the log-file sink and the telemetry local sink (which uses
+ * maxFiles: 1).
  */
-function createRotatingFileStream(
+export function createRotatingFileStream(
   options: LogFileOptions,
   onError: (error: unknown) => void,
 ): { write(line: string): void } {

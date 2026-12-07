@@ -1,3 +1,4 @@
+import i18next from 'i18next';
 import type { ChatModeDefinition } from '@/types';
 
 /** Limits enforced by the server (`src/routes/projects.ts`, chatModes). */
@@ -24,18 +25,30 @@ export function chatModeIdError(
   modes: ChatModeDefinition[] | undefined,
 ): string | null {
   if ((modes?.length ?? 0) > MAX_CHAT_MODES) {
-    return `At most ${MAX_CHAT_MODES} chat modes are allowed.`;
+    return i18next.t('project-settings:dialog.chatModeError.tooMany', {
+      count: MAX_CHAT_MODES,
+    });
   }
   const seen = new Set<string>();
   for (const mode of modes ?? []) {
-    if (!mode.id) return 'Every chat mode needs an id.';
+    if (!mode.id)
+      return i18next.t('project-settings:dialog.chatModeError.missingId');
     if (!isValidChatModeId(mode.id)) {
-      return `Chat mode id "${mode.id}" must start with a letter and use only lowercase letters, digits, "-" or "_" (max 40 characters).`;
+      return i18next.t('project-settings:dialog.chatModeError.invalidId', {
+        id: mode.id,
+      });
     }
-    if (seen.has(mode.id)) return `Chat mode id "${mode.id}" is used twice.`;
+    if (seen.has(mode.id)) {
+      return i18next.t('project-settings:dialog.chatModeError.duplicateId', {
+        id: mode.id,
+      });
+    }
     seen.add(mode.id);
     if (!isValidChatModeLabel(mode.label ?? '')) {
-      return `Chat mode "${mode.id}" needs a label of 1-${MAX_CHAT_MODE_LABEL_LENGTH} characters.`;
+      return i18next.t('project-settings:dialog.chatModeError.invalidLabel', {
+        id: mode.id,
+        count: MAX_CHAT_MODE_LABEL_LENGTH,
+      });
     }
   }
   return null;

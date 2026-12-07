@@ -1,4 +1,4 @@
-import { memo, useState, useCallback } from 'react';
+import { memo, useState, useCallback, useRef } from 'react';
 import {
   ChevronDown,
   ChevronRight,
@@ -7,8 +7,10 @@ import {
   Play,
   Trash2,
 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Tooltip } from '@/components/ui/tooltip';
 import { confirmAction } from '@/components/confirm-dialog';
 import { cn, formatRelativeTime } from '@/lib/utils';
 import { formatScheduledTaskCadence } from '@/lib/scheduled-task-format';
@@ -43,29 +45,33 @@ const TaskRow = memo(function TaskRow({
   task_id,
   onSelect,
 }: TaskRowProps) {
+  const { t } = useTranslation(['chat-parts', 'common']);
   const update = useUpdateScheduledTask(project_id);
   const remove = useDeleteScheduledTask(project_id);
   const paused = task.status === 'paused';
+  const promptRef = useRef<HTMLParagraphElement>(null);
+  const pauseLabel = paused
+    ? t('scheduledTasks.resume')
+    : t('scheduledTasks.pause');
   return (
     <div className="border-b border-border/40 last:border-0">
       <div
         data-ui="scheduled-task-sidebar-row"
         data-task-id={task.id}
         className={cn(
-          'w-full text-left px-3 py-1.5 flex items-start gap-1.5 hover:bg-muted/60 transition-colors',
-          selected && 'bg-muted/60',
+          'group relative w-full px-3 py-1.5 flex items-start hover:bg-muted/60 transition-colors',
+          // --row-bg mirrors the row surface so the revealed action overlay can mask the prompt beneath it.
+          '[--row-bg:var(--sidebar)] hover:[--row-bg:color-mix(in_oklab,var(--sidebar),var(--muted)_60%)] focus-within:[--row-bg:color-mix(in_oklab,var(--sidebar),var(--muted)_60%)]',
+          selected &&
+            'bg-muted/60 [--row-bg:color-mix(in_oklab,var(--sidebar),var(--muted)_60%)]',
         )}
-        onClick={() => onSelect(task_id)}
       >
         <button
           type="button"
           data-ui="scheduled-task-details-trigger"
-          aria-label={`Open scheduled task: ${task.prompt}`}
+          aria-label={t('scheduledTasks.open', { prompt: task.prompt })}
           className="min-w-0 flex-1 flex items-start gap-1.5 text-left"
-          onClick={(event) => {
-            event.stopPropagation();
-            onSelect(task_id);
-          }}
+          onClick={() => onSelect(task_id)}
         >
           <CalendarClock
             className={cn(
@@ -74,19 +80,24 @@ const TaskRow = memo(function TaskRow({
             )}
           />
           <div className="min-w-0 flex-1">
-            <p
-              className="text-[11px] font-medium truncate leading-tight"
-              title={task.prompt}
-            >
-              {task.prompt}
-            </p>
+            <Tooltip content={task.prompt} whenClipped={promptRef} side="right">
+              <p
+                ref={promptRef}
+                className="text-[11px] font-medium truncate leading-tight"
+              >
+                {task.prompt}
+              </p>
+            </Tooltip>
             <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
               {task.running && (
-                <div
-                  data-ui="scheduled-task-sidebar-running-marker"
-                  className="size-1.5 rounded-full animate-pulse flex-shrink-0 bg-sky-600 dark:bg-sky-500"
-                  title="Running"
-                />
+                <Tooltip content={t('scheduledTasks.running')} side="right">
+                  <div
+                    data-ui="scheduled-task-sidebar-running-marker"
+                    role="img"
+                    aria-label={t('scheduledTasks.running')}
+                    className="size-1.5 rounded-full flex-shrink-0 bg-sky-600 dark:bg-sky-500"
+                  />
+                </Tooltip>
               )}
               <span className="text-[10px] text-muted-foreground font-mono">
                 {formatScheduledTaskCadence(task)}
@@ -103,7 +114,7 @@ const TaskRow = memo(function TaskRow({
                     'border-muted-foreground/20 text-muted-foreground/50',
                 )}
               >
-                {task.status}
+                {t(`scheduledTasks.status.${task.status}`)}
               </Badge>
               {task.nextRun &&
                 task.status === 'active' &&
@@ -115,57 +126,62 @@ const TaskRow = memo(function TaskRow({
             </div>
           </div>
         </button>
-        <div className="flex items-center gap-1">
+        {/* Trailing actions overlay the row's right end on hover/focus, with a
+            left-edge fade so a truncated prompt dissolves instead of clipping. */}
+        <div
+          data-ui="scheduled-task-sidebar-actions"
+          className={cn(
+            'absolute inset-y-0 right-0 z-[1] flex items-center gap-1 pl-2 pr-3 bg-[var(--row-bg)] transition-opacity opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto max-md:opacity-100 max-md:pointer-events-auto [@media(hover:none)]:opacity-100 [@media(hover:none)]:pointer-events-auto before:pointer-events-none before:absolute before:inset-y-0 before:right-full before:w-4 before:bg-gradient-to-r before:from-transparent before:to-[var(--row-bg)] before:content-[\"\"] max-md:before:hidden [@media(hover:none)]:before:hidden',
+          )}
+        >
           {task.status !== 'completed' && (
+            <Tooltip content={pauseLabel} side="right">
+              <Button
+                data-ui="scheduled-task-sidebar-status"
+                aria-label={pauseLabel}
+                variant="ghost"
+                size="icon"
+                className="size-6 max-md:size-9"
+                disabled={update.isPending}
+                onClick={() => {
+                  update.mutate({
+                    scheduled_task_id: task.id,
+                    data: { status: paused ? 'active' : 'paused' },
+                  });
+                }}
+              >
+                {paused ? (
+                  <Play className="size-3" />
+                ) : (
+                  <Pause className="size-3" />
+                )}
+              </Button>
+            </Tooltip>
+          )}
+          <Tooltip content={t('scheduledTasks.delete')} side="right">
             <Button
-              data-ui="scheduled-task-sidebar-status"
-              aria-label={
-                paused ? 'Resume scheduled task' : 'Pause scheduled task'
-              }
+              data-ui="scheduled-task-sidebar-delete"
+              aria-label={t('scheduledTasks.delete')}
               variant="ghost"
               size="icon"
-              className="size-6"
-              disabled={update.isPending}
-              onClick={(event) => {
-                event.stopPropagation();
-                update.mutate({
-                  scheduled_task_id: task.id,
-                  data: { status: paused ? 'active' : 'paused' },
-                });
+              className="size-6 max-md:size-9 text-destructive"
+              disabled={remove.isPending}
+              onClick={async () => {
+                const confirmed = await confirmAction(
+                  t('scheduledTasks.deleteBody'),
+                  {
+                    title: t('scheduledTasks.deleteTitle'),
+                    confirmLabel: t('common:delete'),
+                    destructive: true,
+                  },
+                );
+                if (!confirmed) return;
+                remove.mutate(task.id);
               }}
             >
-              {paused ? (
-                <Play className="size-3" />
-              ) : (
-                <Pause className="size-3" />
-              )}
+              <Trash2 className="size-3" />
             </Button>
-          )}
-          <Button
-            data-ui="scheduled-task-sidebar-delete"
-            aria-label="Delete scheduled task"
-            variant="ghost"
-            size="icon"
-            className="size-6 text-destructive"
-            disabled={remove.isPending}
-            onClick={async (event) => {
-              event.stopPropagation();
-              const confirmed = await confirmAction('This cannot be undone.', {
-                title: 'Delete this scheduled task?',
-                confirmLabel: 'Delete',
-                destructive: true,
-              });
-              if (!confirmed) return;
-              remove.mutate(task.id);
-            }}
-          >
-            <Trash2 className="size-3" />
-          </Button>
-          {selected ? (
-            <ChevronDown className="size-3 flex-shrink-0 text-muted-foreground" />
-          ) : (
-            <ChevronRight className="size-3 flex-shrink-0 text-muted-foreground" />
-          )}
+          </Tooltip>
         </div>
       </div>
     </div>
@@ -181,6 +197,7 @@ interface ScheduledTasksSidebarSectionProps {
 export function ScheduledTasksSidebarSection({
   project_id,
 }: ScheduledTasksSidebarSectionProps) {
+  const { t } = useTranslation('chat-parts');
   const storageKey = `chat-scheduled-tasks-expanded-${project_id}`;
 
   const [expanded, setExpanded] = useState(() => {
@@ -229,7 +246,7 @@ export function ScheduledTasksSidebarSection({
           <ChevronRight className="size-3 flex-shrink-0 text-muted-foreground" />
         )}
         <span className="text-xs font-medium text-muted-foreground flex-1">
-          Scheduled Tasks
+          {t('scheduledTasks.title')}
         </span>
         {tasks.length > 0 && (
           <Badge
@@ -246,7 +263,7 @@ export function ScheduledTasksSidebarSection({
         <div className="border-t border-border/40">
           {tasks.length === 0 ? (
             <p className="px-3 py-3 text-[11px] text-muted-foreground">
-              No scheduled tasks.
+              {t('scheduledTasks.empty')}
             </p>
           ) : (
             <div className="max-h-64 overflow-y-auto">

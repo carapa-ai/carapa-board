@@ -269,6 +269,55 @@ test('completion and recovery share ordered browser cleanup and ignore legacy ru
   }
 });
 
+test('a linked or FIFO args.json is treated as missing: no blocking, no cleanup exec', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const { execFileSync } = await import('node:child_process');
+  const { DATA_DIR } = await import('../config.js');
+  const { finalizeRunBrowser } =
+    await import('../sandbox/browser-lifecycle.js');
+  const instance = `browser-planted-test-${process.pid}`;
+  const run = {
+    id: 'run-planted',
+    group_folder: instance,
+    task_id: 'task',
+    sandbox_stack: 'carapa-bot',
+    sandbox_service: 'agent',
+    sandbox_instance: instance,
+  } as ActiveRun;
+  const ipc = path.join(DATA_DIR, 'ipc', `carapa-bot-${instance}`);
+  const dir = path.join(ipc, 'runs', run.id);
+  const file = path.join(dir, 'args.json');
+  const real = path.join(ipc, 'real-args.json');
+  const calls: string[] = [];
+  const client = {
+    sandboxExec: async (_stack: string, _service: string, command: string) => {
+      calls.push(command);
+      return { isError: false, stdout: '' };
+    },
+  } as never;
+  fs.mkdirSync(dir, { recursive: true });
+  try {
+    fs.writeFileSync(
+      real,
+      JSON.stringify({ env: { CARAPA_BROWSER_RUN_ID: run.id } }),
+    );
+    fs.symlinkSync(real, file);
+    expect(await finalizeRunBrowser(run, client)).toBe(0);
+    fs.unlinkSync(file);
+    expect(calls).toHaveLength(0);
+    try {
+      execFileSync('mkfifo', [file]);
+    } catch {
+      return; // mkfifo unavailable
+    }
+    expect(await finalizeRunBrowser(run, client)).toBe(0);
+    expect(calls).toHaveLength(0);
+  } finally {
+    fs.rmSync(ipc, { recursive: true, force: true });
+  }
+}, 5000);
+
 // Automatic resource reclamation is a new core browser lifecycle: a lost or
 // hidden viewer must allow expiry, while visible viewers and agent runs must
 // never be interrupted. Exercise it through the real WebSocket attachment.

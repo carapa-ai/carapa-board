@@ -1,0 +1,35 @@
+{
+  "title": "Cont",
+  "signedInAs": "Autentificat ca {{username}}",
+  "nav": {
+    "groups": {
+      "account": "Cont",
+      "access": "Acces și dispozitive"
+    },
+    "tabs": {
+      "general": "General",
+      "chat": "Preferințe de chat",
+      "models": "Modele implicite",
+      "security": "Securitate",
+      "devices": "Dispozitive",
+      "mcpClients": "Clienți MCP",
+      "danger": "Pericol"
+    },
+    "unsaved": "Modificări nesalvate în acest tab",
+    "dangerPending": "Cerere de ștergere a contului în așteptare"
+  },
+  "appearance": {
+    "title": "Aspect",
+    "description": "Alege cum arată CarapaBoard pe acest dispozitiv. „Sistem” urmează setarea sistemului de operare și se actualizează în timp real.",
+    "deviceOnly": "Doar acest dispozitiv",
+    "system": "Sistem",
+    "theme": {
+      "label": "Temă",
+      "light": "Luminoasă",
+      "dark": "Întunecată"
+    },
+    "language": {
+      "label": "Limbă"
+    }
+  }
+}

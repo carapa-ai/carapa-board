@@ -1,0 +1,1 @@
+ALTER TABLE "external_issue_imports" ADD COLUMN "written_back_at" text;

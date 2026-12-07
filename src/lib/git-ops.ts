@@ -20,12 +20,15 @@ import {
   transitionConversationsFromRemovedWorktree,
   updateTask,
 } from '../db.js';
-import { broadcast } from '../modules/objectives/ws-events.js';
+import { broadcast } from '../ws-events.js';
+import { dismissMergedTaskApprovalsFromNow } from '../modules/proposals/merge-approval-now.js';
 import { appendTaskMessage } from '../modules/transcripts/transcript-store.js';
 import { logger } from '../logger.js';
 import { shellQuote, slugify } from '../utils.js';
+import { isSafeRelativePath } from './file-content.js';
 import { getSandboxClient } from './mcp-client.js';
 import { mapWithConcurrency, sleep, withTimeout } from './async.js';
+import { isRecord } from './type-guards.js';
 import {
   acquireSharedCheckoutLease,
   CheckoutBusyError,
@@ -104,6 +107,8 @@ export function validatedInstance(
 // ---------------------------------------------------------------------------
 
 const GIT_LOG_OUTPUT_MAX = 500;
+/** Cap on the after-merge hook output quoted in a task notice. */
+const AFTER_MERGE_OUTPUT_MAX_CHARS = 2000;
 
 /**
  * Per-call timeout for a single `sandbox_git` MCP invocation. Generous on
@@ -154,6 +159,16 @@ export async function runGitInRepo(
     okIfStdoutMatches?: RegExp;
     /** Mutations must settle before their caller releases coordination. */
     waitForCompletion?: boolean;
+    /** Let the caller report a more specific warning. */
+    logFailure?: boolean;
+    /**
+     * Remote URL pinned for this call, overriding the project's stored one.
+     * Pass a nested repository's user-confirmed URL here; pass `null` for
+     * local-only commands that must not pin any remote. A pinned URL stops
+     * the repository's own `.git/config` from choosing where the host SSH
+     * keys are used.
+     */
+    remoteUrl?: string | null;
   },
 ): Promise<{ ok: boolean; output: string }> {
   const effective = resolveEffectiveSandbox(group);
@@ -161,6 +176,12 @@ export async function runGitInRepo(
   const service = effective.service;
   instance = effectiveOperationInstance(effective, instance);
   const scopedGitArgs = effectiveGitArgs(effective, gitArgs);
+  // `null` sends no remoteUrl at all (local-only command); `undefined` keeps
+  // the effective project URL.
+  const pinnedRemoteUrl =
+    options?.remoteUrl === undefined
+      ? effectiveRemoteUrl(effective)
+      : options.remoteUrl;
   logger.debug(
     { stack, instance, service, gitArgs: scopedGitArgs },
     '[git] runGitInRepo via sandboxGit',
@@ -173,7 +194,7 @@ export async function runGitInRepo(
       service,
       {
         ...(options?.waitForCompletion ? { waitForCompletion: true } : {}),
-        remoteUrl: effectiveRemoteUrl(effective),
+        remoteUrl: pinnedRemoteUrl ?? undefined,
       },
     );
     const result = options?.waitForCompletion
@@ -195,20 +216,21 @@ export async function runGitInRepo(
     };
     if (ok) {
       logger.debug(logFields, '[git] sandboxGit result');
-    } else {
+    } else if (options?.logFailure !== false) {
       logger.warn(logFields, '[git] sandboxGit result');
     }
     return { ok, output: result.stdout };
   } catch (err) {
-    logger.warn(
-      {
-        gitArgs: scopedGitArgs,
-        stack,
-        instance: instance ?? undefined,
-        error: String(err),
-      },
-      '[git] sandboxGit threw or timed out',
-    );
+    if (options?.logFailure !== false)
+      logger.warn(
+        {
+          gitArgs: scopedGitArgs,
+          stack,
+          instance: instance ?? undefined,
+          error: String(err),
+        },
+        '[git] sandboxGit threw or timed out',
+      );
     return { ok: false, output: String(err) };
   }
 }
@@ -224,6 +246,12 @@ export type GitDiffFile = {
   status?: string;
 };
 
+export interface IndexDiffSection {
+  kind: 'committed' | 'staged' | 'unstaged';
+  files: GitDiffFile[];
+  patch: string;
+}
+
 export interface LinkedRepositoryInspection {
   name: string;
   path: string;
@@ -231,13 +259,41 @@ export interface LinkedRepositoryInspection {
   branch: string;
   head?: string;
   merge_commit?: string;
+  /**
+   * Worktree scope only: the manifest's base commit of the clone, kept when
+   * the hook reports a full commit id. Drives the per-repository
+   * changeSections and the resetRepository action; dropped otherwise.
+   */
+  base_sha?: string;
+  /** Main checkout: commits of the current branch that are not pushed. */
+  ahead?: number;
+  /**
+   * Main checkout only: name and URL of the remote the current branch tracks
+   * (or `origin` without an upstream), read from the repository's local
+   * configuration. Both absent on a detached HEAD or without any remote.
+   * Reported for display and confirmation only — never used for a git command.
+   */
+  remote_name?: string;
+  remote_url?: string;
   files: GitDiffFile[];
   patch: string;
+  /**
+   * Computed by the board with a `-C <path>` git prefix (in a worktree chat:
+   * `-C '.worktrees/<branch>/<path>'` against the reported `base_sha`): the
+   * committed, staged and unstaged sections of this nested repository. File
+   * paths are relative to the nested repository's root. Absent when the
+   * sections could not be read or the path is not a safe relative path.
+   */
+  changeSections?: IndexDiffSection[];
 }
 
 export interface LinkedRepositoryInspectionResult {
   repositories: LinkedRepositoryInspection[];
 }
+
+/** A full commit id (SHA-1 or SHA-256) as the hook may report as `base_sha`. */
+export const LINKED_REPOSITORY_BASE_SHA_PATTERN =
+  /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 export function parseLinkedRepositoryInspection(
   output: string,
@@ -248,16 +304,35 @@ export function parseLinkedRepositoryInspection(
     ) as Partial<LinkedRepositoryInspectionResult>;
     return {
       repositories: Array.isArray(parsed.repositories)
-        ? parsed.repositories.filter(
-            (repo): repo is LinkedRepositoryInspection =>
-              !!repo &&
-              typeof repo.name === 'string' &&
-              typeof repo.path === 'string' &&
-              typeof repo.base === 'string' &&
-              typeof repo.branch === 'string' &&
-              Array.isArray(repo.files) &&
-              typeof repo.patch === 'string',
-          )
+        ? parsed.repositories
+            .filter(
+              (repo): repo is LinkedRepositoryInspection =>
+                !!repo &&
+                typeof repo.name === 'string' &&
+                typeof repo.path === 'string' &&
+                typeof repo.base === 'string' &&
+                typeof repo.branch === 'string' &&
+                Array.isArray(repo.files) &&
+                typeof repo.patch === 'string',
+            )
+            .map(({ ahead, remote_name, remote_url, base_sha, ...repo }) => ({
+              ...repo,
+              ...(typeof ahead === 'number' &&
+              Number.isInteger(ahead) &&
+              ahead >= 0
+                ? { ahead }
+                : {}),
+              ...(typeof remote_name === 'string' && remote_name
+                ? { remote_name }
+                : {}),
+              ...(typeof remote_url === 'string' && remote_url
+                ? { remote_url }
+                : {}),
+              ...(typeof base_sha === 'string' &&
+              LINKED_REPOSITORY_BASE_SHA_PATTERN.test(base_sha)
+                ? { base_sha }
+                : {}),
+            }))
         : [],
     };
   } catch {
@@ -266,38 +341,42 @@ export function parseLinkedRepositoryInspection(
 }
 
 /**
- * Ask a project-owned worktree hook for nested repository changes. Projects
- * without `.agent/worktree-inspect.sh` return an empty list, preserving the
- * existing single-repository lifecycle.
+ * Ask a project-owned worktree hook for nested repository changes of a branch
+ * worktree (task card or worktree chat). Projects without
+ * `.agent/worktree-inspect.sh` return an empty list, preserving the existing
+ * single-repository lifecycle. With `mainCheckout` the hook runs in the
+ * repository root (no worktree) and reports the nested repositories of the
+ * main checkout; `branch` is then the project's default branch.
  */
-export async function inspectTaskLinkedRepositories(
-  task: Task,
+export async function inspectLinkedRepositories(
   group: RegisteredGroup,
+  branch: string,
+  requestedInstance: string | undefined,
+  logContext: Record<string, unknown>,
+  options: { mainCheckout?: boolean } = {},
 ): Promise<LinkedRepositoryInspectionResult> {
-  if (!task.branch_name || !task.worktree_path) return { repositories: [] };
   const effective = resolveEffectiveSandbox(group);
-  const instance = effectiveOperationInstance(
-    effective,
-    validatedInstance(task, group),
-  );
+  const instance = effectiveOperationInstance(effective, requestedInstance);
   try {
     const result = await getSandboxClient().sandboxBranch(
       effective.stack,
       'inspect',
       {
-        branch: task.branch_name,
+        branch,
         base: group.settings?.defaultBranch || 'develop',
         instance,
         localRepo: group.settings?.repositoryLocation,
         repoPath: effective.inherited ? effective.workspaceRoot : undefined,
         remoteUrl: effectiveRemoteUrl(effective),
         service: effective.service,
-        worktree_path: `.worktrees/${task.branch_name}`,
+        worktree_path: options.mainCheckout
+          ? undefined
+          : `.worktrees/${branch}`,
       },
     );
     if (result.isError) {
       logger.warn(
-        { task_id: task.id, output: result.stdout },
+        { ...logContext, output: result.stdout },
         'Linked repository inspection failed',
       );
       return { repositories: [] };
@@ -305,11 +384,318 @@ export async function inspectTaskLinkedRepositories(
     return parseLinkedRepositoryInspection(result.stdout);
   } catch (err) {
     logger.warn(
-      { task_id: task.id, error: String(err) },
+      { ...logContext, error: String(err) },
       'Linked repository inspection threw',
     );
     return { repositories: [] };
   }
+}
+
+/**
+ * The inspect hook is an agent-writable script, so the `path` it prints is
+ * untrusted input: only a safe relative path inside the checkout may be used
+ * as a `-C` git prefix — never `.`, never option-like, never through a
+ * `.git` segment.
+ */
+export function isLinkedRepositoryPath(path: unknown): path is string {
+  return (
+    typeof path === 'string' &&
+    isSafeRelativePath(path) &&
+    path !== '.' &&
+    !path.startsWith('-') &&
+    !path.split(/[\\/]+/).includes('.git')
+  );
+}
+
+/**
+ * Resolve a requested nested repository against a fresh `inspect` run for the
+ * main checkout. Returns the path when the hook reports it, undefined
+ * otherwise; the caller answers 400 and runs no git command in that case.
+ */
+export async function resolveMainCheckoutRepositoryPath(
+  group: RegisteredGroup,
+  repository: string,
+  logContext: Record<string, unknown>,
+): Promise<string | undefined> {
+  const entry = await resolveMainCheckoutRepository(
+    group,
+    repository,
+    logContext,
+  );
+  return entry?.path;
+}
+
+/**
+ * Resolve a requested nested repository against a fresh `inspect` run for the
+ * main checkout and return the whole hook entry (branch, reported remote),
+ * or undefined when the hook does not report the path now. The hook script is
+ * agent-writable, so its output is untrusted: callers only use entries it
+ * currently reports, and only safe relative paths pass.
+ */
+export async function resolveMainCheckoutRepository(
+  group: RegisteredGroup,
+  repository: string,
+  logContext: Record<string, unknown>,
+): Promise<LinkedRepositoryInspection | undefined> {
+  const defaultBranch = group.settings?.defaultBranch || 'develop';
+  const linked = await inspectLinkedRepositories(
+    group,
+    defaultBranch,
+    undefined,
+    logContext,
+    { mainCheckout: true },
+  );
+  return linked.repositories.find((repo) => repo.path === repository);
+}
+
+/**
+ * Resolve a requested nested repository against a fresh `inspect` run for a
+ * conversation's worktree (branch worktree). Returns the whole hook entry —
+ * including its `base_sha` when the hook reports a full commit id — or
+ * undefined when the hook does not report the path now; the caller answers
+ * 400 and runs no git command in that case.
+ */
+export async function resolveWorktreeRepository(
+  group: RegisteredGroup,
+  branch: string,
+  repository: string,
+  logContext: Record<string, unknown>,
+): Promise<LinkedRepositoryInspection | undefined> {
+  const linked = await inspectLinkedRepositories(
+    group,
+    branch,
+    undefined,
+    logContext,
+  );
+  return linked.repositories.find((repo) => repo.path === repository);
+}
+
+/**
+ * A GitRunner for a nested repository of the main checkout: every command runs
+ * with the `-C <path>` prefix inside that repository, and CarapaBox pins the
+ * given remote URL — the user-confirmed, board-stored one — so the
+ * repository's own `.git/config` never decides where the host SSH keys are
+ * used. Pass `null` as `remoteUrl` for local-only commands (no network, no
+ * pinned remote).
+ */
+export function runGitInNestedRepository(
+  repository: string,
+  remoteUrl: string | null,
+): GitRunner {
+  const prefix = `-C ${shellQuote(repository)} `;
+  return (group, gitArgs, instance, options) =>
+    runGitInRepo(group, `${prefix}${gitArgs}`, instance, {
+      ...options,
+      remoteUrl,
+    });
+}
+
+/**
+ * A GitRunner for a nested repository that only adds the `-C <path>` prefix and
+ * keeps the caller's per-call `remoteUrl` option: pass `null` for keyless
+ * local-only commands, a stored confirmed URL for the network call that
+ * addresses that remote.
+ */
+export function runGitInNestedRepositoryPrefixed(
+  repository: string,
+): GitRunner {
+  const prefix = `-C ${shellQuote(repository)} `;
+  return (group, gitArgs, instance, options) =>
+    runGitInRepo(group, `${prefix}${gitArgs}`, instance, options);
+}
+
+/** A GitRunner whose calls never pin a remote (keyless, local-only commands). */
+export function runGitKeyless(): GitRunner {
+  return (group, gitArgs, instance, options) =>
+    runGitInRepo(group, gitArgs, instance, { ...options, remoteUrl: null });
+}
+
+/** The URL stored for a nested repository's reported remote, if confirmed. */
+export function confirmedNestedRepositoryUrl(
+  group: RegisteredGroup,
+  entry: Pick<LinkedRepositoryInspection, 'path' | 'remote_name'>,
+): string | undefined {
+  if (!entry.remote_name) return undefined;
+  const url =
+    group.settings?.confirmedNestedRepositoryRemotes?.[entry.path]?.[
+      entry.remote_name
+    ];
+  return typeof url === 'string' && url ? url : undefined;
+}
+
+// ---------------------------------------------------------------------------
+// Repository remotes (read from local git config; keyless, never the network)
+// ---------------------------------------------------------------------------
+
+/** Setting key under which the project's own confirmed remote URLs are stored. */
+export const PROJECT_REPOSITORY_SETTING_KEY = '.';
+
+/** A remote of a repository, as its local git config reports it. */
+export interface RepositoryRemote {
+  name: string;
+  url: string;
+}
+
+/** Remote names the board accepts (git's own name rules for `remote.<name>`). */
+export const GIT_REMOTE_NAME_PATTERN = /^[A-Za-z0-9._-]+$/;
+
+/**
+ * Parse `git config --get-regexp '^remote\..*\.url$'` output: one
+ * `<key> <value>` line per match. Names outside `^[A-Za-z0-9._-]+$` are
+ * ignored; a remote with several URLs keeps its last value, like
+ * `git config --get`.
+ */
+export function parseGitConfigRemotes(output: string): RepositoryRemote[] {
+  const byName = new Map<string, string>();
+  for (const line of output.split('\n')) {
+    const space = line.indexOf(' ');
+    if (space <= 0) continue;
+    const key = line.slice(0, space);
+    if (!key.startsWith('remote.') || !key.endsWith('.url')) continue;
+    const name = key.slice('remote.'.length, -'.url'.length);
+    if (!GIT_REMOTE_NAME_PATTERN.test(name)) continue;
+    byName.set(name, line.slice(space + 1));
+  }
+  return [...byName.entries()].map(([name, url]) => ({ name, url }));
+}
+
+/**
+ * Read a repository's remotes from its local config with
+ * `config --get-regexp '^remote\..*\.url$'` (the runner adds a `-C <path>`
+ * prefix for a nested repository). This is a keyless call: no remote is pinned
+ * and the board never fetches to discover remotes. A repository without
+ * remotes (or a failed read) yields an empty list.
+ */
+export async function listRepositoryRemotes(
+  group: RegisteredGroup,
+  runGit: GitRunner = runGitInRepo,
+  instance?: string | null,
+): Promise<RepositoryRemote[]> {
+  const res = await runGit(
+    group,
+    `config --get-regexp ${shellQuote('^remote\\..*\\.url$')}`,
+    instance,
+    { remoteUrl: null },
+  );
+  if (!res.ok && !res.output.trim()) return [];
+  return parseGitConfigRemotes(res.output);
+}
+
+/** The stored confirmed remote URLs of one repository (`path → remote → url`). */
+export function confirmedRepositoryRemotes(
+  group: RegisteredGroup,
+  repositoryKey: string,
+): Record<string, string> {
+  return (
+    group.settings?.confirmedNestedRepositoryRemotes?.[repositoryKey] ?? {}
+  );
+}
+
+/**
+ * The confirmed URL of one remote, only when the setting holds an own,
+ * nonempty string entry for it. A remote named like an `Object.prototype`
+ * property (`constructor`, `toString`, …) matches `GIT_REMOTE_NAME_PATTERN`
+ * but must never inherit a prototype member as its "confirmed URL".
+ */
+export function confirmedRemoteUrl(
+  confirmed: Record<string, string>,
+  remote: string,
+): string | undefined {
+  if (!Object.prototype.hasOwnProperty.call(confirmed, remote))
+    return undefined;
+  const url = confirmed[remote];
+  return typeof url === 'string' && url ? url : undefined;
+}
+
+/**
+ * One entry of the sync row's remotes list: a remote of the repository with its
+ * role and confirmation state. The primary is the project's `repositoryUrl`
+ * (a config remote with that exact URL) or, for a nested repository, the remote
+ * its branch tracks; every other remote is extra and confirmed only when the
+ * project setting holds a URL for it.
+ */
+export interface SyncRemoteInfo {
+  name: string;
+  url: string;
+  primary: boolean;
+  confirmed: boolean;
+  needsConfirmation: boolean;
+  ahead?: number;
+  behind?: number;
+  fetched?: boolean;
+}
+
+/**
+ * Classify a repository's config remotes into the remotes list, in name order.
+ * `primaryName` selects the primary by name (nested repository); `primaryUrl`
+ * selects it by exact URL (the project's `repositoryUrl`, empty when unset —
+ * then the `origin` remote is the primary, addressed by name).
+ */
+export function resolveSyncRemotes(options: {
+  remotes: RepositoryRemote[];
+  primaryName?: string;
+  primaryUrl?: string;
+  confirmed: Record<string, string>;
+}): SyncRemoteInfo[] {
+  const { remotes, primaryName, primaryUrl, confirmed } = options;
+  return [...remotes]
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map((remote) => {
+      let primary: boolean;
+      if (primaryName !== undefined) primary = remote.name === primaryName;
+      else if (primaryUrl) primary = remote.url === primaryUrl;
+      else primary = remote.name === 'origin';
+      if (primary) {
+        if (primaryName !== undefined) {
+          // Nested repository: the tracked remote's stored URL decides; it
+          // still needs confirmation when it is missing or no longer matches
+          // the URL the local config reports now.
+          const stored = confirmedRemoteUrl(confirmed, remote.name);
+          return {
+            name: remote.name,
+            url: remote.url,
+            primary: true,
+            confirmed: !!stored,
+            needsConfirmation: !stored || stored !== remote.url,
+          };
+        }
+        // The project's primary is the project setting itself (or `origin` by
+        // name): no confirmation needed.
+        return {
+          name: remote.name,
+          url: remote.url,
+          primary: true,
+          confirmed: true,
+          needsConfirmation: false,
+        };
+      }
+      const stored = confirmedRemoteUrl(confirmed, remote.name);
+      return {
+        name: remote.name,
+        url: remote.url,
+        primary: false,
+        confirmed: !!stored,
+        needsConfirmation: !stored,
+      };
+    });
+}
+
+/** Board-owned tracking ref of an extra remote's copy of the branch. */
+export function extraRemoteTrackingRef(remote: string, branch: string): string {
+  return `refs/board/remotes/${remote}/${branch}`;
+}
+
+export async function inspectTaskLinkedRepositories(
+  task: Task,
+  group: RegisteredGroup,
+): Promise<LinkedRepositoryInspectionResult> {
+  if (!task.branch_name || !task.worktree_path) return { repositories: [] };
+  return inspectLinkedRepositories(
+    group,
+    task.branch_name,
+    validatedInstance(task, group),
+    { task_id: task.id },
+  );
 }
 
 /**
@@ -386,7 +772,7 @@ export function parseGitNumstat(output: string): GitDiffFile[] {
 
 const REF_PATH_PATTERN = /^[\w./-]+$/;
 
-type GitRunner = typeof runGitInRepo;
+export type GitRunner = typeof runGitInRepo;
 
 /** Parse `-z` output without trimming valid whitespace from Git paths. */
 export function parseGitPathList(output: string): string[] {
@@ -831,6 +1217,10 @@ export class TaskStateError extends Error {
   }
 }
 
+/** CarapaBox `sandbox_branch` commit errors from switching the shared checkout to the task branch. */
+const BRANCH_SWITCH_FAILURE =
+  /could not checkout|refusing to switch|half-switched/i;
+
 export async function commitTaskBranch(
   task: Task,
   group: RegisteredGroup,
@@ -887,6 +1277,21 @@ export async function commitTaskBranch(
 
   try {
     let result = await checkpoint();
+    if (
+      result.isError &&
+      !usesWorktree &&
+      BRANCH_SWITCH_FAILURE.test(result.stdout ?? '')
+    ) {
+      // A branch-mode checkpoint that could not switch the shared checkout to
+      // the task branch may have left it half-switched (index on the task's
+      // tree, files and HEAD not). Retrying committed the stale files onto the
+      // task branch and reverted its whole change, so fail instead.
+      logger.warn(
+        { task_id: task.id, branch: branch_name, output: result.stdout },
+        'sandbox_branch:commit could not switch the shared checkout; not retrying',
+      );
+      return false;
+    }
     if (result.isError) {
       if (usesWorktree) {
         // Recovery/archive flows can preserve the task branch while losing the
@@ -1141,17 +1546,45 @@ export async function getWorkingTreeDiff(
   };
 }
 
+/** Enrich integration blockers without affecting the task diff or merge checks. */
+export async function getBlockersDiff(
+  group: RegisteredGroup,
+  instance: string | null | undefined,
+  blockers: GitStatusEntry[],
+  runGit: GitRunner = runGitInRepo,
+): Promise<{ blockers: GitStatusEntry[]; blockersPatch?: string }> {
+  if (!blockers.length) return { blockers };
+  try {
+    const diff = await getWorkingTreeDiff(group, instance, runGit);
+    if (!diff || diff.repositoryState === 'not-initialized')
+      return { blockers };
+    const byPath = new Map(diff.files.map((file) => [file.path, file]));
+    return {
+      blockers: blockers.map((blocker) => {
+        const file = byPath.get(blocker.path);
+        return file
+          ? {
+              ...blocker,
+              ...file,
+              source: blocker.source,
+              status: blocker.status,
+            }
+          : blocker;
+      }),
+      blockersPatch: diff.patch,
+    };
+  } catch {
+    return { blockers };
+  }
+}
+
 /** Separate index and checkout patches for the Changes tab. */
 export async function getIndexDiffSections(
   group: RegisteredGroup,
   instance?: string | null,
   gitPrefix = '',
   committedBase?: string,
-): Promise<Array<{
-  kind: 'committed' | 'staged' | 'unstaged';
-  files: GitDiffFile[];
-  patch: string;
-}> | null> {
+): Promise<IndexDiffSection[] | null> {
   const specs = [
     ...(committedBase
       ? [
@@ -1317,6 +1750,7 @@ export async function checkpointTaskDefaultBranch(
       const sha = shaResult.output.trim();
       if (shaResult.ok && COMMIT_SHA_PATTERN.test(sha)) {
         await updateTask(task.id, { merge_commit: sha });
+        await dismissMergedTaskApprovalsFromNow(task.id);
       }
     } catch (err) {
       logger.warn(
@@ -1414,6 +1848,47 @@ export async function removeWorktreeForTask(
 }
 
 /**
+ * Start over on a worktree-mode task discards the old checkout instead of
+ * resetting it in place: remove the worktree, then delete the local branch so
+ * the next `worktree add` cannot re-attach the old commits. The next start
+ * creates a fresh worktree on the same branch name.
+ */
+export async function discardTaskWorktreeCheckout(
+  task: Task & { branch_name: string },
+  group: RegisteredGroup,
+): Promise<void> {
+  if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(task.branch_name)) {
+    throw new Error(`Invalid task branch name: ${task.branch_name}`);
+  }
+  if (task.worktree_path) {
+    await removeWorktreeForTask(task, group, { throwOnError: true });
+  }
+  await withProjectGitLock(task.project_id, async () => {
+    const result = await runGitInRepo(
+      group,
+      `branch -D ${task.branch_name}`,
+      validatedInstance(task, group),
+      { waitForCompletion: true },
+    );
+    // Only git's own missing-branch diagnostic counts as already deleted;
+    // any other failure (e.g. stack or container not found) must surface.
+    const missingDiagnostic = `branch '${task.branch_name}' not found`;
+    const branchMissing = result.output
+      .split('\n')
+      .some((line) =>
+        [missingDiagnostic, `error: ${missingDiagnostic}`].includes(
+          line.trim().replace(/\.$/, ''),
+        ),
+      );
+    if (!result.ok && !branchMissing) {
+      throw new Error(
+        result.output.trim() || 'Unable to delete task branch on start-over',
+      );
+    }
+  });
+}
+
+/**
  * Merge the task branch into the default branch before deploying.
  * Falls back to checkpointing the default branch when the task has no branch.
  */
@@ -1467,11 +1942,39 @@ export async function mergeTaskBranchToDefault(
       '[merge] Failed to capture task diff base SHA',
     );
   }
+  /** Base branch head read immediately before the sandbox merge call. */
+  let preMergeBaseSha: string | null = null;
+  /** Current `rev-parse <baseBranch>` head via the sandbox, or null on failure. */
+  const readBaseBranchSha = async (
+    stage: 'pre-merge' | 'post-merge',
+  ): Promise<string | null> => {
+    try {
+      const shaRes = await runGitInRepo(
+        group,
+        `rev-parse ${baseBranch}`,
+        instance ?? undefined,
+      );
+      const sha = shaRes.output.trim();
+      if (shaRes.ok && COMMIT_SHA_PATTERN.test(sha)) return sha;
+    } catch (err) {
+      logger.warn(
+        { task_id: task.id, error: String(err) },
+        stage === 'pre-merge'
+          ? '[merge] Failed to capture pre-merge base branch SHA (non-fatal)'
+          : '[merge] Failed to capture merge commit SHA (non-fatal)',
+      );
+    }
+    return null;
+  };
   try {
     const aborted: { result?: TaskBranchMergeResult } = {};
     const merge = async () => {
       aborted.result = await options.beforeMerge?.();
       if (aborted.result) return { stdout: '', isError: true };
+      // Read the base head right before the merge call, under the same project
+      // git lock: Box reports mergeCommit: null when the call creates no merge
+      // commit, and .agent/after-merge.sh may then commit to the base branch.
+      preMergeBaseSha = await readBaseBranchSha('pre-merge');
       return getSandboxClient().sandboxBranch(stack, 'merge', {
         branch: branch_name,
         base: baseBranch,
@@ -1512,8 +2015,10 @@ export async function mergeTaskBranchToDefault(
     if (aborted.result) return aborted.result;
     let structured: {
       merged?: boolean;
+      mergeCommit?: unknown;
       output?: string;
       repositories?: unknown;
+      afterMerge?: unknown;
       blockingEntries?: unknown;
       statusEntries?: unknown;
     } = {};
@@ -1602,20 +2107,23 @@ export async function mergeTaskBranchToDefault(
       // The branch + worktree are gone after merge, but the changes live on as a
       // merge commit on the default branch. Capture its SHA so the diff endpoint
       // can still show what the task implemented (git diff <sha>^1 <sha>).
-      let mergeCommit: string | null = null;
-      try {
-        const shaRes = await runGitInRepo(
-          group,
-          `rev-parse ${baseBranch}`,
-          instance ?? undefined,
-        );
-        const sha = shaRes.output.trim();
-        if (shaRes.ok && COMMIT_SHA_PATTERN.test(sha)) mergeCommit = sha;
-      } catch (err) {
-        logger.warn(
-          { task_id: task.id, error: String(err) },
-          '[merge] Failed to capture merge commit SHA (non-fatal)',
-        );
+      // Prefer the SHA Box read before the after-merge hook ran: the hook may
+      // commit to the base branch, so `rev-parse` would then name its commit.
+      let mergeCommit: string | null =
+        typeof structured.mergeCommit === 'string' &&
+        COMMIT_SHA_PATTERN.test(structured.mergeCommit)
+          ? structured.mergeCommit
+          : null;
+      // mergeCommit: null means the merge call created no merge commit (e.g.
+      // only linked-repository changes): store the base head read right before
+      // the call, which the after-merge hook has not moved yet. An older Box
+      // omits the key entirely, and a failed pre-call read also falls through
+      // to the post-call rev-parse below.
+      if (!mergeCommit && structured.mergeCommit === null) {
+        mergeCommit = preMergeBaseSha;
+      }
+      if (!mergeCommit) {
+        mergeCommit = await readBaseBranchSha('post-merge');
       }
       // sandbox_branch already cleaned up the worktree and branch,
       // so clear both DB fields (branch_name + worktree_path).
@@ -1634,6 +2142,7 @@ export async function mergeTaskBranchToDefault(
               : {}),
           },
         });
+        if (mergeCommit) await dismissMergedTaskApprovalsFromNow(task.id);
       } catch (err) {
         logger.error(
           {
@@ -1662,27 +2171,48 @@ export async function mergeTaskBranchToDefault(
           payload: { folder: task.project_id || group.folder },
         });
       }
+      const projectId = task.project_id || group.folder;
+      const postNotice = (content: string) => {
+        const notice = appendTaskMessage(projectId, {
+          task_id: task.id,
+          role: 'system',
+          entry_type: 'system_notice',
+          content,
+          created_at: new Date().toISOString(),
+        });
+        broadcast({
+          type: 'task_message',
+          payload: { task_id: task.id, project_id: projectId, message: notice },
+        });
+      };
       if (mergedDespiteError) {
         const detail = structured.output ?? result.stdout;
         logger.warn(
           { task_id: task.id, branch_name, baseBranch, output: detail },
           '[merge] Merged, but CarapaBox reported an error (worktree cleanup failed; auto-push skipped)',
         );
-        const notice = appendTaskMessage(task.project_id || group.folder, {
-          task_id: task.id,
-          role: 'system',
-          entry_type: 'system_notice',
-          content: `**Merged into \`${baseBranch}\`, but task worktree cleanup failed** — auto-push was skipped. ${detail}`,
-          created_at: new Date().toISOString(),
-        });
-        broadcast({
-          type: 'task_message',
-          payload: {
-            task_id: task.id,
-            project_id: task.project_id || group.folder,
-            message: notice,
-          },
-        });
+        postNotice(
+          `**Merged into \`${baseBranch}\`, but task worktree cleanup failed** — auto-push was skipped. ${detail}`,
+        );
+      }
+      const afterMerge = structured.afterMerge;
+      if (isRecord(afterMerge) && afterMerge.ok === false) {
+        const hookOutput =
+          typeof afterMerge.output === 'string'
+            ? afterMerge.output.slice(-AFTER_MERGE_OUTPUT_MAX_CHARS)
+            : '';
+        logger.warn(
+          { task_id: task.id, branch_name, baseBranch, output: hookOutput },
+          '[merge] Merged, but the project hook .agent/after-merge.sh failed',
+        );
+        const longestRun = Math.max(
+          0,
+          ...(hookOutput.match(/`+/g) ?? []).map((run) => run.length),
+        );
+        const fence = '`'.repeat(Math.max(3, longestRun + 1));
+        postNotice(
+          `**Merged into \`${baseBranch}\`, but \`.agent/after-merge.sh\` failed** — the merge is kept. Run the step by hand in the default checkout.\n\n${fence}\n${hookOutput}\n${fence}`,
+        );
       }
     }
     return { mergeOk: merged, output: result.stdout };
@@ -1703,7 +2233,9 @@ export type TaskBranchMergeFailureKind =
   | 'conflict'
   | 'environment'
   /** The branch touches files the project's merge risk rules reserve for a human. */
-  | 'approval_required';
+  | 'approval_required'
+  /** PR/MR mode: no local merge; `output` is the notice that parks the card. */
+  | 'merge_request';
 
 export interface TaskBranchMergeResult {
   mergeOk: boolean;
@@ -1817,6 +2349,16 @@ export interface DefaultBranchSyncStatus {
   pullBlockedReason?: string;
 }
 
+/** Extra options for the default-branch sync helpers. */
+export interface DefaultBranchSyncCallOptions {
+  /**
+   * Nested-repository sync: skip the project `repositoryUrl` availability
+   * check. The status itself is local git only, so it answers even when no
+   * URL is stored for that repository yet (fetch/pull/push refuse then).
+   */
+  skipRepositoryUrlCheck?: boolean;
+}
+
 /**
  * Ahead/behind of the local default branch against its Board-owned tracking
  * ref, plus whether the shared checkout can fast-forward. Local git only —
@@ -1827,10 +2369,14 @@ export async function getDefaultBranchSyncStatus(
   branch: string,
   instance?: string | null,
   runGit: GitRunner = runGitInRepo,
+  options: DefaultBranchSyncCallOptions = {},
 ): Promise<DefaultBranchSyncStatus> {
   const { local, tracking } = defaultBranchSyncRefs(branch);
   const base = { branch, ahead: 0, behind: 0, fetched: false, canPull: false };
-  if (!group.settings?.repositoryUrl?.trim()) {
+  if (
+    !options.skipRepositoryUrlCheck &&
+    !group.settings?.repositoryUrl?.trim()
+  ) {
     return { ...base, available: false, reason: 'no-repository-url' };
   }
   // for-each-ref succeeds with no row for a missing ref, so a failure here is
@@ -1920,6 +2466,7 @@ export async function pullDefaultBranchFastForward(
   repositoryUrl: string,
   instance?: string | null,
   runGit: GitRunner = runGitInRepo,
+  options: DefaultBranchSyncCallOptions = {},
 ): Promise<{ ok: boolean; output: string }> {
   const fetched = await fetchDefaultBranch(
     group,
@@ -1934,6 +2481,7 @@ export async function pullDefaultBranchFastForward(
     branch,
     instance,
     runGit,
+    options,
   );
   if (!status.canPull) {
     return {
@@ -1965,6 +2513,78 @@ export async function recordPushedDefaultBranch(
     `update-ref ${shellQuote(defaultBranchSyncRefs(branch).tracking)} ${shellQuote(commitSha)}`,
     instance,
   );
+}
+
+/**
+ * Fetch the branch from an extra remote's stored (confirmed) URL into the
+ * Board-owned tracking ref `refs/board/remotes/<remote>/<branch>`, the same
+ * shape as the primary's fetch.
+ */
+export async function fetchExtraRemoteBranch(
+  group: RegisteredGroup,
+  branch: string,
+  remote: string,
+  remoteUrl: string,
+  instance?: string | null,
+  runGit: GitRunner = runGitInRepo,
+): Promise<{ ok: boolean; output: string }> {
+  const local = `refs/heads/${branch}`;
+  const tracking = extraRemoteTrackingRef(remote, branch);
+  return runGit(
+    group,
+    `fetch --no-tags -- ${shellQuote(remoteUrl)} ${shellQuote(`+${local}:${tracking}`)}`,
+    instance,
+    { waitForCompletion: true },
+  );
+}
+
+/**
+ * Point an extra remote's tracking ref at the pushed commit, like
+ * `recordPushedDefaultBranch` does for the primary.
+ */
+export async function recordPushedExtraRemote(
+  group: RegisteredGroup,
+  branch: string,
+  remote: string,
+  commitSha: string,
+  instance?: string | null,
+  runGit: GitRunner = runGitInRepo,
+): Promise<{ ok: boolean; output: string }> {
+  return runGit(
+    group,
+    `update-ref ${shellQuote(extraRemoteTrackingRef(remote, branch))} ${shellQuote(commitSha)}`,
+    instance,
+  );
+}
+
+/**
+ * Ahead/behind of the local branch against an extra remote's tracking ref.
+ * Local git only — never touches the network, so counts reflect the last
+ * fetch of that remote. `fetched` is false until its tracking ref exists.
+ */
+export async function getExtraRemoteSyncCounts(
+  group: RegisteredGroup,
+  branch: string,
+  remote: string,
+  instance?: string | null,
+  runGit: GitRunner = runGitInRepo,
+): Promise<{ fetched: boolean; ahead?: number; behind?: number }> {
+  const local = `refs/heads/${branch}`;
+  const tracking = extraRemoteTrackingRef(remote, branch);
+  const res = await runGit(
+    group,
+    `rev-list --left-right --count ${shellQuote(`${local}...${tracking}`)}`,
+    instance,
+  );
+  const parts = res.output.trim().split(/\s+/).map(Number);
+  if (
+    !res.ok ||
+    parts.length !== 2 ||
+    !parts.every((n) => Number.isInteger(n) && n >= 0)
+  ) {
+    return { fetched: false };
+  }
+  return { fetched: true, ahead: parts[0], behind: parts[1] };
 }
 
 // ---------------------------------------------------------------------------

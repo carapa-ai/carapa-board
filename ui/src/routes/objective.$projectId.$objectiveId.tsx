@@ -6,6 +6,7 @@ import {
   useNavigate,
 } from '@tanstack/react-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import {
   ArrowLeft,
   Target,
@@ -13,9 +14,17 @@ import {
   Check,
   BarChart2,
   Trash2,
+  ChevronDown,
   DollarSign,
 } from 'lucide-react';
 import { Select, SelectItem } from '@/components/ui/select';
+import { Tooltip } from '@/components/ui/tooltip';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Header } from '@/components/layout/header';
 import { QueryErrorState } from '@/components/layout/query-error-state';
 import { ProjectDialogs } from '@/components/layout/project-dialogs';
@@ -36,6 +45,7 @@ import { RuntimeCatalogLoadState } from '@/components/chat/runtime-catalog-load-
 import {
   ApiError,
   fetchObjective,
+  fetchObjectives,
   updateObjective,
   deleteObjective,
   fetchRuntimeCatalog,
@@ -85,6 +95,7 @@ export function EditObjectiveDialog({
   onOpenChange: (open: boolean) => void;
   onSaved?: () => void;
 }) {
+  const { t } = useTranslation('objectives');
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const fieldId = useId();
@@ -221,7 +232,7 @@ export function EditObjectiveDialog({
         data-ui="edit-objective-dialog"
       >
         <DialogHeader>
-          <DialogTitle>Edit Objective</DialogTitle>
+          <DialogTitle>{t('edit.title')}</DialogTitle>
         </DialogHeader>
         <div className="space-y-4 py-2">
           <div>
@@ -229,7 +240,7 @@ export function EditObjectiveDialog({
               htmlFor={`${fieldId}-title`}
               className="text-xs font-medium text-muted-foreground"
             >
-              Title
+              {t('edit.fields.title')}
             </label>
             <Input
               id={`${fieldId}-title`}
@@ -242,7 +253,7 @@ export function EditObjectiveDialog({
               htmlFor={`${fieldId}-description`}
               className="text-xs font-medium text-muted-foreground"
             >
-              Description
+              {t('edit.fields.description')}
             </label>
             <Textarea
               id={`${fieldId}-description`}
@@ -259,7 +270,7 @@ export function EditObjectiveDialog({
                 htmlFor={`${fieldId}-status`}
                 className="text-xs font-medium text-muted-foreground"
               >
-                Status
+                {t('edit.fields.status')}
               </label>
               <Select
                 id={`${fieldId}-status`}
@@ -274,7 +285,7 @@ export function EditObjectiveDialog({
               >
                 {statusOptions.map((s) => (
                   <SelectItem key={s} value={s}>
-                    {objectiveStatusConfig[s].label}
+                    {t(`status.${s}`)}
                   </SelectItem>
                 ))}
               </Select>
@@ -284,7 +295,7 @@ export function EditObjectiveDialog({
                 htmlFor={`${fieldId}-progress`}
                 className="text-xs font-medium text-muted-foreground"
               >
-                Progress (%)
+                {t('edit.fields.progress')}
               </label>
               <Input
                 id={`${fieldId}-progress`}
@@ -303,7 +314,7 @@ export function EditObjectiveDialog({
               htmlFor={`${fieldId}-deadline`}
               className="text-xs font-medium text-muted-foreground"
             >
-              Deadline
+              {t('edit.fields.deadline')}
             </label>
             <Input
               id={`${fieldId}-deadline`}
@@ -317,7 +328,7 @@ export function EditObjectiveDialog({
               htmlFor={`${fieldId}-cost-limit`}
               className="text-xs font-medium text-muted-foreground"
             >
-              Cost limit (USD)
+              {t('edit.fields.costLimit')}
             </label>
             <Input
               id={`${fieldId}-cost-limit`}
@@ -328,15 +339,15 @@ export function EditObjectiveDialog({
               onChange={(e) =>
                 setForm({ ...form, cost_limit_usd: e.target.value })
               }
-              placeholder="No limit"
+              placeholder={t('edit.fields.noLimit')}
             />
             <p className="mt-1 text-xs text-muted-foreground">
-              Leave empty for no limit. Only users can change this value.
+              {t('edit.fields.costLimitHint')}
             </p>
           </div>
           <div className="space-y-2" data-ui="objective-event-runtime-override">
             <label className="text-xs font-medium text-muted-foreground">
-              Objective event handling runtime override
+              {t('edit.runtime.label')}
             </label>
             <RuntimeCatalogLoadState
               catalog={runtimeCatalog}
@@ -346,7 +357,7 @@ export function EditObjectiveDialog({
               dataUi="objective-event-runtime-catalog"
               errorHint={
                 form.eventRuntimeSelection
-                  ? 'The current runtime override is kept and will be saved unchanged, but it can’t be shown until runtimes load.'
+                  ? t('edit.runtime.keptHint')
                   : undefined
               }
             />
@@ -355,16 +366,14 @@ export function EditObjectiveDialog({
               catalog={runtimeCatalog}
               value={form.eventRuntimeSelection}
               allowClear
-              reasoningEmptyLabel="Inherit project reasoning"
+              reasoningEmptyLabel={t('edit.runtime.inheritReasoning')}
               onChange={(value) => {
                 setRuntimeTouched(true);
                 setForm({ ...form, eventRuntimeSelection: value });
               }}
             />
             <p className="text-xs text-muted-foreground">
-              Applies only to autonomous objective events. Default inherits the
-              project Kanban harness, model, and reasoning; objective chats use
-              the normal chat runtime.
+              {t('edit.runtime.hint')}
             </p>
           </div>
         </div>
@@ -376,7 +385,7 @@ export function EditObjectiveDialog({
           >
             {mutation.error instanceof Error
               ? mutation.error.message
-              : 'Failed to update objective'}
+              : t('edit.updateFailed')}
           </p>
         )}
         {deleteMutation.isError && (
@@ -387,14 +396,14 @@ export function EditObjectiveDialog({
           >
             {deleteMutation.error instanceof Error
               ? deleteMutation.error.message
-              : 'Failed to delete objective'}
+              : t('edit.deleteFailed')}
           </p>
         )}
         <DialogFooter className="flex-row justify-between sm:justify-between">
           {confirmingDelete ? (
             <div className="flex items-center gap-2">
               <span className="text-sm text-destructive">
-                Delete this objective?
+                {t('edit.deleteConfirm')}
               </span>
               <Button
                 variant="destructive"
@@ -402,7 +411,9 @@ export function EditObjectiveDialog({
                 onClick={() => deleteMutation.mutate()}
                 disabled={deleteMutation.isPending}
               >
-                {deleteMutation.isPending ? 'Deleting...' : 'Confirm'}
+                {deleteMutation.isPending
+                  ? t('edit.deleting')
+                  : t('common:confirm')}
               </Button>
               <Button
                 variant="ghost"
@@ -412,7 +423,7 @@ export function EditObjectiveDialog({
                   deleteMutation.reset();
                 }}
               >
-                No
+                {t('edit.no')}
               </Button>
             </div>
           ) : (
@@ -422,7 +433,7 @@ export function EditObjectiveDialog({
               onClick={() => setConfirmingDelete(true)}
               className="text-destructive hover:text-destructive"
             >
-              <Trash2 className="size-4 mr-1" /> Delete
+              <Trash2 className="size-4 mr-1" /> {t('common:delete')}
             </Button>
           )}
           <div className="flex gap-2">
@@ -430,18 +441,99 @@ export function EditObjectiveDialog({
               variant="ghost"
               onClick={() => handleDialogOpenChange(false)}
             >
-              Cancel
+              {t('common:cancel')}
             </Button>
             <Button
               onClick={handleSave}
               disabled={mutation.isPending || !form.title.trim()}
             >
-              {mutation.isPending ? 'Saving...' : 'Save'}
+              {mutation.isPending ? t('edit.saving') : t('common:save')}
             </Button>
           </div>
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Truncated title that shows the full text in a tooltip while it is clipped. */
+function ClippedTitle({ text }: { text: string }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  return (
+    <Tooltip content={text} whenClipped={ref} side="right">
+      <span ref={ref} className="min-w-0 flex-1 truncate">
+        {text}
+      </span>
+    </Tooltip>
+  );
+}
+
+/** Header title that opens a menu of the project's active objectives. */
+function ObjectiveTitleSwitcher({
+  project_id,
+  objective,
+}: {
+  project_id: string;
+  objective: Objective;
+}) {
+  const { t } = useTranslation('objectives');
+  const navigate = useNavigate();
+  const { data: objectives } = useQuery({
+    queryKey: queryKeys.objectives.all(project_id),
+    queryFn: () => fetchObjectives(project_id),
+  });
+  const title = <span className="truncate">{objective.title}</span>;
+
+  return (
+    <h2 className="text-base font-semibold flex-1 min-w-0">
+      {objectives === undefined ? (
+        <span className="flex">{title}</span>
+      ) : (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              data-ui="objective-switcher-trigger"
+              aria-label={t('detail.switcher.aria', { title: objective.title })}
+              className="flex max-w-full items-center gap-1 rounded-md text-left hover:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {title}
+              <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            align="start"
+            className="max-w-[min(24rem,calc(100vw-2rem))]"
+            data-ui="objective-switcher-menu"
+          >
+            {objectives
+              .filter((o) => o.status === 'active' || o.id === objective.id)
+              .map((o) => (
+                <DropdownMenuItem
+                  key={o.id}
+                  data-ui="objective-switcher-item"
+                  data-objective-id={o.id}
+                  onSelect={() => {
+                    if (o.id === objective.id) return;
+                    void navigate({
+                      to: '/objective/$projectId/$objectiveId',
+                      params: { projectId: project_id, objectiveId: o.id },
+                    });
+                  }}
+                >
+                  <ClippedTitle text={o.title} />
+                  {o.id === objective.id && (
+                    <Check
+                      className="size-4 shrink-0"
+                      aria-label={t('detail.switcher.current')}
+                    />
+                  )}
+                </DropdownMenuItem>
+              ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+    </h2>
   );
 }
 
@@ -456,6 +548,7 @@ export function ObjectiveDetail({
   report?: string;
   conversationId?: string;
 }) {
+  const { t } = useTranslation('objectives');
   const queryClient = useQueryClient();
   const [editOpen, setEditOpen] = useState(false);
   // The report the workspace has to open and the token that identifies this
@@ -588,7 +681,7 @@ export function ObjectiveDetail({
   if (isLoading) {
     return (
       <div className="flex-1 flex items-center justify-center text-muted-foreground">
-        <Target className="size-5 animate-pulse mr-2" /> Loading objective...
+        <Target className="size-5 animate-pulse mr-2" /> {t('detail.loading')}
       </div>
     );
   }
@@ -599,8 +692,8 @@ export function ObjectiveDetail({
     const notFound = error instanceof ApiError && error.status === 404;
     return (
       <QueryErrorState
-        title={notFound ? 'Objective not found' : 'Failed to load objective'}
-        error={error ?? new Error('Objective unavailable')}
+        title={notFound ? t('detail.notFound') : t('detail.loadFailed')}
+        error={error ?? new Error(t('detail.unavailable'))}
         onRetry={notFound ? undefined : () => void refetch()}
         isRetrying={isFetching}
       >
@@ -610,7 +703,7 @@ export function ObjectiveDetail({
             params={{ projectId: project_id }}
             className="text-sm text-muted-foreground underline hover:text-foreground transition-colors"
           >
-            Back to objectives
+            {t('detail.backToList')}
           </Link>
         </div>
       </QueryErrorState>
@@ -624,18 +717,16 @@ export function ObjectiveDetail({
         <Link
           to="/objectives/$projectId"
           params={{ projectId: project_id }}
-          aria-label="Back to objectives"
+          aria-label={t('detail.backToList')}
           className="text-muted-foreground hover:text-foreground transition-colors"
         >
           <ArrowLeft className="size-4" />
         </Link>
-        <h2 className="text-base font-semibold flex-1 truncate">
-          {objective.title}
-        </h2>
+        <ObjectiveTitleSwitcher project_id={project_id} objective={objective} />
         {objective.cost_limit_usd != null && (
           <span
             className="flex items-center gap-1 text-xs text-emerald-700 dark:text-emerald-400"
-            title="Objective cost / user-set limit"
+            title={t('detail.costTitle')}
           >
             <DollarSign className="size-3.5" />
             {(objective.runStats?.totalCostUsd ?? 0).toFixed(2)}
@@ -655,7 +746,7 @@ export function ObjectiveDetail({
                 min={0}
                 max={100}
                 defaultValue={objective.progress}
-                aria-label="Progress (%)"
+                aria-label={t('detail.progress.label')}
                 aria-invalid={progressInvalid || undefined}
                 aria-describedby={
                   progressInvalid ? 'objective-progress-error' : undefined
@@ -679,7 +770,7 @@ export function ObjectiveDetail({
                 variant="ghost"
                 size="icon-sm"
                 onClick={commitProgress}
-                aria-label="Save progress"
+                aria-label={t('detail.progress.save')}
               >
                 <Check className="size-3.5" />
               </Button>
@@ -690,7 +781,7 @@ export function ObjectiveDetail({
                   data-ui="objective-progress-error"
                   className="text-xs text-destructive"
                 >
-                  Enter a number from 0 to 100
+                  {t('detail.progress.invalid')}
                 </span>
               )}
             </FieldRow>
@@ -701,7 +792,7 @@ export function ObjectiveDetail({
                 setProgressInput(String(objective.progress));
                 setEditingProgress(true);
               }}
-              title="Click to update progress"
+              title={t('detail.progress.edit')}
             >
               <div className="w-20 h-1.5 bg-muted rounded-full overflow-hidden">
                 <div
@@ -741,7 +832,7 @@ export function ObjectiveDetail({
                   : 'text-muted-foreground hover:bg-muted',
               )}
             >
-              {objectiveStatusConfig[s]?.label ?? s}
+              {objectiveStatusConfig[s] ? t(`status.${s}`) : s}
             </button>
           ))}
         </div>
@@ -754,14 +845,14 @@ export function ObjectiveDetail({
           >
             {updateMutation.error instanceof Error
               ? updateMutation.error.message
-              : 'Failed to update objective status'}
+              : t('detail.statusUpdateFailed')}
           </p>
         )}
 
         <Button
           variant="ghost"
           size="sm"
-          aria-label="Edit objective"
+          aria-label={t('detail.editAria')}
           onClick={() => setEditOpen(true)}
         >
           <Pencil className="size-4" />

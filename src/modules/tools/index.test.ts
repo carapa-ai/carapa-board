@@ -329,6 +329,64 @@ test('registerToolsToMcp rejects undeclared arguments before the handler and pas
   });
 });
 
+function drizzleQueryError() {
+  return Object.assign(
+    new Error(
+      'Failed query: insert into "tasks" ("id") values ($1)\nparams: secret-param,2',
+    ),
+    {
+      query: 'insert into "tasks" ("id") values ($1)',
+      params: ['secret-param', 2],
+      cause: Object.assign(
+        new Error('invalid input syntax for type integer: "3.5"'),
+        { code: '22P02' },
+      ),
+    },
+  );
+}
+
+test('database errors thrown by a tool reach the agent as the Postgres reason only', async () => {
+  const folder = 'index-db-error';
+  const handler = spyOn(generateImageTool, 'handler').mockRejectedValue(
+    drizzleQueryError(),
+  );
+  try {
+    const handlers = new Map<string, (args: any) => Promise<any>>();
+    registerToolsToMcp(
+      {
+        registerTool: (name: string, _config: any, h: any) =>
+          handlers.set(name, h),
+      } as any,
+      {} as McpServerDeps,
+      { group_folder: folder, permissions: { [folder]: ['images:generate'] } },
+    );
+    const mcp = await handlers.get('generate_image')!({ prompt: 'a cat' });
+    expect(mcp.isError).toBe(true);
+    expect(mcp.content[0].text).toBe(
+      'Database error (22P02): invalid input syntax for type integer: "3.5"',
+    );
+
+    const direct = await dispatchToolCall(
+      'generate_image',
+      { prompt: 'a cat' },
+      {} as any,
+      {
+        group_folder: folder,
+        permissions: { [folder]: ['images:generate'] },
+        allowedToolNames: ['generate_image'],
+      },
+    );
+    expect(direct).toStartWith(
+      'Error: Database error (22P02): invalid input syntax',
+    );
+    for (const text of [mcp.content[0].text, direct]) {
+      expect(text).not.toMatch(/Failed query|insert into|params:|secret-param/);
+    }
+  } finally {
+    handler.mockRestore();
+  }
+});
+
 test('reflector dispatch refuses every tool once its project was retired', async () => {
   const execution = {
     ...context(),

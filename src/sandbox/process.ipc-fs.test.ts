@@ -11,6 +11,7 @@ import {
   describe,
   expect,
   mock,
+  spyOn,
   test,
 } from 'bun:test';
 import { execFileSync } from 'node:child_process';
@@ -19,6 +20,7 @@ import path from 'node:path';
 
 import { DATA_DIR } from '../config.js';
 import { initDatabase } from '../db.js';
+import { logger } from '../logger.js';
 
 const sandboxExec = mock(async (..._args: unknown[]) => ({
   stdout: '{"status":"killed"}',
@@ -31,13 +33,21 @@ mock.module('../lib/mcp-client.js', () => ({
 
 const {
   cleanupRunDir,
+  gracefullyInterruptRun,
   killRun,
+  readRunV1EventsTail,
   readPersistentSessionDiagnostic,
   removeRunDirPreservingControlResponses,
+  stageRunAttachments,
   waitForRun,
 } = await import('./process.js');
 const { carapaRunV1Paths, ensureCarapaRunV1Terminal } =
   await import('../modules/transcripts/carapa-run-v1.js');
+const {
+  ingestTranscriptSpoolSync,
+  initializeTranscriptSpoolSync,
+  transcriptCheckpointPath,
+} = await import('../modules/transcripts/transcript-append-service.js');
 
 const suffix = `${process.pid}-${Date.now()}`;
 const stack = 'carapa-bot';
@@ -205,6 +215,41 @@ describe('process.ts IPC run-dir markers', () => {
     await expect(pending).rejects.toThrow('Run directory disappeared');
   }, 10_000);
 
+  test('the V1 events tail reads a regular file but never a link or FIFO', () => {
+    const events = path.join(runDir, 'output.v1.jsonl');
+    fs.writeFileSync(events, 'first\nlast\n');
+    expect(readRunV1EventsTail(runDir)).toBe('first\nlast\n');
+    fs.rmSync(events);
+    fs.symlinkSync(outsideFile, events);
+    expect(readRunV1EventsTail(runDir)).toBe('');
+    if (!hasFifo) return;
+    fs.rmSync(events);
+    execFileSync('mkfifo', [events]);
+    expect(readRunV1EventsTail(runDir)).toBe('');
+  });
+
+  test('a FIFO or linked spool identity or checkpoint is refused and the spool kept', () => {
+    if (!hasFifo) return;
+    const spool = path.join(runDir, 'output.v1.jsonl');
+    fs.writeFileSync(spool, '{"a":1}\n');
+    const identity = `${spool}.spool-identity.json`;
+    execFileSync('mkfifo', [identity]);
+    expect(() => initializeTranscriptSpoolSync(spool)).toThrow('unsafe');
+    fs.rmSync(identity);
+    fs.symlinkSync(outsideFile, identity);
+    expect(() => initializeTranscriptSpoolSync(spool)).toThrow('unsafe');
+    fs.rmSync(identity);
+
+    initializeTranscriptSpoolSync(spool);
+    execFileSync('mkfifo', [transcriptCheckpointPath(spool)]);
+    const target = path.join(outside, 'target.jsonl');
+    expect(() =>
+      ingestTranscriptSpoolSync(target, spool, (source) => [source.trim()]),
+    ).toThrow('unsafe');
+    expect(fs.existsSync(spool)).toBe(true);
+    expect(fs.existsSync(target)).toBe(false);
+  });
+
   // A blocking open() of a FIFO never returns, so a regression hangs the whole
   // process: run these under an outer `timeout`, not just the test timeout.
   test('waitForRun fails on a FIFO V1 manifest without blocking the event loop', async () => {
@@ -259,4 +304,167 @@ describe('process.ts IPC run-dir markers', () => {
     },
     5_000,
   );
+});
+
+describe('process.ts run-control requests and responses', () => {
+  /** Run `answer` with the id of the first request the board writes. */
+  const answerRequest = (answer: (id: string) => void) => {
+    const requests = path.join(runDir, 'control-requests');
+    const timer = setInterval(() => {
+      const file = fs.existsSync(requests)
+        ? fs.readdirSync(requests).find((f) => f.endsWith('.json'))
+        : undefined;
+      if (!file) return;
+      clearInterval(timer);
+      answer(path.basename(file, '.json'));
+    }, 10);
+    return () => clearInterval(timer);
+  };
+
+  test('a FIFO response neither blocks the event loop nor is accepted', async () => {
+    if (!hasFifo) return;
+    fs.writeFileSync(path.join(runDir, 'agent-control.json'), '{}');
+    const stop = answerRequest((id) =>
+      execFileSync('mkfifo', [
+        path.join(runDir, 'control-responses', `${id}.json`),
+      ]),
+    );
+    let ticks = 0;
+    const timer = setInterval(() => ticks++, 50);
+    const accepted = await gracefullyInterruptRun(run(), 1_000);
+    clearInterval(timer);
+    stop();
+    expect(accepted).toBe(false);
+    expect(ticks).toBeGreaterThan(20);
+  }, 10_000);
+
+  test('a planted control-requests link receives no request and the send fails', async () => {
+    fs.writeFileSync(path.join(runDir, 'agent-control.json'), '{}');
+    const target = path.join(outside, 'requests-target');
+    fs.mkdirSync(target);
+    fs.symlinkSync(target, path.join(runDir, 'control-requests'));
+    expect(await gracefullyInterruptRun(run(), 1_000)).toBe(false);
+    expect(fs.readdirSync(target)).toEqual([]);
+  });
+
+  test('a regular response is accepted and removed', async () => {
+    fs.writeFileSync(path.join(runDir, 'agent-control.json'), '{}');
+    fs.writeFileSync(path.join(runDir, 'exit_code'), '0');
+    fs.writeFileSync(path.join(runDir, 'metrics_complete'), '');
+    let responsePath = '';
+    const stop = answerRequest((id) => {
+      responsePath = path.join(runDir, 'control-responses', `${id}.json`);
+      fs.writeFileSync(responsePath, '{"ok":true}');
+    });
+    expect(await gracefullyInterruptRun(run(), 1_000)).toBe(true);
+    stop();
+    expect(responsePath).not.toBe('');
+    expect(fs.existsSync(responsePath)).toBe(false);
+  }, 10_000);
+});
+
+describe('process.ts run attachment staging', () => {
+  const sbox = '/workspace/ipc/runs/r';
+  const line = (rel: string) => `- f: /workspace/ipc/uploads/${rel}`;
+  const stage = (prompt: string, cap?: number) =>
+    stageRunAttachments(prompt, runDir, stackDir, sbox, cap);
+  const upload = (rel: string, data = 'payload') => {
+    const file = path.join(stackDir, 'uploads', rel);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, data);
+    return file;
+  };
+
+  test('copies flat and namespaced uploads and rewrites their paths', () => {
+    upload('a.png');
+    upload('child/b.png', 'bee');
+    const prompt = `${line('a.png')}\n${line('child/b.png')}\n${line('missing.png')}`;
+    const out = stage(prompt);
+    expect(out.hasAttachments).toBe(true);
+    expect(out.prompt).toContain(`- f: ${sbox}/a.png`);
+    expect(out.prompt).toContain(`- f: ${sbox}/b.png`);
+    expect(out.prompt).toContain(line('missing.png'));
+    expect(fs.readFileSync(path.join(runDir, 'b.png'), 'utf8')).toBe('bee');
+    expect(fs.existsSync(path.join(runDir, 'missing.png'))).toBe(false);
+  });
+
+  test('no match leaves the prompt unchanged', () => {
+    expect(stage('plain prompt')).toEqual({
+      prompt: 'plain prompt',
+      hasAttachments: false,
+    });
+  });
+
+  test('a link source is skipped; the other attachment is still copied', () => {
+    upload('ok.png');
+    fs.symlinkSync(outsideFile, path.join(stackDir, 'uploads', 'x'));
+    const prompt = `${line('x')}\n${line('ok.png')}`;
+    const out = stage(prompt);
+    expect(out.prompt).toContain(line('x'));
+    expect(out.prompt).toContain(`${sbox}/ok.png`);
+    expect(fs.existsSync(path.join(runDir, 'x'))).toBe(false);
+    expect(fs.existsSync(path.join(runDir, 'ok.png'))).toBe(true);
+  });
+
+  test('a hard-linked source is skipped', () => {
+    upload('h');
+    fs.linkSync(path.join(stackDir, 'uploads', 'h'), path.join(outside, 'h'));
+    try {
+      const out = stage(line('h'));
+      expect(out.hasAttachments).toBe(false);
+      expect(fs.existsSync(path.join(runDir, 'h'))).toBe(false);
+    } finally {
+      fs.rmSync(path.join(outside, 'h'), { force: true });
+    }
+  });
+
+  test('a FIFO source returns without blocking and is not copied', () => {
+    if (!hasFifo) return;
+    fs.mkdirSync(path.join(stackDir, 'uploads'), { recursive: true });
+    execFileSync('mkfifo', [path.join(stackDir, 'uploads', 'p')]);
+    const out = stage(line('p'));
+    expect(out.hasAttachments).toBe(false);
+    expect(fs.existsSync(path.join(runDir, 'p'))).toBe(false);
+  });
+
+  test('a source above the cap is skipped, not truncated', () => {
+    upload('big', 'x'.repeat(50));
+    expect(stage(line('big'), 10).hasAttachments).toBe(false);
+    expect(fs.existsSync(path.join(runDir, 'big'))).toBe(false);
+    expect(stage(line('big'), 50).hasAttachments).toBe(true);
+  });
+
+  test('a linked uploads dir or uploads/<folder> is skipped and warned once', () => {
+    fs.writeFileSync(path.join(outside, 'f.png'), 'secret');
+    fs.symlinkSync(outside, path.join(stackDir, 'uploads'));
+    const warn = spyOn(logger, 'warn').mockImplementation(() => {});
+    try {
+      expect(stage(line('f.png')).hasAttachments).toBe(false);
+      expect(stage(line('f.png')).hasAttachments).toBe(false);
+      expect(warn).toHaveBeenCalledTimes(1);
+      fs.rmSync(path.join(stackDir, 'uploads'));
+      fs.mkdirSync(path.join(stackDir, 'uploads'));
+      fs.symlinkSync(outside, path.join(stackDir, 'uploads', 'child'));
+      expect(stage(line('child/f.png')).hasAttachments).toBe(false);
+      expect(warn).toHaveBeenCalledTimes(2);
+      expect(fs.existsSync(path.join(runDir, 'f.png'))).toBe(false);
+    } finally {
+      warn.mockRestore();
+      fs.rmSync(path.join(outside, 'f.png'), { force: true });
+    }
+  });
+
+  test('a linked run dir copies nothing', () => {
+    upload('a.png');
+    const real = path.join(outside, 'rundir');
+    fs.mkdirSync(real, { recursive: true });
+    fs.rmSync(runDir, { recursive: true, force: true });
+    fs.symlinkSync(real, runDir);
+    try {
+      expect(stage(line('a.png')).hasAttachments).toBe(false);
+      expect(fs.readdirSync(real)).toEqual([]);
+    } finally {
+      fs.rmSync(real, { recursive: true, force: true });
+    }
+  });
 });

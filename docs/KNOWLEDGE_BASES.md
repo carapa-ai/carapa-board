@@ -65,7 +65,8 @@ Carapa-board uses a tiered approach for document conversion:
 
 - **Markdown & Text**: Ingested directly (`.md`, `.txt`).
 - **PDF**: Ingested via the lightweight `pdf-parse` library (text-only).
-- **Advanced (Docling)**: For complex layouts, tables, and Office documents (`.docx`, `.xlsx`), a Python bridge to **Docling** is available but requires Python 3 in the container.
+- **Document converter module**: When an optional module or plugin registers a document converter (see `docs/MODULES.md`), PDFs and every other type (for example `.docx`, `.xlsx`) are converted to Markdown by it, with a 600 s timeout. If the converter fails on a PDF, ingestion falls back to `pdf-parse`.
+- **No converter**: `.md`, `.txt` and `.pdf` work as above; any other type is rejected with a message that no document converter module is installed.
 
 ### Chunking & Embedding
 

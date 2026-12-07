@@ -1,0 +1,396 @@
+{
+  "moveDialog": {
+    "current": "aktuell",
+    "loading": "Wird geladen",
+    "loadMore": "Mehr laden",
+    "loadMoreRetry": "Weitere konnten nicht geladen werden · Erneut versuchen",
+    "noSubfolders": "Keine Unterordner.",
+    "title": "{{name}} verschieben",
+    "description": "Wähle den Ordner, in den verschoben werden soll.",
+    "destinationFolder": "Zielordner",
+    "groupFolder": "Gruppenordner",
+    "noneSelected": "Kein Ordner ausgewählt.",
+    "into": "Nach {{folder}}",
+    "intoGroupFolder": "In den Gruppenordner"
+  },
+  "changesView": {
+    "loading": "Diff wird geladen…",
+    "notInitialized": {
+      "title": "Git ist nicht initialisiert",
+      "body": "Bitte den Agent, Git im konfigurierten Repository dieses Projekts auf dem Branch <code>{{branch}}</code> zu initialisieren, und aktualisiere dann die Änderungen. Hier kannst du die Dateien prüfen und den ersten Commit erstellen.",
+      "setup": "Dieses Projekt einrichten"
+    },
+    "reason": {
+      "noRepo": "Verbinde ein Repository unter Projekteinstellungen → Repository → Repository-Speicherort und erstelle dann die Sandbox neu, damit der Mount übernommen wird.",
+      "noWorktree": "Keine Codeänderungen – diese Aufgabe läuft nicht in einem Git-Worktree.",
+      "readFailed": "Das Git-Diff konnte nicht gelesen werden."
+    },
+    "empty": {
+      "unborn": "Noch keine Commits auf <code>{{branch}}</code>. Füge deine App-Dateien hinzu und aktualisiere die Änderungen, um den ersten Commit zu erstellen.",
+      "workingTree": "Keine nicht committeten Änderungen im Repository.",
+      "merged": "Keine Änderungen im Merge-Commit.",
+      "base": "Keine Änderungen gegenüber <code>{{base}}</code>."
+    },
+    "refreshing": "Wird aktualisiert…",
+    "unbornNote": "Noch keine Commits auf <code>{{branch}}</code>. Prüfe diese Dateien, stelle die gewünschten Dateien bereit und erstelle dann den ersten Commit, um Worktrees zu aktivieren.",
+    "sharedWorkingTree": "Nicht committete Änderungen im Arbeitsverzeichnis des Repos (von allen Unterhaltungen geteilt – nicht auf diesen Chat beschränkt).",
+    "blockers": "Diese Einträge befinden sich im gemeinsamen Standard-Checkout. Sie sind keine Änderungen dieser Aufgabe und verhindern keinen Abschluss ohne Deployment, aber die Integration bleibt ausstehend, bis der Checkout sauber ist.",
+    "branchVsBase": "<branch>{{branch}}</branch> gegenüber <base>{{base}}</base>",
+    "uncommitted": "(nicht committet)",
+    "mergedCommit": "Merge-Commit <commit>{{hash}}</commit>",
+    "firstCommitFiles": "Dateien für den ersten Commit",
+    "workingTreeVsBase": "Arbeitsverzeichnis gegenüber {{base}}",
+    "sections": {
+      "committed": {
+        "title": "Committete Änderungen ({{total}})",
+        "empty": "Keine committeten Änderungen."
+      },
+      "staged": {
+        "title": "Bereitgestellte Änderungen ({{total}})",
+        "empty": "Keine bereitgestellten Änderungen."
+      },
+      "unstaged": {
+        "title": "Nicht bereitgestellte Änderungen ({{total}})",
+        "empty": "Keine nicht bereitgestellten Änderungen."
+      }
+    },
+    "discardAll": "Alle verwerfen",
+    "stageAll": "Alle bereitstellen",
+    "unnamedFile": "Datei {{number}}",
+    "changeType": {
+      "new": "Neu",
+      "modified": "Geändert",
+      "deleted": "Gelöscht",
+      "renamed": "Umbenannt",
+      "symlink": "Symlink"
+    },
+    "mainRepository": "Haupt-Repository",
+    "repositoryNotPushed_one": "{{count}} Commit nicht gepusht",
+    "repositoryNotPushed_other": "{{count}} Commits nicht gepusht",
+    "dragHint": "In den Chat ziehen, um auf diese Datei zu verweisen",
+    "defaultCheckout": "Standard-Checkout",
+    "discardChanges": "Änderungen verwerfen",
+    "discard": "Verwerfen",
+    "stage": "Bereitstellen",
+    "unstage": "Zurücknehmen",
+    "noVisualPatch": "Für diesen Eintrag ist kein visueller Patch verfügbar.",
+    "repositoryNoChanges": "Keine uncommitted Änderungen in diesem Repository."
+  },
+  "changesTab": {
+    "worktreeDiscarded": "Worktree-Änderungen verworfen",
+    "commitFailed": "Commit fehlgeschlagen",
+    "mergeFailed": "Merge fehlgeschlagen",
+    "updateFailed": "Aktualisierung fehlgeschlagen",
+    "indexFailed": "Der Git-Index konnte nicht aktualisiert werden",
+    "mergedAndRemoved": "In {{base}} gemergt und Worktree entfernt",
+    "merged": "In {{base}} gemergt",
+    "updated": "Von {{base}} aktualisiert",
+    "upToDate": "Bereits auf dem Stand von {{base}}",
+    "defaultBranchTarget": "den Standard-Branch",
+    "defaultBranch": "Standard-Branch",
+    "refresh": "Änderungen aktualisieren",
+    "commit": {
+      "label": "Commit",
+      "noChanges": "Keine Änderungen zum Committen",
+      "noUncommitted": "Keine nicht committeten Änderungen zum Committen",
+      "stageFirst": "Stelle Dateien zum Committen bereit",
+      "createFirst": "Ersten Commit erstellen",
+      "staged": "Bereitgestellte Änderungen committen",
+      "all": "Änderungen committen"
+    },
+    "merge": {
+      "label": "Merge",
+      "into": "In {{target}} mergen",
+      "noChanges": "Keine Änderungen zum Mergen"
+    },
+    "discard": {
+      "label": "Verwerfen",
+      "worktree": "Worktree verwerfen",
+      "title": "Diesen Worktree verwerfen?",
+      "description": "Alle committeten und nicht committeten Änderungen auf diesem Unterhaltungs-Branch werden endgültig verworfen und der Worktree wird entfernt. Die Unterhaltung selbst bleibt erhalten.",
+      "failed": "Die Worktree-Aktion ist fehlgeschlagen"
+    },
+    "discardAll": {
+      "title": "Alle nicht bereitgestellten Änderungen verwerfen?",
+      "description_one": "{{count}} nicht bereitgestellte Datei wird auf den bereitgestellten Stand zurückgesetzt. Neue (nicht verfolgte) Dateien werden von der Festplatte gelöscht. Bereitgestellte Änderungen und Commits bleiben erhalten. Das lässt sich nicht rückgängig machen.",
+      "description_other": "{{count}} nicht bereitgestellte Dateien werden auf den bereitgestellten Stand zurückgesetzt. Neue (nicht verfolgte) Dateien werden von der Festplatte gelöscht. Bereitgestellte Änderungen und Commits bleiben erhalten. Das lässt sich nicht rückgängig machen.",
+      "failed": "Änderungen konnten nicht verworfen werden",
+      "confirm": "Alle verwerfen"
+    },
+    "discardRepository": {
+      "label": "Repository verwerfen",
+      "tooltip": "Alle Änderungen von {{name}} in diesem Worktree verwerfen",
+      "title": "{{name}} verwerfen?",
+      "description": "Die nicht committeten Änderungen und die für {{name}} in diesem Chat-Worktree erstellten Commits werden entfernt. Der Worktree und die anderen Repositories bleiben erhalten. Das lässt sich nicht rückgängig machen.",
+      "confirm": "Repository verwerfen",
+      "failed": "Das Repository konnte nicht verworfen werden",
+      "discarded": "Die Änderungen von {{name}} in diesem Worktree wurden verworfen"
+    },
+    "ahead_one": "{{base}} ist {{count}} Commit voraus",
+    "ahead_other": "{{base}} ist {{count}} Commits voraus",
+    "update": {
+      "ownerOnly": "Nur die Unterhaltung, der dieser Worktree gehört, kann ihn aktualisieren",
+      "waitForRun": "Warte, bis der laufende Durchlauf der Unterhaltung beendet ist",
+      "commitFirst": "Committe oder verwirf zuerst die Änderungen",
+      "from": "Von {{base}} aktualisieren",
+      "defaultBase": "Standard"
+    },
+    "form": {
+      "firstCommitOn": "Ersten Commit auf {{branch}} erstellen",
+      "commitConversation": "Änderungen der Unterhaltung committen",
+      "commitWorkingTree": "Änderungen im Arbeitsverzeichnis committen",
+      "hint": {
+        "mergeWithCommit": "Committe die nicht committeten Änderungen mit dieser Nachricht und merge dann den Unterhaltungs-Branch.",
+        "merge": "Merge die committeten Änderungen der Unterhaltung in den Standard-Branch.",
+        "worktreeStaged": "Committet die bereitgestellten Änderungen auf diesem Unterhaltungs-Branch, ohne sie zu mergen.",
+        "worktreeAll": "Committet alle nicht committeten Änderungen auf diesem Unterhaltungs-Branch, ohne sie zu mergen.",
+        "sharedStaged": "Committet die bereitgestellten Änderungen im gemeinsamen Repo-Checkout (nicht auf diesen Chat beschränkt).",
+        "sharedAll": "Committet alle nicht committeten Änderungen im gemeinsamen Repo-Checkout (nicht auf diesen Chat beschränkt).",
+        "repositoryStaged": "Committet die bereitgestellten Änderungen in {{name}}."
+      },
+      "messagePlaceholder": "Commit-Nachricht",
+      "removeWorktree": "Worktree nach dem Merge entfernen",
+      "linkedRepositoriesNote": "Verknüpfte Repositories werden nur mit „Worktree nach dem Merge entfernen“ gemergt. Ohne diese Option wird nur der Branch des Projekts selbst gemergt.",
+      "suggestFailed": "Es konnte keine Nachricht erzeugt werden – schreibe sie selbst.",
+      "suggest": "Commit-Nachricht mit KI erzeugen",
+      "merging": "Wird gemergt…",
+      "committing": "Wird committet…",
+      "mergeChanges": "Änderungen mergen",
+      "commitRepository": "Änderungen in {{name}} committen"
+    },
+    "stageBeforeCommit": "Stelle Dateien bereit, um sie in einen Commit aufzunehmen."
+  },
+  "browser": {
+    "viewerMissing": "Der Browser-Viewer fehlt in diesem Board-Build. Baue das Board neu oder deploye es erneut (siehe docs/LIVE-BROWSER.md).",
+    "sessionLabel": "{{owner}} · {{place}}",
+    "owner": {
+      "defaultBranch": "Standard-Branch",
+      "task": "Aufgabe {{id}}",
+      "thisConversation": "Diese Unterhaltung",
+      "conversation": "Unterhaltung {{id}}"
+    },
+    "place": {
+      "agent": "Agent",
+      "worktree": "Worktree",
+      "mainWorkspace": "Haupt-Workspace"
+    },
+    "commandFailed": "Browser-Befehl fehlgeschlagen",
+    "session": "Browser-Sitzung",
+    "selectSession": "Browser-Sitzung auswählen",
+    "sessionUnavailable": "Sitzung nicht verfügbar",
+    "restart": {
+      "label": "Browser neu starten",
+      "tooltipIdle": "Browser neu starten (es läuft kein Browser)",
+      "tooltip": "Browser neu starten (unterbricht den Agent und löscht Cookies und Tabs)"
+    },
+    "close": {
+      "label": "Browser schließen",
+      "tooltipIdle": "Browser schließen (es läuft kein Browser)",
+      "tooltip": "Browser schließen (beendet die gemeinsame Browser-Sitzung für dich und den Agent)"
+    },
+    "reconnect": {
+      "label": "Browser neu verbinden",
+      "tooltip": "Browser neu verbinden (aktualisiert deine Ansicht, ohne den Agent zu unterbrechen)"
+    },
+    "state": {
+      "connecting": "verbinde",
+      "waiting": "wartet",
+      "connected": "verbunden",
+      "disconnected": "getrennt",
+      "ended": "beendet"
+    },
+    "projectBrowser": "Projekt-Browser",
+    "sharedWithAgent": "Mit dem Agent geteilt",
+    "agentIdle": "Agent im Leerlauf",
+    "touchMode": {
+      "label": "Browser-Touch-Modus",
+      "dragHint": "Ziehen zum Interagieren · Zusammenziehen zum Zoomen in der App",
+      "scrollHint": "Wischen zum Scrollen · Zusammenziehen zum Vergrößern des Viewers",
+      "scroll": "Scrollen",
+      "drag": "Ziehen"
+    },
+    "appUrl": "App-URL",
+    "urlPlaceholderWorktree": "Automatisch: Vorschau-URL des Worktrees (Schema optional)",
+    "urlPlaceholderProject": "Automatisch: App-URL des Projekts (Schema optional)",
+    "starting": "Wird gestartet…",
+    "start": "Browser starten",
+    "viewerTitle": "Agent-Browser",
+    "empty": {
+      "connecting": "Verbindung zum Agent-Browser wird hergestellt…",
+      "ended": "Diese Browser-Sitzung ist nicht mehr verfügbar.",
+      "disconnected": "Browser getrennt. Nutze „Neu verbinden“, um der Sitzung wieder beizutreten.",
+      "start": "Starte hier einen Browser oder lass den Agent einen öffnen. Über die Adressleiste kannst du in der App navigieren.",
+      "waiting": "Warte darauf, dass der Agent einen Browser öffnet…",
+      "none": "Keine Browser-Sitzungen verfügbar."
+    },
+    "confirm": {
+      "restartTitle": "Browser neu starten?",
+      "closeTitle": "Browser schließen?",
+      "restartBody": "Das unterbricht die Browser-Arbeit des Agents und löscht die Cookies und offenen Tabs des gemeinsamen Browsers.",
+      "closeBody": "Das beendet die gemeinsame Browser-Sitzung für dich und den Agent und unterbricht jede laufende Browser-Arbeit.",
+      "hint": "Wenn die Vorschau leer ist oder hängt, brich ab und nutze „Browser neu verbinden“, um deine Ansicht zu aktualisieren, ohne den Agent zu unterbrechen."
+    }
+  },
+  "bash": {
+    "shellName": "Shell {{number}}",
+    "closeConfirm": {
+      "message": "{{name}} schließen? Das beendet die Shell und alle laufenden Prozesse.",
+      "title": "Shell schließen",
+      "confirm": "Schließen"
+    },
+    "conversationShells": "Shells der Unterhaltung",
+    "saveName": "Namen speichern",
+    "rename": "{{name}} umbenennen",
+    "close": "{{name}} schließen",
+    "add": "Neue Shell hinzufügen",
+    "open": "Neue Shell öffnen",
+    "newShell": "Neue Shell",
+    "starting": "Wird gestartet: {{label}}…",
+    "startingHint": "Die Sandbox startet; das Terminal verbindet sich, sobald tmux bereit ist.",
+    "dismiss": "Schließen",
+    "empty": {
+      "title": "Für dieses Projekt ist noch keine Shell geöffnet.",
+      "titleSingle": "Für dieses Projekt ist noch keine Shell geöffnet.",
+      "hint": "Shells sind unabhängig von Unterhaltungen und Aufgaben – du kannst beliebig viele öffnen, und sie laufen weiter, bis du sie schließt.",
+      "hintWithAction": "Shells sind unabhängig von Unterhaltungen und Aufgaben – du kannst beliebig viele öffnen, und sie laufen weiter, bis du sie schließt. Nutze oben <strong>+ Neue Shell</strong>, um eine zu starten."
+    },
+    "attaching": "tmux-Sitzung wird verbunden…"
+  },
+  "preview": {
+    "binaryResponse": "Textinhalt erwartet, aber eine Binärantwort erhalten",
+    "closeTab": "{{title}} schließen",
+    "loadFailedStatus": "Datei konnte nicht geladen werden ({{status}})",
+    "loadFailed": "Datei konnte nicht geladen werden: {{error}}",
+    "tooLarge": "Datei zu groß für die Vorschau ({{size}} > {{max}})",
+    "mediaUnavailable": "Vorschau nicht verfügbar: Dieses Medium konnte nicht geladen oder dekodiert werden.",
+    "pdfLoadFailed": "PDF konnte nicht geladen werden.",
+    "pdfLoadFailedReason": "PDF konnte nicht geladen werden: {{reason}}.",
+    "pdfUnsupported": "Dieser Browser unterstützt keine PDF-Vorschau im Fenster. Lade das PDF herunter, um es zu lesen.",
+    "pdfTitle": "PDF-Vorschau",
+    "downloadFileFailed": "Datei konnte nicht heruntergeladen werden.",
+    "editFile": "Datei bearbeiten",
+    "none": "Für diese Datei ist keine Vorschau verfügbar.",
+    "selectTab": "Wähle einen Tab, um seine Datei in der Vorschau anzuzeigen.",
+    "printFailed": "{{title}} konnte nicht gedruckt werden",
+    "htmlMode": {
+      "preview": "Vorschau",
+      "visual": "Visuell",
+      "source": "Quelltext"
+    },
+    "downloadWithDraft": "Herunterladen (enthält nicht gespeicherte Änderungen)",
+    "print": "Drucken oder als PDF speichern",
+    "printFrame": "Drucken",
+    "editor": {
+      "dictateRevealFirst": "Zeige die Datei an, um zu diktieren",
+      "dictateUnavailable": "Diktieren ist im Vorschaumodus nicht verfügbar",
+      "dictationStart": "Diktat starten",
+      "dictationStop": "Diktat beenden",
+      "discard": "Verwerfen",
+      "discardChanges": "Nicht gespeicherte Dateiänderungen verwerfen?",
+      "discardReload": "Diesen Entwurf verwerfen und die zuletzt gespeicherte Datei neu laden?",
+      "discardReloadTitle": "Entwurf verwerfen und neu laden?",
+      "agentWorking": "Agent arbeitet",
+      "mode": {
+        "edit": "Bearbeitungsmodus",
+        "preview": "Vorschaumodus",
+        "split": "Geteilter Modus"
+      },
+      "savingNoteArtifact": "Beim Speichern wird diese projektlokale Artefakt-Datei direkt geändert, ohne dass ein Agent beteiligt ist.",
+      "savingNoteGroup": "Beim Speichern wird diese projektlokale Datei im Gruppenordner direkt geändert, ohne dass ein Agent beteiligt ist.",
+      "sensitive": "Diese Datei kann Zugangsdaten oder andere sensible Werte enthalten.",
+      "reveal": "Anzeigen",
+      "editTitle": "{{title}} bearbeiten",
+      "position": "Z. {{line}}, Sp. {{column}}",
+      "positionRange": "Z. {{fromLine}}, Sp. {{fromColumn}} – Z. {{toLine}}, Sp. {{toColumn}}",
+      "voice": {
+        "initializing": "wird initialisiert",
+        "ready": "bereit",
+        "hearing": "hört zu",
+        "transcribing": "transkribiert",
+        "no-speech": "keine Sprache",
+        "empty": "leer",
+        "unavailable": "nicht verfügbar",
+        "reconnecting": "verbindet neu",
+        "error": "Fehler"
+      },
+      "unsaved": "Nicht gespeichert",
+      "merged": "Änderungen von der Festplatte wurden in deinen Entwurf übernommen.",
+      "conflictDisk": "Diese Datei hat sich auf der Festplatte geändert. Dein Entwurf ist nicht gespeichert.",
+      "conflictSave": "Diese Datei hat sich geändert, nachdem du sie geöffnet hast. Dein Entwurf wurde nicht gespeichert.",
+      "copyDraft": "Entwurf kopieren",
+      "reloadLatest": "Neueste Version laden"
+    }
+  },
+  "sync": {
+    "fetch": {
+      "label": "Abrufen",
+      "done": "Abgerufen",
+      "tooltip": "Den Standard-Branch vom Remote abrufen"
+    },
+    "pull": {
+      "label": "Übernehmen",
+      "done": "Übernommen"
+    },
+    "push": {
+      "label": "Hochladen",
+      "done": "Hochgeladen",
+      "tooltip": "Den Standard-Branch zum Remote hochladen"
+    },
+    "failed": "{{action}} fehlgeschlagen: {{message}}",
+    "statusFailed": "Der Synchronisierungsstatus des Standard-Branches konnte nicht gelesen werden: {{error}}",
+    "unknownError": "unbekannter Fehler",
+    "notFetched": "nicht abgerufen",
+    "noRemote": "Dieses Repository hat kein Remote",
+    "remoteChanged": "Das konfigurierte Remote des Repositories hat sich geändert:",
+    "confirmNew": "Neues Remote bestätigen",
+    "confirmFailed": "Das bestätigte Remote konnte nicht gespeichert werden: {{message}}",
+    "confirmRemote": {
+      "title": "Remote für {{name}} bestätigen",
+      "description": "Diese gemeldete URL als Remote von {{name}} verwenden? Das Board speichert sie einmal und nutzt danach nur noch diese URL für Git-Operationen.",
+      "confirm": "Bestätigen und verwenden"
+    },
+    "result": {
+      "ok": "{{remote}}: ok",
+      "failed": "{{remote}}: fehlgeschlagen: {{message}}",
+      "skipped": "{{remote}}: übersprungen (muss bestätigt werden)"
+    },
+    "remoteNeedsConfirmation": "Muss bestätigt werden: klicken, um die URL des Remotes {{name}} zu bestätigen",
+    "promote": {
+      "label": "Promote",
+      "done": "Promotet",
+      "button": "{{source}} → {{target}} promoten",
+      "title": "{{source}} → {{target}} promoten",
+      "description": "{{target}} per Fast-Forward auf {{source}} bringen und beide Branches zu jedem bestätigten Remote pushen. Es wird kein Merge-Commit erstellt.",
+      "commits": "Commits auf {{source}}, die {{target}} nicht hat ({{count}}):",
+      "noCommits": "Keine Commits zu promoten.",
+      "more_one": "und {{count}} weiterer",
+      "more_other": "und {{count}} weitere",
+      "remotesPush": "Wird gepusht:",
+      "remotesSkipped": "Übersprungen (braucht Bestätigung):",
+      "deployWarning": "Das Pushen von {{target}} kann auf dem Remote ein Deployment auslösen.",
+      "confirm": "Promoten und pushen"
+    }
+  },
+  "json": {
+    "collapse": "Einklappen",
+    "expand": "Ausklappen",
+    "items_one": "{{count}} Element",
+    "items_other": "{{count}} Elemente",
+    "keys_one": "{{count}} Schlüssel",
+    "keys_other": "{{count}} Schlüssel",
+    "showMore_one": "{{shown}} weitere anzeigen ({{count}} übrig)",
+    "showMore_other": "{{shown}} weitere anzeigen ({{count}} übrig)",
+    "raw": "Roh",
+    "tree": "Baum",
+    "records": "Datensätze",
+    "expandAll": "Alle ausklappen",
+    "collapseAll": "Alle einklappen",
+    "collapseRecord": "Datensatz einklappen",
+    "expandRecord": "Datensatz ausklappen",
+    "invalidRecord": "ungültiges JSON",
+    "loaded": "{{loaded}} / {{total}} geladen",
+    "invalid": "Kein gültiges JSON: {{error}}",
+    "noRecords": "Keine Datensätze.",
+    "loadMore": "Mehr laden"
+  }
+}

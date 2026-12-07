@@ -1,0 +1,122 @@
+{
+  "denied": {
+    "title": "Admin access required",
+    "body": "Only administrators can view and manage user accounts."
+  },
+  "header": {
+    "title": "Users & Roles",
+    "badge": "ADMIN",
+    "subtitle": "Manage system access, create user accounts, and control organizational roles.",
+    "filterLabel": "Filter users",
+    "filterPlaceholder": "Filter users...",
+    "create": "Create User"
+  },
+  "roles": {
+    "admin": "admin",
+    "user": "user",
+    "standard": "Standard User",
+    "administrator": "Administrator"
+  },
+  "create": {
+    "title": "Register New Account",
+    "description": "Set up a new credentialed user profile. This user will receive their own isolated board and projects.",
+    "username": "Username",
+    "usernamePlaceholder": "Enter a username...",
+    "password": "Password",
+    "passwordPlaceholder": "Create a strong password...",
+    "role": "Role",
+    "submit": "Save New User"
+  },
+  "list": {
+    "loading": "Loading system users...",
+    "errorTitle": "Could not load users",
+    "errorBody": "Access is restricted to administrator profiles. Please verify your authentication level or try again.",
+    "emptyTitle": "No matching users found",
+    "emptyHint": "Click \"Create User\" to get started.",
+    "emptyAction": "Register first user"
+  },
+  "card": {
+    "you": "(you)",
+    "id": "ID: {{id}}",
+    "disabled": "Disabled",
+    "active": "Active",
+    "registered": "Registered: {{date}}",
+    "editTitle": "Edit user",
+    "editLabel": "Edit user {{username}}",
+    "deleteTitle": "Delete user",
+    "deleteSelfTitle": "Cannot delete your own account",
+    "deleteLabel": "Delete user {{username}}"
+  },
+  "edit": {
+    "title": "Edit user — {{username}}",
+    "description": "Change the role, reset the password, or disable the account.",
+    "role": "Role",
+    "selfDemote": "You cannot demote your own account.",
+    "resetPassword": "Reset password (optional)",
+    "resetPasswordPlaceholder": "Leave blank to keep existing password",
+    "disableAccount": "Disable account",
+    "disableHint": "Disabled users cannot log in and lose access immediately.",
+    "save": "Save changes"
+  },
+  "delete": {
+    "title": "Delete user",
+    "description": "This will permanently delete <name>{{username}}</name> and remove them from every project, knowledge base, and shared conversation.",
+    "confirm": "Delete user",
+    "projects": {
+      "title": "Projects owned by this user",
+      "description": "Choose one new owner for the projects you keep. Tick Delete to remove a project together with its sub-projects.",
+      "main": "personal project",
+      "delete": "Delete",
+      "deleteLabel": "Delete {{name}}",
+      "newOwner": "New owner",
+      "newOwnerPlaceholder": "Select a user",
+      "mainTransferred": "The personal project becomes a regular project named former-main-<username> of the new owner, who can read its conversations and memory.",
+      "mainArchived": "Without a new owner the personal project is archived and cannot be restored.",
+      "loading": "Loading projects…",
+      "loadFailed": "Failed to load the user's projects"
+    }
+  },
+  "toast": {
+    "created": "User account created successfully!",
+    "createFailed": "Failed to create user account",
+    "updated": "User updated",
+    "updateFailed": "Failed to update user",
+    "deleted": "User deleted",
+    "deleteFailed": "Failed to delete user",
+    "credentialsRequired": "Both username and password are required.",
+    "noChanges": "No changes to save"
+  },
+  "ownerless": {
+    "title": "Ownerless projects",
+    "description": "These projects have no registered owner. Transferring one makes the chosen user its owner, together with every ownerless project below it.",
+    "transfer": "Transfer…",
+    "transferLabel": "Transfer {{name}}",
+    "dialog": {
+      "title": "Transfer {{name}}",
+      "description": "The chosen user becomes the owner of this project and of its ownerless sub-projects. Projects that already have an owner are not changed.",
+      "userLabel": "New owner",
+      "userPlaceholder": "Select a user",
+      "affected_one": "Also transferred: {{count}} sub-project",
+      "affected_other": "Also transferred: {{count}} sub-projects",
+      "confirm": "Transfer ownership"
+    },
+    "toast": {
+      "transferred": "Ownership transferred",
+      "transferFailed": "Failed to transfer ownership"
+    }
+  },
+  "deletionRequest": {
+    "marker": "Deletion requested",
+    "approve": "Approve…",
+    "approveLabel": "Approve deletion of {{username}}",
+    "reject": "Reject…",
+    "rejectLabel": "Reject deletion request of {{username}}",
+    "rejectTitle": "Reject deletion request",
+    "rejectDescription": "<name>{{username}}</name> keeps their account. They are notified of the rejection.",
+    "reasonLabel": "Reason (optional)",
+    "reasonPlaceholder": "Shown to the user…",
+    "rejectConfirm": "Reject request",
+    "rejected": "Deletion request rejected.",
+    "rejectFailed": "Failed to reject the deletion request"
+  }
+}

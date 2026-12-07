@@ -1,4 +1,5 @@
 import { XIcon } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { Dialog as DialogPrimitive } from 'radix-ui';
 import { ZoomableImage } from '@/components/zoomable-image';
 
@@ -15,6 +16,7 @@ interface ImageTapViewerProps {
 
 /** Full-screen, pinch-zoomable viewer for an image tapped on a touch device. */
 export function ImageTapViewer({ src, alt, onClose }: ImageTapViewerProps) {
+  const { t } = useTranslation('misc');
   return (
     <DialogPrimitive.Root
       open
@@ -40,7 +42,7 @@ export function ImageTapViewer({ src, alt, onClose }: ImageTapViewerProps) {
           className="fixed inset-0 z-50 flex touch-none items-center justify-center outline-none"
         >
           <DialogPrimitive.Title className="sr-only">
-            {alt || 'Image'}
+            {alt || t('media.image')}
           </DialogPrimitive.Title>
           <ZoomableImage
             src={src}
@@ -54,7 +56,7 @@ export function ImageTapViewer({ src, alt, onClose }: ImageTapViewerProps) {
             className="fixed top-3 right-3 flex size-11 items-center justify-center rounded-full bg-black/60 text-white outline-none hover:bg-black/80 focus-visible:ring-2 focus-visible:ring-white"
           >
             <XIcon className="size-5" />
-            <span className="sr-only">Close</span>
+            <span className="sr-only">{t('common:close')}</span>
           </DialogPrimitive.Close>
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>

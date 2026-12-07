@@ -58,6 +58,13 @@ vi.mock('@tanstack/react-query', async (importOriginal) => ({
   }),
 }));
 
+vi.mock('@/hooks/use-sandbox', () => ({
+  useSandboxPs: () => ({ data: undefined }),
+  useSandboxPendingRestart: () => ({ data: undefined }),
+  useStartSandbox: () => ({ mutate: vi.fn() }),
+  useRestartSandboxWhenIdle: () => ({ mutate: vi.fn() }),
+}));
+
 vi.mock('@/hooks/use-projects', async (importOriginal) => ({
   ...(await importOriginal<typeof ProjectHooksModule>()),
   useUpdateProjectMode: () => ({ mutate: sidebarHarness.mutateMode }),

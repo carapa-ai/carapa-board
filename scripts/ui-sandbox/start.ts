@@ -85,6 +85,17 @@ const authStatePath = path.join(root, 'playwright-admin.json');
 const browserSession = browserIdentityInfo.session;
 const memberBrowserSession = `${browserSession}-member`;
 const memberAuthStatePath = `${authStatePath}.member`;
+// `/` opens the signed-in user's own main project, whose mode is not
+// necessarily kanban, so readiness cannot wait for kanban content at the
+// landing page. Wait for the mode-neutral signed-in app shell (the sidebar is
+// rendered only once AuthGate admits the session), then for the post-login
+// landing redirect to finish — a still-pending redirect from `/` would
+// otherwise hijack the explicit navigation below — then open the seeded
+// kanban project and assert kanban content there.
+const openSeededKanbanAssertion = `await page.locator('[data-ui="global-sidebar"]').waitFor({ state: 'attached' });
+await page.waitForURL(url => url.pathname !== '/');
+await page.goto(${JSON.stringify(`${uiUrl}/board/ui-running`)});
+await page.locator('[data-ui="kanban-content"]').waitFor();`;
 // Tests and sandbox hosts may provide an explicit executable without relying
 // on a login-shell PATH probe. Production keeps the normal command discovery
 // default when this seam is absent.
@@ -323,18 +334,41 @@ async function createAdminState(bootstrapCookie?: string): Promise<string> {
     );
     return createPasswordOnlyAdminState();
   }
-  await runCli(browserSession, [
-    'open',
-    ...(process.env.UI_SANDBOX_SMOKE_SCENARIO === 'mobile-kanban'
-      ? ['--mobile']
-      : []),
-    'about:blank',
-  ]);
+  const mobileScenario =
+    process.env.UI_SANDBOX_SMOKE_SCENARIO === 'mobile-kanban';
+  if (mobileScenario) {
+    // A real device context where the CLI supports the flag; older installed
+    // CLIs reject it and the managed shim rewrites `open` to `goto` (dropping
+    // the flag) on an already-open shared browser, so fall back to a plain
+    // open and emulate the touch context below.
+    try {
+      await runCli(browserSession, ['open', '--mobile', 'about:blank']);
+    } catch {
+      await runCli(browserSession, ['open', 'about:blank']);
+    }
+  } else {
+    await runCli(browserSession, ['open', 'about:blank']);
+  }
+  if (mobileScenario) {
+    // Guarantee the touch-enabled, coarse-pointer context the mobile smoke
+    // asserts on, even when `--mobile` could not be applied.
+    await runCli(browserSession, [
+      'run-code',
+      `async page => {
+        const capable = await page.evaluate(() => navigator.maxTouchPoints >= 1 && matchMedia('(pointer: coarse)').matches);
+        if (!capable) {
+          const cdp = await page.context().newCDPSession(page);
+          await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+          await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'pointer', value: 'coarse' }, { name: 'hover', value: 'none' }] });
+        }
+      }`,
+    ]);
+  }
   if (!browserIdentityInfo.recorded) openBrowserSessions.add(browserSession);
   await runCli(browserSession, ['goto', uiUrl]);
   const signedInReadyAssertion = options.twoUser
     ? `await page.getByText('Waiting for admin approval', { exact: true }).waitFor();`
-    : `await page.locator('[data-ui="kanban-content"]').waitFor();`;
+    : openSeededKanbanAssertion;
   await runCli(browserSession, [
     'run-code',
     `async page => {
@@ -352,7 +386,7 @@ async function createAdminState(bootstrapCookie?: string): Promise<string> {
     await runCli(browserSession, [
       'run-code',
       `async page => {
-        await page.locator('[data-ui="kanban-content"]').waitFor();
+        ${openSeededKanbanAssertion}
         const response = await page.evaluate(async () => (await fetch('/api/auth/check')).json());
         if (response.user?.username !== ${JSON.stringify(SANDBOX_ADMIN.username)}) throw new Error('admin browser has the wrong authenticated user');
         if (response.device?.isApproved !== true) throw new Error('admin browser device is not approved');
@@ -424,7 +458,7 @@ async function provisionSecondUser(authCookie: string): Promise<void> {
   await runCli(memberBrowserSession, [
     'run-code',
     `async page => {
-      await page.locator('[data-ui="kanban-content"]').waitFor();
+      ${openSeededKanbanAssertion}
       const response = await page.evaluate(async () => {
         const result = await fetch('/api/auth/check');
         return result.json();

@@ -70,10 +70,45 @@ export class ProjectReparentError extends Error {
     readonly state: ReparentState,
     /** The error from saving the parent, when that is what failed. */
     readonly persistCause?: unknown,
+    /**
+     * What failed when bringing sandboxes stopped for an undone or refused
+     * reparent back up. Carried separately from the message so a refusal that
+     * keeps its own status and message can still report it.
+     */
+    readonly sandboxWarning?: string,
   ) {
     super(message);
     this.name = 'ProjectReparentError';
   }
+}
+
+/** Mount roots for the exact group mount point, in mountinfo order. */
+export function groupMountRoots(mountinfo: string): string[] {
+  return mountinfo.split('\n').flatMap((line) => {
+    const fields = line.trim().split(/\s+/);
+    return fields[4] === '/workspace/group' ? [fields[3]] : [];
+  });
+}
+
+/** Decode the trusted file reader's result or report an unreadable mount table. */
+export function readGroupMountRoots(
+  result: { isError?: boolean; stdout: string },
+  stack: string,
+  service: string,
+): string[] {
+  const encoded = result.stdout.trim();
+  const decoded = Buffer.from(encoded, 'base64');
+  if (
+    result.isError ||
+    !encoded ||
+    encoded === '__NOT_FOUND__' ||
+    decoded.toString('base64') !== encoded
+  ) {
+    throw new Error(
+      `could not read the mounts of ${stack}/${service}: ${result.stdout.slice(0, 200)}`,
+    );
+  }
+  return groupMountRoots(decoded.toString('utf8'));
 }
 
 /** Largest file compared byte-by-byte when both locations hold the same name. */
@@ -1120,19 +1155,11 @@ async function defaultDeps(): Promise<ReparentDeps> {
           .sandboxExec(
             stack,
             service,
-            `awk '$5 == "/workspace/group" { print $4 }' /proc/self/mountinfo`,
+            'fs-tool.sh read-file /proc/self/mountinfo',
             { instance: resolved.instance, timeout: 15 },
           )
           .catch((err: unknown) => ({ isError: true, stdout: String(err) }));
-        if (result.isError) {
-          throw new Error(
-            `could not read the mounts of ${stack}/${service}: ${result.stdout.slice(0, 200)}`,
-          );
-        }
-        const roots = result.stdout
-          .split('\n')
-          .map((line) => line.trim())
-          .filter(Boolean);
+        const roots = readGroupMountRoots(result, stack, service);
         if (roots.length === 0) {
           // A stack without a group mount has nothing to check, except the Brain.
           if (hostsBrain) {
@@ -1564,11 +1591,13 @@ async function reparentDrained<T>(
     }
     const recovery = await restartQuietly(deps, stopped);
     if (recovery.length > 0 && err instanceof ProjectReparentError) {
+      const warning = `Bringing the sandbox back up failed too: ${recovery.join('; ')}.`;
       throw new ProjectReparentError(
         err.status,
-        `${err.message} Bringing the sandbox back up failed too: ${recovery.join('; ')}.`,
+        `${err.message} ${warning}`,
         err.state,
         err.persistCause,
+        warning,
       );
     }
     throw err;

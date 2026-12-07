@@ -43,11 +43,11 @@ import {
   PUBLIC_PROMPT_VISITOR_WINDOW_MS,
 } from '../config.js';
 import {
-  detectMimetypeForFile,
+  detectMimetypeForHandle,
   isActiveContentMimetype,
   MAX_UPLOAD_SERVE_BYTES,
 } from '../lib/file-content.js';
-import { readContainedFile } from '../lib/read-contained-file.js';
+import { openUploadFile } from '../modules/chat/attachment-paths.js';
 import {
   openArtifactFile,
   sendArtifactFile,
@@ -759,24 +759,28 @@ router.get(
       if (!group)
         return res.status(404).json({ error: 'Attachment not found' });
       const filename = path.basename(uploadMatch[2]);
-      const uploadRoot = effectiveProjectUploadDir(group, DATA_DIR);
-      const filePath = path.join(uploadRoot, filename);
-      // The upload dir is writable by the agent sandbox: refuse symlinks and
-      // read through the contained reader (mirrors the authenticated route).
+      // The upload dir is writable by the agent sandbox: open it through
+      // pinned IPC segments and read from the opened handle only.
       let data: Buffer;
+      let mimetype: string;
       try {
-        if ((await fsp.lstat(filePath)).isSymbolicLink()) {
+        const opened = await openUploadFile(
+          effectiveProjectUploadDir(group, DATA_DIR),
+          filename,
+        );
+        if (!opened || opened.stat.size > MAX_UPLOAD_SERVE_BYTES) {
+          await opened?.handle.close().catch(() => {});
           return res.status(404).json({ error: 'Attachment not found' });
         }
-        data = await readContainedFile(
-          uploadRoot,
-          filePath,
-          MAX_UPLOAD_SERVE_BYTES,
-        );
+        try {
+          data = await opened.handle.readFile();
+          mimetype = await detectMimetypeForHandle(opened.handle, filename);
+        } finally {
+          await opened.handle.close().catch(() => {});
+        }
       } catch {
         return res.status(404).json({ error: 'Attachment not found' });
       }
-      const mimetype = await detectMimetypeForFile(filePath);
       res.setHeader('X-Content-Type-Options', 'nosniff');
       if (isActiveContentMimetype(mimetype)) {
         res.setHeader('Content-Security-Policy', "sandbox; default-src 'none'");

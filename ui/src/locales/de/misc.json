@@ -1,0 +1,322 @@
+{
+  "stageEditor": {
+    "title": "Phasen",
+    "reset": "Zurücksetzen",
+    "untitled": "(ohne Titel)",
+    "inactive": "Inaktiv",
+    "mainPersona": "Haupt-Persona",
+    "noPersona": "Keine Persona",
+    "addStage": "Phase hinzufügen",
+    "colourOf": "Farbe der Phase {{name}}",
+    "moveUp": "{{name}} nach oben verschieben",
+    "moveDown": "{{name}} nach unten verschieben",
+    "removeStage": "Phase {{name}} entfernen",
+    "types": {
+      "queue": {
+        "label": "Warteschlange",
+        "description": "Manuell / wartend"
+      },
+      "active": {
+        "label": "Aktiv",
+        "description": "Löst die Ausführung aus"
+      },
+      "testing": {
+        "label": "Testing",
+        "description": "Schreibgeschützte Validierung mit programmatischen Übergängen"
+      },
+      "review": {
+        "label": "Review",
+        "description": "QA-Review – führt den Agent aus, erfasst Qualitätswert und Ablehnungen"
+      },
+      "done": {
+        "label": "Erledigt",
+        "description": "Endzustand"
+      }
+    },
+    "typeBadge": {
+      "queue": "Warteschlange",
+      "active": "aktiv",
+      "testing": "Testing",
+      "review": "Review",
+      "done": "erledigt"
+    },
+    "occupancy": {
+      "loading": "Aufgabennutzung der Phasen wird geprüft…",
+      "error": "Die Aufgabennutzung der Phasen konnte nicht geprüft werden. Phasen können erst entfernt werden, wenn die Belegung geprüft werden kann."
+    },
+    "fields": {
+      "title": "Titel",
+      "titlePlaceholder": "Titel der Phase",
+      "id": "ID (Slug)",
+      "idInvalid": "Die Phasen-ID ist erforderlich: mit einem Buchstaben beginnen, danach Kleinbuchstaben, Ziffern oder Unterstriche",
+      "idDuplicate": "Phasen-ID wird bereits verwendet",
+      "type": "Typ"
+    },
+    "idLocked": {
+      "checking": "Aufgaben werden geprüft...",
+      "cards_one": "{{count}} Aufgabe befindet sich in dieser Phase; verschiebe sie, bevor du die ID änderst.",
+      "cards_other": "{{count}} Aufgaben befinden sich in dieser Phase; verschiebe sie, bevor du die ID änderst."
+    },
+    "config": {
+      "review": "Review-Konfiguration",
+      "testing": "Testing-Konfiguration",
+      "worker": "Worker-Konfiguration",
+      "entry": "Konfiguration des Eintritts-Agents",
+      "reviewHint": "Schreibe unten deine Review-Kriterien. Das System hängt das erforderliche JSON-Ausgabeformat und die MCP-Tool-Anweisungen automatisch an.",
+      "testingHint": "Testing-Läufe sind schreibgeschützt. Das System wertet die Ergebnisse bestanden/fehlgeschlagen/blockiert aus und steuert jeden Phasenübergang."
+    },
+    "persistSession": {
+      "label": "Agent-Sitzung beibehalten",
+      "hint": "Setzt die kompatible Agent-Sitzung dieser Phase fort, wenn die Aufgabe hierher zurückkehrt. Deaktiviere dies für Testing oder Review mit frischem Blick."
+    },
+    "runOnEntry": {
+      "label": "Einmaligen Agent beim Eintritt ausführen",
+      "hintExecutable": "Fügt einen einmaligen Lauf beim Eintritt hinzu, ohne die normale Ausführung dieser Phase zu ändern. Ein Phasen-Prompt allein aktiviert die Eintritts-Automatisierung nicht.",
+      "hintQueue": "Wenn aktiviert, startet der Eintritt in diese Phase einen Agent-Lauf. Ein Phasen-Prompt allein aktiviert die Eintritts-Automatisierung nicht.",
+      "handoff": "Der Agent sollte eine knappe Lösung oder Übergabe hinterlassen und erledigte Arbeit dann in eine Phase vom Typ Aktiv, Testing oder Review verschieben."
+    },
+    "prompt": {
+      "reviewLabel": "Review-Kriterien (Worker-Prompt)",
+      "entryLabel": "Eintritts-Prompt",
+      "workerLabel": "Worker-Prompt",
+      "reviewPlaceholder": "Beschreibe die Review-Kriterien (z. B. Korrektheit, Umfang, Stil). Das Ausgabeformat wird automatisch angehängt.",
+      "entryPlaceholder": "Anweisungen für den einmaligen Eintritts-Agent (aktiviert keine Automatisierung)",
+      "workerPlaceholder": "Phasenspezifischer Worker-Prompt (sonst Projektstandard)"
+    },
+    "recordSession": {
+      "label": "Sitzung aufzeichnen",
+      "hint": "Nimmt ein Playwright-Video der Browser-Sitzung des Agents für Aufgaben in dieser Phase auf."
+    },
+    "removal": {
+      "title": "Aufgaben verschieben, bevor die Phase entfernt wird",
+      "usageFallback": "Aufgaben verwenden diese Phase.",
+      "usage_one": "{{count}} Aufgabe verwendet {{name}} ({{active}} aktiv, {{archived}} archiviert). Wähle, wohin sie verschoben werden soll.",
+      "usage_other": "{{count}} Aufgaben verwenden {{name}} ({{active}} aktiv, {{archived}} archiviert). Wähle, wohin sie verschoben werden sollen.",
+      "destination": "Zielphase",
+      "choose": "Zielphase wählen",
+      "chooseError": "Wähle eine Zielphase.",
+      "confirm": "Aufgaben verschieben und entfernen"
+    }
+  },
+  "stageAlternatives": {
+    "baseHint": "Die Einstellungen der Basisphase werden in der Phasenzeile oben bearbeitet.",
+    "invalidSuffix": "Ungültiges Suffix",
+    "remove": "Alternative entfernen",
+    "removeNamed": "Alternative {{id}} entfernen",
+    "overrides": "Überschreibt nur Laufeinstellungen; leere Felder übernehmen den Wert von {{name}}.",
+    "variantSuffix": "Varianten-Suffix",
+    "suffixError": {
+      "format": "Verwende 1–8 Kleinbuchstaben oder Ziffern, beginnend mit einem Buchstaben.",
+      "reserved": "„a“ ist für die Basisphase reserviert.",
+      "exists": "{{variant}} existiert für diese Phase bereits."
+    },
+    "suffixFix": "Korrigiere es oder verlasse das Feld, um es zurückzusetzen.",
+    "inheritFromBase": "Von der Basisphase erben",
+    "sandbox": "Sandbox",
+    "stallTimeout": "Stillstand-Timeout (Sekunden)",
+    "stallGrace": "Stillstand-Karenz (Sekunden)",
+    "inherit": "Erben",
+    "record": "Aufzeichnen",
+    "doNotRecord": "Nicht aufzeichnen",
+    "stagePrompt": "Phasen-Prompt",
+    "promptPlaceholder": "Gespeichert als stage-{{id}}.md; leer verwendet den Prompt von {{name}}",
+    "add": "Alternative hinzufügen",
+    "default": "Standard",
+    "defaultBadge": "Standard: {{variant}}"
+  },
+  "notifications": {
+    "title": "Benachrichtigung",
+    "bellTitle": "Benachrichtigungen",
+    "bellCount_one": "Benachrichtigungen: {{count}} Eintrag",
+    "bellCount_other": "Benachrichtigungen: {{count}} Einträge",
+    "loadingDetails": "Details der Benachrichtigung werden geladen",
+    "details": "Details der Benachrichtigung",
+    "unavailable": "Benachrichtigung nicht verfügbar",
+    "loading": "Benachrichtigung wird geladen…",
+    "notFound": "Benachrichtigung nicht gefunden oder abgelaufen.",
+    "message": "Nachricht",
+    "dismiss": "Verwerfen",
+    "reply": "Antworten",
+    "open": "Öffnen",
+    "formUnavailable": "Dieses Formular konnte nicht angezeigt werden.",
+    "needsAnswer": "Braucht deine Antwort",
+    "update": "Update",
+    "expired": "Dieses Formular ist abgelaufen",
+    "alreadyAnswered": "Bereits beantwortet",
+    "answerSent": "Antwort gesendet",
+    "ackFailed": "Benachrichtigung konnte nicht bestätigt werden",
+    "ackFailedError": "Bestätigung der Benachrichtigung fehlgeschlagen",
+    "submitFailed": "Senden fehlgeschlagen",
+    "submitFailedStatus": "Senden fehlgeschlagen ({{status}})",
+    "openFailed": "Öffnen fehlgeschlagen",
+    "replyFailed": "Antwort fehlgeschlagen",
+    "answersNotAccepted": "Einige Antworten wurden nicht akzeptiert. Korrigiere die markierten Felder und sende erneut.",
+    "invalidValue": "Ungültiger Wert",
+    "required": "Erforderlich",
+    "select": "Auswählen…",
+    "submitting": "Wird gesendet…",
+    "submit": "Senden",
+    "dismissFailed": "Benachrichtigungen konnten nicht verworfen werden: {{error}}",
+    "unknownError": "unbekannter Fehler",
+    "dismissing": "Wird verworfen…",
+    "dismissAll": "Alle verwerfen",
+    "loadingList": "Benachrichtigungen werden geladen…",
+    "loadError": "Benachrichtigungen konnten nicht geladen werden",
+    "empty": "Keine Benachrichtigung braucht deine Aufmerksamkeit",
+    "needsYou": "Braucht dich",
+    "updates": "Updates",
+    "confirmationTitle": "Bestätigung angefordert",
+    "confirmationService": "MCP-Dienst {{service}} · Werkzeug {{tool}}",
+    "confirm": "Bestätigen",
+    "decline": "Ablehnen"
+  },
+  "whatsapp": {
+    "connectTitle": "WhatsApp-Gruppe verbinden",
+    "connectDescription": "Wähle eine WhatsApp-Gruppe, die als Projekt verknüpft werden soll.",
+    "loadingGroups": "Gruppen werden geladen…",
+    "unavailable": "WhatsApp-Dienst nicht verfügbar. Prüfe, ob der Messaging-Dienst läuft.",
+    "noGroups": "Keine WhatsApp-Gruppen gefunden. Stelle sicher, dass der Bot einer Gruppe beigetreten ist.",
+    "alreadyConnected": "(bereits verbunden)",
+    "projectName": "Projektname",
+    "projectNamePlaceholder": "Meine Gruppe",
+    "triggerWord": "Auslösewort",
+    "connect": "Verbinden",
+    "linkTitle": "Mit WhatsApp verknüpfen",
+    "linkDescription": "Wähle eine WhatsApp-Gruppe, die mit diesem Projekt verknüpft werden soll.",
+    "unknownGroup": "(Unbekannt)",
+    "disconnect": "Trennen",
+    "selected": "Ausgewählt",
+    "link": "Verknüpfen",
+    "disconnectConfirm": {
+      "title": "Diese Gruppe trennen?",
+      "message": "Das Projekt erhält keine Nachrichten mehr aus dieser Gruppe."
+    }
+  },
+  "addProject": {
+    "title": "Neues Projekt",
+    "description": "Erstelle ein neues Projekt, um Aufgaben zu verfolgen.",
+    "name": "Name",
+    "namePlaceholder": "Mein Projekt",
+    "folder": "Ordner-Slug (optional)",
+    "folderPlaceholder": "automatisch aus dem Namen abgeleitet",
+    "folderInvalid": "Nur Kleinbuchstaben, Zahlen und Bindestriche sind erlaubt.",
+    "folderEmpty": "Wähle einen Namen, der einen Ordner-Slug ergibt, oder gib einen manuell ein.",
+    "codeProject": "Code-Projekt",
+    "codeProjectHint": "An, wenn dieses Projekt mit einem Code-Repository arbeitet; aus für reine Chat-Projekte.",
+    "parent": "Übergeordnetes Projekt",
+    "parentNone": "— Keines —",
+    "create": "Erstellen"
+  },
+  "noModes": {
+    "title": "Keine Modi aktiviert",
+    "projectDisabled": "In diesem Projekt ist kein Modus aktiviert. Aktiviere Kanban, Chat oder Ziele in den Projekteinstellungen.",
+    "openSettings": "Projekteinstellungen öffnen",
+    "serverDisabled": "Kanban, Chat und Ziele sind auf dem Server alle deaktiviert. Bitte die Administration, mindestens eines von <code>ENABLE_KANBAN</code>, <code>ENABLE_CHAT</code> oder <code>ENABLE_OBJECTIVES</code> zu aktivieren."
+  },
+  "projectNotFound": {
+    "title": "Projekt nicht gefunden",
+    "body": "Es gibt kein Projekt mit dem Namen <code>{{projectId}}</code>. Es wurde möglicherweise gelöscht oder umbenannt.",
+    "back": "Zurück zu den Projekten"
+  },
+  "projectPicker": {
+    "select": "Projekt auswählen",
+    "empty": "Keine Projekte verfügbar"
+  },
+  "oauth": {
+    "unavailable": "Anmeldeanfrage nicht verfügbar",
+    "returnToApp": "Kehre zur Anwendung zurück, die dich hierher geleitet hat, und starte die Verbindung erneut.",
+    "expiredOrDecided": "Diese Anfrage ist abgelaufen oder wurde bereits entschieden.",
+    "connectTitle": "MCP-Client verbinden",
+    "client": "Client",
+    "identifiedBy": "Identifiziert durch {{host}}",
+    "selfDeclared": "(selbst angegebener Name)",
+    "returnsTo": "Rückkehr zu (nach deiner Entscheidung)",
+    "endpoint": "MCP-Endpunkt",
+    "allowAccess": "Zugriff erlauben auf",
+    "duration": "Dauer",
+    "deny": "Ablehnen",
+    "approve": "Genehmigen",
+    "approveNote": "Beim Genehmigen bestätigt dieses Gerät mit einer neuen Signatur. Du kannst den Zugriff jederzeit unter Konto → MCP-Clients widerrufen oder die Projekte ändern.",
+    "missingRequest": "Dem Anmeldelink fehlt die Anfrage.",
+    "loading": "Anmeldeanfrage wird geladen…",
+    "expiredOrMissing": "Diese Anfrage ist abgelaufen oder existiert nicht.",
+    "loadFailed": "Die Anfrage konnte nicht geladen werden.",
+    "accessFor": "Zugriff für {{name}}",
+    "selectedCount_one": "{{selected}} von {{count}} ausgewählt",
+    "selectedCount_other": "{{selected}} von {{count}} ausgewählt",
+    "mainReachNote": "Der Haupt-Arbeitsbereich umfasst auch jedes Projekt, auf das du Zugriff hast, einschließlich später hinzukommender Projekte, mit dem dafür gewählten Zugriff. Ein separat aufgeführtes Projekt verwendet stattdessen seinen eigenen Zugriff.",
+    "mainWorkspace": "Haupt-Arbeitsbereich ({{name}})",
+    "accessRead": "Nur lesen",
+    "accessWrite": "Lesen & Schreiben",
+    "days_one": "{{count}} Tag",
+    "days_other": "{{count}} Tage"
+  },
+  "home": {
+    "configError": "Konfiguration konnte nicht geladen werden",
+    "projectsError": "Projekte konnten nicht geladen werden",
+    "loading": "Projekte werden geladen...",
+    "empty": "Keine Projekte gefunden",
+    "serverChangeFailed": "Der Serverwechsel konnte nicht abgeschlossen werden."
+  },
+  "ota": {
+    "applyFailed": "Android-Update konnte nicht angewendet werden: {{error}}",
+    "requiredTitle": "Update der Android-App erforderlich",
+    "readyTitle": "CarapaBoard-Update bereit",
+    "requiredBody": "Dieses Update braucht eine neuere Version der Android-App (Native Shell {{required}}; dieses Gerät hat {{installed}}). Aktualisiere die App und wende dann die Web-Updates an.",
+    "readyBody": "Das signierte Update wurde heruntergeladen und geprüft. Starte CarapaBoard neu, um es zu verwenden.",
+    "download": "Neue App herunterladen",
+    "linkCopied": "Link kopiert",
+    "copyFailed": "Link konnte nicht kopiert werden",
+    "copyLink": "Link kopieren",
+    "later": "Später",
+    "restarting": "Neustart…",
+    "restartNow": "Jetzt neu starten"
+  },
+  "serverLink": {
+    "intro": "Ein Link fordert diese App auf, sich zu verbinden mit:",
+    "home": "Zuhause / LAN",
+    "remote": "Remote",
+    "warning": "Gespeicherte Anmeldungen werden entfernt. Fahre nur fort, wenn du diesem Server vertraust.",
+    "invalid": "Ungültiger Server-Link: {{error}}",
+    "signOutFirst": "Der Server kann erst nach dem Abmelden geändert werden.",
+    "confirmTitle": "Diesen Server verwenden?",
+    "confirmLabel": "Diesen Server verwenden",
+    "credentialsFailed": "Die gespeicherten Gerätezugangsdaten konnten nicht entfernt werden, daher wurde der Server nicht geändert. Versuche es erneut oder starte die App neu."
+  },
+  "backgroundTasks": {
+    "underMinute": "unter 1 Min.",
+    "minutes": "{{minutes}} Min.",
+    "hoursMinutes": "{{hours}} Std. {{minutes}} Min.",
+    "stopFailed": "Diese Aufgabe konnte nicht gestoppt werden",
+    "waiting_one": "Warte auf {{count}} Hintergrundaufgabe",
+    "waiting_other": "Warte auf {{count}} Hintergrundaufgaben",
+    "stop": "Stoppen"
+  },
+  "buildLog": {
+    "title": "Build-Log",
+    "description": "Ende der Ausgabe des fehlgeschlagenen Builds.",
+    "copied": "Kopiert",
+    "copy": "Kopieren"
+  },
+  "mergeApproval": {
+    "title": "Genehmigen und mergen?",
+    "description_one": "Die Merge-Risikoregeln halten diesen Commit zurück. Die Genehmigung gilt genau für den angezeigten Commit, danach wird der Merge wiederholt.",
+    "description_other": "Die Merge-Risikoregeln halten diese Commits zurück. Die Genehmigung gilt genau für den angezeigten Commit, danach wird der Merge wiederholt.",
+    "commit": "Commit <code>{{sha}}</code>",
+    "approvalStatus": "Genehmigung {{status}}",
+    "approve": "Genehmigen und mergen"
+  },
+  "media": {
+    "image": "Bild",
+    "audioRecording": "Audioaufnahme",
+    "audioRecordingLower": "Audioaufnahme",
+    "attachment": "Anhang",
+    "remove": "Entfernen",
+    "removeNamed": "{{name}} entfernen"
+  },
+  "knowledgeReader": {
+    "reading": "{{name}} lesen",
+    "back": "Zurück zu den Dokumenten",
+    "download": "Herunterladen"
+  }
+}

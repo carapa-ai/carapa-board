@@ -1,4 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router';
+import i18next from 'i18next';
+import { Trans, useTranslation } from 'react-i18next';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Bot,
@@ -21,6 +23,7 @@ import {
 } from 'lucide-react';
 import { MarkdownContent } from '@/components/markdown-content-lazy';
 import { Button } from '@/components/ui/button';
+import { uiLocale } from '@/lib/i18n';
 import { API_BASE_URL } from '@/lib/api-config';
 import {
   mergeOlderPage,
@@ -48,18 +51,28 @@ function publicApi(path: string): string {
   return `${API_BASE_URL}${path}`;
 }
 
+// For text built outside render (thrown errors, stored status messages).
+function tr(key: string): string {
+  return i18next.t(`share:page.${key}`);
+}
+
 function PublicAttachmentView({
   attachment,
 }: {
   attachment: PublicAttachment;
 }) {
+  const { t } = useTranslation('share');
   const url = publicApi(attachment.url);
   if (attachment.type === 'image') {
     return (
       <a href={url} target="_blank" rel="noopener noreferrer">
         <img
           src={url}
-          alt={attachment.caption || attachment.filename || 'Attached image'}
+          alt={
+            attachment.caption ||
+            attachment.filename ||
+            t('page.attachment.imageAlt')
+          }
           className="max-h-[32rem] w-auto max-w-full rounded-2xl border border-border/60 object-contain shadow-sm"
         />
       </a>
@@ -83,7 +96,7 @@ function PublicAttachmentView({
       className="inline-flex items-center gap-2 rounded-xl border border-border/60 bg-background/60 px-3 py-2 text-sm transition-colors hover:bg-muted"
     >
       <FileText className="size-4" />{' '}
-      {attachment.filename || 'Download attachment'}
+      {attachment.filename || t('page.attachment.download')}
     </a>
   );
 }
@@ -92,7 +105,7 @@ function messageTime(value: string | null): string | null {
   if (!value) return null;
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return null;
-  return new Intl.DateTimeFormat(undefined, {
+  return new Intl.DateTimeFormat(uiLocale(), {
     hour: 'numeric',
     minute: '2-digit',
   }).format(date);
@@ -102,7 +115,7 @@ function messageDay(value: string | null): string | null {
   if (!value) return null;
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return null;
-  return new Intl.DateTimeFormat(undefined, {
+  return new Intl.DateTimeFormat(uiLocale(), {
     weekday: 'long',
     month: 'long',
     day: 'numeric',
@@ -118,6 +131,7 @@ function messageDayKey(value: string | null): string | null {
 }
 
 function PersonaAvatar({ message }: { message: PublicConversationMessage }) {
+  const { t } = useTranslation('share');
   const [failed, setFailed] = useState(false);
   const initial = (message.displayName || 'A').trim().charAt(0).toUpperCase();
   const avatarUrl = message.avatarUrl ? publicApi(message.avatarUrl) : null;
@@ -136,7 +150,9 @@ function PersonaAvatar({ message }: { message: PublicConversationMessage }) {
       {avatarUrl && !failed ? (
         <img
           src={avatarUrl}
-          alt={`${message.displayName || 'Persona'} avatar`}
+          alt={t('page.avatarAlt', {
+            name: message.displayName || t('page.persona'),
+          })}
           className="h-full w-full object-cover"
           onError={() => setFailed(true)}
         />
@@ -150,6 +166,7 @@ function PersonaAvatar({ message }: { message: PublicConversationMessage }) {
 }
 
 function PublicSharePage() {
+  const { t } = useTranslation('share');
   const { token } = Route.useParams();
   const [data, setData] = useState<PublicConversationResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -278,8 +295,8 @@ function PublicSharePage() {
       if (!response.ok)
         throw new Error(
           response.status === 404
-            ? 'This public link is unavailable.'
-            : 'Unable to load the conversation.',
+            ? tr('errors.unavailable')
+            : tr('errors.loadFailed'),
         );
       return response.json() as Promise<PublicConversationResponse>;
     },
@@ -362,8 +379,7 @@ function PublicSharePage() {
           method: 'POST',
           signal: request.signal,
         });
-        if (!prepared.ok)
-          throw new Error('Speech is unavailable for this message.');
+        if (!prepared.ok) throw new Error(tr('errors.speechUnavailable'));
         const descriptor = (await prepared.json()) as {
           durationMs?: unknown;
           mimeType?: unknown;
@@ -398,8 +414,7 @@ function PublicSharePage() {
         await prepareSpeech();
         response = await fetch(speechUrl, { signal: request.signal });
       }
-      if (!response.ok)
-        throw new Error('Speech is unavailable for this message.');
+      if (!response.ok) throw new Error(tr('errors.speechUnavailable'));
       return response.blob();
     },
     [markSpeechReady, token],
@@ -446,7 +461,7 @@ function PublicSharePage() {
         setError(
           speechError instanceof Error
             ? speechError.message
-            : 'Speech playback failed.',
+            : tr('errors.speechFailed'),
         );
       }
     },
@@ -632,7 +647,7 @@ function PublicSharePage() {
                   ...value,
                   phase: 'error',
                   progress: 1,
-                  error: 'Speech is unavailable for this message.',
+                  error: tr('errors.speechUnavailable'),
                 }
               : value,
           );
@@ -705,7 +720,7 @@ function PublicSharePage() {
                 error:
                   speechError instanceof Error
                     ? speechError.message
-                    : 'Speech playback failed.',
+                    : tr('errors.speechFailed'),
               }
             : value,
         );
@@ -821,7 +836,7 @@ function PublicSharePage() {
   }, [prefetchNextReplaySpeaker, scheduleReplayAdvance]);
 
   useEffect(() => {
-    document.title = 'Shared conversation · CarapaBoard';
+    document.title = tr('title');
     const robots = document.createElement('meta');
     robots.name = 'robots';
     robots.content = 'noindex, nofollow, noarchive';
@@ -915,7 +930,7 @@ function PublicSharePage() {
     events.addEventListener('revoked', () => {
       revokedRef.current = true;
       stopReplay();
-      setError('This public link has been revoked.');
+      setError(tr('errors.revoked'));
       setData(null);
       setPromptState({ status: 'idle' });
       setConnected(false);
@@ -941,7 +956,7 @@ function PublicSharePage() {
       },
     )
       .then(async (response) => {
-        if (!response.ok) throw new Error('Visitor prompting is unavailable.');
+        if (!response.ok) throw new Error(tr('errors.visitorUnavailable'));
         return response.json() as Promise<{
           csrfToken: string;
           displayName: string;
@@ -957,7 +972,7 @@ function PublicSharePage() {
             message:
               sessionError instanceof Error
                 ? sessionError.message
-                : 'Visitor prompting is unavailable.',
+                : tr('errors.visitorUnavailable'),
           });
       });
     return () => {
@@ -997,8 +1012,7 @@ function PublicSharePage() {
         setPromptState({
           status: 'unavailable',
           requestId,
-          message:
-            'This prompt is no longer available. Reload the page to try again.',
+          message: tr('errors.promptGone'),
         });
         return;
       }
@@ -1012,13 +1026,13 @@ function PublicSharePage() {
         setPromptState({
           status: 'rejected',
           requestId,
-          message: 'This prompt could not be submitted safely.',
+          message: tr('errors.promptRejected'),
         });
       } else if (result.status === 'failed') {
         setPromptState({
           status: 'unavailable',
           requestId,
-          message: 'The personas could not complete this request.',
+          message: tr('errors.personasFailed'),
         });
       } else {
         setPromptState({
@@ -1095,7 +1109,7 @@ function PublicSharePage() {
               : response.status === 422
                 ? 'rejected'
                 : 'unavailable',
-          message: payload.error || 'The prompt could not be submitted.',
+          message: payload.error || tr('errors.promptSubmitFailed'),
         });
         return;
       }
@@ -1105,7 +1119,7 @@ function PublicSharePage() {
     } catch {
       setPromptState({
         status: 'unavailable',
-        message: 'The prompt could not be submitted.',
+        message: tr('errors.promptSubmitFailed'),
       });
     }
   };
@@ -1119,9 +1133,7 @@ function PublicSharePage() {
         current ? mergeOlderPage(current, older) : current,
       );
     } catch (e) {
-      setError(
-        e instanceof Error ? e.message : 'Unable to load older messages.',
-      );
+      setError(e instanceof Error ? e.message : tr('errors.olderFailed'));
     } finally {
       setLoadingOlder(false);
     }
@@ -1130,8 +1142,7 @@ function PublicSharePage() {
   if (loading)
     return (
       <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-background via-background to-muted/30 text-muted-foreground">
-        <Loader2 className="mr-2 size-5 animate-spin" /> Loading shared
-        conversation…
+        <Loader2 className="mr-2 size-5 animate-spin" /> {t('page.loading')}
       </div>
     );
   if (!data)
@@ -1139,7 +1150,7 @@ function PublicSharePage() {
       <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-background via-background to-muted/30 p-6 text-center text-muted-foreground">
         <div className="max-w-sm rounded-2xl border border-border/60 bg-card/80 px-6 py-8 shadow-xl shadow-black/5">
           <LockKeyhole className="mx-auto mb-3 size-8 opacity-60" />
-          {error || 'This public link is unavailable.'}
+          {error || t('page.errors.unavailable')}
         </div>
       </div>
     );
@@ -1165,7 +1176,7 @@ function PublicSharePage() {
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2 text-[11px] font-medium uppercase tracking-[0.16em] text-muted-foreground">
-                <Eye className="size-3" /> Public conversation
+                <Eye className="size-3" /> {t('page.label')}
               </div>
               <h1 className="truncate text-lg font-semibold tracking-tight sm:text-xl">
                 {data.conversation.title}
@@ -1194,7 +1205,7 @@ function PublicSharePage() {
                         : 'bg-muted-foreground',
                     )}
                   />
-                  {connected ? 'Watching live' : 'Reconnecting'}
+                  {connected ? t('page.watchingLive') : t('page.reconnecting')}
                 </span>
                 {data.conversation.ttsEnabled && (
                   <Button
@@ -1217,9 +1228,9 @@ function PublicSharePage() {
                       <VolumeX className="size-4" />
                     )}
                     <span className="hidden sm:inline">
-                      {soundEnabled ? 'Sound on' : 'Enable sound'}
+                      {soundEnabled ? t('page.soundOn') : t('page.enableSound')}
                     </span>
-                    <span className="sm:hidden">Sound</span>
+                    <span className="sm:hidden">{t('page.sound')}</span>
                   </Button>
                 )}
               </>
@@ -1236,7 +1247,7 @@ function PublicSharePage() {
                 }
               >
                 <RotateCcw className="size-4" />
-                Replay
+                {t('page.replay')}
               </Button>
             ) : null}
           </div>
@@ -1249,8 +1260,11 @@ function PublicSharePage() {
             <p className="mx-auto flex max-w-5xl items-center gap-2 px-4 py-2 text-xs text-violet-700 dark:text-violet-300 sm:px-8">
               <Radio className="size-3.5 animate-pulse" />
               <span>
-                <strong className="font-semibold">Live Mode</strong> is active.
-                New persona replies will speak when sound is enabled.
+                <Trans
+                  i18nKey="page.liveBanner"
+                  ns="share"
+                  components={{ strong: <strong className="font-semibold" /> }}
+                />
               </span>
             </p>
           </div>
@@ -1263,20 +1277,22 @@ function PublicSharePage() {
           data-replay-state={replay.phase}
           className="fixed inset-x-3 bottom-4 z-30 mx-auto flex max-w-xl items-center gap-3 rounded-2xl border border-violet-400/25 bg-background/95 px-3 py-2.5 shadow-2xl shadow-violet-500/15 backdrop-blur-xl sm:px-4"
           role="region"
-          aria-label="Conversation replay controls"
+          aria-label={t('page.replayControls.label')}
         >
           <div className="min-w-0 flex-1">
             <div className="truncate text-sm font-medium">
               {data.messages.find(
                 (message) => message.id === replay.currentMessageId,
-              )?.displayName || 'Participant'}
+              )?.displayName || t('page.participant')}
             </div>
             <div
               className="flex items-center gap-2 text-xs text-muted-foreground"
               aria-live="polite"
             >
               <span className="capitalize">
-                {replay.phase === 'waiting' ? 'Reading' : replay.phase}
+                {replay.phase === 'waiting'
+                  ? t('page.replayControls.reading')
+                  : t(`page.replayControls.phase.${replay.phase}`)}
               </span>
               {replay.phase === 'playing' && (
                 <span className="h-1 flex-1 overflow-hidden rounded-full bg-muted">
@@ -1298,8 +1314,8 @@ function PublicSharePage() {
               type="button"
               size="icon-sm"
               variant="outline"
-              aria-label="Retry current replay message"
-              title="Retry"
+              aria-label={t('page.replayControls.retryCurrent')}
+              title={t('common:retry')}
               onClick={() =>
                 advanceReplayRef.current(
                   replayRef.current!.generation,
@@ -1315,9 +1331,15 @@ function PublicSharePage() {
               size="icon-sm"
               variant="outline"
               aria-label={
-                replay.phase === 'paused' ? 'Resume replay' : 'Pause replay'
+                replay.phase === 'paused'
+                  ? t('page.replayControls.resumeAria')
+                  : t('page.replayControls.pauseAria')
               }
-              title={replay.phase === 'paused' ? 'Resume' : 'Pause'}
+              title={
+                replay.phase === 'paused'
+                  ? t('page.replayControls.resume')
+                  : t('page.replayControls.pause')
+              }
               onClick={replay.phase === 'paused' ? resumeReplay : pauseReplay}
             >
               {replay.phase === 'paused' ? (
@@ -1331,8 +1353,8 @@ function PublicSharePage() {
             type="button"
             size="icon-sm"
             variant="ghost"
-            aria-label="Stop replay"
-            title="Stop replay"
+            aria-label={t('page.replayControls.stop')}
+            title={t('page.replayControls.stop')}
             onClick={stopReplay}
           >
             <Square className="size-3.5" />
@@ -1348,7 +1370,7 @@ function PublicSharePage() {
               <Button
                 size="icon-sm"
                 variant="ghost"
-                aria-label="Dismiss error"
+                aria-label={t('page.dismissError')}
                 onClick={() => setError(null)}
               >
                 <RefreshCw className="size-3.5" />
@@ -1364,7 +1386,7 @@ function PublicSharePage() {
                 onClick={loadOlder}
               >
                 {loadingOlder && <Loader2 className="size-4 animate-spin" />}
-                Load earlier messages
+                {t('page.loadEarlier')}
               </Button>
             </div>
           )}
@@ -1376,15 +1398,15 @@ function PublicSharePage() {
                 className="mb-6 flex items-center justify-center gap-2 text-center text-xs text-muted-foreground"
               >
                 <RotateCcw className="size-3.5 shrink-0" aria-hidden="true" />
-                Use the replay icon beside any turn to replay from that point.
+                {t('page.replayHelp')}
               </p>
             )}
 
-          <section className="space-y-5" aria-label="Conversation messages">
+          <section className="space-y-5" aria-label={t('page.messagesLabel')}>
             {data.messages.length === 0 && (
               <div className="rounded-3xl border border-dashed border-border/70 bg-card/50 px-6 py-16 text-center text-muted-foreground">
                 <MessageCircle className="mx-auto mb-3 size-8 opacity-40" />
-                This conversation has no public messages yet.
+                {t('page.empty')}
               </div>
             )}
             {data.messages.map((message, index) => {
@@ -1457,7 +1479,9 @@ function PublicSharePage() {
                             )}
                           >
                             {message.displayName ||
-                              (isUser ? 'Participant' : 'Assistant')}
+                              (isUser
+                                ? t('page.participant')
+                                : t('page.assistant'))}
                           </span>
                           {message.isPersona && message.personaTitle && (
                             <span className="mt-1 block text-xs leading-snug text-muted-foreground/80">
@@ -1472,8 +1496,11 @@ function PublicSharePage() {
                               data-ui="public-message-replay"
                               data-message-id={message.id}
                               className="inline-flex size-7 items-center justify-center rounded-full transition-colors hover:bg-muted hover:text-foreground"
-                              title="Replay conversation from here"
-                              aria-label={`Replay conversation from ${message.displayName || 'this message'}`}
+                              title={t('page.replayFromHere')}
+                              aria-label={t('page.replayFrom', {
+                                name:
+                                  message.displayName || t('page.thisMessage'),
+                              })}
                               onClick={() => startReplay(message.id)}
                             >
                               <RotateCcw className="size-3.5" />
@@ -1494,13 +1521,21 @@ function PublicSharePage() {
                                 className="inline-flex size-7 items-center justify-center rounded-full transition-colors hover:bg-muted hover:text-foreground"
                                 title={
                                   speechPlayback?.messageId === message.id
-                                    ? 'Stop speech'
-                                    : `Hear ${message.displayName || 'persona'}`
+                                    ? t('page.stopSpeech')
+                                    : t('page.hear', {
+                                        name:
+                                          message.displayName ||
+                                          t('page.personaLower'),
+                                      })
                                 }
                                 aria-label={
                                   speechPlayback?.messageId === message.id
-                                    ? 'Stop speech'
-                                    : `Play speech by ${message.displayName || 'persona'}`
+                                    ? t('page.stopSpeech')
+                                    : t('page.playSpeech', {
+                                        name:
+                                          message.displayName ||
+                                          t('page.personaLower'),
+                                      })
                                 }
                                 onClick={() =>
                                   speechPlaybackRef.current?.messageId ===
@@ -1591,14 +1626,13 @@ function PublicSharePage() {
               <div className="mb-2 flex items-center justify-between gap-3">
                 <div>
                   <h2 className="text-sm font-semibold">
-                    Ask the conversation personas
+                    {t('page.visitor.heading')}
                   </h2>
                   <p className="text-xs text-muted-foreground">
                     {visitorSession?.displayName
-                      ? `You’ll appear as ${visitorSession.displayName}. `
+                      ? `${t('page.visitor.appearAs', { name: visitorSession.displayName })} `
                       : ''}
-                    Prompts and replies are safety-reviewed; personas cannot use
-                    tools.
+                    {t('page.visitor.note')}
                   </p>
                 </div>
                 <ShieldCheck className="size-5 shrink-0 text-violet-700 dark:text-violet-500" />
@@ -1606,7 +1640,7 @@ function PublicSharePage() {
               <textarea
                 ref={promptRef}
                 data-ui="public-visitor-prompt-input"
-                aria-label="Message to the personas"
+                aria-label={t('page.visitor.inputLabel')}
                 maxLength={data.conversation.promptMaxChars}
                 rows={3}
                 disabled={
@@ -1614,7 +1648,7 @@ function PublicSharePage() {
                   promptState.status === 'judging' ||
                   promptState.status === 'running'
                 }
-                placeholder="Write a message to the personas…"
+                placeholder={t('page.visitor.placeholder')}
                 className="w-full resize-y rounded-xl border bg-background px-3 py-2 text-sm outline-none ring-violet-500/30 placeholder:text-muted-foreground focus:ring-2 disabled:opacity-60"
               />
               <div className="mt-2 flex items-center justify-between gap-3">
@@ -1631,11 +1665,12 @@ function PublicSharePage() {
                   )}
                   aria-live="polite"
                 >
-                  {promptState.status === 'judging' && 'Reviewing your prompt…'}
+                  {promptState.status === 'judging' &&
+                    t('page.visitor.judging')}
                   {promptState.status === 'running' &&
-                    'The personas are responding…'}
+                    t('page.visitor.running')}
                   {promptState.status === 'completed' &&
-                    'Persona replies are ready.'}
+                    t('page.visitor.completed')}
                   {promptState.message}
                 </p>
                 <Button
@@ -1653,7 +1688,7 @@ function PublicSharePage() {
                   ) : (
                     <Send className="size-4" />
                   )}
-                  Send
+                  {t('page.visitor.send')}
                 </Button>
               </div>
             </form>
@@ -1662,10 +1697,10 @@ function PublicSharePage() {
             <div className="flex items-center gap-2">
               <LockKeyhole className="size-3.5" />{' '}
               {data.conversation.visitorPromptingEnabled
-                ? 'Public conversation link'
-                : 'View-only public link'}
+                ? t('page.footer.interactive')
+                : t('page.footer.viewOnly')}
             </div>
-            <span className="opacity-70">Shared from CarapaBoard</span>
+            <span className="opacity-70">{t('page.footer.sharedFrom')}</span>
           </footer>
         </div>
       </div>

@@ -5,7 +5,9 @@ import {
   FCM_PROJECT_ID,
   FCM_SERVICE_ACCOUNT_PATH,
   PUSH_ENABLED,
+  WEB_PUSH_ENABLED,
 } from '../../config.js';
+import { sendWebPushRows } from './web-push-dispatch.js';
 
 interface ServiceAccount {
   client_email: string;
@@ -152,6 +154,8 @@ async function fetchTextWithTimeout(
   }
 }
 
+type PingKind = 'ping' | 'ack_dismiss' | 'live_tts' | 'live_tts_stop';
+
 /**
  * Send a content-free data-only message to one or more device tokens. The
  * push payload contains `data: { kind, ref? }` and no notification block.
@@ -166,19 +170,59 @@ async function fetchTextWithTimeout(
  * stale (caller should delete those from device_push_tokens) and those FCM
  * rejected for a config reason (`failed`, tokens are kept). Every non-delivered
  * FCM response is logged with its error code, never the token.
+ *
+ * Rows with `platform: 'web'` are browser subscriptions and take the Web Push
+ * path, only for `kind: 'ping'` with a `ref` (the browser must show a
+ * notification for every push it receives); for other kinds they are skipped
+ * and appear in none of the result lists. Throws only when neither Firebase
+ * nor Web Push is configured.
  */
 export async function sendPing(
   tokens: SendPingTokenInput[],
   ref?: string,
-  kind: 'ping' | 'ack_dismiss' | 'live_tts' | 'live_tts_stop' = 'ping',
+  kind: PingKind = 'ping',
   logContext: SendPingLogContext = {},
 ): Promise<SendPingResult> {
-  if (!PUSH_ENABLED) {
+  if (!PUSH_ENABLED && !WEB_PUSH_ENABLED) {
     throw new Error(
-      'Push not configured: set FCM_PROJECT_ID and FCM_SERVICE_ACCOUNT_PATH',
+      'Push not configured: set FCM_PROJECT_ID and FCM_SERVICE_ACCOUNT_PATH, or WEB_PUSH_SUBJECT',
     );
   }
+  const webRows = tokens.filter((t) => t.platform === 'web');
+  const otherRows = tokens.filter((t) => t.platform !== 'web');
+  const [fcm, web] = await Promise.all([
+    sendFcm(otherRows, ref, kind, logContext),
+    kind !== 'ping' || !ref
+      ? { delivered: [], stale: [], failed: [] }
+      : WEB_PUSH_ENABLED
+        ? sendWebPushRows(webRows, ref, logContext)
+        : {
+            delivered: [],
+            stale: [],
+            failed: webRows.map((t) => t.device_id),
+          },
+  ]);
+  return {
+    delivered: [...fcm.delivered, ...web.delivered],
+    stale: [...fcm.stale, ...web.stale],
+    failed: [...fcm.failed, ...web.failed],
+  };
+}
+
+async function sendFcm(
+  tokens: SendPingTokenInput[],
+  ref: string | undefined,
+  kind: PingKind,
+  logContext: SendPingLogContext,
+): Promise<SendPingResult> {
   if (tokens.length === 0) return { delivered: [], stale: [], failed: [] };
+  if (!PUSH_ENABLED) {
+    logger.info(
+      { ...logContext, count: tokens.length },
+      '[push] Firebase not configured; non-web tokens not sent',
+    );
+    return { delivered: [], stale: [], failed: tokens.map((t) => t.device_id) };
+  }
 
   const accessToken = await getAccessToken();
   const url = `https://fcm.googleapis.com/v1/projects/${FCM_PROJECT_ID}/messages:send`;

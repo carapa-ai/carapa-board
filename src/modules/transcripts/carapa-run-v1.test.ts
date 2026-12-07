@@ -12,6 +12,7 @@ import {
   summarizeCarapaRunV1,
   type CarapaRunV1Document,
 } from './carapa-run-v1.js';
+import { formatTranscriptEntries } from './transcript-store.js';
 
 describe('Carapa Run V1 live assistant text', () => {
   test('keeps a provider error as the canonical result when no message exists', () => {
@@ -73,6 +74,129 @@ describe('Carapa Run V1 live assistant text', () => {
         },
         { type: 'run', status: 'interrupted' },
       ]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('drops a truncated final line and still completes a stopped spool', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'carapa-run-v1-'));
+    const paths = {
+      events: path.join(dir, 'output.v1.jsonl'),
+      manifest: path.join(dir, 'output.v1.meta.json'),
+    };
+    try {
+      fs.writeFileSync(
+        paths.manifest,
+        JSON.stringify({
+          format: 'carapa-run',
+          version: 1,
+          harness: 'codex',
+          requestedModel: null,
+        }),
+      );
+      // The runtime was killed mid-write: the last line is cut off and has no
+      // trailing newline.
+      fs.writeFileSync(
+        paths.events,
+        `${JSON.stringify({ type: 'run', status: 'started' })}\n${JSON.stringify({ type: 'message_delta', id: 'm1', role: 'assistant', delta: 'Partial answer' })}\n{"type":"message_delta","id":"m2","role":"assi`,
+      );
+
+      expect(ensureCarapaRunV1Terminal(paths)).toBe(true);
+      expect(
+        readCarapaRunV1Pair(paths, { requireTerminal: true })?.events,
+      ).toEqual([
+        { type: 'run', status: 'started' },
+        {
+          type: 'message_delta',
+          id: 'm1',
+          role: 'assistant',
+          delta: 'Partial answer',
+        },
+        {
+          type: 'message',
+          id: 'm1',
+          role: 'assistant',
+          content: 'Partial answer',
+          status: 'interrupted',
+        },
+        { type: 'run', status: 'interrupted' },
+      ]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('terminates a valid final line that lacks a newline', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'carapa-run-v1-'));
+    const paths = {
+      events: path.join(dir, 'output.v1.jsonl'),
+      manifest: path.join(dir, 'output.v1.meta.json'),
+    };
+    try {
+      fs.writeFileSync(
+        paths.manifest,
+        JSON.stringify({
+          format: 'carapa-run',
+          version: 1,
+          harness: 'codex',
+          requestedModel: null,
+        }),
+      );
+      fs.writeFileSync(
+        paths.events,
+        `${JSON.stringify({ type: 'run', status: 'started' })}\n${JSON.stringify({ type: 'message_delta', id: 'm1', role: 'assistant', delta: 'Hi' })}`,
+      );
+
+      expect(ensureCarapaRunV1Terminal(paths)).toBe(true);
+      expect(
+        readCarapaRunV1Pair(paths, { requireTerminal: true })?.events,
+      ).toEqual([
+        { type: 'run', status: 'started' },
+        {
+          type: 'message_delta',
+          id: 'm1',
+          role: 'assistant',
+          delta: 'Hi',
+        },
+        {
+          type: 'message',
+          id: 'm1',
+          role: 'assistant',
+          content: 'Hi',
+          status: 'interrupted',
+        },
+        { type: 'run', status: 'interrupted' },
+      ]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('still rejects a corrupt line that is not the final unterminated one', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'carapa-run-v1-'));
+    const paths = {
+      events: path.join(dir, 'output.v1.jsonl'),
+      manifest: path.join(dir, 'output.v1.meta.json'),
+    };
+    try {
+      fs.writeFileSync(
+        paths.manifest,
+        JSON.stringify({
+          format: 'carapa-run',
+          version: 1,
+          harness: 'codex',
+          requestedModel: null,
+        }),
+      );
+      fs.writeFileSync(
+        paths.events,
+        `${JSON.stringify({ type: 'run', status: 'started' })}\n{"type":"bogus"}\n${JSON.stringify({ type: 'message_delta', id: 'm1', role: 'assistant', delta: 'Hi' })}\n`,
+      );
+
+      expect(() => ensureCarapaRunV1Terminal(paths)).toThrow(
+        /Invalid V1 transcript event at line 2/,
+      );
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -267,6 +391,102 @@ describe('Carapa Run V1 live assistant text', () => {
       expect.stringContaining(
         '<!-- carapa-tool:result tool-id="run-1-v1-tool-B" -->',
       ),
+    ]);
+  });
+
+  test('hides an outputless completion of a tool without a request in the run', () => {
+    const orphan = [
+      { type: 'tool_call', id: 'old', status: 'in_progress', name: 'Run ask' },
+      { type: 'tool_call', id: 'old', status: 'completed', name: 'Run ask' },
+      { type: 'tool_call', id: 'new', status: 'started', name: 'Run ls' },
+      { type: 'tool_call', id: 'new', status: 'completed' },
+      { type: 'tool_call', id: 'gone', status: 'completed', output: 'kept' },
+    ];
+    const chunks: string[] = [];
+    emitCarapaRunV1Lines(
+      `${orphan.map((event) => JSON.stringify(event)).join('\n')}\n`,
+      (chunk) => {
+        if (chunk.type === 'text') chunks.push(chunk.content);
+      },
+      createCarapaRunV1StreamState('run-2'),
+    );
+    expect(chunks).toHaveLength(3);
+    expect(chunks[0]).toContain(
+      'carapa-tool:request tool-id="run-2-v1-tool-new"',
+    );
+    expect(chunks[1]).toContain(
+      'carapa-tool:result tool-id="run-2-v1-tool-new"',
+    );
+    expect(chunks[2]).toContain('> kept');
+
+    const replay = formatTranscriptEntries(orphan) as Array<{
+      content: string;
+    }>;
+    const replayText = replay.map((row) => row.content).join('');
+    expect(replayText).not.toContain('tool-id="old"');
+    expect(replayText).toContain('carapa-tool:request tool-id="new"');
+    expect(replayText).toContain('carapa-tool:result tool-id="new"');
+    expect(replayText).toContain('> kept');
+  });
+
+  test('flags the same completed MCP tool calls live and in the transcript projection', () => {
+    const events = [
+      {
+        type: 'tool_call',
+        id: 'a',
+        status: 'started',
+        name: 'mcp__notes__open',
+        input: { page: 1 },
+      },
+      { type: 'tool_call', id: 'a', status: 'completed', output: 'opened' },
+      {
+        type: 'tool_call',
+        id: 'b',
+        status: 'started',
+        name: 'mcp__notes__open',
+        input: {},
+      },
+      { type: 'tool_call', id: 'b', status: 'failed', output: 'boom' },
+      {
+        type: 'tool_call',
+        id: 'c',
+        status: 'started',
+        name: 'Bash',
+        input: { command: 'ls' },
+      },
+      { type: 'tool_call', id: 'c', status: 'completed', output: 'x' },
+      {
+        type: 'tool_call',
+        id: 'd',
+        status: 'started',
+        name: 'mcp__other__open',
+        input: {},
+      },
+      { type: 'tool_call', id: 'd', status: 'completed', output: 'y' },
+    ];
+    const services = new Set(['notes']);
+    const live: string[] = [];
+    emitCarapaRunV1Lines(
+      `${events.map((event) => JSON.stringify(event)).join('\n')}\n`,
+      (chunk) => {
+        if (chunk.type === 'text') live.push(chunk.content);
+      },
+      createCarapaRunV1StreamState('run-4', () => services),
+    );
+    const reloaded = formatTranscriptEntries(
+      events.map((event) => ({ ...event, id: `run-4-v1-tool-${event.id}` })),
+      { mcpAppServices: services },
+    ) as Array<{ content: string }>;
+    const markers = (text: string) =>
+      text.match(/<!-- carapa-tool:(?:result|error)[^>]*-->/g);
+    expect(markers(live.join(''))).toEqual(
+      markers(reloaded.map((row) => row.content).join('')),
+    );
+    expect(markers(live.join(''))).toEqual([
+      '<!-- carapa-tool:result tool-id="run-4-v1-tool-a" mcp-app="1" -->',
+      '<!-- carapa-tool:error tool-id="run-4-v1-tool-b" -->',
+      '<!-- carapa-tool:result tool-id="run-4-v1-tool-c" -->',
+      '<!-- carapa-tool:result tool-id="run-4-v1-tool-d" -->',
     ]);
   });
 

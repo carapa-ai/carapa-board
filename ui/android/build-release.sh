@@ -1,8 +1,16 @@
 #!/usr/bin/env bash
-# Builds a signed Android App Bundle (.aab) for a Google Play upload.
+# Builds a signed Android App Bundle (.aab) for a Google Play upload, or with
+# the `apk` argument a signed APK that the board serves to its users.
+# Usage: build-release.sh [bundle|apk]
 # Never calls adb, installs, uploads, or writes a keystore or password.
-# See docs/android-play-release.md.
+# See docs/android-play-release.md and docs/android-app-install.md.
 set -euo pipefail
+
+MODE="${1-bundle}"
+if [[ $# -gt 1 || ( "$MODE" != "bundle" && "$MODE" != "apk" ) ]]; then
+    echo "Usage: $(basename "${BASH_SOURCE[0]}") [bundle|apk]" >&2
+    exit 2
+fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 UI_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -14,6 +22,7 @@ if [[ -n "$GIT_COMMON_DIR" ]]; then
     STATE_DIR="$(cd "$REPO_DIR" && cd "$GIT_COMMON_DIR/.." && pwd -P)"
 fi
 BUNDLE="${SCRIPT_DIR}/app/build/outputs/bundle/release/app-release.aab"
+APK="${SCRIPT_DIR}/app/build/outputs/apk/release/app-release.apk"
 ASSETS_DIR="${SCRIPT_DIR}/app/src/main/assets/public"
 
 # `cap sync` rewrites these tracked files when node_modules is reached through a symlink (a worktree).
@@ -96,11 +105,21 @@ if [[ -z "$ANDROID_OTA_BUILTIN_VERSION" || -z "$ANDROID_OTA_BUILTIN_GENERATION" 
     exit 1
 fi
 
-echo "==> Building release bundle..."
-rm -f "$BUNDLE"
-(cd "$SCRIPT_DIR" && ./gradlew bundleRelease)
-if [[ ! -f "$BUNDLE" ]]; then
-    echo "Gradle finished but $BUNDLE does not exist." >&2
+if [[ "$MODE" == "apk" ]]; then
+    ARTIFACT="$APK"
+    ARTIFACT_LABEL="Release APK"
+    echo "==> Building release APK..."
+    rm -f "$APK"
+    (cd "$SCRIPT_DIR" && ./gradlew assembleRelease)
+else
+    ARTIFACT="$BUNDLE"
+    ARTIFACT_LABEL="Release bundle"
+    echo "==> Building release bundle..."
+    rm -f "$BUNDLE"
+    (cd "$SCRIPT_DIR" && ./gradlew bundleRelease)
+fi
+if [[ ! -f "$ARTIFACT" ]]; then
+    echo "Gradle finished but $ARTIFACT does not exist." >&2
     exit 1
 fi
 
@@ -132,14 +151,28 @@ for env_file in .env .env.local .env.production .env.production.local; do
     done < <(node -e "$DOTENV_VALUES_JS" "$UI_DIR/$env_file" VITE_API_URL VITE_LOCAL_IP VITE_LOCAL_HOSTNAMES)
 done
 
-BUNDLE_SIZE="$(wc -c < "$BUNDLE" | tr -d ' ')"
-BUNDLE_SHA256="$(sha256sum "$BUNDLE" | cut -d' ' -f1)"
-echo "==> Release bundle: ${BUNDLE}"
-echo "    size:        ${BUNDLE_SIZE} bytes"
-echo "    sha256:      ${BUNDLE_SHA256}"
+ARTIFACT_SIZE="$(wc -c < "$ARTIFACT" | tr -d ' ')"
+ARTIFACT_SHA256="$(sha256sum "$ARTIFACT" | cut -d' ' -f1)"
+echo "==> ${ARTIFACT_LABEL}: ${ARTIFACT}"
+echo "    size:        ${ARTIFACT_SIZE} bytes"
+echo "    sha256:      ${ARTIFACT_SHA256}"
 echo "    versionCode: ${VERSION_CODE}"
 echo "    versionName: ${ANDROID_VERSION_NAME}"
 echo "    commit:      ${BUILD_COMMIT}"
 if ! git -C "$REPO_DIR" diff --quiet -- "${GENERATED_FILES[@]}"; then
     echo "Note: cap sync left changes in ${GENERATED_FILES[*]} (paths of this checkout). They were not reverted; run 'git checkout -- ${GENERATED_FILES[*]}' to drop them." >&2
+fi
+
+if [[ "$MODE" == "apk" ]]; then
+    PUBLISH_DIR="${ANDROID_APK_PUBLISH_DIR:-${SCRIPT_DIR}/app/build/outputs/apk/release/publish}"
+    echo "==> Publishing the APK to ${PUBLISH_DIR}"
+    bun "$REPO_DIR/scripts/publish-android-apk.ts" \
+        --apk "$APK" \
+        --version-code "$VERSION_CODE" \
+        --version-name "$ANDROID_VERSION_NAME" \
+        --commit "$BUILD_COMMIT" \
+        --dir "$PUBLISH_DIR"
+    if [[ -z "${ANDROID_APK_PUBLISH_DIR:-}" ]]; then
+        echo "Copy both files in ${PUBLISH_DIR} (the APK and latest.json) into the board's store/android-app/ to publish them."
+    fi
 fi

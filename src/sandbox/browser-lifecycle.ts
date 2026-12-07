@@ -1,6 +1,6 @@
-import fs from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR } from '../config.js';
+import { openIpcDirOrNullSync, readIpcTextSync } from '../lib/ipc-fs.js';
 import { getSandboxClient, type SandboxClient } from '../lib/mcp-client.js';
 import { persistRecordings } from '../modules/transcripts/transcript-store.js';
 import { ipcReplica } from './ipc-replica.js';
@@ -9,14 +9,17 @@ import { getActiveRunsByStatus } from '../db.js';
 import { logger } from '../logger.js';
 import { webBrowserSessions } from '../modules/web/browser-sessions.js';
 import {
-  browserSessionFile,
   readPersistentBrowsers,
+  removeBrowserFiles,
   type PersistentBrowser,
 } from './browser-sessions.js';
 import { isBrowserAlreadyGone } from './browser-idle.js';
 import { queueTrailingIdleTrim } from './recording-trim.js';
 
 const PERSISTENT_BROWSER_CLOSE_CONCURRENCY = 4;
+
+/** Same cap as `RUN_SIDECAR_MAX_BYTES` in `process.ts` (not imported: it imports this file). */
+const RUN_ARGS_MAX_BYTES = 64 * 1024 * 1024;
 
 type BrowserRun = Pick<
   ActiveRun,
@@ -93,9 +96,7 @@ async function closePersistentBrowser(
       return;
     }
     await webBrowserSessions.releaseTab(session);
-    const file = browserSessionFile(session, dataDir);
-    fs.rmSync(file, { force: true });
-    fs.rmSync(file.replace(/\.json$/, '.activity.json'), { force: true });
+    removeBrowserFiles(session, dataDir);
   } catch (error) {
     logger.warn(
       { sessionId: session.id, error: String(error) },
@@ -131,12 +132,19 @@ async function finalize(
     return 0;
   const ipc = path.join(DATA_DIR, 'ipc', `${run.sandbox_stack}-${instance}`);
   let env: Record<string, string>;
+  const runDir = openIpcDirOrNullSync(path.join(ipc, 'runs', run.id));
   try {
-    env = JSON.parse(
-      fs.readFileSync(path.join(ipc, 'runs', run.id, 'args.json'), 'utf8'),
-    ).env;
+    const raw =
+      runDir &&
+      readIpcTextSync(runDir, 'args.json', RUN_ARGS_MAX_BYTES, {
+        rejectHardLinks: true,
+      });
+    if (!raw) return 0;
+    env = JSON.parse(raw).env;
   } catch {
     return 0;
+  } finally {
+    runDir?.closeSync();
   }
   // Legacy and DirectLLM runs own no managed browser resources.
   if (env?.CARAPA_BROWSER_RUN_ID !== run.id) return 0;

@@ -16,6 +16,7 @@ import {
 } from '@tanstack/react-query';
 import {
   ChevronLeft,
+  Check,
   ChevronRight,
   Folder,
   FolderOpen,
@@ -25,6 +26,7 @@ import {
   RefreshCw,
   TreePine,
 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { Select, SelectItem } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
 import { FieldRow } from '@/components/ui/field-row';
@@ -34,7 +36,12 @@ import { fileIconFor, formatFileSize } from '@/lib/file-type';
 import { SecureImage } from '@/components/secure-image';
 import { SearchInput } from '@/components/ui/search-input';
 import { ImageHoverPreview } from '@/components/image-hover-preview';
-import { useFileEntryMenu, type FileEntryActions } from './file-actions-menu';
+import {
+  useFileEntryMenu,
+  type BulkResult,
+  type FileEntryActions,
+} from './file-actions-menu';
+import { uiLocale } from '@/lib/i18n';
 
 export type FileExplorerMode = 'tree' | 'list' | 'grid';
 const responsiveGridStyle: CSSProperties = {
@@ -45,40 +52,43 @@ interface FileExplorerSort {
   order: 'asc' | 'desc';
 }
 const VIEW_MODES = [
-  { mode: 'tree', label: 'Tree view', Icon: TreePine },
-  { mode: 'list', label: 'List view', Icon: List },
-  { mode: 'grid', label: 'Grid view', Icon: Grid2X2 },
+  { mode: 'tree', labelKey: 'files.viewTree', Icon: TreePine },
+  { mode: 'list', labelKey: 'files.viewList', Icon: List },
+  { mode: 'grid', labelKey: 'files.viewGrid', Icon: Grid2X2 },
 ] as const;
 
-const SORT_OPTIONS: { value: string; label: string; sort: FileExplorerSort }[] =
-  [
-    {
-      value: 'name-asc',
-      label: 'Name A→Z',
-      sort: { sort: 'name', order: 'asc' },
-    },
-    {
-      value: 'name-desc',
-      label: 'Name Z→A',
-      sort: { sort: 'name', order: 'desc' },
-    },
-    {
-      value: 'modified-desc',
-      label: 'Newest first',
-      sort: { sort: 'modified', order: 'desc' },
-    },
-    {
-      value: 'modified-asc',
-      label: 'Oldest first',
-      sort: { sort: 'modified', order: 'asc' },
-    },
-  ];
+const SORT_OPTIONS: {
+  value: string;
+  labelKey: string;
+  sort: FileExplorerSort;
+}[] = [
+  {
+    value: 'name-asc',
+    labelKey: 'files.sortNameAsc',
+    sort: { sort: 'name', order: 'asc' },
+  },
+  {
+    value: 'name-desc',
+    labelKey: 'files.sortNameDesc',
+    sort: { sort: 'name', order: 'desc' },
+  },
+  {
+    value: 'modified-desc',
+    labelKey: 'files.sortNewest',
+    sort: { sort: 'modified', order: 'desc' },
+  },
+  {
+    value: 'modified-asc',
+    labelKey: 'files.sortOldest',
+    sort: { sort: 'modified', order: 'asc' },
+  },
+];
 const DEFAULT_SORT_VALUE = 'name-asc';
 const SortContext = createContext<FileExplorerSort | undefined>(undefined);
 const sortKey = (sort?: FileExplorerSort) =>
   sort ? `${sort.sort}-${sort.order}` : DEFAULT_SORT_VALUE;
 function formatModified(modifiedAt: string) {
-  return new Date(modifiedAt).toLocaleString(undefined, {
+  return new Date(modifiedAt).toLocaleString(uiLocale(), {
     dateStyle: 'short',
     timeStyle: 'short',
   });
@@ -213,6 +223,7 @@ function AutoLoadMore({
     | 'fetchNextPage'
   >;
 }) {
+  const { t } = useTranslation('workspace');
   const ref = useRef<HTMLDivElement>(null);
   const { hasNextPage, isFetchingNextPage, isFetchNextPageError } = query;
   const fetchNextPage = query.fetchNextPage;
@@ -240,16 +251,16 @@ function AutoLoadMore({
       className="flex min-h-9 items-center px-2 text-xs text-muted-foreground"
     >
       {isFetchingNextPage ? (
-        'Loading…'
+        t('common:loading')
       ) : isFetchNextPageError ? (
         <>
-          Couldn't load more ·{' '}
+          {t('files.loadMoreFailed')}{' '}
           <button
             type="button"
             className="ml-1 underline"
             onClick={() => void fetchNextPage()}
           >
-            Retry
+            {t('common:retry')}
           </button>
         </>
       ) : null}
@@ -263,6 +274,7 @@ function EntryRow({
   mode,
   depth = 0,
   onNavigate,
+  selection,
 }: {
   source: FileExplorerSource;
   entry: FileExplorerEntry;
@@ -270,7 +282,13 @@ function EntryRow({
   depth?: number;
   /** Folder click handler for drill-down lists; folders expand in place without it. */
   onNavigate?: () => void;
+  /**
+   * Selection mode: a click toggles the row instead of opening it and the
+   * row menu and its shortcuts are off.
+   */
+  selection?: { selected: boolean; disabled: boolean; toggle: () => void };
 }) {
+  const { t } = useTranslation('workspace');
   const [open, setOpen] = useState(false);
   const entryMenu = useFileEntryMenu(source.actions, entry, () =>
     source.open(entry),
@@ -299,36 +317,69 @@ function EntryRow({
     },
   };
   const grid = mode === 'grid';
+  const list = mode === 'list';
   const thumbnailUrl = grid ? source.thumbnailUrl?.(entry) : undefined;
   const imagePreviewUrl = source.imagePreviewUrl?.(entry);
-  const showModified = !!sort && sort.sort === 'modified' && !!entry.modifiedAt;
+  // Tree view keeps dates to file rows under a modified-date sort; list and
+  // grid view show every row's date whatever the sort.
+  const showModified =
+    !!entry.modifiedAt &&
+    (mode !== 'tree' || (entry.kind === 'file' && sort?.sort === 'modified'));
   const FileIcon = fileIconFor(entry.name);
+  const selectedState = selection?.selected ? 'true' : 'false';
+  // Spread instead of the row menu's props; the click handler differs per row kind.
+  const selectProps = selection && {
+    'aria-pressed': selection.selected,
+    'data-selected': selectedState,
+    disabled: selection.disabled,
+  };
+  const selectClass = selection
+    ? `max-md:min-h-11 ${selection.selected ? 'bg-primary/10 ring-1 ring-primary/60' : ''}`
+    : '';
+  // Sits where the row's "…" button is while selecting.
+  const checkbox = selection ? (
+    <span
+      data-ui="file-explorer-select-checkbox"
+      data-selected={selectedState}
+      aria-hidden
+      className="pointer-events-none absolute right-1 top-0.5 flex size-8 items-center justify-center max-md:right-0 max-md:top-0 max-md:size-11"
+    >
+      <span
+        className={`flex size-5 items-center justify-center rounded border ${selection.selected ? 'border-primary bg-primary text-primary-foreground' : 'border-muted-foreground/60 bg-background'}`}
+      >
+        {selection.selected && <Check className="size-3.5" />}
+      </span>
+    </span>
+  ) : (
+    entryMenu.menu
+  );
   const subtitle =
     entry.origin ?? (entry.path !== entry.name ? entry.path : undefined);
   const size =
     entry.sizeBytes !== undefined ? (
       <span
         data-ui="file-explorer-size"
-        className={`shrink-0 whitespace-nowrap text-[10px] tabular-nums text-muted-foreground ${grid ? '' : 'w-16 text-right'}`}
+        className={`shrink-0 whitespace-nowrap text-[10px] tabular-nums text-muted-foreground ${grid ? '' : `text-right ${list ? 'w-14' : 'w-16'}`}`}
       >
         {formatFileSize(entry.sizeBytes)}
       </span>
     ) : null;
+  const modified = showModified && (
+    <time
+      data-ui="file-explorer-modified"
+      dateTime={entry.modifiedAt}
+      className={`text-[10px] text-muted-foreground ${list || entry.kind === 'directory' ? 'min-w-0 truncate' : 'shrink-0'}`}
+    >
+      {formatModified(entry.modifiedAt!)}
+    </time>
+  );
   const details = (
     <>
       {source.renderDetails?.(entry, mode)}
-      {showModified && (
-        <time
-          data-ui="file-explorer-modified"
-          dateTime={entry.modifiedAt}
-          className="shrink-0 text-[10px] text-muted-foreground"
-        >
-          {formatModified(entry.modifiedAt!)}
-        </time>
-      )}
+      {!list && modified}
       {entry.ignored && (
         <span className="shrink-0 rounded bg-muted px-1 text-[9px]">
-          ignored
+          {t('files.ignored')}
         </span>
       )}
     </>
@@ -354,19 +405,32 @@ function EntryRow({
               data-source-id={source.id}
               data-path={entry.path}
               {...dragProps}
-              {...entryMenu.rowProps}
-              onClick={entryMenu.guard(() =>
-                onNavigate ? onNavigate() : setOpen(!open),
-              )}
-              className={`${folderClass} ${source.actions ? 'pr-12' : ''}`}
+              {...(selectProps ?? entryMenu.rowProps)}
+              onClick={
+                selection
+                  ? selection.toggle
+                  : entryMenu.guard(() =>
+                      onNavigate ? onNavigate() : setOpen(!open),
+                    )
+              }
+              className={`${folderClass} ${source.actions ? 'pr-12' : ''} ${selectClass}`}
             >
               {folderIcon}
-              <span className="w-full min-w-0 truncate text-xs font-medium">
-                {entry.name}
-              </span>
+              {modified ? (
+                <span className="flex w-full min-w-0 flex-col">
+                  <span className="truncate text-xs font-medium">
+                    {entry.name}
+                  </span>
+                  {modified}
+                </span>
+              ) : (
+                <span className="w-full min-w-0 truncate text-xs font-medium">
+                  {entry.name}
+                </span>
+              )}
             </button>
           )}
-          {entryMenu.menu}
+          {checkbox}
         </div>
         {open && (
           <div className="ml-3 border-l border-border/50 pl-1">
@@ -374,7 +438,7 @@ function EntryRow({
               <Loader2 className="m-2 size-4 animate-spin" />
             ) : children.isError && !children.isFetchNextPageError ? (
               <p className="p-2 text-xs text-destructive">
-                Could not load folder.
+                {t('files.folderLoadFailed')}
               </p>
             ) : (
               <>
@@ -391,7 +455,7 @@ function EntryRow({
                 {!children.data?.pages.flatMap((page) => page.entries ?? [])
                   .length && (
                   <p className="p-2 text-xs text-muted-foreground">
-                    Empty folder.
+                    {t('files.emptyFolder')}
                   </p>
                 )}
                 <AutoLoadMore query={children} />
@@ -425,9 +489,13 @@ function EntryRow({
           data-source-id={source.id}
           data-path={entry.path}
           {...dragProps}
-          {...entryMenu.rowProps}
-          onClick={entryMenu.guard(() => source.open(entry))}
-          className={fileClass}
+          {...(selectProps ?? entryMenu.rowProps)}
+          onClick={
+            selection
+              ? selection.toggle
+              : entryMenu.guard(() => source.open(entry))
+          }
+          className={`${fileClass} ${selectClass}`}
         >
           {imagePreviewUrl ? (
             <ImageHoverPreview
@@ -469,10 +537,19 @@ function EntryRow({
             >
               {entry.name}
             </span>
-            {subtitle && (
-              <span className="block truncate text-[10px] text-muted-foreground">
-                {subtitle}
+            {list && modified ? (
+              <span className="flex min-w-0 items-center gap-2 text-[10px] text-muted-foreground">
+                {subtitle && (
+                  <span className="min-w-0 truncate">{subtitle}</span>
+                )}
+                {modified}
               </span>
+            ) : (
+              subtitle && (
+                <span className="block truncate text-[10px] text-muted-foreground">
+                  {subtitle}
+                </span>
+              )
             )}
           </span>
           {grid ? (
@@ -490,7 +567,7 @@ function EntryRow({
           )}
         </button>
       )}
-      {entryMenu.menu}
+      {checkbox}
       {source.renderActions?.(entry, mode)}
     </div>
   );
@@ -503,6 +580,7 @@ function SourceRefreshButton({
   source: FileExplorerSource;
   className?: string;
 }) {
+  const { t } = useTranslation('workspace');
   const queryClient = useQueryClient();
   const fetching =
     useIsFetching({ queryKey: ['fileExplorer', source.id] }) +
@@ -513,8 +591,8 @@ function SourceRefreshButton({
       type="button"
       data-ui="file-explorer-refresh"
       data-source-id={source.id}
-      aria-label={`Refresh ${source.label}`}
-      title={`Refresh ${source.label}`}
+      aria-label={t('files.refresh', { label: source.label })}
+      title={t('files.refresh', { label: source.label })}
       disabled={fetching}
       onClick={async (event) => {
         event.stopPropagation();
@@ -544,6 +622,7 @@ function SearchResults({
   query: string;
   mode: FileExplorerMode;
 }) {
+  const { t } = useTranslation('workspace');
   const result = useInfiniteQuery({
     queryKey: ['fileExplorerSearch', source.id, query],
     queryFn: ({ pageParam }) => source.search!(query, pageParam),
@@ -564,14 +643,18 @@ function SearchResults({
       {result.isLoading ? (
         <Loader2 className="m-2 size-4 animate-spin" />
       ) : result.isError && !result.isFetchNextPageError ? (
-        <p className="py-2 text-xs text-destructive">Search failed.</p>
+        <p className="py-2 text-xs text-destructive">
+          {t('files.searchFailed')}
+        </p>
       ) : entries.length ? (
         <>
           <Entries source={source} entries={entries} mode={mode} />
           <AutoLoadMore query={result} />
         </>
       ) : (
-        <p className="py-2 text-xs text-muted-foreground">No matches.</p>
+        <p className="py-2 text-xs text-muted-foreground">
+          {t('files.noMatches')}
+        </p>
       )}
     </section>
   );
@@ -614,15 +697,40 @@ function SourceRoot({
   mode,
   visible,
   onExitSource,
+  resetKey,
 }: {
   source: FileExplorerSource;
   mode: FileExplorerMode;
   visible: boolean;
   onExitSource?: () => void;
+  /** Ends selection mode whenever it changes (a submitted search). */
+  resetKey: number;
 }) {
+  const { t } = useTranslation('workspace');
   const [treePath] = useState('');
-  const [path, setPath] = useState('');
+  const [path, setFolder] = useState('');
   const [expanded, setExpanded] = useState(false);
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const [busy, setBusy] = useState(false);
+  // Bumped whenever the selection is dropped, so a batch that finishes later
+  // does not touch a newer selection.
+  const epoch = useRef(0);
+  const focusAfter = useRef(false);
+  const section = useRef<HTMLElement>(null);
+  const endSelection = (restoreFocus = false) => {
+    epoch.current += 1;
+    focusAfter.current = restoreFocus;
+    setSelecting(false);
+    setSelected((current) => (current.size ? new Set() : current));
+  };
+  const setPath = (next: string) => {
+    endSelection();
+    setFolder(next);
+  };
+  useEffect(() => {
+    endSelection();
+  }, [mode, resetKey]);
   const activePath = mode === 'tree' ? treePath : path;
   const sort = useContext(SortContext);
   const page = useInfiniteQuery({
@@ -634,6 +742,73 @@ function SourceRoot({
   });
   const entries =
     page.data?.pages.flatMap((result) => result.entries ?? []) ?? [];
+  const edit = source.actions?.edit;
+  const manageable = edit
+    ? entries.filter((entry) => edit.canManage(entry))
+    : [];
+  const selectionOn = mode !== 'tree' && selecting && manageable.length > 0;
+  const chosen = manageable.filter((entry) => selected.has(entry.path));
+  // The current listing, for a batch that finishes after later refreshes.
+  const listed = useRef(new Set<string>());
+  listed.current = new Set(manageable.map((entry) => entry.path));
+  // A selected path that left the listing drops out of the selection itself,
+  // so it neither counts nor comes back selected if it reappears.
+  useEffect(() => {
+    if (!page.data) return;
+    setSelected((current) => {
+      const kept = [...current].filter((entry) => listed.current.has(entry));
+      return kept.length === current.size ? current : new Set(kept);
+    });
+  }, [page.data]);
+  const toggleEntry = (entryPath: string) =>
+    setSelected((current) => {
+      const next = new Set(current);
+      if (!next.delete(entryPath)) next.add(entryPath);
+      return next;
+    });
+  const runBulk = (kind: 'moveMany' | 'removeMany') => {
+    if (!edit || busy || !chosen.length) return;
+    const runEpoch = epoch.current;
+    const finish = (result?: BulkResult) => {
+      setBusy(false);
+      if (runEpoch !== epoch.current) return;
+      const done = new Set(result?.done);
+      const remaining = new Set(
+        [...selected].filter(
+          (entry) => !done.has(entry) && listed.current.has(entry),
+        ),
+      );
+      // Declined, skipped and failed items stay selected, in selection mode.
+      if (!remaining.size) endSelection(true);
+      else {
+        focusAfter.current = true;
+        setSelected(remaining);
+      }
+    };
+    void edit[kind](chosen, (batch) => {
+      setBusy(true);
+      void batch.then(finish, () => finish());
+    });
+  };
+  // After a batch or Cancel the focused control is gone: land inside the
+  // explorer (a frame later, once a closing dialog has released focus).
+  useEffect(() => {
+    if (!focusAfter.current) return;
+    focusAfter.current = false;
+    const frame = requestAnimationFrame(() => {
+      const root = section.current;
+      const target =
+        root?.querySelector<HTMLElement>('[data-selected="true"]') ??
+        root?.querySelector<HTMLElement>(
+          '[data-ui="file-explorer-select-toggle"], [data-ui="file-explorer-source-root"]',
+        );
+      target?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  });
+  const backLabel = path
+    ? t('files.backIn', { label: source.label })
+    : t('files.backToSources');
   if (mode === 'tree')
     return (
       <section
@@ -664,17 +839,17 @@ function SourceRoot({
               page.data?.pages[0]?.available === false ? (
               <p className="p-3 text-xs text-muted-foreground">
                 {page.data?.pages[0]?.reason === 'no-repo'
-                  ? 'No repository configured.'
+                  ? t('files.noRepo')
                   : page.data?.pages[0]?.reason === 'sandbox-stale'
-                    ? 'Sandbox is running with outdated mount settings. Restart the sandbox to apply the new mounts.'
-                    : 'Could not load files.'}
+                    ? t('files.sandboxStale')
+                    : t('files.loadFailed')}
               </p>
             ) : (
               <div className="p-1">
                 <Entries source={source} entries={entries} mode="tree" />
                 {!entries.length && (
                   <p className="p-2 text-xs text-muted-foreground">
-                    Empty folder.
+                    {t('files.emptyFolder')}
                   </p>
                 )}
                 <AutoLoadMore query={page} />
@@ -685,19 +860,22 @@ function SourceRoot({
       </section>
     );
   return (
-    <section className="min-w-0 space-y-2" hidden={!visible}>
+    <section ref={section} className="min-w-0 space-y-2" hidden={!visible}>
       <div className="flex min-w-0 items-center gap-1 rounded-md bg-muted/30 p-1 text-xs">
         <button
           data-ui="file-explorer-contextual-back"
           data-action={path ? 'parent-folder' : 'source-chooser'}
           data-state={path ? 'nested' : 'source-root'}
-          aria-label={path ? `Back in ${source.label}` : 'Back to sources'}
-          title={path ? `Back in ${source.label}` : 'Back to sources'}
+          aria-label={backLabel}
+          title={backLabel}
           disabled={!path && !onExitSource}
           className="flex size-8 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
           onClick={() => {
             if (path) setPath(path.split('/').slice(0, -1).join('/'));
-            else onExitSource?.();
+            else {
+              endSelection();
+              onExitSource?.();
+            }
           }}
         >
           <ChevronLeft className="size-4" />
@@ -711,7 +889,7 @@ function SourceRoot({
           <strong>{source.label}</strong>
         </button>
         <nav
-          aria-label={`${source.label} breadcrumbs`}
+          aria-label={t('files.breadcrumbs', { label: source.label })}
           className="flex min-w-0 flex-1 items-center gap-1 truncate"
         >
           {path
@@ -736,16 +914,89 @@ function SourceRoot({
               );
             })}
         </nav>
+        {manageable.length > 0 && (
+          <button
+            type="button"
+            data-ui="file-explorer-select-toggle"
+            aria-pressed={selectionOn}
+            className="shrink-0 rounded px-2 py-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-background aria-pressed:text-foreground max-md:min-h-11"
+            onClick={() => (selectionOn ? endSelection() : setSelecting(true))}
+          >
+            {t('files.select')}
+          </button>
+        )}
         <SourceRefreshButton source={source} />
       </div>
+      {selectionOn && (
+        <div
+          role="toolbar"
+          aria-label={t('files.selectionActions')}
+          data-ui="file-explorer-selection-bar"
+          aria-busy={busy}
+          className="flex min-w-0 flex-wrap items-center gap-1 rounded-md bg-muted/30 p-1 text-xs"
+        >
+          <span
+            data-ui="file-explorer-selection-count"
+            aria-live="polite"
+            className="mr-auto px-1 font-medium"
+          >
+            {t('files.selectedCount', { count: chosen.length })}
+          </span>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            data-ui="file-explorer-select-all"
+            className="max-md:min-h-11"
+            disabled={busy}
+            onClick={() =>
+              setSelected(new Set(manageable.map((entry) => entry.path)))
+            }
+          >
+            {t('files.selectAll')}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            data-ui="file-explorer-bulk-move"
+            className="max-md:min-h-11"
+            disabled={busy || !chosen.length}
+            onClick={() => runBulk('moveMany')}
+          >
+            {t('files.move')}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="destructive"
+            data-ui="file-explorer-bulk-delete"
+            className="max-md:min-h-11"
+            disabled={busy || !chosen.length}
+            onClick={() => runBulk('removeMany')}
+          >
+            {t('common:delete')}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            data-ui="file-explorer-select-cancel"
+            className="max-md:min-h-11"
+            onClick={() => endSelection(true)}
+          >
+            {t('common:cancel')}
+          </Button>
+        </div>
+      )}
       {page.isLoading ? (
         <Loader2 className="size-4 animate-spin" />
       ) : (page.isError && !page.isFetchNextPageError) ||
         page.data?.pages[0]?.available === false ? (
         <p className="text-xs text-destructive">
           {page.data?.pages[0]?.reason === 'sandbox-stale'
-            ? 'Sandbox is running with outdated mount settings. Restart the sandbox to apply the new mounts.'
-            : 'Could not load files.'}
+            ? t('files.sandboxStale')
+            : t('files.loadFailed')}
         </p>
       ) : (
         <div
@@ -767,10 +1018,21 @@ function SourceRoot({
                   ? () => setPath(entry.path)
                   : undefined
               }
+              selection={
+                selectionOn && edit?.canManage(entry)
+                  ? {
+                      selected: selected.has(entry.path),
+                      disabled: busy,
+                      toggle: () => toggleEntry(entry.path),
+                    }
+                  : undefined
+              }
             />
           ))}
           {!entries.length && (
-            <p className="p-2 text-xs text-muted-foreground">Empty folder.</p>
+            <p className="p-2 text-xs text-muted-foreground">
+              {t('files.emptyFolder')}
+            </p>
           )}
           <AutoLoadMore query={page} />
         </div>
@@ -784,7 +1046,7 @@ export function FileExplorer({
   storageKey,
   active = true,
   defaultMode = 'tree',
-  searchPlaceholder = 'Search files',
+  searchPlaceholder,
 }: {
   sources: FileExplorerSource[];
   storageKey: string;
@@ -792,6 +1054,8 @@ export function FileExplorer({
   defaultMode?: FileExplorerMode;
   searchPlaceholder?: string;
 }) {
+  const { t } = useTranslation('workspace');
+  const searchLabel = searchPlaceholder ?? t('files.searchPlaceholder');
   const [mode, setMode] = useState<FileExplorerMode>(
     () => (localStorage.getItem(storageKey) as FileExplorerMode) || defaultMode,
   );
@@ -802,6 +1066,7 @@ export function FileExplorer({
     sources.find((source) => source.id === selectedSourceId) ?? null;
   const [searchDraft, setSearchDraft] = useState('');
   const [search, setSearch] = useState('');
+  const [searchSubmits, setSearchSubmits] = useState(0);
   const set = (next: FileExplorerMode) => {
     localStorage.setItem(storageKey, next);
     setMode(next);
@@ -828,13 +1093,13 @@ export function FileExplorer({
               data-toolbar-group
               className="flex w-fit items-center gap-0.5 rounded-lg bg-muted/40 p-0.5"
               role="toolbar"
-              aria-label="File explorer view"
+              aria-label={t('files.viewLabel')}
             >
-              {VIEW_MODES.map(({ mode: viewMode, label, Icon }) => (
+              {VIEW_MODES.map(({ mode: viewMode, labelKey, Icon }) => (
                 <button
                   key={viewMode}
                   data-ui={`file-explorer-view-${viewMode}`}
-                  aria-label={label}
+                  aria-label={t(labelKey)}
                   aria-pressed={mode === viewMode}
                   onClick={() => set(viewMode)}
                   className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-background/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm"
@@ -847,7 +1112,7 @@ export function FileExplorer({
               <Select
                 compact
                 data-ui="file-explorer-sort"
-                aria-label="Sort files"
+                aria-label={t('files.sortLabel')}
                 value={sortValue}
                 onValueChange={(nextValue) => {
                   localStorage.setItem(sortStorageKey, nextValue);
@@ -856,7 +1121,7 @@ export function FileExplorer({
               >
                 {SORT_OPTIONS.map((option) => (
                   <SelectItem key={option.value} value={option.value}>
-                    {option.label}
+                    {t(option.labelKey)}
                   </SelectItem>
                 ))}
               </Select>
@@ -868,6 +1133,7 @@ export function FileExplorer({
             onSubmit={(event) => {
               event.preventDefault();
               setSearch(searchDraft.trim());
+              setSearchSubmits((count) => count + 1);
             }}
           >
             <SearchInput
@@ -876,11 +1142,11 @@ export function FileExplorer({
               wrapperClassName="flex-1"
               value={searchDraft}
               onChange={(event) => setSearchDraft(event.target.value)}
-              placeholder={searchPlaceholder}
-              aria-label={searchPlaceholder}
+              placeholder={searchLabel}
+              aria-label={searchLabel}
             />
             <Button type="submit" size="sm">
-              Search
+              {t('files.search')}
             </Button>
             {search && (
               <Button
@@ -892,7 +1158,7 @@ export function FileExplorer({
                   setSearchDraft('');
                 }}
               >
-                Clear
+                {t('files.clearSearch')}
               </Button>
             )}
           </FieldRow>
@@ -943,6 +1209,7 @@ export function FileExplorer({
                 key={source.id}
                 source={source}
                 mode={mode}
+                resetKey={searchSubmits}
                 onExitSource={
                   sources.length > 1
                     ? () => setSelectedSourceId(null)

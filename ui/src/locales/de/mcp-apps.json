@@ -1,0 +1,15 @@
+{
+  "openLink": {
+    "title": "Externen Link öffnen",
+    "message": "Die App möchte diesen Link in einem neuen Browser-Tab öffnen:\n{{url}}",
+    "confirm": "Link öffnen"
+  },
+  "view": {
+    "unavailable": "App-Ansicht nicht verfügbar",
+    "openInWorkspace": "Im Workspace öffnen",
+    "openedInWorkspace": "Im Workspace geöffnet",
+    "showHere": "Hier anzeigen",
+    "fold": "App-Ansicht einklappen",
+    "unfold": "App-Ansicht ausklappen"
+  }
+}

@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { ToolDefinition } from './types.js';
 import { getTask, saveChatMessage } from '../../db.js';
 import { ASSISTANT_NAME } from '../../config.js';
-import { broadcast } from '../objectives/ws-events.js';
+import { broadcast } from '../../ws-events.js';
 import { hasPermission } from '../../mcp/auth.js';
 import {
   getGroupEntryByFolder,

@@ -23,6 +23,7 @@ const api = vi.hoisted(() => ({
   dismissAttentionItems: vi.fn(async () => ({ ok: true })),
   acknowledgeUnreadNotifications: vi.fn(async () => undefined),
   markConversationRead: vi.fn(async () => undefined),
+  fetchRuntimeCatalog: vi.fn(async () => ({ harnesses: [] })),
 }));
 
 vi.mock('@tanstack/react-router', async (importOriginal) => ({

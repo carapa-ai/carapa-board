@@ -210,6 +210,18 @@ describe('testing verdict parsing', () => {
     });
   });
 
+  test('keeps Baseline failure issues on a pass decision', () => {
+    const issues = [
+      'Baseline failure: src/a.test.ts > a — also fails on abc1234',
+      'Baseline failure: src/b.test.ts > b — also fails on abc1234',
+    ];
+    expect(
+      parseTestingDecision(
+        JSON.stringify({ decision: 'pass', issues, summary: 'base-red only' }),
+      ),
+    ).toEqual({ decision: 'pass', issues, summary: 'base-red only' });
+  });
+
   test('still rejects fail without issues', () => {
     expect(parseTestingDecision('{"decision":"fail","issues":[]}')).toBeNull();
   });

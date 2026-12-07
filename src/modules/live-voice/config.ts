@@ -2,7 +2,7 @@ import {
   WHISPER_LANGUAGE,
   WHISPER_MODEL,
   WHISPER_PROMPT,
-} from '../whisper/config.js';
+} from '../../lib/whisper-config.js';
 
 /** Configuration for the authenticated browser -> Board -> local STT stream. */
 export const LIVE_STT_PROTOCOL = 'carapa.live-stt.v2';

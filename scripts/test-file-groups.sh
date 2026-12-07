@@ -3,7 +3,9 @@
 # Authoritative process-isolation groups for Bun test runners. Files in these
 # groups must never share a Bun process with another suite.
 ci_backend_isolated_test_files=(
+  src/lib/automatic-defaults.test.ts
   src/lib/llm-client.test.ts
+  src/routes/provider-accounts.test.ts
   src/lib/media-processor.test.ts
   src/modules/kanban/archive-task.test.ts
   src/modules/kanban/dataset-completion-broadcast.test.ts
@@ -16,6 +18,10 @@ ci_backend_isolated_test_files=(
   src/modules/memory/reflect-workflow.test.ts
   src/modules/objectives/live-voice-websocket-auth.test.ts
   src/modules/push/fcm-sender.test.ts
+  src/modules/push/fcm-sender-web-only.test.ts
+  src/modules/push/fcm-sender-web.test.ts
+  src/modules/push/web-push-crypto.test.ts
+  src/modules/push/web-push-sender.test.ts
   src/modules/vector-store/embed-privacy.test.ts
   src/modules/tools/tools.test.ts
   src/recovery-fixes.test.ts
@@ -28,6 +34,7 @@ ci_backend_isolated_test_files=(
   ./src/routes/conversations-direct-stop.integration.ts
   src/routes/_helpers.test.ts
   src/routes/users.test.ts
+  src/routes/relay-elicitations.test.ts
   src/routes-tasks.test.ts
   src/routes/tmux.test.ts
   src/sandbox/process.ipc-fs.test.ts
@@ -55,6 +62,36 @@ ci_contract_test_files=(
   scripts/verify.test.ts
   src/live-mode-coordinator.test.ts
   src/live-mode-e2e.test.ts
+  src/lib/workspace-view-context.test.ts
+)
+
+# Scheduling hints, not membership: starting the slowest isolated suites first
+# keeps the xargs pool from ending on one long suite (measured solo wall times:
+# scripts/verify.test.ts ~27 s, src/routes-tasks.test.ts ~13 s,
+# src/recovery-fixes.test.ts ~10 s, conversations-handoff ~6 s,
+# memory-audit ~5 s). Entries outside the selected scope are ignored.
+ci_slow_isolated_test_files=(
+  scripts/verify.test.ts
+  src/routes-tasks.test.ts
+  src/recovery-fixes.test.ts
+  src/routes/conversations-handoff.test.ts
+  src/modules/memory/memory-audit.test.ts
+)
+
+# Heaviest ordinary suites (shared-process wall time, slowest first). The shard
+# runner deals these across the shards first, so one shard does not collect
+# several multi-second suites while another finishes early. Entries that no
+# longer exist or are isolated are ignored; this is a scheduling hint only.
+ci_heavy_ordinary_test_files=(
+  src/agent-runner.test.ts
+  src/modules/kanban/task-pipeline.test.ts
+  scripts/ui-sandbox/shared.test.ts
+  src/modules/memory/tool-reflector.test.ts
+  src/modules/memory/history-reflection-preview-boundary.test.ts
+  src/modules/kanban/task/merge-risk-gate.test.ts
+  scripts/test-routing.test.ts
+  src/modules/objectives/brain-client-runtime.test.ts
+  scripts/ui-sandbox/proposal-fixture.test.ts
 )
 
 ci_isolated_test_files=(

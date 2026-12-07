@@ -1,3 +1,4 @@
+import i18next from 'i18next';
 import type { QueryClient } from '@tanstack/react-query';
 import { Capacitor } from '@capacitor/core';
 import { toast } from 'sonner';
@@ -62,6 +63,8 @@ import {
   replaceQueuedPromptBatchWithServerOwned,
 } from './queued-prompt-lifecycle';
 import { ANDROID_OTA_AVAILABLE_EVENT } from './android-ota';
+import { dispatchAppNavigateEvent } from './app-navigation';
+import { dispatchWorkspaceTabShowEvent } from './workspace-tab-navigation';
 import { showBuildLog } from './build-log';
 import { invalidateGroupExplorerQueries } from './artifact-cache';
 import { applicationWebSocketBaseUrl } from './websocket-url';
@@ -386,7 +389,11 @@ export async function flushQueuedPromptsAfterCompletion(
       !prompt.consumedByServer &&
       !prompt.awaitingAcknowledgement,
   );
-  if (queued.some((prompt) => prompt.openFileContext))
+  if (
+    queued.some(
+      (prompt) => prompt.openFileContext || prompt.workspaceViewContext,
+    )
+  )
     queued = queued.slice(0, 1);
   if (
     queued.length === 0 ||
@@ -440,6 +447,7 @@ export async function flushQueuedPromptsAfterCompletion(
       queued.flatMap((prompt) => (prompt.id ? [prompt.id] : [])),
       objectiveId,
       first?.openFileContext,
+      first?.workspaceViewContext,
     );
 
     const browserOwnsResult =
@@ -469,6 +477,7 @@ export async function flushQueuedPromptsAfterCompletion(
             .map((prompt) => prompt.draftContent ?? prompt.bubbleContent)
             .join('\n\n'),
           openFileContext: first?.openFileContext,
+          workspaceViewContext: first?.workspaceViewContext,
           conversation_id: conversationId,
           attachments: attachments.length > 0 ? attachments : undefined,
           deepLinks: deepLinks.length > 0 ? deepLinks : undefined,
@@ -521,9 +530,13 @@ export async function flushQueuedPromptsAfterCompletion(
     if (conversationMissing) {
       toast.error(missingConversationPromptNotice(queued.length));
     } else if (error instanceof Error && !(error instanceof TypeError)) {
-      toast.error(`Failed to send queued prompt: ${error.message}`);
+      toast.error(
+        i18next.t('notices:connection.queuedPromptFailed', {
+          error: error.message,
+        }),
+      );
     } else if (!(error instanceof TypeError)) {
-      toast.error('Failed to send queued prompt.');
+      toast.error(i18next.t('notices:connection.queuedPromptFailedNoReason'));
     }
   } finally {
     flushingQueuedPromptConversations.delete(conversationId);
@@ -1039,6 +1052,8 @@ export function handleWebSocketConnected(): void {
   useStore.setState({ liveTaskIds: {} });
   qcRef?.invalidateQueries({ queryKey: ['tasks'] });
   qcRef?.invalidateQueries({ queryKey: queryKeys.runtimeCatalog });
+  qcRef?.invalidateQueries({ queryKey: queryKeys.admin.runtimeDefaults });
+  qcRef?.invalidateQueries({ queryKey: queryKeys.accountRuntimeDefaults });
   qcRef?.invalidateQueries({ queryKey: queryKeys.chatAgents });
   qcRef?.invalidateQueries({ queryKey: ['sandbox'] });
   qcRef?.invalidateQueries({ queryKey: ['bashTab', 'shells'] });
@@ -2732,6 +2747,8 @@ export function handleWebSocketEvent(event: WsEvent) {
 
     case 'runtime_catalog_changed': {
       qcRef.invalidateQueries({ queryKey: queryKeys.runtimeCatalog });
+      qcRef.invalidateQueries({ queryKey: queryKeys.admin.runtimeDefaults });
+      qcRef.invalidateQueries({ queryKey: queryKeys.accountRuntimeDefaults });
       qcRef.invalidateQueries({ queryKey: queryKeys.chatAgents });
       break;
     }
@@ -2753,6 +2770,14 @@ export function handleWebSocketEvent(event: WsEvent) {
       useStore.getState().bumpProjectsChangeSeq();
       qcRef.invalidateQueries({ queryKey: queryKeys.projects.all });
       qcRef.invalidateQueries({ queryKey: queryKeys.publishedApps.all });
+      qcRef.invalidateQueries({
+        queryKey: queryKeys.admin.ownerlessProjects,
+      });
+      // A deletion request changes the admin badge and the Account → Security card.
+      qcRef.invalidateQueries({ queryKey: queryKeys.admin.users });
+      void import('./auth')
+        .then((auth) => auth.refreshAuthUser())
+        .catch(() => {});
       break;
     }
 
@@ -2761,6 +2786,25 @@ export function handleWebSocketEvent(event: WsEvent) {
       if (folder) {
         qcRef.invalidateQueries({ queryKey: queryKeys.groupFiles.all(folder) });
         invalidateGroupExplorerQueries(qcRef, folder);
+      }
+      break;
+    }
+
+    case 'knowledge_indexed': {
+      // Background indexing settled on the server: refresh the KB list (and
+      // the per-KB detail tree) so the Draft/Indexed badge and last_indexed_at
+      // update without a page reload. The payload only carries kbId/status.
+      // Query keys mirror knowledgeKeys (hooks/use-knowledge) — inlined here
+      // because lib importing the hooks module breaks bun-test module mocks.
+      const kbId = payload.kbId as string | undefined;
+      if (kbId) {
+        qcRef.invalidateQueries({ queryKey: ['knowledge'] });
+        qcRef.invalidateQueries({ queryKey: ['knowledge', kbId] });
+        if (payload.status === 'completed') {
+          toast.success(i18next.t('knowledge:details.indexing.completed'));
+        } else if (payload.status === 'failed') {
+          toast.error(i18next.t('knowledge:details.indexing.backgroundFailed'));
+        }
       }
       break;
     }
@@ -3213,7 +3257,7 @@ export function handleWebSocketEvent(event: WsEvent) {
         // so the board could not restart it automatically.
         toast.warning(
           sbError ||
-            `Sandbox ${sbInstance} needs a restart to apply its updated workspace mounts`,
+            i18next.t('notices:sandbox.needsRestart', { name: sbInstance }),
         );
         qcRef.invalidateQueries({ queryKey: ['sandbox', 'status'] });
         qcRef.invalidateQueries({ queryKey: queryKeys.projects.all });
@@ -3227,7 +3271,9 @@ export function handleWebSocketEvent(event: WsEvent) {
         sbInstance
       ) {
         if (action === 'restarted') {
-          toast.success(`Sandbox ${sbInstance} restarted`);
+          toast.success(
+            i18next.t('notices:sandbox.restarted', { name: sbInstance }),
+          );
           qcRef.invalidateQueries({ queryKey: ['bashTab', 'shells'] });
           // Fetch after start; server reconciliation notifies us if ports
           // finish binding later. The ps prefix includes instance queries.
@@ -3244,7 +3290,13 @@ export function handleWebSocketEvent(event: WsEvent) {
           });
         } else {
           setRestartingSandbox(sbInstance, false);
-          toast.error(`Sandbox restart failed: ${sbError || 'unknown error'}`);
+          toast.error(
+            i18next.t('notices:sandbox.restartEventFailed', {
+              error:
+                sbError ||
+                i18next.t('project-settings:dialog.toast.unknownError'),
+            }),
+          );
         }
       }
       break;
@@ -3270,11 +3322,11 @@ export function handleWebSocketEvent(event: WsEvent) {
         console.error('[Deploy] Background build failed', failureOutput);
       }
       toast.error(
-        failure.error || 'Server & web build failed',
+        failure.error || i18next.t('notices:connection.deployFailed'),
         failureOutput
           ? {
               action: {
-                label: 'View log',
+                label: i18next.t('layout:sidebar.restartBanner.viewLog'),
                 onClick: () => showBuildLog(failureOutput),
               },
             }
@@ -3290,8 +3342,10 @@ export function handleWebSocketEvent(event: WsEvent) {
       const update = payload as { version?: string };
       toast.success(
         update.version
-          ? `Android update ${update.version} is ready`
-          : 'Android update is ready',
+          ? i18next.t('notices:connection.androidUpdateReadyVersion', {
+              version: update.version,
+            })
+          : i18next.t('notices:connection.androidUpdateReady'),
       );
       window.dispatchEvent(new Event(ANDROID_OTA_AVAILABLE_EVENT));
       break;
@@ -3318,13 +3372,34 @@ export function handleWebSocketEvent(event: WsEvent) {
       qcRef.invalidateQueries({ queryKey: queryKeys.memoryAudits.root });
       break;
     }
+    case 'app_navigate': {
+      // Retained per project + conversation (tagged with the recipient
+      // user); the chat page showing that conversation applies it through its
+      // guarded handling (live via the window event, or on mount by draining
+      // the retained event) — also when it mounts only after the event
+      // arrived. The frame navigation itself is requested there, behind the
+      // leave-preview guard, never at dispatch time.
+      dispatchAppNavigateEvent(payload);
+      break;
+    }
+    case 'workspace_tab_show': {
+      // Same retention as `app_navigate`: per project + conversation, tagged
+      // with the recipient user, applied by the chat page showing that
+      // conversation behind its leave-preview guard (live, or on mount by
+      // draining the retained event) — never at dispatch time.
+      dispatchWorkspaceTabShowEvent(payload);
+      break;
+    }
     case 'notification_acked': {
       qcRef.invalidateQueries({ queryKey: queryKeys.unreadNotifications });
       // Clear the lingering Android system-tray notification for this
       // payload — the user already responded (here, in the in-app bell, or
       // on another device). No-op on non-native platforms.
       const payloadId = (payload as { payload_id?: string })?.payload_id;
-      if (payloadId) void dismissNativeNotification(payloadId);
+      if (payloadId) {
+        qcRef.invalidateQueries({ queryKey: ['notif', payloadId] });
+        void dismissNativeNotification(payloadId);
+      }
       break;
     }
 

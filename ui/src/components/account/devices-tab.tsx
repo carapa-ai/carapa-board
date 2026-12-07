@@ -1,5 +1,6 @@
 import { IntegrationDetails } from './device-pairing';
 import { useEffect, useId, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Card, CardContent, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -22,6 +23,7 @@ import { deviceDisplayLabel, formatRelativeDate } from '@/lib/device-format';
 import { queryKeys } from '@/lib/query-keys';
 
 export function DevicesTab() {
+  const { t } = useTranslation('account-devices');
   const queryClient = useQueryClient();
   const [confirmingRemove, setConfirmingRemove] = useState<string | null>(null);
   const [editingLabel, setEditingLabel] = useState<string | null>(null);
@@ -53,10 +55,10 @@ export function DevicesTab() {
     mutationFn: (deviceId: string) => updateDeviceStatus(deviceId, true),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.devices.account });
-      toast.success('Device activated');
+      toast.success(t('toast.activated'));
     },
     onError: (err: any) => {
-      toast.error(err?.message ?? 'Failed to activate device');
+      toast.error(err?.message ?? t('toast.activateFailed'));
     },
   });
 
@@ -64,10 +66,10 @@ export function DevicesTab() {
     mutationFn: (deviceId: string) => updateDeviceStatus(deviceId, false),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.devices.account });
-      toast.success('Device deactivated');
+      toast.success(t('toast.deactivated'));
     },
     onError: (err: any) => {
-      toast.error(err?.message ?? 'Failed to deactivate device');
+      toast.error(err?.message ?? t('toast.deactivateFailed'));
     },
   });
 
@@ -82,10 +84,10 @@ export function DevicesTab() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.devices.account });
       setEditingLabel(null);
-      toast.success('Device renamed');
+      toast.success(t('toast.renamed'));
     },
     onError: (err: any) => {
-      toast.error(err?.message ?? 'Failed to rename device');
+      toast.error(err?.message ?? t('toast.renameFailed'));
     },
   });
 
@@ -111,16 +113,16 @@ export function DevicesTab() {
       queryClient.invalidateQueries({ queryKey: queryKeys.devices.account });
       setConfirmingRemove(null);
       if (data.signedOut) {
-        toast.success('This device was removed. Signing you out…');
+        toast.success(t('toast.removedSignedOut'));
         // Server already invalidated the session; clear local auth so the
         // AuthGate routes us back to login.
         await logout();
       } else {
-        toast.success('Device removed');
+        toast.success(t('toast.removed'));
       }
     },
     onError: (err: any) => {
-      toast.error(err?.message ?? 'Failed to remove device');
+      toast.error(err?.message ?? t('toast.removeFailed'));
     },
   });
 
@@ -129,7 +131,7 @@ export function DevicesTab() {
       <Card>
         <CardContent className="p-6 flex items-center gap-2 text-sm text-muted-foreground">
           <Loader2 className="size-4 animate-spin" />
-          Loading devices…
+          {t('list.loading')}
         </CardContent>
       </Card>
     );
@@ -139,9 +141,11 @@ export function DevicesTab() {
     return (
       <Card>
         <CardContent className="p-6 space-y-3">
-          <CardTitle className="text-base">Devices</CardTitle>
+          <CardTitle className="text-base">{t('list.title')}</CardTitle>
           <p className="text-sm text-destructive">
-            Failed to load devices: {(error as any)?.message ?? 'Unknown error'}
+            {t('list.loadFailed', {
+              message: (error as any)?.message ?? t('list.unknownError'),
+            })}
           </p>
           <Button
             variant="outline"
@@ -149,7 +153,7 @@ export function DevicesTab() {
             onClick={() => refetch()}
             disabled={isFetching}
           >
-            {isFetching ? 'Retrying…' : 'Retry'}
+            {isFetching ? t('list.retrying') : t('common:retry')}
           </Button>
         </CardContent>
       </Card>
@@ -160,11 +164,8 @@ export function DevicesTab() {
     return (
       <Card>
         <CardContent className="p-6 space-y-4">
-          <CardTitle className="text-base">Devices</CardTitle>
-          <p className="text-sm text-muted-foreground">
-            No registered devices. Your current device was registered when you
-            logged in.
-          </p>
+          <CardTitle className="text-base">{t('list.title')}</CardTitle>
+          <p className="text-sm text-muted-foreground">{t('list.empty')}</p>
         </CardContent>
       </Card>
     );
@@ -173,7 +174,7 @@ export function DevicesTab() {
   return (
     <Card>
       <CardContent className="p-6 space-y-4">
-        <CardTitle className="text-base">Devices</CardTitle>
+        <CardTitle className="text-base">{t('list.title')}</CardTitle>
 
         {devices.map((device) => (
           <DeviceRow
@@ -205,8 +206,7 @@ export function DevicesTab() {
         ))}
 
         <p className="text-xs text-muted-foreground pt-2 border-t">
-          The device you are signed in from is marked “This device”. Removing it
-          will sign you out of this session immediately.
+          {t('list.footnote')}
         </p>
       </CardContent>
     </Card>
@@ -248,14 +248,15 @@ function DeviceRow({
   onCommitLabel: () => void;
   onCancelEditLabel: () => void;
 }) {
+  const { t } = useTranslation('account-devices');
   const isCurrent = device.isCurrent;
   const isEditing = editingLabel === device.deviceId;
   const removeMessageId = useId();
   const hintId = useId();
   const hint = isLastActive
-    ? 'Add another device to remove this one'
+    ? t('row.addAnotherToRemove')
     : isCurrent && device.isActive
-      ? 'Cannot deactivate the device you are signed in from'
+      ? t('row.cannotDeactivateCurrent')
       : null;
   return (
     <div
@@ -299,7 +300,9 @@ function DeviceRow({
                   }}
                   maxLength={64}
                   placeholder={deviceDisplayLabel(device)}
-                  aria-label={`Name for ${deviceDisplayLabel(device)}`}
+                  aria-label={t('row.nameFor', {
+                    device: deviceDisplayLabel(device),
+                  })}
                   compact
                   className="w-44"
                   disabled={labelSaving}
@@ -309,8 +312,8 @@ function DeviceRow({
                   size="icon-sm"
                   onClick={onCommitLabel}
                   disabled={labelSaving}
-                  title="Save name"
-                  aria-label="Save name"
+                  title={t('row.saveName')}
+                  aria-label={t('row.saveName')}
                 >
                   <Check className="size-3.5" />
                 </Button>
@@ -319,8 +322,8 @@ function DeviceRow({
                   size="icon-sm"
                   onClick={onCancelEditLabel}
                   disabled={labelSaving}
-                  title="Cancel"
-                  aria-label="Cancel rename"
+                  title={t('common:cancel')}
+                  aria-label={t('row.cancelRename')}
                 >
                   <X className="size-3.5" />
                 </Button>
@@ -341,8 +344,10 @@ function DeviceRow({
                   size="icon"
                   className="size-7 text-muted-foreground hover:text-foreground"
                   onClick={onStartEditLabel}
-                  title="Rename device"
-                  aria-label={`Rename ${deviceDisplayLabel(device)}`}
+                  title={t('row.renameTitle')}
+                  aria-label={t('row.renameAria', {
+                    device: deviceDisplayLabel(device),
+                  })}
                 >
                   <Pencil className="size-3" />
                 </Button>
@@ -356,21 +361,21 @@ function DeviceRow({
                   'bg-emerald-100 text-emerald-700 border-emerald-200 dark:bg-emerald-900/50 dark:text-emerald-300 dark:border-emerald-800',
               )}
             >
-              {device.isActive ? 'Active' : 'Inactive'}
+              {device.isActive ? t('row.active') : t('row.inactive')}
             </Badge>
             {!device.isApproved && (
               <Badge className="text-[10px] px-1.5 py-0 bg-amber-100 text-amber-700 border-amber-200 dark:bg-amber-900/50 dark:text-amber-300 dark:border-amber-800">
-                Pending approval
+                {t('row.pendingApproval')}
               </Badge>
             )}
             {isCurrent && (
               <Badge className="text-[10px] px-1.5 py-0 bg-cyan-100 text-cyan-700 border-cyan-200 dark:bg-cyan-900/50 dark:text-cyan-300 dark:border-cyan-800">
-                This device
+                {t('row.thisDevice')}
               </Badge>
             )}
           </div>
           <p className="text-xs text-muted-foreground">
-            Last used {formatRelativeDate(device.lastUsedAt)}
+            {t('row.lastUsed', { date: formatRelativeDate(device.lastUsedAt) })}
           </p>
           <IntegrationDetails device={device} />
         </div>
@@ -389,13 +394,9 @@ function DeviceRow({
                 aria-describedby={
                   isCurrent && !isLastActive ? hintId : undefined
                 }
-                title={
-                  isCurrent
-                    ? 'Cannot deactivate the device you are signed in from'
-                    : undefined
-                }
+                title={isCurrent ? t('row.cannotDeactivateCurrent') : undefined}
               >
-                Deactivate
+                {t('row.deactivate')}
               </Button>
               <Button
                 variant="ghost"
@@ -406,11 +407,11 @@ function DeviceRow({
                 aria-describedby={isLastActive ? hintId : undefined}
                 title={
                   isCurrent && !isLastActive
-                    ? 'Removing this device will sign you out'
+                    ? t('row.removeSignsOut')
                     : undefined
                 }
               >
-                Remove
+                {t('row.remove')}
               </Button>
             </>
           ) : (
@@ -421,7 +422,7 @@ function DeviceRow({
                 className="h-7 text-xs"
                 onClick={onActivate}
               >
-                Activate
+                {t('row.activate')}
               </Button>
               <Button
                 variant="ghost"
@@ -429,7 +430,7 @@ function DeviceRow({
                 className="h-7 text-xs text-destructive hover:text-destructive"
                 onClick={onRemove}
               >
-                Remove
+                {t('row.remove')}
               </Button>
             </>
           )}
@@ -463,9 +464,7 @@ function DeviceRow({
           >
             <ShieldAlert className="size-3 text-destructive shrink-0 mt-0.5" />
             <span>
-              {isCurrent
-                ? 'Remove this device? You will be signed out of this session immediately and need to log in again to use it.'
-                : 'Remove this device?'}
+              {isCurrent ? t('row.confirmCurrent') : t('row.confirmOther')}
             </span>
           </p>
           <div className="flex gap-1.5 justify-end">
@@ -476,7 +475,7 @@ function DeviceRow({
               onClick={onRemoveCancel}
               autoFocus
             >
-              Cancel
+              {t('common:cancel')}
             </Button>
             <Button
               variant="destructive"
@@ -485,7 +484,7 @@ function DeviceRow({
               onClick={onRemoveConfirm}
               disabled={removing}
             >
-              {isCurrent ? 'Remove & sign out' : 'Remove'}
+              {isCurrent ? t('row.removeAndSignOut') : t('row.remove')}
             </Button>
           </div>
         </div>

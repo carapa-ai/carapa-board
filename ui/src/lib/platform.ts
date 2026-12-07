@@ -7,3 +7,18 @@ export const isOldAndroid = (() => {
   if (!m) return false;
   return parseInt(m[1], 10) < 11;
 })();
+
+/** macOS, iPadOS and iOS show ⌘ where other platforms show Ctrl. */
+export const usesCommandKey = (() => {
+  if (typeof navigator === 'undefined') return false;
+  const uaData = (navigator as { userAgentData?: { platform?: string } })
+    .userAgentData;
+  return /Mac|iPhone|iPad|iPod/i.test(
+    `${uaData?.platform ?? ''} ${navigator.platform} ${navigator.userAgent}`,
+  );
+})();
+
+/** Platform hint for a single-key shortcut: `⌘B` on Apple platforms, `Ctrl+B` elsewhere. */
+export function shortcutHint(key: string): string {
+  return usesCommandKey ? `⌘${key}` : `Ctrl+${key}`;
+}

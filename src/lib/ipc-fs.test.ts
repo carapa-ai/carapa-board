@@ -15,10 +15,13 @@ import { DATA_DIR } from '../config.js';
 import { logger } from '../logger.js';
 import { GroupFsError, type PinnedDir, groupFsTestHooks } from './group-fs.js';
 import {
+  createIpcDirSync,
   existsIpcEntrySync,
   ipcRoot,
   isNumericPid,
+  openIpcDir,
   openIpcDirSync,
+  readIpcFileSync,
   readIpcTextSync,
   removeIpcDirSync,
   removeIpcTreeSync,
@@ -146,6 +149,16 @@ describe('ipc-fs', () => {
     expect(existsIpcEntrySync(dir, 'link')).toBe(true);
     fs.symlinkSync(path.join(outside, 'gone'), path.join(r1, 'dangling'));
     expect(existsIpcEntrySync(dir, 'dangling')).toBe(true);
+  });
+
+  test('readIpcFileSync returns bytes for a regular file and null for a link', () => {
+    reset();
+    fs.writeFileSync(path.join(r1, 'bin'), Buffer.from([0, 255, 1]));
+    fs.symlinkSync(path.join(outside, 'file'), path.join(r1, 'link'));
+    const dir = open(r1)!;
+    expect(readIpcFileSync(dir, 'bin', 10)).toEqual(Buffer.from([0, 255, 1]));
+    expect(readIpcFileSync(dir, 'link', 100)).toBeNull();
+    expect(readIpcFileSync(dir, 'nope', 10)).toBeNull();
   });
 
   test('oversized file reads as null and is warned once', () => {
@@ -285,5 +298,46 @@ describe('ipc-fs', () => {
     for (const bad of ['', '12 3', '1;id', '-1', '0x10', '1.5', '١٢']) {
       expect(isNumericPid(bad)).toBe(false);
     }
+  });
+
+  test('openIpcDir/openIpcDirSync with create make missing segments and refuse links', async () => {
+    reset();
+    const nested = path.join(stackDir, 'uploads', 'child');
+    expect(open(nested)).toBeNull();
+    const sync = openIpcDirSync(nested, { create: true });
+    expect(sync).not.toBeNull();
+    sync?.closeSync();
+    expect(fs.statSync(nested).isDirectory()).toBe(true);
+
+    const nested2 = path.join(stackDir, 'uploads2', 'child');
+    const dir = await openIpcDir(nested2, { create: true });
+    expect(dir).not.toBeNull();
+    await dir?.close();
+    expect(fs.statSync(nested2).isDirectory()).toBe(true);
+    expect(await openIpcDir(path.join(stackDir, 'nope'))).toBeNull();
+
+    fs.symlinkSync(outside, path.join(stackDir, 'linked'));
+    const link = path.join(stackDir, 'linked', 'sub');
+    expect(codeOf(() => openIpcDirSync(link, { create: true }))).toBe(
+      'symlink',
+    );
+    const err = await openIpcDir(link, { create: true }).catch((e) => e);
+    expect(err).toBeInstanceOf(GroupFsError);
+    expect((err as GroupFsError).code).toBe('symlink');
+    expect(fs.existsSync(path.join(outside, 'sub'))).toBe(false);
+    const bad = await openIpcDir(ipcRoot()).catch((e) => e);
+    expect((bad as GroupFsError).code).toBe('invalid_path');
+  });
+
+  test('createIpcDirSync creates missing segments and refuses a linked runs dir', () => {
+    reset();
+    const run = path.join(stackDir, 'fresh', 'runs', 'run-1');
+    createIpcDirSync(run).closeSync();
+    expect(fs.statSync(run).isDirectory()).toBe(true);
+
+    fs.symlinkSync(outside, path.join(stackDir, 'runs-link'));
+    const planted = path.join(stackDir, 'runs-link', 'run-2');
+    expect(codeOf(() => createIpcDirSync(planted))).toBe('symlink');
+    expect(fs.existsSync(path.join(outside, 'run-2'))).toBe(false);
   });
 });

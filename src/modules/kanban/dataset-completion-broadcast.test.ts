@@ -25,7 +25,7 @@ import { truncateTestDb } from '../../test-helpers.js';
 
 const broadcastEvents: Array<{ type: string; payload: any }> = [];
 
-mock.module('../objectives/ws-events.js', () => ({
+mock.module('../../ws-events.js', () => ({
   broadcast: mock((event: { type: string; payload: any }) => {
     broadcastEvents.push(event);
   }),

@@ -21,9 +21,9 @@ import {
   revokeConversationPublicShare,
   setConversationPublicVisitorPrompts,
 } from '../db.js';
-import { isOwnedByOtherUser } from '../lib/project-ownership.js';
+import { adminBypassesProject } from '../lib/project-ownership.js';
 import { getGroupByFolder } from '../state-manager.js';
-import { invalidateUserAccess } from '../modules/objectives/ws-events.js';
+import { invalidateUserAccess } from '../ws-events.js';
 import { publishPublicConversationEvent } from '../modules/chat/public-conversation-events.js';
 import { getPublicPromptingEligibility } from '../modules/chat/public-prompting.js';
 import {
@@ -83,7 +83,7 @@ const requireConversationOwnerOrAdmin = requireOwnerOrAdmin(
     denied: 'Conversation owner or admin required',
     precheck: ensureConversationInProject,
     // In a project owned by another user an admin has only their membership.
-    adminBypass: (req) => !isOwnedByOtherUser(req.authUser.id, req.params.pid),
+    adminBypass: (req) => adminBypassesProject(req.authUser, req.params.pid),
   },
 );
 

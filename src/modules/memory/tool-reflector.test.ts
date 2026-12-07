@@ -9,13 +9,17 @@ import {
   recordReflectorToolError,
   type ReflectorMemoryExecutionContext,
 } from './execution-context.js';
+import * as memoryConfigModule from './config.js';
 import { startReflectorGateScore } from './reflector-gate.js';
 import {
   ReflectorChunkFailure,
   classifyReflectorChunkFailure,
   describeIncompleteReflection,
+  isTransientReflectorFailure,
   processAutomaticTranscriptMemory,
 } from './tool-reflector.js';
+
+const { getMemoryConfig } = memoryConfigModule;
 
 describe('incomplete reflection detail', () => {
   test('exposes the real reason as bounded strings', () => {
@@ -115,6 +119,39 @@ describe('reflector chunk failure categories', () => {
       ),
     ).toBe('llm_error:connection');
     expect(llmCause(new Error('boom: secret text'))).toBe('llm_error:other');
+  });
+
+  test('treats endpoint outages as transient and request or tool failures as not', () => {
+    for (const failure of [
+      new Error('LLM request failed (502): bad gateway: connect ECONNREFUSED'),
+      new Error('LLM request failed (503): unavailable'),
+      new Error('LLM request failed (504): gateway timeout'),
+      Object.assign(new Error('x'), { code: 'ECONNREFUSED' }),
+      new Error('bad gateway'),
+      new Error('timeout'),
+      new OpenAI.APIConnectionError({}),
+      'llm_error:connection',
+      'llm_error:http_502',
+      'llm_error:timeout',
+      'bad gateway: connect ECONNREFUSED 127.0.0.1:8080 (run r, chunk 1/1)',
+    ]) {
+      expect(isTransientReflectorFailure(failure)).toBe(true);
+    }
+    for (const failure of [
+      new Error(
+        'LLM request failed (400): unknown parameter: presence_penalty',
+      ),
+      new Error('LLM request failed (429): rate limited'),
+      new Error('boom'),
+      new ReflectorChunkFailure('x', 'no_completion'),
+      new ReflectorChunkFailure('x', 'lease_lost'),
+      'llm_error:http_400',
+      'llm_error:other',
+      'tool_error:recall:other',
+      'unknown parameter: presence_penalty (run r, chunk 1/1)',
+    ]) {
+      expect(isTransientReflectorFailure(failure)).toBe(false);
+    }
   });
 
   test('shadow record carries failureReason only for failed chunks, never message text', async () => {
@@ -283,6 +320,16 @@ describe('automatic transcript reflection of a deleted transcript', () => {
 
   test('rethrows ENOENT while the transcript exists', async () => {
     const exists = spyOn(fs, 'existsSync').mockReturnValue(true);
+    // Past the automatic gate: defaults.reflector must be set.
+    const memoryConfig = getMemoryConfig();
+    const config = spyOn(memoryConfigModule, 'getMemoryConfig').mockReturnValue(
+      {
+        ...memoryConfig,
+        reflector: {
+          llm: { runtimeSelection: { harnessId: 'direct', modelId: 'probe' } },
+        },
+      },
+    );
     try {
       await expect(
         processAutomaticTranscriptMemory(
@@ -292,6 +339,7 @@ describe('automatic transcript reflection of a deleted transcript', () => {
       ).rejects.toMatchObject({ code: 'ENOENT' });
     } finally {
       exists.mockRestore();
+      config.mockRestore();
     }
   });
 });
@@ -1153,6 +1201,30 @@ describe('tool-driven reflector execution contract', () => {
       import path from 'node:path';
 
       const root = process.cwd();
+      // Automatic admission needs a configured defaults.reflector runtime.
+      fs.mkdirSync(path.join(process.env.CARAPA_DATA_DIR, 'data'), { recursive: true });
+      fs.writeFileSync(
+        path.join(process.env.CARAPA_DATA_DIR, 'data', 'board_agents.jsonc'),
+        JSON.stringify({
+          version: 2,
+          connections: { probe: { baseUrl: 'http://127.0.0.1:1/v1' } },
+          harnesses: { direct: { label: 'Direct', kind: 'direct' } },
+          models: {
+            probe: {
+              label: 'Probe',
+              bindings: { direct: { connection: 'probe' } },
+            },
+          },
+          defaults: {
+            chat: { harnessId: 'direct', modelId: 'probe' },
+            kanban: {
+              fallback: { harnessId: 'direct', modelId: 'probe' },
+              stages: {},
+            },
+            reflector: { harnessId: 'direct', modelId: 'probe' },
+          },
+        }),
+      );
       const attacker = 'swap-attacker';
       const victim = 'swap-victim';
       const line = (id, text) =>
@@ -1484,6 +1556,210 @@ describe('tool-driven reflector execution contract', () => {
       expect(
         (result.stdout + result.stderr).replace(/\u001B\[[0-9;]*m/g, ''),
       ).toContain('failureReason: "tool_error:recall:other"');
+    } finally {
+      fs.rmSync(dataRoot, { recursive: true, force: true });
+    }
+  }, 100_000);
+  test('does not dead-letter a live range on endpoint outages, but still does on deterministic failures or after 24h', () => {
+    const dataRoot = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'carapa-tool-reflector-transient-'),
+    );
+    const script = String.raw`
+      import assert from 'node:assert/strict';
+      import fs from 'node:fs';
+      import path from 'node:path';
+
+      const root = process.cwd();
+      let mode = 'ok';
+      let requests = 0;
+      const server = Bun.serve({
+        port: 0,
+        async fetch() {
+          requests++;
+          if (mode === 'outage') {
+            return new Response('bad gateway: connect ECONNREFUSED 127.0.0.1:8080', { status: 502 });
+          }
+          if (mode === 'deterministic') {
+            return new Response(JSON.stringify({ error: { message: 'unknown parameter: presence_penalty' } }), { status: 400 });
+          }
+          return new Response(
+            'data: ' + JSON.stringify({ choices: [{ delta: { content: 'REFLECTION_COMPLETE' } }] }) + '\n\n' +
+              'data: [DONE]\n\n',
+            { headers: { 'content-type': 'text/event-stream' } },
+          );
+        },
+      });
+
+      try {
+        const configDir = path.join(process.env.CARAPA_DATA_DIR, 'data');
+        fs.mkdirSync(configDir, { recursive: true });
+        fs.writeFileSync(
+          path.join(configDir, 'board_agents.jsonc'),
+          JSON.stringify({
+            version: 2,
+            connections: { probe: { baseUrl: 'http://127.0.0.1:' + server.port + '/v1' } },
+            harnesses: { direct: { label: 'Direct', kind: 'direct' } },
+            models: { probe: { label: 'Probe', bindings: { direct: { connection: 'probe' } } } },
+            defaults: {
+              chat: { harnessId: 'direct', modelId: 'probe' },
+              kanban: { fallback: { harnessId: 'direct', modelId: 'probe' }, stages: {} },
+              reflector: { harnessId: 'direct', modelId: 'probe' },
+            },
+          }),
+        );
+
+        const db = await import(root + '/src/db.ts');
+        const drizzle = await import(root + '/src/db/drizzle-client.ts');
+        const schema = await import(root + '/src/db/schema.ts');
+        const runtime = await import(root + '/src/lib/chat-agents.ts');
+        const groupDir = await import(root + '/src/group-dir.ts');
+        const state = await import(root + '/src/state-manager.ts');
+        const runs = await import(root + '/src/modules/memory/reflector-state.ts');
+        const reflector = await import(root + '/src/modules/memory/tool-reflector.ts');
+        const { eq } = await import('drizzle-orm');
+        runtime.reloadChatAgents();
+        await db.initDatabase(':memory:');
+        const project = 'reflector-transient';
+        await drizzle.drizzleDbRef.current.insert(schema.projects).values({
+          id: project,
+          jid: project + '@test',
+          name: 'Transient reflector failures',
+          folder: project,
+          trigger: '!',
+          added_at: '2025-01-01T00:00:00.000Z',
+          is_main: 0,
+        });
+        await state.loadState();
+
+        let counter = 0;
+        const newTranscript = () => {
+          const name = 'transient-' + counter++;
+          const transcriptPath = groupDir.chatTranscriptPath(project, undefined, name);
+          fs.mkdirSync(path.dirname(transcriptPath), { recursive: true });
+          fs.writeFileSync(
+            transcriptPath,
+            JSON.stringify({
+              type: 'message',
+              id: name + '-message',
+              role: 'user',
+              content: ('The deployment process requires a signed manifest for every production rollout (' + name + '). ').repeat(12),
+              created_at: '2025-02-01T10:00:00.000Z',
+            }) + '\n',
+          );
+          return transcriptPath;
+        };
+        const attempt = async (transcriptPath, nextMode) => {
+          mode = nextMode;
+          return reflector.processTranscriptMemory(project, transcriptPath);
+        };
+        const row = (runId) => runs.getReflectorRun(runId);
+
+        // 1. Six consecutive outage failures neither count nor retire the run;
+        //    it completes once the endpoint answers again.
+        const outage = newTranscript();
+        let runId;
+        for (let i = 0; i < 6; i++) {
+          const result = await attempt(outage, 'outage');
+          runId = result.runId;
+          assert.equal(result.completed, false);
+          assert.equal(result.transient, true);
+          const failed = await row(runId);
+          assert.equal(failed.status, 'error');
+          assert.equal(failed.failureCount, 0);
+        }
+        const recovered = await attempt(outage, 'ok');
+        assert.equal(recovered.completed, true);
+        assert.equal(recovered.runId, runId);
+        assert.equal((await row(runId)).status, 'completed');
+
+        // 2. The age cap runs from the first outage failure, not admission: a
+        //    range queued for days is not retired by its first 502. An outage
+        //    older than 24h dead-lettered the run; just under does not.
+        const aged = newTranscript();
+        const first = await attempt(aged, 'outage');
+        assert.ok((await row(first.runId)).firstTransientFailureAt);
+        const setRun = (id, values) =>
+          drizzle.drizzleDbRef.current
+            .update(schema.memoryReflectorRuns)
+            .set(values)
+            .where(eq(schema.memoryReflectorRuns.id, id));
+        const ago = (ms) => new Date(Date.now() - ms).toISOString();
+        await setRun(first.runId, { createdAt: ago(72 * 3600_000) });
+        assert.equal((await attempt(aged, 'outage')).completed, false);
+        assert.equal((await row(first.runId)).status, 'error');
+        await setRun(first.runId, { firstTransientFailureAt: ago(24 * 3600_000 - 60_000) });
+        assert.equal((await attempt(aged, 'outage')).completed, false);
+        assert.equal((await row(first.runId)).status, 'error');
+        await setRun(first.runId, { firstTransientFailureAt: ago(24 * 3600_000 + 60_000) });
+        const expired = await attempt(aged, 'outage');
+        assert.equal(expired.completed, true);
+        const retired = await row(first.runId);
+        assert.equal(retired.status, 'retired');
+        assert.match(retired.error, /^dead_lettered after 0 failures \(transient for over 24h\): /);
+
+        // 3. Deterministic failures still dead-letter on the third.
+        const deterministic = newTranscript();
+        for (let i = 1; i <= 3; i++) {
+          const result = await attempt(deterministic, 'deterministic');
+          const failed = await row(result.runId);
+          assert.equal(failed.failureCount, i);
+          assert.equal(result.completed, i === 3);
+          assert.equal(failed.status, i === 3 ? 'retired' : 'error');
+          if (i === 3) assert.match(failed.error, /^dead_lettered after 3 failures: /);
+        }
+
+        // 4. Transient failures between deterministic ones are not counted.
+        const mixed = newTranscript();
+        const sequence = ['deterministic', 'outage', 'outage', 'deterministic'];
+        let mixedId;
+        for (const next of sequence) {
+          const result = await attempt(mixed, next);
+          mixedId = result.runId;
+          assert.equal(result.completed, false);
+        }
+        const mixedRow = await row(mixedId);
+        assert.equal(mixedRow.failureCount, 2);
+        assert.equal(mixedRow.status, 'error');
+        assert.equal((await attempt(mixed, 'deterministic')).completed, true);
+        assert.equal((await row(mixedId)).status, 'retired');
+
+        console.log('TOOL_REFLECTOR_TRANSIENT_OK');
+      } finally {
+        server.stop(true);
+      }
+      process.exit(0);
+    `;
+
+    try {
+      const result = spawnSync(
+        process.execPath,
+        ['--no-env-file', '-e', script],
+        {
+          cwd: process.cwd(),
+          env: {
+            PATH: process.env.PATH,
+            CARAPA_DATA_DIR: dataRoot,
+            DATABASE_URL: '',
+            DB_HOST: '',
+            DB_PASSWORD: '',
+            POSTGRES_PASSWORD: '',
+            MEMORY_REFLECTOR_COMPARISON_ACCEPTED: 'true',
+            NODE_ENV: 'test',
+            LOG_LEVEL: 'warn',
+          },
+          encoding: 'utf8',
+          timeout: 90_000,
+        },
+      );
+      if (result.status !== 0) {
+        throw new Error(result.stderr || result.stdout || String(result.error));
+      }
+      expect(result.stdout).toContain('TOOL_REFLECTOR_TRANSIENT_OK');
+      expect(
+        (result.stdout + result.stderr).replace(/\u001B\[[0-9;]*m/g, ''),
+      ).toContain(
+        'Dead-lettered reflector run after repeated failures; later ranges proceed',
+      );
     } finally {
       fs.rmSync(dataRoot, { recursive: true, force: true });
     }

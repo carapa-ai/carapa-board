@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Check, Copy } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -13,13 +14,14 @@ import { copyToClipboard } from '@/lib/utils';
 
 function BuildLogDialog({
   output,
-  title = 'Build log',
+  title,
   onOpenChange,
 }: {
   output: string | null;
   title?: string;
   onOpenChange: (open: boolean) => void;
 }) {
+  const { t } = useTranslation('misc');
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
@@ -32,10 +34,8 @@ function BuildLogDialog({
     <Dialog open={output !== null} onOpenChange={onOpenChange}>
       <DialogContent data-ui="build-log-dialog" className="sm:max-w-3xl">
         <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>
-            Tail of the failed build output.
-          </DialogDescription>
+          <DialogTitle>{title ?? t('buildLog.title')}</DialogTitle>
+          <DialogDescription>{t('buildLog.description')}</DialogDescription>
         </DialogHeader>
         <pre
           ref={(el) => {
@@ -61,7 +61,7 @@ function BuildLogDialog({
             ) : (
               <Copy className="size-3.5 mr-1" />
             )}
-            {copied ? 'Copied' : 'Copy'}
+            {copied ? t('buildLog.copied') : t('buildLog.copy')}
           </Button>
         </div>
       </DialogContent>

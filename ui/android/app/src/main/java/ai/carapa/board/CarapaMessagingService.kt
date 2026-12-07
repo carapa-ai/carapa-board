@@ -100,12 +100,16 @@ class CarapaMessagingService : MessagingService() {
                     super.onMessageReceived(remoteMessage)
                     return@launch
                 }
-                Log.d(
-                    TAG,
-                    "payload received id=${payload.id} kind=[${payload.kind}] " +
-                        "summaryLen=${payload.summary.length} contentLen=${payload.content.length} " +
-                        "summary=\"${payload.summary}\" content=\"${truncate(payload.content, 80)}\"",
-                )
+                if (payload.kind == "mcp_elicitation") {
+                    Log.d(TAG, "payload received id=${payload.id} kind=[${payload.kind}]")
+                } else {
+                    Log.d(
+                        TAG,
+                        "payload received id=${payload.id} kind=[${payload.kind}] " +
+                            "summaryLen=${payload.summary.length} contentLen=${payload.content.length} " +
+                            "summary=\"${payload.summary}\" content=\"${truncate(payload.content, 80)}\"",
+                    )
+                }
                 ensureChannel(applicationContext)
                 postRichNotification(applicationContext, payload)
             } catch (e: Exception) {
@@ -154,8 +158,8 @@ class CarapaMessagingService : MessagingService() {
         // identical to the title. In that case (and when summary == content),
         // we drop the summary as title and let the body carry the message under
         // a generic app label.
-        val summary = payload.summary
-        val rawContent = truncate(payload.content, 240).trim()
+        val summary = if (payload.kind == "mcp_elicitation") context.getString(R.string.mcp_confirmation_title) else payload.summary
+        val rawContent = if (payload.kind == "mcp_elicitation") "" else truncate(payload.content, 240).trim()
         val isPrefixOfContent = rawContent.isNotEmpty() && rawContent.startsWith(summary) &&
             rawContent.length > summary.length
 

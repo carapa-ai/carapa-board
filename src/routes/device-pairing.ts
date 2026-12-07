@@ -19,7 +19,9 @@ import {
   DEVICE_SCOPES,
   DEVICE_SCOPE_IDS,
   GRANT_DAYS,
+  MODULE_OWNED_DOMAINS,
 } from '../lib/device-auth/scopes.js';
+import { getModuleDeviceRoutes } from '../modules/loader.js';
 
 const scopesSchema = z
   .array(z.string().refine((s) => DEVICE_SCOPE_IDS.has(s)))
@@ -198,7 +200,18 @@ export function getDevicePairingRouter() {
     }),
   );
   router.post('/admin/device-pairing/scopes', admin, (_req, res) => {
-    res.json(DEVICE_SCOPES);
+    // Module-owned scopes (e.g. mail:*) are only selectable while an enabled
+    // module declares them; the ids stay valid so existing grants still parse.
+    const activeModuleScopes = new Set(
+      getModuleDeviceRoutes().flatMap(({ rule }) => rule.scopes),
+    );
+    res.json(
+      DEVICE_SCOPES.filter(
+        (scope) =>
+          !MODULE_OWNED_DOMAINS.has(scope.domain) ||
+          activeModuleScopes.has(scope.id),
+      ),
+    );
   });
   router.post(
     '/admin/device-pairing/resolve',

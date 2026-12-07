@@ -1,0 +1,189 @@
+{
+  "menu": {
+    "sandboxStart": "Start sandbox",
+    "sandboxRestartWhenIdle": "Restart sandbox when idle",
+    "sandboxDetails": "Sandbox details",
+    "sandboxNotRunning": "Sandbox is not running",
+    "openMode": "Open {{mode}}",
+    "openNewTab": "Open in new tab",
+    "copyLink": "Copy link",
+    "hideFromList": "Hide from list",
+    "share": "Share…",
+    "settings": "Project settings",
+    "linkCopied": "Link copied",
+    "linkCopyFailed": "Could not copy the link"
+  },
+  "dialog": {
+    "title": "Project Settings",
+    "description": "Configure this project's general settings, prompts, repository, sandbox, stages, and access.",
+    "loading": "Loading project settings…",
+    "loadError": "Unable to load project settings. Close and reopen to retry.",
+    "unsaved": "Unsaved changes",
+    "appliesImmediately": "Applies immediately",
+    "saving": "Saving...",
+    "nav": {
+      "project": "Project",
+      "codeRuntime": "Code & Runtime",
+      "personal": "Personal",
+      "off": "Off",
+      "boardOff": "Kanban mode is off for this project.",
+      "unsaved": "Unsaved changes in this tab",
+      "error": "Fix the error in this tab to save.",
+      "repositoryOff": "Code project is off for this project."
+    },
+    "tabs": {
+      "general": "General",
+      "agents": "Agents",
+      "memory": "Memory",
+      "prompts": "Prompts",
+      "board": "Board",
+      "repository": "Repository",
+      "sandbox": "Sandbox",
+      "deploy": "Deploy & publishing",
+      "integrations": "Integrations",
+      "preferences": "My preferences",
+      "danger": "Danger"
+    },
+    "discard": {
+      "title": "Discard unsaved changes?",
+      "message": "Your unsaved changes will be lost.",
+      "confirm": "Discard"
+    },
+    "saveBlocked": {
+      "stageSuffix": "Finish or revert the stage alternative suffix edit to save.",
+      "stageIdDuplicate": "Give every stage a unique ID to save.",
+      "stageIdInvalid": "Give every stage a valid ID (lowercase letters, digits, underscores; start with a letter) to save.",
+      "chatModes": "{{error}} Fix the chat modes to save.",
+      "costLimit": "Fix the per-task cost limit to save.",
+      "repository": "Fix the repository URL, default branch or release branch to save.",
+      "jump": "Go to the {{tab}} tab.",
+      "noMode": "Select at least one mode to save."
+    },
+    "chatModeError": {
+      "tooMany_one": "At most {{count}} chat mode is allowed.",
+      "tooMany_other": "At most {{count}} chat modes are allowed.",
+      "missingId": "Every chat mode needs an id.",
+      "invalidId": "Chat mode id \"{{id}}\" must start with a letter and use only lowercase letters, digits, \"-\" or \"_\" (max 40 characters).",
+      "duplicateId": "Chat mode id \"{{id}}\" is used twice.",
+      "invalidLabel_one": "Chat mode \"{{id}}\" needs a label of 1-{{count}} character.",
+      "invalidLabel_other": "Chat mode \"{{id}}\" needs a label of 1-{{count}} characters."
+    },
+    "costLimitError": "Enter an amount above 0, or clear the field for no limit.",
+    "toast": {
+      "discoveryUnavailable": "Save workspace settings before discovery",
+      "discoveryFailed": "Repository discovery failed",
+      "inheritsStages": "This project now inherits its parent stages",
+      "personasLoadFailed": "Could not load available personas. Try saving again.",
+      "stagesMoved": "Cards moved stages while editing. Review the stage removal and try Save again.",
+      "preferencesSaveFailed": "Failed to save preferences: {{message}}",
+      "pushPreferenceSaveFailed": "Failed to save push preference: {{message}}",
+      "unknownError": "unknown error",
+      "saved": "Settings saved"
+    }
+  },
+  "general": {
+    "identity": {
+      "title": "Identity",
+      "projectName": "Project Name",
+      "projectNamePlaceholder": "My Project",
+      "folderSlug": "Folder Slug",
+      "folderSlugPlaceholder": "my-project",
+      "folderSlugHint": "Lowercase alphanumeric and hyphens only. Renaming moves the project directory.",
+      "codeProject": "Code project",
+      "codeProjectHint": "Turn on when building an app or website. Turn off for chats and saved files that do not need a code repository. Off by default for your main agent."
+    },
+    "hierarchy": {
+      "title": "Hierarchy",
+      "parentProject": "Parent Project",
+      "parentCoordinator": "Parent / coordinator project",
+      "parentCoordinatorHint": "Coordinator project. Can access memories and tasks from all child projects.",
+      "none": "— None —",
+      "notVisible": "{{name}} (not visible)",
+      "assignParentHint": "Assign this project as a child of a parent/coordinator project."
+    },
+    "privacy": {
+      "title": "Privacy",
+      "description": "Restrict which model and network endpoints this project may use.",
+      "mode": "Privacy mode",
+      "adminOnly": "Only a board admin can change the privacy mode.",
+      "effective": "Effective mode: {{mode}}, inherited from {{source}}.",
+      "options": {
+        "off": {
+          "label": "Off",
+          "description": "No restriction. Any configured model or endpoint may be used."
+        },
+        "localMemory": {
+          "label": "Local memory pipeline",
+          "description": "Memory, Jev, embeddings and knowledge verification use local endpoints only. Agents and chats may still use cloud models, so this is not a privacy guarantee."
+        },
+        "strict": {
+          "label": "Strict",
+          "description": "Every gated LLM, Jev, embedding, web and image call must be local. Tasks with no local runtime park in Question. A project’s parent and the main project become private too: the effective mode is the strictest of a project and its descendants. The agent’s own network access inside its sandbox is NOT sealed until the carapa-box strict egress profile ships, which is not live yet."
+        }
+      }
+    },
+    "modes": {
+      "title": "Enabled Modes",
+      "description": "Select the modes optionally enabled for this project.",
+      "minimumHint": "At least one mode must stay enabled.",
+      "objectivesWarning": "⚠ Objectives requires a <code>carapa-brain</code> agent to be running to function properly."
+    }
+  },
+  "memory": {
+    "shared": {
+      "title": "Shared memories",
+      "description": "In Deep memory mode, this main project automatically searches structured memories from all projects you can access."
+    },
+    "sources": {
+      "label": "Memory Sources",
+      "empty": "No linked projects",
+      "hint": "Select the exact projects whose memories this project can recall. Child projects are included only when selected separately."
+    },
+    "disableObservations": {
+      "label": "Disable Memory Observations",
+      "hint": "Stop extracting decisions and facts from chats for this project."
+    }
+  },
+  "preferences": {
+    "mine": {
+      "label": "Your Preferences for This Project",
+      "placeholder": "e.g. Always reply in English on this project. Prefer concise answers.",
+      "hint": "Personal, per-project notes appended to the system prompt for every chat you start here. Overrides your account-level preferences on conflict. Other members of this project see their own version."
+    },
+    "push": {
+      "title": "Push Notifications",
+      "label": "Receive push notifications from this project",
+      "receiving": "Currently receiving pushes from agents in this project.",
+      "notReceiving": "Not currently receiving pushes from this project.",
+      "optIn": "Every project requires an explicit opt-in, including projects you own. The main group is opted in by default for everyone.",
+      "useDefault": "Use default"
+    }
+  },
+  "deploy": {
+    "title": "Deploy",
+    "service": {
+      "label": "Deploy Service",
+      "hint": "Managed service name from managed-services.json",
+      "adminOnly": "Only a board admin can change this"
+    },
+    "stage": {
+      "label": "Deploy Stage",
+      "default": "First done stage (default)",
+      "hint": "Stage that triggers auto-deploy when a task is moved to it"
+    },
+    "graceful": {
+      "label": "Graceful deploy",
+      "hint": "Build image only, then let the service restart itself (requires Brain Container)"
+    }
+  },
+  "danger": {
+    "title": "Danger Zone",
+    "description": "Permanently delete this project and all its tasks, chat history, and settings. This action cannot be undone.",
+    "restricted": "Only the project owner or an admin can delete this project.",
+    "delete": "Delete Project",
+    "confirmTitle": "Are you sure?",
+    "confirmBody": "This will permanently delete <strong>{{name}}</strong> and all its data.",
+    "deleting": "Deleting...",
+    "confirmDelete": "Yes, delete project"
+  }
+}

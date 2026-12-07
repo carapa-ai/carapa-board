@@ -7,6 +7,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
 import { Capacitor } from '@capacitor/core';
 import {
   useAuth,
@@ -17,11 +18,12 @@ import {
 } from '@/lib/auth';
 import { router } from '@/lib/router';
 import { initPush } from '@/lib/push';
+import { loadLanguagePacks } from '@/lib/i18n';
 import { runDuressSequence } from '@/lib/duress';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { NativeBridge, isNative } from '@/lib/native-bridge';
-import { hasNativeCredentials } from '@/lib/push-bridge';
+import { hasNativeCredentials, nativeVerifyUser } from '@/lib/push-bridge';
 import {
   hasAppPin as appHasAppPin,
   verifyAppPin as appVerifyAppPin,
@@ -118,6 +120,7 @@ function navigateHomeAfterLogin() {
 }
 
 export function AuthGate({ children }: { children: ReactNode }) {
+  const { t } = useTranslation('auth');
   const {
     authRequired,
     authenticated,
@@ -212,6 +215,13 @@ export function AuthGate({ children }: { children: ReactNode }) {
     if (isAndroidNative() && !lockMethodChecked) return;
     void initPush();
   }, [authenticated, locked, lockMethodChecked]);
+
+  // Board-installed language packs need a signed request, so they load only
+  // once the session is authenticated and unlocked.
+  useEffect(() => {
+    if (!authenticated || locked) return;
+    void loadLanguagePacks();
+  }, [authenticated, locked, userId]);
 
   // Safety net: a native session without Keystore-bound credentials forces re-login.
   useEffect(() => {
@@ -356,12 +366,15 @@ export function AuthGate({ children }: { children: ReactNode }) {
     // a clean login screen.
     return (
       <KeyboardSafeScreen className="flex flex-col items-center justify-center bg-background text-foreground p-6 text-center">
-        <div className="text-destructive font-bold mb-4">Connection Failed</div>
-        <div className="text-sm bg-muted p-4 rounded mb-6 break-words max-w-md">
-          Failed to reach the server. Please check your connection and try
-          again.
+        <div className="text-destructive font-bold mb-4">
+          {t('connection.failedTitle')}
         </div>
-        <Button onClick={() => window.location.reload()}>Retry</Button>
+        <div className="text-sm bg-muted p-4 rounded mb-6 break-words max-w-md">
+          {t('connection.unreachable')}
+        </div>
+        <Button onClick={() => window.location.reload()}>
+          {t('common:retry')}
+        </Button>
       </KeyboardSafeScreen>
     );
   }
@@ -385,11 +398,15 @@ export function AuthGate({ children }: { children: ReactNode }) {
   if (connError) {
     return (
       <KeyboardSafeScreen className="flex flex-col items-center justify-center bg-background text-foreground p-6 text-center">
-        <div className="text-destructive font-bold mb-4">Connection Failed</div>
+        <div className="text-destructive font-bold mb-4">
+          {t('connection.failedTitle')}
+        </div>
         <div className="text-sm bg-muted p-4 rounded mb-6 break-words max-w-md">
           {connError}
         </div>
-        <Button onClick={() => window.location.reload()}>Retry</Button>
+        <Button onClick={() => window.location.reload()}>
+          {t('common:retry')}
+        </Button>
         {isNative && (
           <div className="mt-4 w-full max-w-sm">
             <ServerSettings
@@ -460,23 +477,22 @@ function PairedFirstLoadScreen({
   status: AndroidOtaStatus;
   onServerSaved: () => void;
 }) {
+  const { t } = useTranslation('auth');
   const loading = status.kind === 'checking' || status.kind === 'ready';
-  let message = 'Loading the app from your server…';
+  let message = t('otaFirstLoad.loading');
   let canRetry = true;
   if (status.kind === 'incompatible') {
-    message = 'This server needs a newer version of the app';
+    message = t('otaFirstLoad.incompatible');
     canRetry = false;
   } else if (
     status.kind === 'unavailable' &&
     status.reason === 'not-published'
   ) {
-    message = 'This server has not published an Android UI yet';
+    message = t('otaFirstLoad.notPublished');
   } else if (!loading) {
     const error = (status.kind === 'error' && status.message) || '';
     message =
-      untrustedServerMessage(error) ||
-      error ||
-      'Could not load the app from your server';
+      untrustedServerMessage(error) || error || t('otaFirstLoad.failed');
   }
   return (
     <KeyboardSafeScreen
@@ -494,27 +510,32 @@ function PairedFirstLoadScreen({
             window.dispatchEvent(new Event(ANDROID_OTA_AVAILABLE_EVENT))
           }
         >
-          Retry
+          {t('common:retry')}
         </Button>
       )}
       <div className="mt-4 w-full max-w-sm">
-        <ServerSettings label="Change server" onSaved={onServerSaved} />
+        <ServerSettings
+          label={t('server.changeServer')}
+          onSaved={onServerSaved}
+        />
       </div>
     </KeyboardSafeScreen>
   );
 }
 
 function LoadingScreen() {
+  const { t } = useTranslation('auth');
   return (
     <div
       data-ui="application-startup"
       className="h-screen bg-background"
-      aria-label="Starting application"
+      aria-label={t('startup.loading')}
     />
   );
 }
 
 function PendingApprovalScreen() {
+  const { t } = useTranslation('auth');
   const username = useAuth((s) => s.user?.username ?? null);
   return (
     <div className="h-screen flex items-center justify-center bg-background px-6">
@@ -532,20 +553,25 @@ function PendingApprovalScreen() {
           </svg>
         </div>
         <div className="space-y-1">
-          <h1 className="text-lg font-semibold">Waiting for admin approval</h1>
+          <h1 className="text-lg font-semibold">
+            {t('pendingApproval.title')}
+          </h1>
           <p className="text-sm text-muted-foreground">
             {username ? (
-              <>
-                You're signed in as{' '}
-                <span className="font-medium text-foreground">{username}</span>,
-                but this device hasn't been approved yet.
-              </>
+              <Trans
+                i18nKey="pendingApproval.signedInBody"
+                ns="auth"
+                values={{ username }}
+                components={{
+                  user: <span className="font-medium text-foreground" />,
+                }}
+              />
             ) : (
-              <>This device hasn't been approved yet.</>
+              t('pendingApproval.anonymousBody')
             )}
           </p>
           <p className="text-sm text-muted-foreground">
-            An administrator needs to approve it before you can use the app.
+            {t('pendingApproval.hint')}
           </p>
         </div>
         <div className="flex flex-col gap-3 w-full max-w-xs mx-auto">
@@ -556,7 +582,7 @@ function PendingApprovalScreen() {
               import('@/lib/auth').then(({ checkAuth }) => checkAuth());
             }}
           >
-            Check again
+            {t('pendingApproval.checkAgain')}
           </Button>
           <Button
             variant="ghost"
@@ -565,7 +591,7 @@ function PendingApprovalScreen() {
               import('@/lib/auth').then(({ logout }) => logout());
             }}
           >
-            Sign out
+            {t('actions.signOut')}
           </Button>
         </div>
       </div>
@@ -587,6 +613,7 @@ function LockScreen({
 }
 
 function PinLockScreen({ userId }: { userId: string | null }) {
+  const { t } = useTranslation('auth');
   const { setLocked } = useAuth();
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
@@ -613,17 +640,15 @@ function PinLockScreen({ userId }: { userId: string | null }) {
         const left = r.attemptsRemaining;
         setError(
           left === 1
-            ? 'Wrong PIN. 1 attempt left before the device is unregistered.'
-            : `Wrong PIN. ${left} attempts left.`,
+            ? t('pin.lastAttemptUnregister')
+            : t('pin.wrongAttempts', { count: left }),
         );
         setTimeout(() => inputRef.current?.focus(), 0);
       } else if (r.reason === 'kill_switch') {
         // Native already wiped the Keystore device key + creds. The PIN
         // verifier itself survives (per-user, on a separate Keystore
         // alias) so the same user re-logs in and uses the same PIN.
-        toast.error(
-          'Too many wrong attempts. Device unregistered — please log in again.',
-        );
+        toast.error(t('pin.unregistered'));
         await logout();
         setLocked(false);
       } else if (r.reason === 'no_pin') {
@@ -636,7 +661,7 @@ function PinLockScreen({ userId }: { userId: string | null }) {
         await runDuressSequence();
         setLocked(false);
       } else if (r.reason === 'error') {
-        setError(r.message ?? 'PIN verification failed');
+        setError(r.message ?? t('pin.verificationFailed'));
       }
     } finally {
       setBusy(false);
@@ -659,10 +684,10 @@ function PinLockScreen({ userId }: { userId: string | null }) {
         <div className="text-center space-y-2">
           <Lock className="w-10 h-10 mx-auto text-muted-foreground" />
           <h1 className="text-xl font-semibold tracking-tight text-foreground">
-            Enter PIN
+            {t('pin.title')}
           </h1>
           <p className="text-sm text-muted-foreground">
-            Enter your CarapaBoard PIN to unlock.
+            {t('pin.appDescription')}
           </p>
         </div>
 
@@ -672,7 +697,7 @@ function PinLockScreen({ userId }: { userId: string | null }) {
             type="password"
             inputMode="numeric"
             autoComplete="off"
-            placeholder="PIN"
+            placeholder={t('pin.placeholder')}
             value={pin}
             onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
             maxLength={APP_PIN_MAX}
@@ -686,7 +711,7 @@ function PinLockScreen({ userId }: { userId: string | null }) {
             className="w-full"
             disabled={busy || pin.length < APP_PIN_MIN}
           >
-            {busy ? 'Verifying…' : 'Unlock'}
+            {busy ? t('pin.verifying') : t('actions.unlock')}
           </Button>
         </form>
 
@@ -696,7 +721,7 @@ function PinLockScreen({ userId }: { userId: string | null }) {
           disabled={busy}
           className="w-full"
         >
-          Sign out
+          {t('actions.signOut')}
         </Button>
       </div>
     </KeyboardSafeScreen>
@@ -713,6 +738,7 @@ function BiometricUnlockScreen() {
   // We surface a button-driven unlock rather than auto-firing on mount.
   // Safari requires a user gesture for `navigator.credentials.get` and
   // some Windows setups race with the page-load animation otherwise.
+  const { t } = useTranslation('auth');
   const { setLocked, user } = useAuth();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -738,7 +764,7 @@ function BiometricUnlockScreen() {
       setLocked(false);
     } catch (err) {
       if (!isCancelError(err)) {
-        setError('Authentication failed');
+        setError(t('biometric.failed'));
       }
     } finally {
       setBusy(false);
@@ -754,7 +780,7 @@ function BiometricUnlockScreen() {
     <div className="h-screen flex flex-col items-center justify-center bg-background px-6 gap-4">
       <Fingerprint className="w-12 h-12 text-muted-foreground" />
       <p className="text-sm text-muted-foreground text-center">
-        Locked. Use Touch ID / Windows Hello / your hardware key to continue.
+        {t('biometric.webLocked')}
       </p>
       {error && <p className="text-sm text-destructive text-center">{error}</p>}
       <Button
@@ -763,7 +789,9 @@ function BiometricUnlockScreen() {
         className="space-x-2 w-full max-w-sm"
       >
         <Fingerprint className="w-4 h-4" />
-        <span>{busy ? 'Authenticating…' : 'Unlock'}</span>
+        <span>
+          {busy ? t('biometric.authenticating') : t('actions.unlock')}
+        </span>
       </Button>
       <Button
         variant="ghost"
@@ -771,7 +799,7 @@ function BiometricUnlockScreen() {
         disabled={busy}
         className="w-full max-w-sm"
       >
-        Sign out
+        {t('actions.signOut')}
       </Button>
     </div>
   );
@@ -781,6 +809,7 @@ function WebPinUnlockScreen() {
   // Web path for a browser whose user enrolled a PIN vault. The session
   // secrets exist only in memory and inside the Argon2id/AES-GCM PIN blob;
   // lock engagement or a reload leaves memory empty until the PIN unwraps it.
+  const { t } = useTranslation('auth');
   const { setLocked } = useAuth();
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
@@ -814,21 +843,19 @@ function WebPinUnlockScreen() {
         setPin('');
         setError(
           r.attemptsLeft === 1
-            ? 'Wrong PIN. 1 attempt left before this device is wiped.'
-            : `Wrong PIN. ${r.attemptsLeft} attempts left.`,
+            ? t('pin.lastAttemptWipe')
+            : t('pin.wrongAttempts', { count: r.attemptsLeft }),
         );
         setTimeout(() => inputRef.current?.focus(), 0);
       } else if (r.reason === 'kill_switch') {
         // The vault itself was already wiped; drop the session too.
-        toast.error(
-          'Too many wrong attempts. This device was wiped — please log in again.',
-        );
+        toast.error(t('pin.wiped'));
         await logout();
         setLocked(false);
       } else if (r.reason === 'no_vault') {
         setLocked(false);
       } else {
-        setError(r.message || 'PIN unlock failed');
+        setError(r.message || t('pin.unlockFailed'));
       }
     } finally {
       setBusy(false);
@@ -854,10 +881,10 @@ function WebPinUnlockScreen() {
         <div className="text-center space-y-2">
           <Lock className="w-10 h-10 mx-auto text-muted-foreground" />
           <h1 className="text-xl font-semibold tracking-tight text-foreground">
-            Enter PIN
+            {t('pin.title')}
           </h1>
           <p className="text-sm text-muted-foreground">
-            Enter your browser PIN to unlock.
+            {t('pin.browserDescription')}
           </p>
         </div>
 
@@ -866,7 +893,7 @@ function WebPinUnlockScreen() {
             ref={inputRef}
             type="password"
             autoComplete="off"
-            placeholder="PIN"
+            placeholder={t('pin.placeholder')}
             value={pin}
             onChange={(e) => setPin(e.target.value)}
             disabled={busy}
@@ -879,7 +906,7 @@ function WebPinUnlockScreen() {
             className="w-full"
             disabled={busy || pin.length < APP_PIN_MIN}
           >
-            {busy ? 'Verifying…' : 'Unlock'}
+            {busy ? t('pin.verifying') : t('actions.unlock')}
           </Button>
         </form>
 
@@ -889,7 +916,7 @@ function WebPinUnlockScreen() {
           disabled={busy}
           className="w-full"
         >
-          Sign out
+          {t('actions.signOut')}
         </Button>
       </div>
     </div>
@@ -897,9 +924,11 @@ function WebPinUnlockScreen() {
 }
 
 function BiometricLockScreen() {
-  // Native fallback when no app PIN is configured. Uses
-  // capacitor-native-biometric which goes through the system
-  // BiometricPrompt — separate from the WebAuthn path used on web/iOS.
+  // Native unlock when no app PIN is configured. Goes through the system
+  // BiometricPrompt (biometric OR device credential, matching lock
+  // engagement) — separate from the WebAuthn path used on web/iOS. Shells
+  // without CarapaBridge.verifyUser fall back to biometric-only login.
+  const { t } = useTranslation('auth');
   const { setLocked } = useAuth();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -909,12 +938,16 @@ function BiometricLockScreen() {
     setError('');
     setBusy(true);
     try {
-      await NativeBridge.biometricLogin();
+      const verified = await nativeVerifyUser({
+        title: t('biometric.promptTitle'),
+        subtitle: t('biometric.promptSubtitle'),
+      });
+      if (verified === null) await NativeBridge.biometricLogin();
       markUserActive();
       setLocked(false);
     } catch (err) {
       if (!isCancelError(err)) {
-        setError('Authentication failed');
+        setError(t('biometric.failed'));
       }
     } finally {
       setBusy(false);
@@ -935,7 +968,7 @@ function BiometricLockScreen() {
     <div className="h-screen flex flex-col items-center justify-center bg-background px-6 gap-4">
       <Fingerprint className="w-12 h-12 text-muted-foreground" />
       <p className="text-sm text-muted-foreground text-center">
-        Locked. Use biometrics to continue.
+        {t('biometric.nativeLocked')}
       </p>
       {error && <p className="text-sm text-destructive text-center">{error}</p>}
       <Button
@@ -944,7 +977,9 @@ function BiometricLockScreen() {
         className="space-x-2 w-full max-w-sm"
       >
         <Fingerprint className="w-4 h-4" />
-        <span>{busy ? 'Authenticating…' : 'Unlock'}</span>
+        <span>
+          {busy ? t('biometric.authenticating') : t('actions.unlock')}
+        </span>
       </Button>
       <Button
         variant="ghost"
@@ -952,13 +987,14 @@ function BiometricLockScreen() {
         disabled={busy}
         className="w-full max-w-sm"
       >
-        Sign out
+        {t('actions.signOut')}
       </Button>
     </div>
   );
 }
 
 function LoginForm() {
+  const { t } = useTranslation('auth');
   const { setAuth, sessionExpired } = useAuth();
   const connectionMode = useStore((state) => state.connectionMode);
   const { homeUrl, remoteUrl, singleServer } = useServerUrls();
@@ -1013,9 +1049,7 @@ function LoginForm() {
           setAuth(true, true, result.user ?? null);
           navigateHomeAfterLogin();
         } else {
-          setError(
-            result.error ?? 'Could not restore your session. Please try again.',
-          );
+          setError(result.error ?? t('login.restoreFailed'));
         }
         return;
       }
@@ -1023,7 +1057,7 @@ function LoginForm() {
       const creds = await NativeBridge.getSecureCredentials();
       if (!creds) {
         setCanBiometricLogin(false);
-        setError('No saved credentials. Please log in.');
+        setError(t('login.noSavedCredentials'));
         return;
       }
       const result = await login(undefined, creds.username, creds.password);
@@ -1036,11 +1070,11 @@ function LoginForm() {
       } else {
         await NativeBridge.deleteSecureCredentials();
         setCanBiometricLogin(false);
-        setError('Saved credentials no longer valid. Please log in.');
+        setError(t('login.savedCredentialsInvalid'));
       }
     } catch (err) {
       if (!isCancelError(err)) {
-        setError('Biometric authentication failed');
+        setError(t('login.biometricFailed'));
       }
     } finally {
       setLoading(false);
@@ -1062,8 +1096,11 @@ function LoginForm() {
       if (result.ok) {
         if (isNative && !isAndroidNative() && biometricAvailable) {
           const enableBiometric = await confirmAction(
-            'Sign in with your fingerprint or face next time instead of typing your password.',
-            { title: 'Enable biometric login?', confirmLabel: 'Enable' },
+            t('login.enableBiometricBody'),
+            {
+              title: t('login.enableBiometricTitle'),
+              confirmLabel: t('login.enableBiometricConfirm'),
+            },
           );
           if (enableBiometric) {
             try {
@@ -1095,25 +1132,23 @@ function LoginForm() {
         setPin('');
         setError(
           left === 1
-            ? 'Wrong PIN. 1 attempt left before this device is wiped.'
-            : `Wrong PIN. ${left} attempts left.`,
+            ? t('pin.lastAttemptWipe')
+            : t('pin.wrongAttempts', { count: left }),
         );
         return;
       }
       if (result.reason === 'pin_kill_switch') {
         setPinRequired(false);
         setPin('');
-        setError(
-          'Too many wrong PIN attempts. This device was wiped — log in to enroll again.',
-        );
+        setError(t('login.pinWiped'));
         return;
       }
       // Prefer the server's message (e.g. device-conflict 403) over the
       // generic credentials hint; fall back when there isn't one.
-      setError(result.error ?? 'Invalid username or password');
+      setError(result.error ?? t('login.invalidCredentials'));
     } catch (err) {
       console.error('Login error:', err);
-      setError('Connection error');
+      setError(t('login.connectionError'));
     } finally {
       setLoading(false);
     }
@@ -1143,9 +1178,7 @@ function LoginForm() {
           <h1 className="text-2xl font-bold tracking-tight text-foreground">
             Carapa
           </h1>
-          <p className="text-sm text-muted-foreground">
-            Welcome to your AI assistant
-          </p>
+          <p className="text-sm text-muted-foreground">{t('login.subtitle')}</p>
         </div>
 
         {sessionExpired && (
@@ -1154,7 +1187,7 @@ function LoginForm() {
             data-ui="login-session-expired"
             className="text-sm text-center text-muted-foreground"
           >
-            Your session expired. Sign in again.
+            {t('login.sessionExpired')}
           </p>
         )}
 
@@ -1167,19 +1200,19 @@ function LoginForm() {
             disabled={loading || editingServer}
           >
             <Fingerprint className="w-4 h-4" />
-            <span>Login with Biometrics</span>
+            <span>{t('login.biometrics')}</span>
           </Button>
         )}
 
         {isNative && !singleServer && (
           <div className="space-y-2">
             <p className="text-xs text-muted-foreground text-center">
-              Connect to
+              {t('login.connectTo')}
             </p>
             <div
               className="grid grid-cols-2 gap-2"
               role="group"
-              aria-label="Server connection"
+              aria-label={t('login.serverConnection')}
             >
               {(['home', 'remote'] as const).map((mode) => {
                 const selected = connectionMode === mode;
@@ -1195,7 +1228,9 @@ function LoginForm() {
                   >
                     <span className="flex flex-col gap-0.5">
                       <span>
-                        {mode === 'home' ? 'Home / LAN' : 'Remote / Cloud'}
+                        {mode === 'home'
+                          ? t('login.homeLan')
+                          : t('login.remoteCloud')}
                       </span>
                       <span className="font-normal opacity-70">
                         {
@@ -1215,12 +1250,11 @@ function LoginForm() {
           {pinRequired ? (
             <div className="space-y-2">
               <p className="text-xs text-muted-foreground text-center">
-                This browser is protected by a PIN. Enter it to unlock{' '}
-                {username}'s device.
+                {t('login.pinPrompt', { username })}
               </p>
               <Input
                 type="password"
-                placeholder="PIN"
+                placeholder={t('pin.placeholder')}
                 value={pin}
                 onChange={(e) => setPin(e.target.value)}
                 autoFocus
@@ -1232,7 +1266,7 @@ function LoginForm() {
             <div className="space-y-2">
               <Input
                 type="text"
-                placeholder="Username"
+                placeholder={t('login.username')}
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 autoFocus
@@ -1240,7 +1274,7 @@ function LoginForm() {
               />
               <Input
                 type="password"
-                placeholder="Password"
+                placeholder={t('login.password')}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 required
@@ -1262,11 +1296,11 @@ function LoginForm() {
           >
             {loading
               ? pinRequired
-                ? 'Unlocking...'
-                : 'Signing in...'
+                ? t('login.unlocking')
+                : t('login.signingIn')
               : pinRequired
-                ? 'Unlock'
-                : 'Sign in'}
+                ? t('actions.unlock')
+                : t('login.signIn')}
           </Button>
           {pinRequired && (
             <Button
@@ -1276,7 +1310,7 @@ function LoginForm() {
               onClick={handleCancelPin}
               disabled={loading}
             >
-              Use a different account
+              {t('login.useDifferentAccount')}
             </Button>
           )}
         </form>
@@ -1300,7 +1334,7 @@ function LoginForm() {
  */
 function ServerSettings({
   disabled,
-  label = 'Server',
+  label,
   onOpenChange,
   onSaved,
 }: {
@@ -1309,6 +1343,7 @@ function ServerSettings({
   onOpenChange?: (open: boolean) => void;
   onSaved: (credentialsWiped: boolean) => void;
 }) {
+  const { t } = useTranslation('auth');
   const [open, setOpen] = useState(false);
   function toggle(next: boolean) {
     setOpen(next);
@@ -1335,23 +1370,23 @@ function ServerSettings({
       onClick={() => toggle(true)}
       disabled={disabled}
     >
-      {label}
+      {label ?? t('server.button')}
     </Button>
   );
 }
 
 /** First run without a server: nothing is contacted until one is set up. */
 function ServerSetupScreen() {
+  const { t } = useTranslation('auth');
   const [editing, setEditing] = useState(false);
   return (
     <KeyboardSafeScreen
       className="flex flex-col items-center justify-center bg-background text-foreground p-6 text-center"
       data-ui="server-setup-screen"
     >
-      <div className="font-bold mb-4">Set up your server</div>
+      <div className="font-bold mb-4">{t('server.setupTitle')}</div>
       <div className="text-sm text-muted-foreground mb-6 max-w-md">
-        Open your board in a browser, go to Account → Connect the Android app,
-        and scan the setup QR code with this phone's camera.
+        {t('server.setupDescription')}
       </div>
       <div className="w-full max-w-sm">
         {editing ? (
@@ -1363,7 +1398,7 @@ function ServerSetupScreen() {
           />
         ) : (
           <Button type="button" onClick={() => setEditing(true)}>
-            Enter the address manually
+            {t('server.enterManually')}
           </Button>
         )}
       </div>
@@ -1379,6 +1414,7 @@ function ServerEditor({
   onSaved: (credentialsWiped: boolean) => void;
   onCancel: () => void;
 }) {
+  const { t } = useTranslation('auth');
   const stored = getServerConfig();
   const [homeInput, setHomeInput] = useState(stored.homeUrl ?? '');
   const [remoteInput, setRemoteInput] = useState(stored.remoteUrl ?? '');
@@ -1405,9 +1441,7 @@ function ServerEditor({
         return;
       }
       useAuth.getState().setServerChanging(false);
-      setSaveError(
-        'Could not remove the saved device credentials, so the server was not changed. Try again or restart the app.',
-      );
+      setSaveError(t('server.saveError'));
     } finally {
       setSaving(false);
     }
@@ -1420,20 +1454,18 @@ function ServerEditor({
         const url = stored[`${key}Url`];
         return stored[`${key}CertSha256`] &&
           next?.[`${key}CertSha256`] === undefined
-          ? [`The pinned certificate for ${url} will be removed.`]
+          ? [t('server.trustLossCert', { url })]
           : [];
       }),
       ...(stored.otaPublicKey && next?.otaPublicKey === undefined
-        ? [
-            'UI updates from this board will stop until the app is paired again.',
-          ]
+        ? [t('server.trustLossOta')]
         : []),
     ];
     if (!lost.length) return true;
-    return confirmAction(
-      `${lost.join('\n')}\nThe app will then need the board's setup link (Account → Connect the Android app) again to trust a self-signed server.`,
-      { title: 'Remove trust settings?', confirmLabel: 'Remove and save' },
-    );
+    return confirmAction(`${lost.join('\n')}\n${t('server.trustLossFooter')}`, {
+      title: t('server.trustLossTitle'),
+      confirmLabel: t('server.trustLossConfirm'),
+    });
   }
 
   async function save(e: FormEvent) {
@@ -1446,7 +1478,7 @@ function ServerEditor({
     setRemoteError(remote && 'error' in remote ? remote.error : '');
     if (fields.some((f) => f && 'error' in f)) return;
     if (!home && !remote) {
-      setHomeError('Enter at least one address');
+      setHomeError(t('server.enterAtLeastOne'));
       return;
     }
     const homeUrl = home && 'url' in home ? home.url : undefined;
@@ -1478,7 +1510,8 @@ function ServerEditor({
       {(
         [
           [
-            'Home / LAN URL',
+            'home',
+            t('server.homeUrlLabel'),
             homeInput,
             setHomeInput,
             homeError,
@@ -1486,7 +1519,8 @@ function ServerEditor({
             stored.homeCertSha256,
           ],
           [
-            'Remote URL',
+            'remote',
+            t('server.remoteUrlLabel'),
             remoteInput,
             setRemoteInput,
             remoteError,
@@ -1494,41 +1528,42 @@ function ServerEditor({
             stored.remoteCertSha256,
           ],
         ] as const
-      ).map(([label, value, setValue, fieldError, storedUrl, storedPin]) => (
-        <label key={label} className="block space-y-1 text-xs">
-          <span className="text-muted-foreground">{label}</span>
-          <Input
-            type="url"
-            inputMode="url"
-            placeholder="https://board.example.com"
-            value={value}
-            onChange={(e) => setValue(e.target.value)}
-            autoCapitalize="none"
-            autoCorrect="off"
-            spellCheck={false}
-            aria-invalid={!!fieldError}
-          />
-          {fieldError && <span className="text-destructive">{fieldError}</span>}
-          {storedUrl && (
-            <span className="block text-muted-foreground">
-              {describeCertPin(storedPin)}
-            </span>
-          )}
-        </label>
-      ))}
+      ).map(
+        ([key, label, value, setValue, fieldError, storedUrl, storedPin]) => (
+          <label key={key} className="block space-y-1 text-xs">
+            <span className="text-muted-foreground">{label}</span>
+            <Input
+              type="url"
+              inputMode="url"
+              placeholder="https://board.example.com"
+              value={value}
+              onChange={(e) => setValue(e.target.value)}
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              aria-invalid={!!fieldError}
+            />
+            {fieldError && (
+              <span className="text-destructive">{fieldError}</span>
+            )}
+            {storedUrl && (
+              <span className="block text-muted-foreground">
+                {describeCertPin(storedPin)}
+              </span>
+            )}
+          </label>
+        ),
+      )}
       {stored.otaPublicKey && (
         <p className="text-xs text-muted-foreground">
           {describeOtaKey(stored.otaPublicKey)}
         </p>
       )}
       <p className="text-xs text-muted-foreground">
-        Leave one empty to use a single server. Changing the server signs out
-        and removes saved logins.
+        {t('server.singleServerHint')}
       </p>
       <p className="text-xs text-muted-foreground">
-        Addresses typed here carry no certificate pin and no update key. To
-        connect to a self-signed board or receive UI updates, scan the setup QR
-        from the board's Account → Connect the Android app instead.
+        {t('server.manualTrustHint')}
       </p>
       {saveError && (
         <p role="alert" className="text-xs text-destructive">
@@ -1537,7 +1572,7 @@ function ServerEditor({
       )}
       <div className="flex gap-2">
         <Button type="submit" size="sm" className="flex-1" disabled={saving}>
-          Save
+          {t('common:save')}
         </Button>
         <Button
           type="button"
@@ -1547,7 +1582,7 @@ function ServerEditor({
           onClick={onCancel}
           disabled={saving}
         >
-          Cancel
+          {t('common:cancel')}
         </Button>
       </div>
       <Button
@@ -1558,7 +1593,7 @@ function ServerEditor({
         onClick={() => void reset()}
         disabled={saving}
       >
-        Reset to app defaults
+        {t('server.resetDefaults')}
       </Button>
     </form>
   );

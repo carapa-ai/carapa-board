@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import {
   Bot,
   Check,
@@ -48,13 +49,6 @@ export interface DraftAiUserSelection {
   invitedAiUserIdsProvided?: boolean;
 }
 
-export function personaControlLabel(
-  action: 'Pause' | 'Resume' | 'Remove',
-  name: string,
-): string {
-  return `${action} ${name}`;
-}
-
 export function AiUsersMenu({
   projectId,
   conversationId,
@@ -85,6 +79,7 @@ export function AiUsersMenu({
   onStartRound?: () => void;
   onDraftSelectionChange?: (selection: DraftAiUserSelection) => void;
 }) {
+  const { t } = useTranslation('chat-parts');
   const queryClient = useQueryClient();
   const key = ['conversation-ai-users', projectId, conversationId];
   const { data: persistedInvited = [] } = useQuery({
@@ -263,7 +258,7 @@ export function AiUsersMenu({
             }
             onSelect={(event) => event.preventDefault()}
           >
-            Continue automatically
+            {t('aiUsers.continueAutomatically')}
           </DropdownMenuCheckboxItem>
           {conversationId &&
             (!continuousLoopEnabled || !conversationRunning) && (
@@ -273,7 +268,9 @@ export function AiUsersMenu({
                 onSelect={() => onStartRound?.()}
               >
                 <Play className="mr-2 size-4" />
-                {roundPending ? 'Starting…' : 'Start next round'}
+                {roundPending
+                  ? t('aiUsers.starting')
+                  : t('aiUsers.startNextRound')}
               </DropdownMenuItem>
             )}
           <DropdownMenuSeparator />
@@ -282,7 +279,7 @@ export function AiUsersMenu({
       <DropdownMenuSub>
         <DropdownMenuSubTrigger data-ui="main-ai-user-menu">
           <Crown className="mr-2 size-4" />
-          Main participant
+          {t('aiUsers.mainParticipant')}
         </DropdownMenuSubTrigger>
         <DropdownMenuPortal>
           <DropdownMenuSubContent
@@ -295,7 +292,7 @@ export function AiUsersMenu({
               onSelect={() => setMain.mutate({ mode: 'inherit' })}
             >
               <Bot className="mr-2 size-7 rounded-full bg-muted p-1.5" />
-              <span className="flex-1">Project default</span>
+              <span className="flex-1">{t('aiUsers.projectDefault')}</span>
               {mainSelection.mode === 'inherit' && <Check className="size-4" />}
             </DropdownMenuItem>
             <DropdownMenuItem
@@ -303,7 +300,7 @@ export function AiUsersMenu({
               onSelect={() => setMain.mutate({ mode: 'none' })}
             >
               <Bot className="mr-2 size-7 rounded-full bg-muted p-1.5" />
-              <span className="flex-1">No persona</span>
+              <span className="flex-1">{t('aiUsers.noPersona')}</span>
               {mainSelection.mode === 'none' && <Check className="size-4" />}
             </DropdownMenuItem>
             <DropdownMenuSeparator />
@@ -340,9 +337,7 @@ export function AiUsersMenu({
               </DropdownMenuItem>
             ))}
             {available.length === 0 && (
-              <DropdownMenuItem disabled>
-                No AI users configured
-              </DropdownMenuItem>
+              <DropdownMenuItem disabled>{t('aiUsers.none')}</DropdownMenuItem>
             )}
           </DropdownMenuSubContent>
         </DropdownMenuPortal>
@@ -350,7 +345,7 @@ export function AiUsersMenu({
       <DropdownMenuSub>
         <DropdownMenuSubTrigger data-ui="invite-ai-users-menu">
           <UserPlus className="mr-2 size-4" />
-          Invite
+          {t('aiUsers.invite')}
         </DropdownMenuSubTrigger>
         <DropdownMenuPortal>
           <DropdownMenuSubContent
@@ -371,7 +366,7 @@ export function AiUsersMenu({
                   }
                 >
                   <X className="mr-2 size-4" />
-                  Use no project invite defaults
+                  {t('aiUsers.noInviteDefaults')}
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
               </>
@@ -400,8 +395,8 @@ export function AiUsersMenu({
                     <span className="block truncate">{team.name}</span>
                     <span className="block truncate text-[10px] text-muted-foreground">
                       {eligibleCount > 0
-                        ? `${eligibleCount} available`
-                        : 'All members already invited'}
+                        ? t('aiUsers.teamAvailable', { count: eligibleCount })
+                        : t('aiUsers.teamAllInvited')}
                       {team.description ? ` · ${team.description}` : ''}
                     </span>
                   </span>
@@ -437,11 +432,17 @@ export function AiUsersMenu({
                 {conversationId && (
                   <DropdownMenuItem
                     data-ui="invited-ai-user-toggle-status"
-                    aria-label={personaControlLabel(
-                      item.status === 'active' ? 'Pause' : 'Resume',
-                      item.name,
+                    aria-label={t(
+                      item.status === 'active'
+                        ? 'aiUsers.pauseNamed'
+                        : 'aiUsers.resumeNamed',
+                      { name: item.name },
                     )}
-                    title={item.status === 'active' ? 'Pause' : 'Resume'}
+                    title={
+                      item.status === 'active'
+                        ? t('aiUsers.pause')
+                        : t('aiUsers.resume')
+                    }
                     className="size-auto shrink-0 gap-0 rounded p-1"
                     onSelect={(event) => {
                       event.preventDefault();
@@ -460,8 +461,8 @@ export function AiUsersMenu({
                 )}
                 <DropdownMenuItem
                   data-ui="invited-ai-user-remove"
-                  aria-label={personaControlLabel('Remove', item.name)}
-                  title="Remove"
+                  aria-label={t('aiUsers.removeNamed', { name: item.name })}
+                  title={t('aiUsers.remove')}
                   disabled={draftInvitesLocked}
                   className="size-auto shrink-0 gap-0 rounded p-1"
                   onSelect={(event) => {
@@ -505,9 +506,7 @@ export function AiUsersMenu({
                 </DropdownMenuItem>
               ))}
             {available.length === 0 && (
-              <DropdownMenuItem disabled>
-                No AI users configured
-              </DropdownMenuItem>
+              <DropdownMenuItem disabled>{t('aiUsers.none')}</DropdownMenuItem>
             )}
           </DropdownMenuSubContent>
         </DropdownMenuPortal>

@@ -7,7 +7,7 @@ import { DATA_DIR } from '../config.js';
 import { finalizeSandboxBrowsers } from './browser-lifecycle.js';
 import { prepareSandboxIpcRunsDir } from './ipc-directories.js';
 import { buildSandboxEnv } from './sandbox-env.js';
-import { broadcast } from '../modules/objectives/ws-events.js';
+import { broadcast } from '../ws-events.js';
 import { logger } from '../logger.js';
 import { refreshBrainPortCache } from '../modules/objectives/brain-client.js';
 import { generateAgentToken, revokeGroupTokens } from '../mcp/auth-tokens.js';
@@ -138,7 +138,7 @@ export async function performSandboxRestart({
       const env =
         target && token
           ? {
-              ...buildSandboxEnv(target.owner, entry.stack),
+              ...(await buildSandboxEnv(target.owner, entry.stack)),
               CARAPA_BOARD_API_TOKEN: token,
             }
           : undefined;

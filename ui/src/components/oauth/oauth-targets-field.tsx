@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Folder, Layers } from 'lucide-react';
 import {
   projectTreeOptions,
@@ -47,6 +48,7 @@ export function OAuthTargetsField({
   onChange,
   disabled,
 }: OAuthTargetsFieldProps) {
+  const { t } = useTranslation('misc');
   const tree = useMemo(
     () => projectTreeOptions(options.map(toProject)),
     [options],
@@ -130,7 +132,7 @@ export function OAuthTargetsField({
               {entry && (
                 <Select
                   compact
-                  aria-label={`Access for ${name}`}
+                  aria-label={t('oauth.accessFor', { name })}
                   value={entry.access}
                   disabled={disabled}
                   onValueChange={(nextValue) =>
@@ -156,7 +158,10 @@ export function OAuthTargetsField({
         className="text-xs text-muted-foreground"
         data-ui="oauth-targets-count"
       >
-        {value.length} of {options.length} selected
+        {t('oauth.selectedCount', {
+          selected: value.length,
+          count: options.length,
+        })}
       </p>
       {value.some((entry) => entry.kind === 'main') && (
         <p
@@ -165,9 +170,7 @@ export function OAuthTargetsField({
           data-ui="oauth-main-reach-note"
           className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-xs"
         >
-          The main workspace also covers every project you can reach, including
-          projects you gain access to later, at the access chosen for it. A
-          project listed separately uses its own access instead.
+          {t('oauth.mainReachNote')}
         </p>
       )}
     </div>

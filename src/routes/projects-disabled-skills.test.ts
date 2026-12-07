@@ -375,8 +375,9 @@ describe('GET /projects/:pid/commands', () => {
             await fetch(`${baseUrl}/projects/${pid}/commands?reload=1${query}`)
           ).json()) as { name: string }[]
         ).map((c) => c.name);
-      expect(await list('')).toEqual(['shown-skill']);
+      expect(await list('')).toEqual(['compact', 'shown-skill']);
       expect(await list('&includeDisabled=1')).toEqual([
+        'compact',
         'hidden-skill',
         'shown-skill',
       ]);

@@ -75,6 +75,88 @@ const formPayload = {
   }),
 };
 
+describe('MCP confirmation', () => {
+  const confirmation = {
+    ...formPayload,
+    kind: 'mcp_elicitation',
+    content: JSON.stringify({
+      service: 'invoices',
+      tool: 'send',
+      message: 'Pay **now**\nhttps://example.test',
+      requestedSchema: {
+        type: 'object',
+        properties: { answer: { type: 'string', title: 'Answer' } },
+        required: ['answer'],
+      },
+    }),
+  };
+
+  it('shows plain text and enables Confirm only for valid fields', async () => {
+    mockPayloadApi([], true, confirmation);
+    withQueryClient(<NotifDialog payloadId={payload.id} onClose={vi.fn()} />);
+    expect(await screen.findByText('Confirmation requested')).toBeTruthy();
+    expect(screen.getByText('MCP service invoices · tool send')).toBeTruthy();
+    const message = screen.getByText(/Pay \*\*now\*\*/);
+    expect(message.textContent).toBe('Pay **now**\nhttps://example.test');
+    expect(message.querySelector('a')).toBeNull();
+    const confirm = screen.getByRole('button', {
+      name: 'Confirm',
+    }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    await userEvent.type(screen.getByLabelText(/Answer/), 'yes');
+    expect(confirm.disabled).toBe(false);
+    await userEvent.clear(screen.getByLabelText(/Answer/));
+    expect(confirm.disabled).toBe(true);
+  });
+
+  it('sends Decline as a distinct outcome', async () => {
+    mockPayloadApi([], true, confirmation);
+    withQueryClient(<NotifDialog payloadId={payload.id} onClose={vi.fn()} />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Decline' }),
+    );
+    await waitFor(() =>
+      expect(apiFetch).toHaveBeenCalledWith(
+        expect.stringContaining('/ack'),
+        expect.objectContaining({
+          method: 'POST',
+          body: JSON.stringify({ action: 'declined' }),
+        }),
+      ),
+    );
+  });
+
+  it('requires an enum selection and enforces additional schema constraints', async () => {
+    const item = {
+      ...confirmation,
+      content: JSON.stringify({
+        service: 's',
+        tool: 't',
+        message: 'Confirm',
+        requestedSchema: {
+          type: 'object',
+          properties: {
+            choice: { type: 'string', enum: ['one', 'two'] },
+            approved: { type: 'boolean', const: true },
+          },
+          required: ['choice', 'approved'],
+        },
+      }),
+    };
+    mockPayloadApi([], true, item);
+    withQueryClient(<NotifDialog payloadId={payload.id} onClose={vi.fn()} />);
+    const confirm = (await screen.findByRole('button', {
+      name: 'Confirm',
+    })) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    await userEvent.click(screen.getByRole('checkbox', { name: /approved/ }));
+    expect(confirm.disabled).toBe(true);
+    await userEvent.click(screen.getByRole('combobox', { name: /choice/ }));
+    await userEvent.click(await screen.findByRole('option', { name: 'one' }));
+    expect(confirm.disabled).toBe(false);
+  });
+});
+
 async function submitForm(
   onClose: () => void,
   ack: { status: number; body?: unknown },

@@ -1,4 +1,5 @@
 import { ArrowLeft, Download } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import {
   ActiveTabContent,
@@ -16,6 +17,7 @@ export default function KnowledgeDocumentReader({
   file: KnowledgeFile;
   onClose: () => void;
 }) {
+  const { t } = useTranslation('misc');
   const url = knowledgeFileContentUrl(kbId, file.name);
   const title = file.name.split('/').pop() || file.name;
   return (
@@ -23,28 +25,35 @@ export default function KnowledgeDocumentReader({
       data-ui="knowledge-document-reader"
       data-kb-id={kbId}
       data-document-path={file.name}
-      aria-label={`Reading ${file.name}`}
+      aria-label={t('knowledgeReader.reading', { name: file.name })}
       className="flex flex-1 min-w-0 min-h-0 flex-col overflow-hidden"
     >
-      <div className="flex flex-wrap items-center gap-3 border-b border-border p-3 sm:p-4">
-        <Button variant="ghost" size="sm" onClick={onClose} autoFocus>
-          <ArrowLeft className="size-4" /> Back to documents
+      {/* Compact action bar; the document title lives in the PageHeader
+          breadcrumb above, so this bar only carries Back, source, Download.
+          It wraps (like FilePreviewHeader) and the source link shrinks, so
+          every action stays inside the overflow-hidden reader at 360px even
+          with long (e.g. German) button labels. */}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-3 py-1.5">
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={onClose}
+          autoFocus
+          className="shrink-0"
+        >
+          <ArrowLeft className="size-4" /> {t('knowledgeReader.back')}
         </Button>
-        <h2
-          className="min-w-0 flex-1 basis-40 truncate text-sm font-medium"
-          title={file.name}
+        <KnowledgeSourceLink sourceUrl={file.sourceUrl} className="min-w-0" />
+        <Button
+          variant="outline"
+          size="sm"
+          asChild
+          className="ml-auto shrink-0"
         >
-          {file.name}
-        </h2>
-        <KnowledgeSourceLink sourceUrl={file.sourceUrl} className="shrink-0" />
-        <AuthenticatedDownloadLink
-          url={url}
-          href={url}
-          title={title}
-          className="inline-flex shrink-0 items-center gap-2 rounded-md border px-3 py-2 text-xs hover:bg-muted"
-        >
-          <Download className="size-3.5" /> Download
-        </AuthenticatedDownloadLink>
+          <AuthenticatedDownloadLink url={url} href={url} title={title}>
+            <Download className="size-4" /> {t('knowledgeReader.download')}
+          </AuthenticatedDownloadLink>
+        </Button>
       </div>
       <div
         className="min-h-0 flex-1 overflow-hidden"

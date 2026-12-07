@@ -4,16 +4,22 @@
  * Handles the "deploy" stage: merges the task branch, builds/deploys the
  * service via CarapaBox, and records the outcome.
  */
+import { randomUUID } from 'crypto';
 import { RegisteredGroup } from '../../../types.js';
 import { Task, type StageDefinition } from '../types.js';
 import {
   getTask,
+  getDeployBuildCommit,
+  clearDeployBuildCommit,
+  markDeployBuildFailed,
+  setDeployBuildCommit,
   getTasksByProjectAndStatuses,
   onTaskStatusChanged,
   updateTask,
 } from '../../../db.js';
 import { appendTaskMessage } from '../../transcripts/transcript-store.js';
-import { broadcast } from '../../objectives/ws-events.js';
+import { broadcast } from '../../../ws-events.js';
+import { writeBackImportedIssue } from '../issue-write-back.js';
 import { logger } from '../../../logger.js';
 import {
   findStage,
@@ -49,7 +55,14 @@ import {
   type MergeApprovalDetails,
 } from './merge-risk-gate.js';
 import { registeredGroups } from '../../../state-manager.js';
-import { commitTaskBranch } from '../../../lib/git-ops.js';
+import {
+  commitTaskBranch,
+  runGitInRepo,
+  validatedInstance,
+} from '../../../lib/git-ops.js';
+import { COMMIT_SHA_PATTERN } from '../../../lib/git-commit.js';
+import { shellQuote } from '../../../utils.js';
+import { publishesMergeRequest } from './merge-request.js';
 import { acquireSharedCheckoutLease } from '../../../concurrency/shared-checkout-lease.js';
 import { taskEventHeaders } from './objective-events.js';
 import { withTimeout } from '../../../lib/async.js';
@@ -205,6 +218,8 @@ export async function mergeBranchForDeploy(
     bypassAbExperimentGate?: boolean;
     /** Receives the approval a person can decide when the risk gate holds the merge. */
     onApprovalRequired?: (approval: MergeApprovalDetails) => void;
+    /** Called when PR/MR mode took the completion and parked the card: published, or failed before or while publishing. */
+    onMergeRequest?: () => void;
     /** Throw SharedCheckoutBusyError instead of waiting for another owner's lease. */
     deferToOtherOwner?: boolean;
     /** The caller's fresh read of the task, reused instead of reading it again. */
@@ -228,10 +243,24 @@ export async function mergeBranchForDeploy(
     if (!committed) {
       const stages = getGroupStages(group);
       const retryStageId = getInitialStage(stages)?.id ?? fresh.status;
-      await dependencies.updateTask(task.id, {
-        status: retryStageId,
-        completed_at: null,
-      });
+      const parksForMergeRequest = await publishesMergeRequest(
+        fresh,
+        group,
+        options,
+      );
+      await dependencies.updateTask(
+        task.id,
+        {
+          status: retryStageId,
+          completed_at: null,
+          // Checkpoint-pending park: the card waits for a merge retry, also in
+          // PR/MR mode (the merge_request/approval_required exclusions apply
+          // to merge results, not to a failed checkpoint commit).
+          merge_pending_at: new Date().toISOString(),
+        },
+        // A PR/MR-mode card waits for a person, not for a stage hook.
+        parksForMergeRequest ? { suppressStageEntryEvent: true } : undefined,
+      );
       const notice = dependencies.appendTaskMessage(task.project_id, {
         task_id: task.id,
         role: 'system',
@@ -255,6 +284,9 @@ export async function mergeBranchForDeploy(
       if (pending) {
         dependencies.broadcast({ type: 'task_updated', payload: pending });
       }
+      // The PR/MR park is reported even though nothing was pushed, so a
+      // caller does not undo it (an A/B pick keeps its claim).
+      if (parksForMergeRequest) options.onMergeRequest?.();
       return false;
     }
   }
@@ -318,10 +350,23 @@ export async function mergeBranchForDeploy(
   if (result.failureKind !== 'conflict') {
     const stages = getGroupStages(group);
     const retryStageId = getInitialStage(stages)?.id ?? fresh.status;
-    await dependencies.updateTask(task.id, {
-      status: retryStageId,
-      completed_at: null,
-    });
+    await dependencies.updateTask(
+      task.id,
+      {
+        status: retryStageId,
+        completed_at: null,
+        // Parked for a merge retry, unless the card waits on the host's merge
+        // request or on a person's approval instead of a local merge.
+        ...(result.failureKind === 'merge_request' ||
+        result.failureKind === 'approval_required'
+          ? {}
+          : { merge_pending_at: new Date().toISOString() }),
+      },
+      // A card waiting for its merge request must not start a runOnEntry hook.
+      result.failureKind === 'merge_request'
+        ? { suppressStageEntryEvent: true }
+        : undefined,
+    );
     const held =
       result.failureKind === 'approval_required'
         ? await requestApprovalForHeldMerge(task, group, result, {
@@ -330,14 +375,17 @@ export async function mergeBranchForDeploy(
           })
         : undefined;
     if (held?.approval) options.onApprovalRequired?.(held.approval);
+    if (result.failureKind === 'merge_request') options.onMergeRequest?.();
     const notice = dependencies.appendTaskMessage(task.project_id, {
       task_id: task.id,
       role: 'system',
       entry_type: 'system_notice',
       content:
         held?.notice ??
-        `**Task checkpoint pending** — changes could not be committed to the configured default branch. ` +
-          `The task was paused in \`${retryStageId}\` and was not finalized. Retry after correcting the Git environment.\n\n${result.output}`,
+        (result.failureKind === 'merge_request'
+          ? result.output
+          : `**Task checkpoint pending** — changes could not be committed to the configured default branch. ` +
+            `The task was paused in \`${retryStageId}\` and was not finalized. Retry after correcting the Git environment.\n\n${result.output}`),
       created_at: new Date().toISOString(),
     });
     if (notice) {
@@ -358,7 +406,9 @@ export async function mergeBranchForDeploy(
       { task_id: task.id, toStage: retryStageId, output: result.output },
       result.failureKind === 'approval_required'
         ? 'Task merge needs human approval — parking without completion'
-        : 'Task checkpoint environment error — parking without completion',
+        : result.failureKind === 'merge_request'
+          ? 'Task waits for its merge request — parking without completion'
+          : 'Task checkpoint environment error — parking without completion',
     );
     return false;
   }
@@ -577,6 +627,59 @@ export interface HostBuildRequest {
   requestedAt: string | number;
   /** Epoch ms when the request was queued. */
   queuedAt: number;
+  commit?: string;
+}
+
+interface SharedDeployBuild {
+  request?: HostBuildRequest;
+  participants: Task[][];
+  promise: Promise<ServiceBuildResult>;
+}
+
+const sharedDeployBuilds = new Map<string, SharedDeployBuild>();
+const deployBuildKey = (service: string, commit: string) =>
+  `${service}\0${commit}`;
+
+function deployNotice(tasks: Task[], content: string): void {
+  for (const task of tasks) {
+    const notice = appendTaskMessage(task.project_id, {
+      task_id: task.id,
+      role: 'system',
+      entry_type: 'system_notice',
+      content,
+      agent_name: 'deploy',
+      created_at: new Date().toISOString(),
+    });
+    if (notice)
+      broadcast({
+        type: 'task_message',
+        payload: {
+          task_id: task.id,
+          project_id: task.project_id,
+          message: notice,
+        },
+      });
+  }
+}
+
+async function deployHead(
+  task: Task,
+  group: RegisteredGroup,
+): Promise<string | undefined> {
+  const branch = group.settings?.defaultBranch || 'develop';
+  const result = await runGitInRepo(
+    group,
+    `rev-parse --verify ${shellQuote(`${branch}^{commit}`)}`,
+    validatedInstance(task, group),
+    { remoteUrl: null, logFailure: false },
+  );
+  const sha = result.output.trim();
+  if (result.ok && COMMIT_SHA_PATTERN.test(sha)) return sha;
+  logger.warn(
+    { task_id: task.id },
+    'Could not read deploy target commit; building without deduplication',
+  );
+  return undefined;
 }
 
 type BuildToolCaller = (
@@ -677,6 +780,21 @@ export async function buildManagedService(
   const result = await callTool('build_service', { name: serviceName });
   const queued = result.isError ? null : parseJson(result.stdout);
   if (queued?.status !== 'queued') return result;
+  if (
+    !(
+      (typeof queued.requestedAt === 'string' &&
+        queued.requestedAt.length > 0) ||
+      (typeof queued.requestedAt === 'number' &&
+        Number.isFinite(queued.requestedAt))
+    )
+  ) {
+    return {
+      isError: true,
+      stdout:
+        'Host build returned a queued response without a request receipt.',
+      hostBuild: true,
+    };
+  }
 
   const request: HostBuildRequest = {
     service: serviceName,
@@ -787,8 +905,10 @@ function parseHostBuildRequest(value: unknown): HostBuildRequest | null {
     !parsed ||
     typeof parsed.service !== 'string' ||
     !(
-      typeof parsed.requestedAt === 'string' ||
-      typeof parsed.requestedAt === 'number'
+      (typeof parsed.requestedAt === 'string' &&
+        parsed.requestedAt.length > 0) ||
+      (typeof parsed.requestedAt === 'number' &&
+        Number.isFinite(parsed.requestedAt))
     ) ||
     typeof parsed.queuedAt !== 'number'
   ) {
@@ -798,6 +918,10 @@ function parseHostBuildRequest(value: unknown): HostBuildRequest | null {
     service: parsed.service,
     requestedAt: parsed.requestedAt,
     queuedAt: parsed.queuedAt,
+    ...(typeof parsed.commit === 'string' &&
+    COMMIT_SHA_PATTERN.test(parsed.commit)
+      ? { commit: parsed.commit }
+      : {}),
   };
 }
 
@@ -889,6 +1013,60 @@ export interface ResumeHostBuildDependencies {
   notifyLifecycle?: typeof notifyEntityLifecycle;
 }
 
+async function findPendingBuild(
+  service: string,
+  commit: string,
+  group: RegisteredGroup,
+  host: TriggerDeployOptions['hostBuild'],
+): Promise<HostBuildRequest | undefined> {
+  const groups = new Map(
+    Object.values(registeredGroups).map((g) => [g.folder, g]),
+  );
+  groups.set(group.folder, group);
+  for (const candidate of groups.values()) {
+    const stages = getGroupStages(candidate);
+    const stageIds = [
+      ...new Set([
+        getDeployStageId(candidate.settings, stages),
+        ...stages
+          .filter((stage) => stage.type === 'done' && !stage.inactive)
+          .map((stage) => stage.id),
+      ]),
+    ].filter((id): id is string => !!id);
+    for (const task of await getTasksByProjectAndStatuses(
+      candidate.folder,
+      stageIds,
+    )) {
+      const request = parseHostBuildRequest(
+        task.custom_values?.[DEPLOY_HOST_BUILD_KEY],
+      );
+      if (
+        !request ||
+        request.service !== service ||
+        request.commit !== commit ||
+        (host?.now ?? Date.now)() - request.queuedAt > HOST_BUILD_RUN_TIMEOUT_MS
+      )
+        continue;
+      try {
+        const reply = await withTimeout(
+          (host?.callTool ?? defaultCallTool)('build_service_status', {
+            name: service,
+            requestedAt: request.requestedAt,
+          }),
+          host?.statusTimeoutMs ?? HOST_BUILD_STATUS_CALL_TIMEOUT_MS,
+          'host build status timeout',
+        );
+        const status = reply.isError ? null : parseJson(reply.stdout);
+        if (status?.state === 'queued' || status?.state === 'running')
+          return request;
+      } catch {
+        // An unverified receipt must not suppress a new build.
+      }
+    }
+  }
+  return undefined;
+}
+
 /**
  * Resume waiting for host builds that were queued before a board restart.
  * Finds deploy-stage tasks carrying `deploy_host_build`, groups them by
@@ -944,23 +1122,46 @@ export async function recoverPendingHostBuilds(
         'Resuming host build queued before restart',
       );
       const release = holdServiceBuild(request.service);
+      const key = request.commit
+        ? deployBuildKey(request.service, request.commit)
+        : undefined;
+      const shared: SharedDeployBuild | undefined = key
+        ? {
+            request,
+            participants: [],
+            promise: undefined as unknown as Promise<ServiceBuildResult>,
+          }
+        : undefined;
+      const build = (async (): Promise<ServiceBuildResult> => {
+        const result =
+          now() - request.queuedAt > HOST_BUILD_RUN_TIMEOUT_MS
+            ? {
+                isError: true,
+                stdout: HOST_BUILD_RUN_TIMEOUT_RESULT,
+                hostBuild: true,
+              }
+            : await pollHostBuild(
+                request,
+                deps.callTool,
+                deps.sleep,
+                deps.now,
+                deps.statusTimeoutMs,
+              );
+        if (request.commit) {
+          if (result.isError)
+            await markDeployBuildFailed(request.service, request.commit);
+          else await setDeployBuildCommit(request.service, request.commit);
+        }
+        return result;
+      })();
+      if (shared && key) {
+        shared.promise = build;
+        sharedDeployBuilds.set(key, shared);
+      }
       resumed.push(
         (async () => {
           try {
-            const result =
-              now() - request.queuedAt > HOST_BUILD_RUN_TIMEOUT_MS
-                ? {
-                    isError: true,
-                    stdout: HOST_BUILD_RUN_TIMEOUT_RESULT,
-                    hostBuild: true,
-                  }
-                : await pollHostBuild(
-                    request,
-                    deps.callTool,
-                    deps.sleep,
-                    deps.now,
-                    deps.statusTimeoutMs,
-                  );
+            const result = await build;
             await writeDeployOutcome({
               task: batch[0]!,
               group,
@@ -979,6 +1180,8 @@ export async function recoverPendingHostBuilds(
               'Resumed host build outcome failed',
             );
           } finally {
+            if (key && sharedDeployBuilds.get(key) === shared)
+              sharedDeployBuilds.delete(key);
             release();
           }
         })(),
@@ -1151,11 +1354,15 @@ async function writeDeployOutcome(ctx: DeployOutcomeContext): Promise<void> {
     if (result.isError) {
       const failedStage = getFailedStage(stages);
       const failedAt = new Date().toISOString();
-      const stageEntryEvent = await updateTask(deployTask.id, {
-        status: failedStage?.id ?? 'failed',
-        error: `Deploy failed: ${deployFailureExcerpt(result.stdout)}`,
-        completed_at: failedAt,
-      });
+      const stageEntryEvent = await updateTask(
+        deployTask.id,
+        {
+          status: failedStage?.id ?? 'failed',
+          error: `Deploy failed: ${deployFailureExcerpt(result.stdout)}`,
+          completed_at: failedAt,
+        },
+        { awaitObjectiveEvent: true },
+      );
       broadcast({
         type: 'task_completed',
         payload: {
@@ -1208,6 +1415,7 @@ async function recordDeployCompleted(
       project_id: deployTask.project_id,
     },
   });
+  void writeBackImportedIssue(deployTask.id);
   publishEvent(
     resolveBrainUrl(resolveBrainContainer(group)),
     {
@@ -1362,42 +1570,129 @@ async function runDeploy(
 
     // Clear the handoff marker immediately before calling the build/deploy
     // service so a self-deploy kill cannot cause a rebuild loop on next boot.
-    await clearPendingDeployDispatch(deployTasks);
-
-    const result = await trackServiceBuild(serviceName, () =>
-      opts?.buildService
-        ? opts.buildService(serviceName)
-        : buildManagedService(
-            serviceName,
+    const commit = await deployHead(task, group);
+    const key = deployBuildKey(
+      serviceName,
+      commit ?? `unknown:${randomUUID()}`,
+    );
+    const shared = commit ? sharedDeployBuilds.get(key) : undefined;
+    let result: ServiceBuildResult;
+    if (shared) {
+      deployNotice(
+        deployTasks,
+        `Build already in progress for ${commit!.slice(0, 7)}; sharing its result`,
+      );
+      shared.participants.push(deployTasks);
+      if (shared.request)
+        await setPendingHostBuild(deployTasks, shared.request);
+      await clearPendingDeployDispatch(deployTasks);
+      result = await shared.promise;
+    } else {
+      const entry: SharedDeployBuild = {
+        participants: [deployTasks],
+        promise: undefined as unknown as Promise<ServiceBuildResult>,
+      };
+      const build = async (): Promise<ServiceBuildResult> => {
+        const pending = commit
+          ? await findPendingBuild(serviceName, commit, group, opts?.hostBuild)
+          : undefined;
+        if (pending) {
+          entry.request = pending;
+          for (const participants of entry.participants) {
+            deployNotice(
+              participants,
+              `Build already in progress for ${commit!.slice(0, 7)}; sharing its result`,
+            );
+            await setPendingHostBuild(participants, pending);
+            await clearPendingDeployDispatch(participants);
+          }
+          const result = await pollHostBuild(
+            pending,
             opts?.hostBuild?.callTool,
-            async (request) => {
-              await setPendingHostBuild(deployTasks, request);
-              for (const deployTask of deployTasks) {
-                const notice = appendTaskMessage(deployTask.project_id, {
-                  task_id: deployTask.id,
-                  role: 'system',
-                  entry_type: 'system_notice',
-                  content: `**Deploy ${serviceName}:** host build queued; waiting for it to finish.`,
-                  agent_name: 'deploy',
-                  created_at: new Date().toISOString(),
-                });
-                if (notice) {
-                  broadcast({
-                    type: 'task_message',
-                    payload: {
-                      task_id: deployTask.id,
-                      project_id: deployTask.project_id,
-                      message: notice,
-                    },
-                  });
-                }
-              }
-            },
             opts?.hostBuild?.sleep,
             opts?.hostBuild?.now,
             opts?.hostBuild?.statusTimeoutMs,
-          ),
-    );
+          );
+          if (commit) {
+            if (result.isError)
+              await markDeployBuildFailed(serviceName, commit);
+            else await setDeployBuildCommit(serviceName, commit);
+          }
+          return result;
+        }
+        if (
+          commit &&
+          ![...sharedDeployBuilds.keys()].some(
+            (other) => other !== key && other.startsWith(`${serviceName}\0`),
+          ) &&
+          (await getDeployBuildCommit(serviceName)) === commit
+        ) {
+          deployNotice(
+            deployTasks,
+            `Already built at ${commit.slice(0, 7)}; no build needed`,
+          );
+          await clearPendingDeployDispatch(deployTasks);
+          return {
+            isError: false,
+            stdout: `Already built at ${commit.slice(0, 7)}; no build needed`,
+            hostBuild: true,
+          };
+        }
+        await clearPendingDeployDispatch(deployTasks);
+        const built = await trackServiceBuild(serviceName, () =>
+          opts?.buildService
+            ? opts.buildService(serviceName)
+            : buildManagedService(
+                serviceName,
+                opts?.hostBuild?.callTool,
+                async (request) => {
+                  entry.request = { ...request, ...(commit ? { commit } : {}) };
+                  for (const participants of entry.participants)
+                    await setPendingHostBuild(participants, entry.request);
+                  for (const deployTask of deployTasks) {
+                    const notice = appendTaskMessage(deployTask.project_id, {
+                      task_id: deployTask.id,
+                      role: 'system',
+                      entry_type: 'system_notice',
+                      content: `**Deploy ${serviceName}:** host build queued; waiting for it to finish.`,
+                      agent_name: 'deploy',
+                      created_at: new Date().toISOString(),
+                    });
+                    if (notice) {
+                      broadcast({
+                        type: 'task_message',
+                        payload: {
+                          task_id: deployTask.id,
+                          project_id: deployTask.project_id,
+                          message: notice,
+                        },
+                      });
+                    }
+                  }
+                },
+                opts?.hostBuild?.sleep,
+                opts?.hostBuild?.now,
+                opts?.hostBuild?.statusTimeoutMs,
+              ),
+        );
+        if (built.isError) {
+          if (commit) await markDeployBuildFailed(serviceName, commit);
+        } else if (commit) await setDeployBuildCommit(serviceName, commit);
+        else await clearDeployBuildCommit(serviceName);
+        return built;
+      };
+      entry.promise = Promise.resolve().then(build);
+      sharedDeployBuilds.set(key, entry);
+      try {
+        result = await entry.promise;
+      } catch (err) {
+        if (commit) await markDeployBuildFailed(serviceName, commit);
+        throw err;
+      } finally {
+        if (sharedDeployBuilds.get(key) === entry)
+          sharedDeployBuilds.delete(key);
+      }
+    }
 
     await writeDeployOutcome({
       task: deployTasks[0]!,
@@ -1446,11 +1741,15 @@ async function runDeploy(
 
       const failedStage = getFailedStage(stages);
       const errorAt = new Date().toISOString();
-      const stageEntryEvent = await updateTask(deployTask.id, {
-        status: failedStage?.id ?? 'failed',
-        error: `Deploy error: ${errStr.slice(0, 500)}`,
-        completed_at: errorAt,
-      });
+      const stageEntryEvent = await updateTask(
+        deployTask.id,
+        {
+          status: failedStage?.id ?? 'failed',
+          error: `Deploy error: ${errStr.slice(0, 500)}`,
+          completed_at: errorAt,
+        },
+        { awaitObjectiveEvent: true },
+      );
       broadcast({
         type: 'task_completed',
         payload: {

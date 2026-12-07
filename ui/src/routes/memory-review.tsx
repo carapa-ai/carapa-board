@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
+import type { TFunction } from 'i18next';
+import { Trans, useTranslation } from 'react-i18next';
 import {
   useInfiniteQuery,
   useMutation,
@@ -92,6 +94,7 @@ import { cn } from '@/lib/utils';
 import { useStore } from '@/store';
 import type { Project } from '@/types';
 import { confirmAction } from '@/components/confirm-dialog';
+import { uiLocale } from '@/lib/i18n';
 
 // Colour convention: text uses a light/dark pair; the remaining -500 borders
 // and /5-/15 tinted fills are translucent mid-tones that read on both themes.
@@ -105,6 +108,18 @@ const MEMORY_TYPES: HistoryMemoryType[] = [
   'event',
   'task',
 ];
+
+// Backend enum values (memory type, disposition, decision, ...) are shown
+// through `shared.<group>.<value>`; an unknown value is shown as received.
+function enumLabel(t: TFunction, group: string, value: string): string {
+  return t(`shared.${group}.${value}`, { defaultValue: value });
+}
+
+// Backend status values (batch, project, audit) are shown through
+// `page.status.<value>`; an unknown value is shown as received.
+function statusLabel(t: TFunction, value: string): string {
+  return t(`page.status.${value}`, { defaultValue: value });
+}
 
 type ReviewFilter = 'all' | 'pending' | 'approved' | 'eval' | 'rejected';
 type ReviewMode = 'history' | 'existing';
@@ -139,6 +154,7 @@ function MemoryAuditProposalCard({
   ) => void;
   onRecheck: () => void;
 }) {
+  const { t } = useTranslation('memory-review');
   const [editing, setEditing] = useState(false);
   const [content, setContent] = useState(
     item.proposed_content ?? item.memory?.content ?? '',
@@ -201,56 +217,65 @@ function MemoryAuditProposalCard({
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="flex flex-wrap gap-2">
             <Badge variant="outline" className="uppercase">
-              {item.disposition}
+              {item.disposition &&
+                enumLabel(t, 'disposition', item.disposition)}
             </Badge>
             <Badge variant="secondary">
-              {item.proposed_memory_type ??
-                item.memory?.memory_type ??
-                'project'}
+              {enumLabel(
+                t,
+                'memoryType',
+                item.proposed_memory_type ??
+                  item.memory?.memory_type ??
+                  'project',
+              )}
             </Badge>
             {item.retrieval_value && (
-              <Badge variant="outline">{item.retrieval_value}</Badge>
+              <Badge variant="outline">
+                {enumLabel(t, 'retrievalValue', item.retrieval_value)}
+              </Badge>
             )}
             <Badge
               variant="outline"
               className={statusColor(item.review_decision)}
             >
-              {item.review_decision === 'delete_both'
-                ? 'delete both'
-                : item.review_decision === 'delete_memory'
-                  ? 'delete memory'
-                  : item.review_decision}
+              {enumLabel(t, 'decision', item.review_decision)}
             </Badge>
             {item.stale && (
               <Badge className="bg-amber-500/15 text-amber-800 dark:text-amber-300">
-                Stale
+                {t('proposals.stale')}
               </Badge>
             )}
             {item.applied_at && (
               <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
-                Applied
+                {t('proposals.applied')}
               </Badge>
             )}
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2 text-xs text-muted-foreground">
             {importanceAfter !== undefined && importanceAfter !== null && (
               <Badge variant="outline">
-                importance{' '}
-                {importanceBefore !== undefined &&
-                importanceBefore !== importanceAfter
-                  ? `${importanceBefore.toFixed(2)} → `
-                  : ''}
-                {importanceAfter.toFixed(2)}
+                {t('shared.importance', {
+                  value: `${
+                    importanceBefore !== undefined &&
+                    importanceBefore !== importanceAfter
+                      ? `${importanceBefore.toFixed(2)} → `
+                      : ''
+                  }${importanceAfter.toFixed(2)}`,
+                })}
               </Badge>
             )}
-            <span>confidence {(item.confidence ?? 0).toFixed(2)}</span>
+            <span>
+              {t('shared.confidence', {
+                value: (item.confidence ?? 0).toFixed(2),
+              })}
+            </span>
           </div>
         </div>
         <p className="text-sm text-muted-foreground">{item.reason}</p>
         {item.memory && (
           <div className="rounded-md border border-border/60 p-3 text-sm">
             <div className="mb-1 text-[10px] uppercase text-muted-foreground">
-              Current memory
+              {t('shared.currentMemory')}
             </div>
             <p className="whitespace-pre-wrap">{item.memory.content}</p>
           </div>
@@ -258,7 +283,7 @@ function MemoryAuditProposalCard({
         {proposed && item.disposition !== 'erase' && (
           <div className="rounded-md border border-emerald-500/20 bg-emerald-500/5 p-3 text-sm">
             <div className="mb-1 text-[10px] uppercase text-emerald-700 dark:text-emerald-300">
-              Proposed canonical memory
+              {t('proposals.proposedCanonical')}
             </div>
             <p className="whitespace-pre-wrap">{proposed}</p>
           </div>
@@ -266,13 +291,13 @@ function MemoryAuditProposalCard({
         {item.disposition === 'merge' && (
           <div className="rounded-md border border-violet-500/20 bg-violet-500/5 p-3 text-sm">
             <div className="mb-1 text-[10px] uppercase text-violet-700 dark:text-violet-300">
-              Merge into target memory
+              {t('proposals.mergeTarget')}
             </div>
             {mergeTarget ? (
               <p className="whitespace-pre-wrap">{mergeTarget.content}</p>
             ) : (
               <p className="text-amber-800 dark:text-amber-300">
-                Target memory is unavailable
+                {t('proposals.targetUnavailable')}
               </p>
             )}
             <div className="mt-2 break-all text-[10px] text-muted-foreground">
@@ -282,18 +307,23 @@ function MemoryAuditProposalCard({
         )}
         {item.disposition === 'move' && (
           <div className="rounded-md border border-sky-500/20 bg-sky-500/5 px-3 py-2 text-sm text-sky-800 dark:text-sky-200">
-            Move unchanged memory to{' '}
-            <span className="font-medium">
-              {moveTargets.find(
-                (project) => project.id === item.target_project_id,
-              )?.name ?? item.target_project_id}
-            </span>
+            <Trans
+              t={t}
+              i18nKey="proposals.moveUnchanged"
+              values={{
+                name:
+                  moveTargets.find(
+                    (project) => project.id === item.target_project_id,
+                  )?.name ?? item.target_project_id,
+              }}
+              components={{ name: <span className="font-medium" /> }}
+            />
           </div>
         )}
         {evidence.length > 0 && (
           <details className="rounded-md border border-border/60 bg-muted/20">
             <summary className="cursor-pointer px-3 py-2 text-xs text-muted-foreground">
-              Verified code evidence ({evidence.length})
+              {t('proposals.verifiedEvidence', { count: evidence.length })}
             </summary>
             <div className="space-y-3 border-t border-border/60 p-3">
               {evidence.map((file) => (
@@ -328,7 +358,7 @@ function MemoryAuditProposalCard({
               >
                 {MEMORY_TYPES.map((type) => (
                   <SelectItem key={type} value={type}>
-                    {type}
+                    {enumLabel(t, 'memoryType', type)}
                   </SelectItem>
                 ))}
               </Select>
@@ -343,7 +373,7 @@ function MemoryAuditProposalCard({
               <Input
                 value={tags}
                 onChange={(event) => setTags(event.target.value)}
-                placeholder="tags"
+                placeholder={t('proposals.tagsPlaceholder')}
               />
             </div>
             {item.proposed_valid_from && (
@@ -351,7 +381,7 @@ function MemoryAuditProposalCard({
                 type="datetime-local"
                 value={validFrom}
                 onChange={(event) => setValidFrom(event.target.value)}
-                aria-label="Memory valid from"
+                aria-label={t('proposals.validFromLabel')}
               />
             )}
             <div className="flex justify-end gap-2">
@@ -360,7 +390,7 @@ function MemoryAuditProposalCard({
                 size="sm"
                 onClick={() => setEditing(false)}
               >
-                Cancel
+                {t('common:cancel')}
               </Button>
               <Button
                 size="sm"
@@ -372,7 +402,7 @@ function MemoryAuditProposalCard({
                     parsedImportance < 0 ||
                     parsedImportance > 1
                   ) {
-                    toast.error('Importance must be between 0 and 1');
+                    toast.error(t('proposals.importanceRange'));
                     return;
                   }
                   onDecision('approved', {
@@ -394,7 +424,7 @@ function MemoryAuditProposalCard({
                   setEditing(false);
                 }}
               >
-                Save and approve
+                {t('shared.saveAndApprove')}
               </Button>
             </div>
           </div>
@@ -402,7 +432,7 @@ function MemoryAuditProposalCard({
         {editing && item.disposition === 'move' && (
           <div className="space-y-3 rounded-md border p-3">
             <label className="block space-y-1 text-xs text-muted-foreground">
-              Related destination project
+              {t('proposals.destinationLabel')}
               <Select
                 value={targetProjectId}
                 onValueChange={(nextValue) => setTargetProjectId(nextValue)}
@@ -410,7 +440,8 @@ function MemoryAuditProposalCard({
               >
                 {moveTargets.map((project) => (
                   <SelectItem key={project.id} value={project.id}>
-                    {project.name} · {project.relationship}
+                    {project.name} ·{' '}
+                    {enumLabel(t, 'relationship', project.relationship)}
                   </SelectItem>
                 ))}
               </Select>
@@ -422,7 +453,7 @@ function MemoryAuditProposalCard({
                 disabled={busy}
                 onClick={() => setEditing(false)}
               >
-                Cancel
+                {t('common:cancel')}
               </Button>
               <Button
                 size="sm"
@@ -434,7 +465,7 @@ function MemoryAuditProposalCard({
                   setEditing(false);
                 }}
               >
-                Save destination and approve
+                {t('proposals.saveDestination')}
               </Button>
             </div>
           </div>
@@ -450,7 +481,7 @@ function MemoryAuditProposalCard({
                   onClick={onRecheck}
                 >
                   <RefreshCw className="mr-1 size-3.5" />
-                  Force recheck
+                  {t('proposals.forceRecheck')}
                 </Button>
               )}
             {item.review_decision !== 'pending' && (
@@ -461,7 +492,7 @@ function MemoryAuditProposalCard({
                 onClick={() => onDecision('pending')}
               >
                 <RotateCcw className="mr-1 size-3.5" />
-                Undo
+                {t('shared.undo')}
               </Button>
             )}
             {!item.stale && item.disposition !== 'erase' && (
@@ -472,7 +503,7 @@ function MemoryAuditProposalCard({
                 onClick={() => setEditing(true)}
               >
                 <Pencil className="mr-1 size-3.5" />
-                Edit
+                {t('common:edit')}
               </Button>
             )}
             {item.stale ? (
@@ -487,7 +518,7 @@ function MemoryAuditProposalCard({
                       onClick={() => onDecision('delete_memory')}
                     >
                       <Trash2 className="mr-1 size-3.5" />
-                      Delete current memory
+                      {t('proposals.deleteCurrent')}
                     </Button>
                   )}
                 <Button
@@ -496,7 +527,7 @@ function MemoryAuditProposalCard({
                   disabled={busy}
                   onClick={() => onDecision('dismissed')}
                 >
-                  Dismiss stale proposal
+                  {t('proposals.dismissStale')}
                 </Button>
               </>
             ) : (
@@ -508,10 +539,10 @@ function MemoryAuditProposalCard({
                   onClick={() => onDecision('rejected')}
                 >
                   {['create', 'enhance'].includes(item.disposition ?? '')
-                    ? 'Reject proposal'
+                    ? t('proposals.rejectProposal')
                     : item.disposition === 'move'
-                      ? 'Keep in current project'
-                      : 'Keep memory'}
+                      ? t('proposals.keepInProject')
+                      : t('shared.keepMemory')}
                 </Button>
                 {item.disposition === 'merge' && (
                   <Button
@@ -522,7 +553,7 @@ function MemoryAuditProposalCard({
                     onClick={() => onDecision('delete_both')}
                   >
                     <Trash2 className="mr-1 size-3.5" />
-                    Delete both
+                    {t('proposals.deleteBoth')}
                   </Button>
                 )}
                 {item.disposition === 'rewrite' && (
@@ -534,7 +565,7 @@ function MemoryAuditProposalCard({
                     onClick={() => onDecision('delete_memory')}
                   >
                     <Trash2 className="mr-1 size-3.5" />
-                    Delete memory
+                    {t('proposals.deleteMemory')}
                   </Button>
                 )}
                 <Button
@@ -543,7 +574,11 @@ function MemoryAuditProposalCard({
                   onClick={() => onDecision('approved')}
                 >
                   <Check className="mr-1 size-3.5" />
-                  Approve {item.disposition}
+                  {t('proposals.approveDisposition', {
+                    disposition: item.disposition
+                      ? enumLabel(t, 'disposition', item.disposition)
+                      : '',
+                  })}
                 </Button>
               </>
             )}
@@ -638,6 +673,7 @@ function EditOperationForm({
     targetProjectId?: string,
   ) => void;
 }) {
+  const { t } = useTranslation('memory-review');
   const operation = item.operation;
   const [content, setContent] = useState(operationContent(operation));
   const [memoryType, setMemoryType] = useState(
@@ -662,14 +698,14 @@ function EditOperationForm({
 
   const save = () => {
     if (!content.trim()) {
-      toast.error('Content is required');
+      toast.error(t('operations.form.contentRequired'));
       return;
     }
     if (!effectiveAt || Number.isNaN(new Date(effectiveAt).getTime())) {
       toast.error(
         operation.op === 'invalidate'
-          ? 'Effective at is required'
-          : 'Valid from is required',
+          ? t('operations.form.effectiveAtRequired')
+          : t('operations.form.validFromRequired'),
       );
       return;
     }
@@ -697,7 +733,7 @@ function EditOperationForm({
       parsedImportance < 0.7 ||
       parsedImportance > 1
     ) {
-      toast.error('Importance must be between 0.7 and 1');
+      toast.error(t('operations.form.importanceRange'));
       return;
     }
     onSave(
@@ -719,7 +755,9 @@ function EditOperationForm({
   return (
     <div className="mt-4 space-y-3 rounded-md border border-border bg-muted/20 p-3">
       <label className="block space-y-1 text-xs text-muted-foreground">
-        {operation.op === 'invalidate' ? 'Reason' : 'Memory content'}
+        {operation.op === 'invalidate'
+          ? t('operations.form.reason')
+          : t('shared.memoryContent')}
         <Textarea
           value={content}
           onChange={(event) => setContent(event.target.value)}
@@ -730,7 +768,7 @@ function EditOperationForm({
       {operation.op !== 'invalidate' && (
         <div className="grid gap-3 sm:grid-cols-3">
           <label className="space-y-1 text-xs text-muted-foreground">
-            Type
+            {t('operations.form.type')}
             <Select
               value={memoryType}
               onValueChange={(nextValue) => setMemoryType(nextValue)}
@@ -738,13 +776,13 @@ function EditOperationForm({
             >
               {MEMORY_TYPES.map((type) => (
                 <SelectItem key={type} value={type}>
-                  {type}
+                  {enumLabel(t, 'memoryType', type)}
                 </SelectItem>
               ))}
             </Select>
           </label>
           <label className="space-y-1 text-xs text-muted-foreground">
-            Importance
+            {t('shared.importanceLabel')}
             <Input
               type="number"
               min="0.7"
@@ -756,7 +794,7 @@ function EditOperationForm({
             />
           </label>
           <label className="space-y-1 text-xs text-muted-foreground">
-            Valid from
+            {t('operations.form.validFrom')}
             <Input
               type="datetime-local"
               value={effectiveAt}
@@ -768,27 +806,26 @@ function EditOperationForm({
       )}
       {operation.op === 'create' && (
         <div className="block space-y-1 text-xs text-muted-foreground">
-          <span>Destination project</span>
+          <span>{t('operations.form.destinationProject')}</span>
           <ProjectPicker
             projects={projects}
             value={targetProjectId}
             onValueChange={setTargetProjectId}
             disabled={!!operation.precedes_id}
             className="mt-1 w-full"
-            aria-label="Destination project"
+            aria-label={t('operations.form.destinationProject')}
             data-ui="memory-review-destination-project-picker"
           />
           {operation.precedes_id && (
             <span className="block text-[11px]">
-              This memory is linked to the current project timeline and cannot
-              be moved.
+              {t('operations.form.linkedToTimeline')}
             </span>
           )}
         </div>
       )}
       {operation.op === 'invalidate' && (
         <label className="block space-y-1 text-xs text-muted-foreground">
-          Effective at
+          {t('operations.form.effectiveAt')}
           <Input
             type="datetime-local"
             value={effectiveAt}
@@ -799,11 +836,11 @@ function EditOperationForm({
       )}
       {operation.op !== 'invalidate' && (
         <label className="block space-y-1 text-xs text-muted-foreground">
-          Tags
+          {t('operations.form.tags')}
           <Input
             value={tags}
             onChange={(event) => setTags(event.target.value)}
-            placeholder="architecture, preference"
+            placeholder={t('operations.form.tagsPlaceholder')}
             className="mt-1"
           />
         </label>
@@ -813,15 +850,15 @@ function EditOperationForm({
           checked={markForEval}
           onCheckedChange={(checked) => setMarkForEval(checked === true)}
         />
-        Mark the approved operation for a future memory eval
+        {t('operations.form.markForEval')}
       </label>
       <div className="flex justify-end gap-2">
         <Button variant="outline" size="sm" onClick={onCancel} disabled={busy}>
-          Cancel
+          {t('common:cancel')}
         </Button>
         <Button size="sm" onClick={save} disabled={busy}>
           {busy && <Loader2 className="mr-1 size-3.5 animate-spin" />}
-          Save and approve
+          {t('shared.saveAndApprove')}
         </Button>
       </div>
     </div>
@@ -858,6 +895,7 @@ function OperationCard({
     targetProjectId?: string,
   ) => void;
 }) {
+  const { t } = useTranslation('memory-review');
   const operation = item.operation;
   const content = operationContent(operation);
   const date = operationDate(operation);
@@ -883,16 +921,20 @@ function OperationCard({
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant="outline" className="uppercase">
-              {operation.op}
+              {enumLabel(t, 'operation', operation.op)}
             </Badge>
-            {type && <Badge variant="secondary">{type}</Badge>}
+            {type && (
+              <Badge variant="secondary">
+                {enumLabel(t, 'memoryType', type)}
+              </Badge>
+            )}
             <Badge variant="outline" className={statusColor(item.decision)}>
-              {item.decision}
+              {enumLabel(t, 'decision', item.decision)}
             </Badge>
             {item.mark_for_eval && (
               <Badge className="border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300">
                 <Beaker className="mr-1 size-3" />
-                Eval
+                {t('shared.eval')}
               </Badge>
             )}
             {item.target_project_id &&
@@ -903,9 +945,13 @@ function OperationCard({
               )}
           </div>
           <div className="text-right text-xs text-muted-foreground">
-            {date && <div>{new Date(date).toLocaleString()}</div>}
+            {date && <div>{new Date(date).toLocaleString(uiLocale())}</div>}
             {(operation.op === 'create' || operation.op === 'supersede') && (
-              <div>importance {operation.importance.toFixed(2)}</div>
+              <div>
+                {t('shared.importance', {
+                  value: operation.importance.toFixed(2),
+                })}
+              </div>
             )}
           </div>
         </div>
@@ -916,13 +962,15 @@ function OperationCard({
             data-memory-id={targetId}
             className="mt-3 rounded-md border border-border/60 bg-muted/20 p-3"
           >
-            <div className="text-xs text-muted-foreground">Current memory</div>
+            <div className="text-xs text-muted-foreground">
+              {t('shared.currentMemory')}
+            </div>
             <code className="mt-1 block break-all font-mono text-[11px] text-muted-foreground">
               {targetId}
             </code>
             {targetMemory === null && (
               <p className="mt-2 text-xs text-muted-foreground">
-                Target memory not found or no longer current.
+                {t('operations.targetNotFound')}
               </p>
             )}
             {targetMemory && (
@@ -931,8 +979,16 @@ function OperationCard({
                   {targetMemory.content}
                 </p>
                 <div className="mt-1 text-[11px] text-muted-foreground">
-                  {targetMemory.memory_type} · valid from{' '}
-                  {new Date(targetMemory.valid_from).toLocaleString()}
+                  {t('shared.validFromMeta', {
+                    prefix: enumLabel(
+                      t,
+                      'memoryType',
+                      targetMemory.memory_type,
+                    ),
+                    date: new Date(targetMemory.valid_from).toLocaleString(
+                      uiLocale(),
+                    ),
+                  })}
                 </div>
               </>
             )}
@@ -952,15 +1008,17 @@ function OperationCard({
 
         <details className="mt-3 rounded-md border border-border/60 bg-muted/20">
           <summary className="cursor-pointer px-3 py-2 text-xs text-muted-foreground">
-            Evidence ({item.evidence.length}) and candidate rationale
+            {t('operations.evidenceSummary', { count: item.evidence.length })}
           </summary>
           <div className="space-y-3 border-t border-border/60 p-3">
             {item.candidates.map((candidate) => (
               <div key={candidate.id}>
                 <div className="text-xs font-medium">{candidate.claim}</div>
                 <div className="mt-0.5 text-[11px] text-muted-foreground">
-                  confidence {candidate.confidence.toFixed(2)} ·{' '}
-                  {candidate.change_kind}
+                  {t('shared.confidence', {
+                    value: candidate.confidence.toFixed(2),
+                  })}{' '}
+                  · {candidate.change_kind}
                 </div>
               </div>
             ))}
@@ -973,9 +1031,9 @@ function OperationCard({
                   {evidence.excerpt}
                 </p>
                 <footer className="mt-1 break-all text-[10px] text-muted-foreground">
-                  {evidence.source_kind} · {evidence.conversation_id}#
-                  {evidence.message_id} ·{' '}
-                  {new Date(evidence.created_at).toLocaleString()}
+                  {enumLabel(t, 'sourceKind', evidence.source_kind)} ·{' '}
+                  {evidence.conversation_id}#{evidence.message_id} ·{' '}
+                  {new Date(evidence.created_at).toLocaleString(uiLocale())}
                 </footer>
               </blockquote>
             ))}
@@ -1005,7 +1063,7 @@ function OperationCard({
                 onClick={() => onDecision('pending')}
               >
                 <RotateCcw className="mr-1 size-3.5" />
-                Undo
+                {t('shared.undo')}
               </Button>
             )}
             {item.decision === 'pending' && (
@@ -1014,14 +1072,14 @@ function OperationCard({
                 size="sm"
                 disabled={!enabled || busy || verifying}
                 onClick={onVerify}
-                title="Open a fresh project chat with a code-verification prompt"
+                title={t('operations.verifyTitle')}
               >
                 {verifying ? (
                   <Loader2 className="mr-1 size-3.5 animate-spin" />
                 ) : (
                   <Search className="mr-1 size-3.5" />
                 )}
-                Verify in project chat
+                {t('operations.verify')}
               </Button>
             )}
             {operation.op !== 'forget' && (
@@ -1032,7 +1090,7 @@ function OperationCard({
                 onClick={onEdit}
               >
                 <Pencil className="mr-1 size-3.5" />
-                Edit
+                {t('common:edit')}
               </Button>
             )}
             <Button
@@ -1051,7 +1109,9 @@ function OperationCard({
               ) : (
                 <X className="mr-1 size-3.5" />
               )}
-              {operation.op === 'forget' ? 'Keep memory' : 'Reject'}
+              {operation.op === 'forget'
+                ? t('shared.keepMemory')
+                : t('operations.reject')}
             </Button>
             {operation.op !== 'forget' && (
               <Button
@@ -1061,7 +1121,7 @@ function OperationCard({
                 onClick={() => onDecision('approved', true)}
               >
                 <Beaker className="mr-1 size-3.5" />
-                Approve + eval
+                {t('operations.approveEval')}
               </Button>
             )}
             <Button
@@ -1070,7 +1130,9 @@ function OperationCard({
               onClick={() => onDecision('approved', false)}
             >
               <Check className="mr-1 size-3.5" />
-              {operation.op === 'forget' ? 'Approve erase' : 'Approve'}
+              {operation.op === 'forget'
+                ? t('operations.approveErase')
+                : t('operations.approve')}
             </Button>
           </div>
         )}
@@ -1178,6 +1240,7 @@ function ExistingMemoryEditForm({
     tags: string;
   }) => void;
 }) {
+  const { t } = useTranslation('memory-review');
   const [content, setContent] = useState(memory.content);
   const [memoryType, setMemoryType] = useState(memory.memory_type);
   const [importance, setImportance] = useState(String(memory.importance));
@@ -1186,7 +1249,7 @@ function ExistingMemoryEditForm({
   return (
     <div className="mt-4 space-y-3 rounded-md border border-border bg-muted/20 p-3">
       <label className="block space-y-1 text-xs text-muted-foreground">
-        Memory content
+        {t('shared.memoryContent')}
         <Textarea
           value={content}
           onChange={(event) => setContent(event.target.value)}
@@ -1196,7 +1259,7 @@ function ExistingMemoryEditForm({
       </label>
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="block space-y-1 text-xs text-muted-foreground">
-          Memory type
+          {t('existing.form.memoryType')}
           <Select
             value={memoryType}
             onValueChange={(nextValue) =>
@@ -1206,13 +1269,13 @@ function ExistingMemoryEditForm({
           >
             {MEMORY_TYPES.map((type) => (
               <SelectItem key={type} value={type}>
-                {type}
+                {enumLabel(t, 'memoryType', type)}
               </SelectItem>
             ))}
           </Select>
         </label>
         <label className="block space-y-1 text-xs text-muted-foreground">
-          Importance
+          {t('shared.importanceLabel')}
           <Input
             type="number"
             min="0"
@@ -1225,7 +1288,7 @@ function ExistingMemoryEditForm({
         </label>
       </div>
       <label className="block space-y-1 text-xs text-muted-foreground">
-        Tags (comma separated)
+        {t('existing.form.tags')}
         <Input
           value={tags}
           onChange={(event) => setTags(event.target.value)}
@@ -1234,7 +1297,7 @@ function ExistingMemoryEditForm({
       </label>
       <div className="flex justify-end gap-2">
         <Button variant="ghost" size="sm" onClick={onCancel} disabled={busy}>
-          Cancel
+          {t('common:cancel')}
         </Button>
         <Button
           size="sm"
@@ -1255,7 +1318,7 @@ function ExistingMemoryEditForm({
           }
         >
           {busy && <Loader2 className="mr-1 size-3.5 animate-spin" />}
-          Save
+          {t('common:save')}
         </Button>
       </div>
     </div>
@@ -1287,6 +1350,7 @@ function ExistingMemoryCard({
   onMove: (targetProjectId: string) => void;
   onToggleEval: () => void;
 }) {
+  const { t } = useTranslation('memory-review');
   const [moving, setMoving] = useState(false);
   const [deleteConfirming, setDeleteConfirming] = useState(false);
   const [targetProjectId, setTargetProjectId] = useState(
@@ -1302,18 +1366,24 @@ function ExistingMemoryCard({
       <CardContent className="p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="secondary">{memory.memory_type}</Badge>
+            <Badge variant="secondary">
+              {enumLabel(t, 'memoryType', memory.memory_type)}
+            </Badge>
             {memory.marked_for_eval && (
               <Badge className="border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300">
                 <Beaker className="mr-1 size-3" />
-                Eval
+                {t('shared.eval')}
               </Badge>
             )}
-            <Badge variant="outline">{memory.source}</Badge>
+            <Badge variant="outline">
+              {enumLabel(t, 'memorySource', memory.source)}
+            </Badge>
           </div>
           <div className="text-right text-xs text-muted-foreground">
-            <div>importance {memory.importance.toFixed(2)}</div>
-            <div>{new Date(memory.updated_at).toLocaleString()}</div>
+            <div>
+              {t('shared.importance', { value: memory.importance.toFixed(2) })}
+            </div>
+            <div>{new Date(memory.updated_at).toLocaleString(uiLocale())}</div>
           </div>
         </div>
         <p className="mt-3 whitespace-pre-wrap text-sm leading-6">
@@ -1329,8 +1399,12 @@ function ExistingMemoryCard({
           </div>
         )}
         <div className="mt-3 break-all text-[10px] text-muted-foreground">
-          {memory.id} · valid from{' '}
-          {new Date(memory.valid_from ?? memory.created_at).toLocaleString()}
+          {t('shared.validFromMeta', {
+            prefix: memory.id,
+            date: new Date(
+              memory.valid_from ?? memory.created_at,
+            ).toLocaleString(uiLocale()),
+          })}
         </div>
 
         {editing ? (
@@ -1349,7 +1423,7 @@ function ExistingMemoryCard({
                 className="flex flex-wrap items-center justify-end gap-2 rounded-md border border-border bg-muted/20 p-2"
               >
                 <span className="mr-auto text-xs text-muted-foreground">
-                  Move to project
+                  {t('existing.moveToProject')}
                 </span>
                 <ProjectPicker
                   projects={projects}
@@ -1358,7 +1432,7 @@ function ExistingMemoryCard({
                   excludedProjectIds={new Set([projectId])}
                   size="sm"
                   className="min-w-56 max-sm:w-full"
-                  aria-label="Move memory to project"
+                  aria-label={t('existing.moveAriaLabel')}
                   data-ui="existing-memory-move-project-picker"
                 />
                 <Button
@@ -1367,7 +1441,7 @@ function ExistingMemoryCard({
                   onClick={() => onMove(targetProjectId)}
                 >
                   {busy && <Loader2 className="mr-1 size-3.5 animate-spin" />}
-                  Move
+                  {t('existing.move')}
                 </Button>
                 <Button
                   variant="ghost"
@@ -1375,7 +1449,7 @@ function ExistingMemoryCard({
                   disabled={busy}
                   onClick={() => setMoving(false)}
                 >
-                  Cancel
+                  {t('common:cancel')}
                 </Button>
               </div>
             )}
@@ -1385,7 +1459,7 @@ function ExistingMemoryCard({
                 className="flex flex-wrap items-center justify-end gap-2 rounded-md border border-red-500/30 bg-red-500/5 p-2"
               >
                 <span className="mr-auto text-xs text-red-700 dark:text-red-300">
-                  Permanently delete this memory and its graph data?
+                  {t('existing.confirmDeletePrompt')}
                 </span>
                 <Button
                   variant="destructive"
@@ -1394,7 +1468,7 @@ function ExistingMemoryCard({
                   onClick={onDelete}
                 >
                   {busy && <Loader2 className="mr-1 size-3.5 animate-spin" />}
-                  Confirm delete
+                  {t('existing.confirmDelete')}
                 </Button>
                 <Button
                   variant="ghost"
@@ -1402,7 +1476,7 @@ function ExistingMemoryCard({
                   disabled={busy}
                   onClick={() => setDeleteConfirming(false)}
                 >
-                  Cancel
+                  {t('common:cancel')}
                 </Button>
               </div>
             )}
@@ -1414,7 +1488,9 @@ function ExistingMemoryCard({
                 onClick={onToggleEval}
               >
                 <Beaker className="mr-1 size-3.5" />
-                {memory.marked_for_eval ? 'Unmark eval' : 'Mark for eval'}
+                {memory.marked_for_eval
+                  ? t('existing.unmarkEval')
+                  : t('existing.markEval')}
               </Button>
               <Button
                 variant="outline"
@@ -1423,7 +1499,7 @@ function ExistingMemoryCard({
                 onClick={onEdit}
               >
                 <Pencil className="mr-1 size-3.5" />
-                Edit
+                {t('common:edit')}
               </Button>
               <Button
                 variant="outline"
@@ -1435,7 +1511,7 @@ function ExistingMemoryCard({
                 }}
               >
                 <MoveRight className="mr-1 size-3.5" />
-                Move
+                {t('existing.move')}
               </Button>
               <Button
                 variant="outline"
@@ -1448,7 +1524,7 @@ function ExistingMemoryCard({
                 }}
               >
                 <Trash2 className="mr-1 size-3.5" />
-                Delete
+                {t('common:delete')}
               </Button>
             </div>
           </div>
@@ -1476,6 +1552,7 @@ export function MemoryReviewPage({
 }: {
   search?: MemoryReviewSearch;
 }) {
+  const { t } = useTranslation('memory-review');
   const isAdmin = useAuth((state) => state.user?.role === 'admin');
   const { data: projects = [] } = useProjects();
   const queryClient = useQueryClient();
@@ -1576,7 +1653,7 @@ export function MemoryReviewPage({
     ? (runtimeCatalogQuery.data?.models.find(
         (model) => model.id === configuredReflector.modelId,
       )?.label ?? configuredReflector.modelId)
-    : 'Not configured';
+    : t('page.generate.notConfigured');
 
   function openGenerateDialog() {
     const now = new Date();
@@ -1746,16 +1823,19 @@ export function MemoryReviewPage({
       Object.fromEntries(
         (batchQuery.data?.projects ?? [])
           .filter((item) => item.counts.pending > 0)
-          .map((item) => [item.project_id, `${item.counts.pending} pending`]),
+          .map((item) => [
+            item.project_id,
+            t('page.badge.pending', { count: item.counts.pending }),
+          ]),
       ),
-    [batchQuery.data?.projects],
+    [batchQuery.data?.projects, t],
   );
   const selectedProjectName =
     projects.find((candidate) => candidate.id === projectId)?.name ?? projectId;
 
   const generateMutation = useMutation({
     mutationFn: () => {
-      if (!generateRuntime) throw new Error('Select a reflector model');
+      if (!generateRuntime) throw new Error(t('page.generate.selectReflector'));
       const submittedAt = new Date();
       const since = generateSinceEdited
         ? isoDateTime(generateSince)
@@ -1777,7 +1857,7 @@ export function MemoryReviewPage({
       void queryClient.invalidateQueries({
         queryKey: queryKeys.historyReview.batches,
       });
-      toast.success('History proposal generation started');
+      toast.success(t('page.generate.started'));
     },
     onError: (error: Error) => toast.error(error.message),
   });
@@ -1863,7 +1943,7 @@ export function MemoryReviewPage({
         queryKeys.historyReview.batch(batchId),
         (detail) => replaceProject(detail, updated),
       );
-      toast.success('Review reset');
+      toast.success(t('page.toast.reviewReset'));
     },
     onError: (error: Error) => toast.error(error.message),
   });
@@ -1883,18 +1963,18 @@ export function MemoryReviewPage({
       );
       if (failed.length > 0) {
         toast.error(
-          `Some proposals could not be recovered: ${failed
-            .map(
-              (project) =>
-                `${project.project_id}: ${project.errors.join('; ')}`,
-            )
-            .join(' · ')}`,
+          t('page.toast.partialFailed', {
+            details: failed
+              .map(
+                (project) =>
+                  `${project.project_id}: ${project.errors.join('; ')}`,
+              )
+              .join(' · '),
+          }),
         );
         return;
       }
-      toast.success(
-        'Partial results recovered; valid proposals are ready for review',
-      );
+      toast.success(t('page.toast.partialRecovered'));
     },
     onError: (error: Error) => toast.error(error.message),
   });
@@ -1910,7 +1990,17 @@ export function MemoryReviewPage({
         queryKey: queryKeys.historyReview.batches,
       });
       toast.success(
-        `Applied ${Object.values(result.applied.applied).reduce((a, b) => a + b, 0)} memory operations${result.applied.baselineRebased ? ' after safely rebasing them onto the current memory timeline' : ''}`,
+        t(
+          result.applied.baselineRebased
+            ? 'page.toast.appliedRebased'
+            : 'page.toast.applied',
+          {
+            count: Object.values(result.applied.applied).reduce(
+              (a, b) => a + b,
+              0,
+            ),
+          },
+        ),
       );
     },
     onError: (error: Error) => toast.error(error.message),
@@ -1929,7 +2019,7 @@ export function MemoryReviewPage({
       setExistingEditingId((current) =>
         current === input.memory.id ? null : current,
       );
-      toast.success('Memory updated');
+      toast.success(t('page.toast.memoryUpdated'));
     },
     onError: (error: Error) => toast.error(error.message),
   });
@@ -1943,7 +2033,7 @@ export function MemoryReviewPage({
       void queryClient.invalidateQueries({
         queryKey: queryKeys.memories.existing(input.projectId, '', 'all'),
       });
-      toast.success('Memory permanently deleted');
+      toast.success(t('page.toast.memoryDeleted'));
     },
     onError: (error: Error) => toast.error(error.message),
   });
@@ -1966,7 +2056,9 @@ export function MemoryReviewPage({
       queryClient.invalidateQueries({
         queryKey: queryKeys.memories.existing(input.targetProjectId, '', 'all'),
       });
-      toast.success(`Memory moved to ${input.targetProjectId}`);
+      toast.success(
+        t('page.toast.memoryMoved', { project: input.targetProjectId }),
+      );
     },
     onError: (error: Error) => toast.error(error.message),
   });
@@ -1995,11 +2087,11 @@ export function MemoryReviewPage({
       toast.success(
         created
           ? audit.mode === 'index'
-            ? 'Project knowledge indexing started'
+            ? t('page.toast.indexStarted')
             : audit.mode === 'reorganize'
-              ? 'Memory reorganization started'
-              : 'Memory audit started'
-          : 'Opened the active memory-maintenance job',
+              ? t('page.toast.reorganizeStarted')
+              : t('page.toast.auditStarted')
+          : t('page.toast.jobOpened'),
       );
     },
     onError: (error: Error) => toast.error(error.message),
@@ -2010,7 +2102,7 @@ export function MemoryReviewPage({
       void queryClient.invalidateQueries({
         queryKey: queryKeys.memoryAudits.all(existingProjectId),
       });
-      toast.success('Memory audit resumed');
+      toast.success(t('page.toast.auditResumed'));
     },
     onError: (error: Error) => toast.error(error.message),
   });
@@ -2047,7 +2139,7 @@ export function MemoryReviewPage({
       void queryClient.invalidateQueries({
         queryKey: queryKeys.memoryAudits.report(existingProjectId),
       });
-      toast.success('Skipped memory permanently deleted');
+      toast.success(t('page.toast.skippedDeleted'));
     },
     onError: (error: Error) => toast.error(error.message),
   });
@@ -2058,7 +2150,7 @@ export function MemoryReviewPage({
       void queryClient.invalidateQueries({
         queryKey: queryKeys.memoryAudits.all(existingProjectId),
       });
-      toast.success('Memory queued for a fresh check');
+      toast.success(t('page.toast.recheckQueued'));
     },
     onError: (error: Error) => toast.error(error.message),
   });
@@ -2081,8 +2173,8 @@ export function MemoryReviewPage({
       void existingMemoriesQuery.refetch();
       toast.success(
         updated.status === 'applied'
-          ? 'Memory audit fully applied'
-          : 'Reviewed decisions applied; the remaining audit is unchanged',
+          ? t('page.toast.auditApplied')
+          : t('page.toast.auditAppliedPartial'),
       );
     },
     onError: (error: Error) => toast.error(error.message),
@@ -2107,8 +2199,8 @@ export function MemoryReviewPage({
       void existingMemoriesQuery.refetch();
       toast.success(
         updated.status === 'applied'
-          ? 'All current proposals approved and applied'
-          : 'Current non-stale proposals approved and applied',
+          ? t('page.toast.approveAllApplied')
+          : t('page.toast.approveAllAppliedPartial'),
       );
     },
     onError: (error: Error) => toast.error(error.message),
@@ -2137,17 +2229,17 @@ export function MemoryReviewPage({
       });
       store.setDraftDeepLinksByKey(`${targetProjectId}:${conversation.id}`, [
         {
-          label: 'Approve',
+          label: t('operations.approve'),
           href: `/memory-review?${linkSearch.toString()}&action=approve`,
           variant: 'default',
         },
         {
-          label: 'Delete',
+          label: t('common:delete'),
           href: `/memory-review?${linkSearch.toString()}&action=delete`,
           variant: 'destructive',
         },
         {
-          label: 'Edit',
+          label: t('common:edit'),
           href: `/memory-review?${linkSearch.toString()}&action=edit`,
           variant: 'outline',
         },
@@ -2166,12 +2258,10 @@ export function MemoryReviewPage({
         to: '/chat/$projectId',
         params: { projectId: targetProjectId },
       });
-      toast.success('Verification request drafted in a fresh project chat');
+      toast.success(t('page.toast.verifyDrafted'));
     } catch (error) {
       toast.error(
-        error instanceof Error
-          ? error.message
-          : 'Could not open a project verification chat',
+        error instanceof Error ? error.message : t('page.toast.verifyFailed'),
       );
     } finally {
       setVerificationItemId(null);
@@ -2299,9 +2389,9 @@ export function MemoryReviewPage({
   if (!isAdmin) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
-        <PageHeader title="Memory Review" />
+        <PageHeader title={t('page.title')} />
         <div className="flex flex-1 items-center justify-center text-muted-foreground">
-          Administrator access is required.
+          {t('page.adminRequired')}
         </div>
       </div>
     );
@@ -2309,34 +2399,30 @@ export function MemoryReviewPage({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <PageHeader
-        title="Memory Review"
-        subtitle="Review historical proposals or maintain existing project memories."
-      />
+      <PageHeader title={t('page.title')} subtitle={t('page.subtitle')} />
       <Dialog open={generateOpen} onOpenChange={setGenerateOpen}>
         <DialogContent data-ui="history-proposal-generation-dialog">
           <DialogHeader>
-            <DialogTitle>Generate history proposals</DialogTitle>
+            <DialogTitle>{t('page.generate.title')}</DialogTitle>
             <DialogDescription>
-              Preview conversation evidence as staged memory changes. Nothing is
-              written to live memory until you review and apply it.
+              {t('page.generate.description')}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
             <div className="space-y-1.5 text-sm">
-              <span className="font-medium">Project</span>
+              <span className="font-medium">{t('page.generate.project')}</span>
               <ProjectPicker
                 projects={projects}
                 value={generateProjectId}
                 onValueChange={setGenerateProjectId}
                 className="w-full"
-                aria-label="History proposal project"
+                aria-label={t('page.generate.projectAria')}
                 data-ui="history-proposal-project-picker"
               />
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="space-y-1.5 text-sm">
-                <span className="font-medium">From</span>
+                <span className="font-medium">{t('page.generate.from')}</span>
                 <Input
                   data-ui="history-proposal-since"
                   type="datetime-local"
@@ -2348,7 +2434,7 @@ export function MemoryReviewPage({
                 />
               </label>
               <label className="space-y-1.5 text-sm">
-                <span className="font-medium">Until</span>
+                <span className="font-medium">{t('page.generate.until')}</span>
                 <Input
                   data-ui="history-proposal-until"
                   type="datetime-local"
@@ -2365,10 +2451,13 @@ export function MemoryReviewPage({
               data-ui="history-proposal-runtime-picker"
             >
               <div>
-                <div className="text-sm font-medium">Reflector model</div>
+                <div className="text-sm font-medium">
+                  {t('page.generate.reflectorModel')}
+                </div>
                 <p className="text-xs text-muted-foreground">
-                  Configured default: {configuredReflectorLabel}. Select any
-                  configured direct runtime to override it for this preview.
+                  {t('page.generate.reflectorHint', {
+                    label: configuredReflectorLabel,
+                  })}
                 </p>
               </div>
               <RuntimePicker
@@ -2377,7 +2466,7 @@ export function MemoryReviewPage({
                 onChange={setGenerateRuntime}
                 allowClear={false}
                 presets={directRuntimeCatalog?.presets}
-                reasoningEmptyLabel="Default reasoning"
+                reasoningEmptyLabel={t('page.generate.reasoningEmpty')}
               />
             </div>
           </div>
@@ -2387,7 +2476,7 @@ export function MemoryReviewPage({
               onClick={() => setGenerateOpen(false)}
               disabled={generateMutation.isPending}
             >
-              Cancel
+              {t('common:cancel')}
             </Button>
             <Button
               data-ui="history-proposal-submit"
@@ -2405,7 +2494,7 @@ export function MemoryReviewPage({
               ) : (
                 <WandSparkles className="mr-1 size-4" />
               )}
-              Generate proposals
+              {t('page.generate.submit')}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -2415,12 +2504,16 @@ export function MemoryReviewPage({
           <BrainCircuit className="hidden size-5 text-primary sm:block" />
           <Select
             compact
-            aria-label="Review mode"
+            aria-label={t('page.toolbar.modeAria')}
             value={mode}
             onValueChange={(nextValue) => setMode(nextValue as ReviewMode)}
           >
-            <SelectItem value="history">History proposals</SelectItem>
-            <SelectItem value="existing">Existing memories</SelectItem>
+            <SelectItem value="history">
+              {t('page.toolbar.modeHistory')}
+            </SelectItem>
+            <SelectItem value="existing">
+              {t('page.toolbar.modeExisting')}
+            </SelectItem>
           </Select>
           {mode === 'history' ? (
             <>
@@ -2433,11 +2526,11 @@ export function MemoryReviewPage({
                 }
               >
                 <WandSparkles className="mr-1 size-3.5" />
-                Generate proposals
+                {t('page.generate.submit')}
               </Button>
               <Select
                 compact
-                aria-label="Proposal batch"
+                aria-label={t('page.toolbar.batchAria')}
                 data-ui="memory-review-batch-selector"
                 value={batchId}
                 onValueChange={(nextValue) => {
@@ -2449,15 +2542,15 @@ export function MemoryReviewPage({
                 {!batchId && (
                   <SelectItem value="" disabled>
                     {batchesQuery.isLoading
-                      ? 'Loading history reviews…'
+                      ? t('page.toolbar.batchLoading')
                       : batchesQuery.isError && !batchesQuery.data
-                        ? 'Could not load history reviews'
-                        : 'No history-review batches found'}
+                        ? t('page.toolbar.batchError')
+                        : t('page.toolbar.batchNone')}
                   </SelectItem>
                 )}
                 {(batchesQuery.data?.batches ?? []).map((batch) => (
                   <SelectItem key={batch.id} value={batch.id}>
-                    {batchLabel(batch.id)} · {batch.status}
+                    {batchLabel(batch.id)} · {statusLabel(t, batch.status)}
                   </SelectItem>
                 ))}
               </Select>
@@ -2467,28 +2560,32 @@ export function MemoryReviewPage({
                     variant="outline"
                     className={statusColor(batchQuery.data.batch.status)}
                   >
-                    {batchQuery.data.batch.status}
+                    {statusLabel(t, batchQuery.data.batch.status)}
                   </Badge>
                   <span className="text-xs text-muted-foreground">
-                    {batchQuery.data.batch.ready}/
-                    {batchQuery.data.batch.projects} ready ·{' '}
-                    {batchQuery.data.batch.applied} applied
+                    {t('page.toolbar.readyApplied', {
+                      ready: batchQuery.data.batch.ready,
+                      projects: batchQuery.data.batch.projects,
+                      count: batchQuery.data.batch.applied,
+                    })}
                   </span>
                   <span
                     data-ui="history-proposal-batch-metadata"
                     className="basis-full text-xs text-muted-foreground sm:basis-auto"
                   >
                     {batchQuery.data.batch.reflectorModel ??
-                      'Configured reflector'}{' '}
+                      t('page.toolbar.reflectorDefault')}{' '}
                     ·{' '}
                     {batchQuery.data.batch.since
-                      ? new Date(batchQuery.data.batch.since).toLocaleString()
-                      : 'All history'}{' '}
+                      ? new Date(batchQuery.data.batch.since).toLocaleString(
+                          uiLocale(),
+                        )
+                      : t('page.toolbar.allHistory')}{' '}
                     →{' '}
                     {new Date(
                       batchQuery.data.batch.until ??
                         batchQuery.data.batch.cutoff_at,
-                    ).toLocaleString()}
+                    ).toLocaleString(uiLocale())}
                   </span>
                   {batchQuery.data.batch.status === 'error' && (
                     <Button
@@ -2498,10 +2595,12 @@ export function MemoryReviewPage({
                       disabled={acceptPartialMutation.isPending}
                       onClick={async () => {
                         const confirmed = await confirmAction(
-                          'Keep every successfully collected proposal, ignore the remaining failures, and mark unfinished candidates as skipped?',
+                          t('page.toolbar.acceptPartialMessage'),
                           {
-                            title: 'Accept partial results?',
-                            confirmLabel: 'Accept partial',
+                            title: t('page.toolbar.acceptPartialTitle'),
+                            confirmLabel: t(
+                              'page.toolbar.acceptPartialConfirm',
+                            ),
                           },
                         );
                         if (confirmed) acceptPartialMutation.mutate();
@@ -2510,7 +2609,7 @@ export function MemoryReviewPage({
                       {acceptPartialMutation.isPending && (
                         <Loader2 className="mr-1 size-3.5 animate-spin" />
                       )}
-                      Ignore errors & continue
+                      {t('page.toolbar.ignoreErrors')}
                     </Button>
                   )}
                 </>
@@ -2528,7 +2627,7 @@ export function MemoryReviewPage({
                   setExistingEditingId(null);
                 }}
                 className="min-w-0 flex-1 sm:min-w-64 sm:flex-none"
-                aria-label="Existing memories project"
+                aria-label={t('page.toolbar.existingProjectAria')}
                 data-ui="existing-memory-project-picker"
               />
               <span
@@ -2536,8 +2635,8 @@ export function MemoryReviewPage({
                 data-ui="existing-memory-count"
               >
                 {existingMemoriesQuery.isError && !existingMemoriesQuery.data
-                  ? 'Could not load memories'
-                  : `${existingMemoryTotal} active memories in database`}
+                  ? t('page.toolbar.countError')
+                  : t('page.toolbar.count', { count: existingMemoryTotal })}
               </span>
               <Button
                 size="sm"
@@ -2558,7 +2657,7 @@ export function MemoryReviewPage({
                 ) : (
                   <BrainCircuit className="mr-1 size-3.5" />
                 )}
-                Audit memories
+                {t('page.toolbar.audit')}
               </Button>
               <Button
                 size="sm"
@@ -2580,15 +2679,15 @@ export function MemoryReviewPage({
                 ) : (
                   <Sparkles className="mr-1 size-3.5" />
                 )}
-                Index project knowledge
+                {t('page.toolbar.index')}
               </Button>
               <Button
                 size="sm"
                 variant="outline"
                 title={
                   hasRelatedMemoryProject
-                    ? 'Propose moves only between this project and related parent, child, or configured memory-source projects'
-                    : 'Configure a parent, child, or memory source first'
+                    ? t('page.toolbar.reorganizeTitle')
+                    : t('page.toolbar.reorganizeDisabledTitle')
                 }
                 disabled={
                   !existingProjectId ||
@@ -2608,7 +2707,7 @@ export function MemoryReviewPage({
                 ) : (
                   <MoveRight className="mr-1 size-3.5" />
                 )}
-                Reorganize memories
+                {t('page.toolbar.reorganize')}
               </Button>
             </>
           )}
@@ -2640,7 +2739,7 @@ export function MemoryReviewPage({
                   'animate-spin',
               )}
             />
-            Refresh
+            {t('page.toolbar.refresh')}
           </Button>
         </div>
 
@@ -2652,8 +2751,9 @@ export function MemoryReviewPage({
           >
             <AlertCircle className="size-4 shrink-0" />
             <span className="min-w-0 flex-1">
-              Could not refresh history reviews:{' '}
-              {historyLoad.staleError.message}
+              {t('page.toolbar.staleError', {
+                message: historyLoad.staleError.message,
+              })}
             </span>
             <Button
               variant="outline"
@@ -2664,7 +2764,7 @@ export function MemoryReviewPage({
               {historyLoad.isRetrying && (
                 <Loader2 className="animate-spin" aria-hidden />
               )}
-              Retry
+              {t('common:retry')}
             </Button>
           </div>
         )}
@@ -2676,38 +2776,48 @@ export function MemoryReviewPage({
                   <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2 px-4 py-3 text-sm [&::-webkit-details-marker]:hidden">
                     <ChevronRight className="size-4 text-muted-foreground transition-transform group-open:rotate-90" />
                     <span className="font-medium">
-                      Memory maintenance report
+                      {t('page.report.title')}
                     </span>
                     <span className="text-xs text-muted-foreground">
-                      {memoryAuditReportQuery.data.total_audits} jobs
+                      {t('page.report.jobs', {
+                        count: memoryAuditReportQuery.data.total_audits,
+                      })}
                     </span>
                     <span className="text-xs text-muted-foreground">
-                      Last applied:{' '}
-                      {memoryAuditReportQuery.data.last_applied_at
-                        ? new Date(
-                            memoryAuditReportQuery.data.last_applied_at,
-                          ).toLocaleString()
-                        : 'never'}
+                      {t('page.report.lastApplied', {
+                        when: memoryAuditReportQuery.data.last_applied_at
+                          ? new Date(
+                              memoryAuditReportQuery.data.last_applied_at,
+                            ).toLocaleString(uiLocale())
+                          : t('page.report.never'),
+                      })}
                     </span>
                     <span className="ml-auto flex flex-wrap gap-2">
                       <Badge variant="outline">
-                        {memoryAuditReportQuery.data.totals.erased} erased
+                        {t('page.badge.erased', {
+                          count: memoryAuditReportQuery.data.totals.erased,
+                        })}
                       </Badge>
                       <Badge variant="outline">
-                        {memoryAuditReportQuery.data.totals.merged} merged
+                        {t('page.badge.merged', {
+                          count: memoryAuditReportQuery.data.totals.merged,
+                        })}
                       </Badge>
                       <Badge variant="outline">
-                        {memoryAuditReportQuery.data.totals.created} created
+                        {t('page.badge.created', {
+                          count: memoryAuditReportQuery.data.totals.created,
+                        })}
                       </Badge>
                       <Badge variant="outline">
-                        {memoryAuditReportQuery.data.totals.moved} moved
+                        {t('page.badge.moved', {
+                          count: memoryAuditReportQuery.data.totals.moved,
+                        })}
                       </Badge>
                     </span>
                   </summary>
                   <div className="space-y-3 border-t border-border/60 p-4">
                     <p className="text-xs text-muted-foreground">
-                      Counts include only human-approved operations that were
-                      successfully applied by automated memory maintenance.
+                      {t('page.report.note')}
                     </p>
                     <div className="space-y-2">
                       {memoryAuditReportQuery.data.audits
@@ -2724,22 +2834,44 @@ export function MemoryReviewPage({
                             key={audit.id}
                             className="flex flex-wrap items-center gap-2 rounded-md border border-border/60 px-3 py-2 text-xs"
                           >
-                            <Badge variant="secondary">{audit.mode}</Badge>
+                            <Badge variant="secondary">
+                              {t(`page.audit.mode.${audit.mode}`, {
+                                defaultValue: audit.mode,
+                              })}
+                            </Badge>
                             <span className="text-muted-foreground">
-                              {new Date(audit.created_at).toLocaleString()}
+                              {new Date(audit.created_at).toLocaleString(
+                                uiLocale(),
+                              )}
                             </span>
                             <span className="ml-auto flex flex-wrap gap-2">
                               {audit.counts.erased > 0 && (
-                                <span>{audit.counts.erased} erased</span>
+                                <span>
+                                  {t('page.badge.erased', {
+                                    count: audit.counts.erased,
+                                  })}
+                                </span>
                               )}
                               {audit.counts.merged > 0 && (
-                                <span>{audit.counts.merged} merged</span>
+                                <span>
+                                  {t('page.badge.merged', {
+                                    count: audit.counts.merged,
+                                  })}
+                                </span>
                               )}
                               {audit.counts.created > 0 && (
-                                <span>{audit.counts.created} created</span>
+                                <span>
+                                  {t('page.badge.created', {
+                                    count: audit.counts.created,
+                                  })}
+                                </span>
                               )}
                               {audit.counts.moved > 0 && (
-                                <span>{audit.counts.moved} moved</span>
+                                <span>
+                                  {t('page.badge.moved', {
+                                    count: audit.counts.moved,
+                                  })}
+                                </span>
                               )}
                             </span>
                           </div>
@@ -2753,7 +2885,7 @@ export function MemoryReviewPage({
                           0,
                       ) && (
                         <div className="rounded-md border border-dashed p-4 text-center text-sm text-muted-foreground">
-                          No memory-maintenance changes have been applied yet.
+                          {t('page.report.empty')}
                         </div>
                       )}
                     </div>
@@ -2767,11 +2899,9 @@ export function MemoryReviewPage({
                       <div>
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-medium">
-                            {memoryAuditQuery.data.mode === 'index'
-                              ? 'Project knowledge indexing'
-                              : memoryAuditQuery.data.mode === 'reorganize'
-                                ? 'Memory reorganization'
-                                : 'Automated memory audit'}
+                            {t(
+                              `page.audit.title.${memoryAuditQuery.data.mode === 'index' || memoryAuditQuery.data.mode === 'reorganize' ? memoryAuditQuery.data.mode : 'cleanup'}`,
+                            )}
                           </span>
                           <Badge
                             variant="outline"
@@ -2779,28 +2909,32 @@ export function MemoryReviewPage({
                               memoryAuditQuery.data.status,
                             )}
                           >
-                            {memoryAuditQuery.data.status}
+                            {statusLabel(t, memoryAuditQuery.data.status)}
                           </Badge>
                           <span className="text-xs text-muted-foreground">
                             {memoryAuditQuery.data.runtime_id}
                           </span>
                         </div>
                         <div className="mt-1 text-xs text-muted-foreground">
-                          {memoryAuditQuery.data.processed_items}/
-                          {memoryAuditQuery.data.total_items} checked ·{' '}
-                          {memoryAuditQuery.data.proposal_items} proposals
+                          {t('page.audit.progress', {
+                            processed: memoryAuditQuery.data.processed_items,
+                            total: memoryAuditQuery.data.total_items,
+                            count: memoryAuditQuery.data.proposal_items,
+                          })}
                         </div>
                         {memoryAuditQuery.data.index_summary && (
                           <div className="mt-1 text-xs text-muted-foreground">
-                            {memoryAuditQuery.data.index_summary.discovered}{' '}
-                            discovered ·{' '}
-                            {memoryAuditQuery.data.index_summary.created +
-                              memoryAuditQuery.data.index_summary.enhanced}{' '}
-                            proposed ·{' '}
-                            {memoryAuditQuery.data.index_summary.covered}{' '}
-                            covered ·{' '}
-                            {memoryAuditQuery.data.index_summary.skipped}{' '}
-                            skipped
+                            {t('page.audit.indexSummary', {
+                              discovered:
+                                memoryAuditQuery.data.index_summary.discovered,
+                              proposed:
+                                memoryAuditQuery.data.index_summary.created +
+                                memoryAuditQuery.data.index_summary.enhanced,
+                              covered:
+                                memoryAuditQuery.data.index_summary.covered,
+                              skipped:
+                                memoryAuditQuery.data.index_summary.skipped,
+                            })}
                           </div>
                         )}
                       </div>
@@ -2817,7 +2951,7 @@ export function MemoryReviewPage({
                             {resumeAuditMutation.isPending && (
                               <Loader2 className="mr-1 size-3.5 animate-spin" />
                             )}
-                            Resume
+                            {t('page.audit.resume')}
                           </Button>
                         )}
                         {memoryAuditQuery.data.counts.applicable > 0 && (
@@ -2829,21 +2963,64 @@ export function MemoryReviewPage({
                             }
                             title={
                               !memoryAuditQuery.data.apply_enabled
-                                ? `Resolve the ${memoryAuditProposalGroups.stale.length} stale proposal(s) in Needs attention first (dismiss or delete them)`
+                                ? t('page.audit.applyBlockedTitle', {
+                                    count:
+                                      memoryAuditProposalGroups.stale.length,
+                                  })
                                 : undefined
                             }
                             onClick={async () => {
                               if (
                                 await confirmAction(
                                   memoryAuditQuery.data.mode === 'index'
-                                    ? `Apply ${memoryAuditQuery.data.counts.applicable} reviewed indexing proposals now?`
+                                    ? t('page.audit.applyIndexConfirm', {
+                                        count:
+                                          memoryAuditQuery.data.counts
+                                            .applicable,
+                                      })
                                     : memoryAuditQuery.data.mode ===
                                         'reorganize'
-                                      ? `Move ${memoryAuditQuery.data.counts.approved} approved memories to their related projects and keep ${memoryAuditQuery.data.counts.rejected} rejected proposals in this project?`
-                                      : `Apply ${memoryAuditQuery.data.counts.applicable} reviewed decisions now? Approved erasures are permanent${memoryAuditQuery.data.counts.delete_memory ? `; ${memoryAuditQuery.data.counts.delete_memory} rewrite decision(s) will erase their memory` : ''}${memoryAuditQuery.data.counts.delete_both ? `; ${memoryAuditQuery.data.counts.delete_both} merge decision(s) will erase both involved memories` : ''}. Unfinished audit items will continue later.`,
+                                      ? t('page.audit.applyReorganizeConfirm', {
+                                          count:
+                                            memoryAuditQuery.data.counts
+                                              .approved,
+                                          rejected:
+                                            memoryAuditQuery.data.counts
+                                              .rejected,
+                                        })
+                                      : t('page.audit.applyCleanupConfirm', {
+                                          count:
+                                            memoryAuditQuery.data.counts
+                                              .applicable,
+                                          extras: `${
+                                            memoryAuditQuery.data.counts
+                                              .delete_memory
+                                              ? t(
+                                                  'page.audit.applyDeleteMemoryExtra',
+                                                  {
+                                                    count:
+                                                      memoryAuditQuery.data
+                                                        .counts.delete_memory,
+                                                  },
+                                                )
+                                              : ''
+                                          }${
+                                            memoryAuditQuery.data.counts
+                                              .delete_both
+                                              ? t(
+                                                  'page.audit.applyDeleteBothExtra',
+                                                  {
+                                                    count:
+                                                      memoryAuditQuery.data
+                                                        .counts.delete_both,
+                                                  },
+                                                )
+                                              : ''
+                                          }`,
+                                        }),
                                   {
-                                    title: 'Apply reviewed decisions?',
-                                    confirmLabel: 'Apply',
+                                    title: t('page.audit.applyTitle'),
+                                    confirmLabel: t('page.apply'),
                                     destructive:
                                       memoryAuditQuery.data.mode === 'cleanup',
                                   },
@@ -2856,8 +3033,9 @@ export function MemoryReviewPage({
                             {applyAuditMutation.isPending && (
                               <Loader2 className="mr-1 size-3.5 animate-spin" />
                             )}
-                            Apply reviewed (
-                            {memoryAuditQuery.data.counts.applicable})
+                            {t('page.audit.applyReviewed', {
+                              count: memoryAuditQuery.data.counts.applicable,
+                            })}
                           </Button>
                         )}
                         {pendingApplicableAuditCount > 0 && (
@@ -2869,10 +3047,14 @@ export function MemoryReviewPage({
                             onClick={async () => {
                               if (
                                 await confirmAction(
-                                  `Approve ${pendingApplicableAuditCount} pending non-stale proposal(s) and apply all reviewed decisions now? This bypasses individual review. Approved cleanup proposals may rewrite, merge, or permanently erase memories.`,
+                                  t('page.audit.approveAllConfirm', {
+                                    count: pendingApplicableAuditCount,
+                                  }),
                                   {
-                                    title: 'Approve and apply all?',
-                                    confirmLabel: 'Approve and apply',
+                                    title: t('page.audit.approveAllTitle'),
+                                    confirmLabel: t(
+                                      'page.audit.approveAllConfirmLabel',
+                                    ),
                                     destructive: true,
                                   },
                                 )
@@ -2884,8 +3066,9 @@ export function MemoryReviewPage({
                             {approveAndApplyAuditMutation.isPending && (
                               <Loader2 className="mr-1 size-3.5 animate-spin" />
                             )}
-                            Approve pending & apply all (
-                            {pendingApplicableAuditCount})
+                            {t('page.audit.approveAll', {
+                              count: pendingApplicableAuditCount,
+                            })}
                           </Button>
                         )}
                       </div>
@@ -2909,55 +3092,70 @@ export function MemoryReviewPage({
                     )}
                     {memoryAuditQuery.data.counts.pending > 0 && (
                       <p className="text-xs text-muted-foreground">
-                        {memoryAuditQuery.data.counts.pending} proposal(s) can
-                        remain pending while reviewed decisions are applied.
+                        {t('page.audit.pendingNote', {
+                          count: memoryAuditQuery.data.counts.pending,
+                        })}
                       </p>
                     )}
                     <div className="flex flex-wrap gap-2 text-xs">
                       <Badge variant="outline">
-                        {memoryAuditQuery.data.counts.pending} pending
+                        {t('page.badge.pending', {
+                          count: memoryAuditQuery.data.counts.pending,
+                        })}
                       </Badge>
                       <Badge variant="outline">
-                        {memoryAuditQuery.data.counts.approved} approved
+                        {t('page.badge.approved', {
+                          count: memoryAuditQuery.data.counts.approved,
+                        })}
                       </Badge>
                       <Badge variant="outline">
-                        {memoryAuditQuery.data.counts.rejected}{' '}
-                        {memoryAuditQuery.data.mode === 'index'
-                          ? 'rejected'
-                          : memoryAuditQuery.data.mode === 'reorganize'
-                            ? 'staying'
-                            : 'kept'}
+                        {t(
+                          memoryAuditQuery.data.mode === 'index'
+                            ? 'page.badge.rejected'
+                            : memoryAuditQuery.data.mode === 'reorganize'
+                              ? 'page.badge.staying'
+                              : 'page.badge.kept',
+                          { count: memoryAuditQuery.data.counts.rejected },
+                        )}
                       </Badge>
                       <Badge variant="outline">
-                        {memoryAuditQuery.data.counts.applied} applied
+                        {t('page.badge.applied', {
+                          count: memoryAuditQuery.data.counts.applied,
+                        })}
                       </Badge>
                       {memoryAuditQuery.data.counts.delete_both > 0 && (
                         <Badge className="border-red-500/30 bg-red-500/10 text-red-800 dark:text-red-200">
-                          {memoryAuditQuery.data.counts.delete_both} delete both
+                          {t('page.badge.deleteBoth', {
+                            count: memoryAuditQuery.data.counts.delete_both,
+                          })}
                         </Badge>
                       )}
                       {memoryAuditQuery.data.counts.delete_memory > 0 && (
                         <Badge className="border-red-500/30 bg-red-500/10 text-red-800 dark:text-red-200">
-                          {memoryAuditQuery.data.counts.delete_memory} delete
-                          memory
+                          {t('page.badge.deleteMemory', {
+                            count: memoryAuditQuery.data.counts.delete_memory,
+                          })}
                         </Badge>
                       )}
                       {memoryAuditQuery.data.counts.dismissed > 0 && (
                         <Badge variant="outline">
-                          {memoryAuditQuery.data.counts.dismissed} dismissed
+                          {t('page.badge.dismissed', {
+                            count: memoryAuditQuery.data.counts.dismissed,
+                          })}
                         </Badge>
                       )}
                       {memoryAuditQuery.data.counts.skipped > 0 && (
                         <Badge className="border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-200">
-                          {memoryAuditQuery.data.counts.skipped} skipped
+                          {t('page.badge.skipped', {
+                            count: memoryAuditQuery.data.counts.skipped,
+                          })}
                         </Badge>
                       )}
                     </div>
                     {memoryAuditQuery.data.counts.skipped > 0 && (
                       <details className="rounded-md border border-amber-500/20 bg-amber-500/5">
                         <summary className="cursor-pointer px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
-                          Show memories skipped because their evidence could not
-                          be verified
+                          {t('page.audit.skippedSummary')}
                         </summary>
                         <div className="space-y-2 border-t border-amber-500/20 p-3">
                           {memoryAuditQuery.data.items
@@ -2991,11 +3189,14 @@ export function MemoryReviewPage({
                                   }
                                   onClick={async () => {
                                     const confirmed = await confirmAction(
-                                      'This cannot be undone.',
+                                      t('page.audit.skippedDeleteMessage'),
                                       {
-                                        title:
-                                          'Permanently delete this skipped memory?',
-                                        confirmLabel: 'Delete memory',
+                                        title: t(
+                                          'page.audit.skippedDeleteTitle',
+                                        ),
+                                        confirmLabel: t(
+                                          'proposals.deleteMemory',
+                                        ),
                                         destructive: true,
                                       },
                                     );
@@ -3005,7 +3206,7 @@ export function MemoryReviewPage({
                                   }}
                                 >
                                   <Trash2 className="mr-1 size-3.5" />
-                                  Delete memory
+                                  {t('proposals.deleteMemory')}
                                 </Button>
                               </div>
                             ))}
@@ -3018,7 +3219,7 @@ export function MemoryReviewPage({
                           <div className="flex items-center justify-between gap-3 rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-sm text-amber-800 dark:text-amber-200">
                             <span className="flex items-center gap-2 font-medium">
                               <AlertCircle className="size-4" />
-                              Needs attention
+                              {t('page.audit.needsAttention')}
                             </span>
                             <Badge className="border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-200">
                               {memoryAuditProposalGroups.stale.length}
@@ -3059,7 +3260,7 @@ export function MemoryReviewPage({
                         }
                       />
                       <MemoryAuditProposalAccordion
-                        label="Reviewed proposals"
+                        label={t('page.audit.reviewedProposals')}
                         items={memoryAuditProposalGroups.reviewed}
                         allItems={memoryAuditQuery.data.items}
                         moveTargets={memoryAuditQuery.data.related_projects}
@@ -3076,7 +3277,7 @@ export function MemoryReviewPage({
                         }
                       />
                       <MemoryAuditProposalAccordion
-                        label="Applied changes"
+                        label={t('page.audit.appliedChanges')}
                         items={memoryAuditProposalGroups.applied}
                         allItems={memoryAuditQuery.data.items}
                         moveTargets={memoryAuditQuery.data.related_projects}
@@ -3099,11 +3300,25 @@ export function MemoryReviewPage({
                           <div className="rounded-md border border-dashed p-5 text-center text-sm text-muted-foreground">
                             {memoryAuditQuery.data.mode === 'index'
                               ? memoryAuditQuery.data.index_summary
-                                ? `${memoryAuditQuery.data.index_summary.discovered} candidate(s) discovered; ${memoryAuditQuery.data.index_summary.covered} already covered and ${memoryAuditQuery.data.index_summary.skipped} skipped.${memoryAuditQuery.data.index_summary.summary ? ` ${memoryAuditQuery.data.index_summary.summary}` : ''}`
-                                : 'No missing or incomplete high-value project knowledge was found.'
+                                ? t('page.audit.emptyIndexSummary', {
+                                    count:
+                                      memoryAuditQuery.data.index_summary
+                                        .discovered,
+                                    covered:
+                                      memoryAuditQuery.data.index_summary
+                                        .covered,
+                                    skipped:
+                                      memoryAuditQuery.data.index_summary
+                                        .skipped,
+                                    summary: memoryAuditQuery.data.index_summary
+                                      .summary
+                                      ? ` ${memoryAuditQuery.data.index_summary.summary}`
+                                      : '',
+                                  })
+                                : t('page.audit.emptyIndex')
                               : memoryAuditQuery.data.mode === 'reorganize'
-                                ? 'All memories already belong in this project.'
-                                : 'No cleanup changes were proposed. Unchanged certificates will skip redundant future checks.'}
+                                ? t('page.audit.emptyReorganize')
+                                : t('page.audit.emptyCleanup')}
                           </div>
                         )}
                     </div>
@@ -3112,46 +3327,54 @@ export function MemoryReviewPage({
               )}
               <div className="flex flex-wrap items-end gap-2">
                 <label className="min-w-64 flex-1 space-y-1 text-xs text-muted-foreground">
-                  Search loaded memories
+                  {t('page.existing.searchLabel')}
                   <SearchInput
                     value={existingSearch}
                     onChange={(event) => setExistingSearch(event.target.value)}
-                    placeholder="Content, tag, or memory ID"
+                    placeholder={t('page.existing.searchPlaceholder')}
                     wrapperClassName="mt-1"
                     className="text-foreground"
                   />
                 </label>
                 <Select
-                  aria-label="Filter existing memories by type"
+                  aria-label={t('page.existing.typeAria')}
                   value={existingTypeFilter}
                   onValueChange={(nextValue) =>
                     setExistingTypeFilter(nextValue)
                   }
                 >
-                  <SelectItem value="all">All memory types</SelectItem>
+                  <SelectItem value="all">
+                    {t('page.existing.allTypes')}
+                  </SelectItem>
                   {MEMORY_TYPES.map((type) => (
                     <SelectItem key={type} value={type}>
-                      {type}
+                      {enumLabel(t, 'memoryType', type)}
                     </SelectItem>
                   ))}
                 </Select>
                 <Select
-                  aria-label="Filter existing memories by evaluation state"
+                  aria-label={t('page.existing.evalAria')}
                   value={existingEvalFilter}
                   onValueChange={(nextValue) =>
                     setExistingEvalFilter(nextValue as ExistingEvalFilter)
                   }
                 >
-                  <SelectItem value="all">All eval states</SelectItem>
-                  <SelectItem value="marked">Marked for eval</SelectItem>
-                  <SelectItem value="unmarked">Not marked for eval</SelectItem>
+                  <SelectItem value="all">
+                    {t('page.existing.allEval')}
+                  </SelectItem>
+                  <SelectItem value="marked">
+                    {t('page.existing.marked')}
+                  </SelectItem>
+                  <SelectItem value="unmarked">
+                    {t('page.existing.unmarked')}
+                  </SelectItem>
                 </Select>
               </div>
 
               {existingMemoriesQuery.isLoading ? (
                 <div className="flex justify-center gap-2 py-16 text-muted-foreground">
                   <Loader2 className="size-5 animate-spin" />
-                  Loading existing memories…
+                  {t('page.existing.loading')}
                 </div>
               ) : existingMemoriesQuery.isError &&
                 !existingMemoriesQuery.data ? (
@@ -3167,7 +3390,7 @@ export function MemoryReviewPage({
                       onClick={() => void existingMemoriesQuery.refetch()}
                       disabled={existingMemoriesQuery.isFetching}
                     >
-                      Retry
+                      {t('common:retry')}
                     </Button>
                   </CardContent>
                 </Card>
@@ -3175,21 +3398,23 @@ export function MemoryReviewPage({
                 <>
                   <div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
                     <Badge variant="outline">
-                      {visibleExistingMemories.length} shown
+                      {t('page.existing.shown', {
+                        count: visibleExistingMemories.length,
+                      })}
                     </Badge>
                     <Badge variant="outline">
-                      {
-                        existingMemories.filter(
+                      {t('page.existing.markedCount', {
+                        count: existingMemories.filter(
                           (memory) => memory.marked_for_eval,
-                        ).length
-                      }{' '}
-                      marked for eval
+                        ).length,
+                      })}
                     </Badge>
                     {existingMemories.length < existingMemoryTotal && (
                       <span>
-                        Loaded {existingMemories.length} of{' '}
-                        {existingMemoryTotal}. The audit covers all{' '}
-                        {existingMemoryTotal}.
+                        {t('page.existing.loaded', {
+                          loaded: existingMemories.length,
+                          count: existingMemoryTotal,
+                        })}
                       </span>
                     )}
                   </div>
@@ -3241,7 +3466,7 @@ export function MemoryReviewPage({
                     ))}
                     {visibleExistingMemories.length === 0 && (
                       <div className="rounded-md border border-dashed p-8 text-center text-sm text-muted-foreground">
-                        No existing memories match the current filters.
+                        {t('page.existing.noMatch')}
                       </div>
                     )}
                     {existingMemoriesQuery.isError && (
@@ -3254,12 +3479,14 @@ export function MemoryReviewPage({
                           <p role="alert" className="text-destructive">
                             {existingMemoriesQuery.error?.message ||
                               (existingMemoriesQuery.isFetchNextPageError
-                                ? 'Failed to load more memories'
-                                : 'Failed to refresh memories')}
+                                ? t('page.existing.loadMoreFailed')
+                                : t('page.existing.refreshFailed'))}
                           </p>
                           <p className="text-xs text-muted-foreground">
-                            Showing {existingMemories.length} of{' '}
-                            {existingMemoryTotal} memories
+                            {t('page.existing.showing', {
+                              loaded: existingMemories.length,
+                              count: existingMemoryTotal,
+                            })}
                           </p>
                         </div>
                         <Button
@@ -3273,8 +3500,8 @@ export function MemoryReviewPage({
                           disabled={existingMemoriesQuery.isFetching}
                         >
                           {existingMemoriesQuery.isFetchNextPageError
-                            ? 'Retry loading more'
-                            : 'Retry'}
+                            ? t('page.existing.retryMore')
+                            : t('common:retry')}
                         </Button>
                       </div>
                     )}
@@ -3288,7 +3515,7 @@ export function MemoryReviewPage({
                           {existingMemoriesQuery.isFetchingNextPage && (
                             <>
                               <Loader2 className="mr-1 size-3.5 animate-spin" />
-                              Loading 100 more…
+                              {t('page.existing.loadingMore')}
                             </>
                           )}
                         </div>
@@ -3301,18 +3528,18 @@ export function MemoryReviewPage({
         ) : historyLoad.phase === 'loading' ? (
           <div className="flex flex-1 items-center justify-center gap-2 text-muted-foreground">
             <Loader2 className="size-5 animate-spin" />
-            Loading history reviews…
+            {t('page.history.loading')}
           </div>
         ) : historyLoad.phase === 'error' ? (
           <QueryErrorState
-            title="Could not load history reviews"
+            title={t('page.history.loadErrorTitle')}
             error={historyLoad.error}
             onRetry={historyLoad.retry}
             isRetrying={historyLoad.isRetrying}
           />
         ) : historyLoad.phase === 'empty' ? (
           <div className="flex flex-1 items-center justify-center text-muted-foreground">
-            No history-reflection batches found.
+            {t('page.history.empty')}
           </div>
         ) : (
           <div className="grid min-h-0 flex-1 md:grid-cols-[280px_minmax(0,1fr)]">
@@ -3340,14 +3567,18 @@ export function MemoryReviewPage({
                   </div>
                   <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
                     <span>
-                      {item.progress.conversations_processed}/
-                      {item.progress.conversations_total} conversations loaded
+                      {t('page.history.sidebarConversations', {
+                        processed: item.progress.conversations_processed,
+                        count: item.progress.conversations_total,
+                      })}
                     </span>
                     <span className="flex shrink-0 items-center gap-1.5">
-                      <span>{item.project_status}</span>
+                      <span>{statusLabel(t, item.project_status)}</span>
                       {item.counts.pending > 0 && (
                         <Badge className="border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300">
-                          {item.counts.pending} pending
+                          {t('page.badge.pending', {
+                            count: item.counts.pending,
+                          })}
                         </Badge>
                       )}
                     </span>
@@ -3357,8 +3588,10 @@ export function MemoryReviewPage({
                       only when an operation has been approved or rejected. */}
                   {item.counts.approved + item.counts.rejected > 0 && (
                     <div className="mt-1 text-[11px] text-muted-foreground">
-                      {item.counts.approved} approved · {item.counts.rejected}{' '}
-                      rejected
+                      {t('page.history.sidebarReviewed', {
+                        approved: item.counts.approved,
+                        rejected: item.counts.rejected,
+                      })}
                     </div>
                   )}
                 </button>
@@ -3378,7 +3611,7 @@ export function MemoryReviewPage({
                       allowedProjectIds={reviewProjectIds}
                       badges={pendingAuditBadges}
                       className="w-full"
-                      aria-label="Review project"
+                      aria-label={t('page.history.reviewProjectAria')}
                       data-ui="memory-review-mobile-project-picker"
                     />
                   </div>
@@ -3392,15 +3625,19 @@ export function MemoryReviewPage({
                           variant="outline"
                           className={statusColor(project.project_status)}
                         >
-                          {project.project_status}
+                          {statusLabel(t, project.project_status)}
                         </Badge>
                       </div>
                       <p className="mt-1 text-sm text-muted-foreground">
-                        {project.progress.memory_files_processed}/
-                        {project.progress.memory_files_total} native memory
-                        files · {project.progress.conversations_processed}/
-                        {project.progress.conversations_total} conversations
-                        loaded
+                        {t('page.project.progress', {
+                          filesProcessed:
+                            project.progress.memory_files_processed,
+                          filesTotal: project.progress.memory_files_total,
+                          conversationsProcessed:
+                            project.progress.conversations_processed,
+                          conversationsTotal:
+                            project.progress.conversations_total,
+                        })}
                       </p>
                       {project.progress.reflection && (
                         <p
@@ -3411,17 +3648,20 @@ export function MemoryReviewPage({
                         >
                           {project.project_status === 'pending' &&
                           project.progress.reflection.activeChunk !== null
-                            ? `Reflecting chunk ${project.progress.reflection.activeChunk}/${project.progress.reflection.totalChunks} · `
+                            ? `${t('page.project.reflectingChunk', {
+                                active: project.progress.reflection.activeChunk,
+                                total: project.progress.reflection.totalChunks,
+                              })} · `
                             : ''}
-                          {project.progress.reflection.completedChunks}/
-                          {project.progress.reflection.totalChunks} chunks
-                          completed
-                          {' · '}
-                          {project.progress.reflection.failedChunks} failed
-                          {' · '}Updated{' '}
-                          {new Date(
-                            project.progress.reflection.updatedAt,
-                          ).toLocaleTimeString()}
+                          {t('page.project.reflection', {
+                            completed:
+                              project.progress.reflection.completedChunks,
+                            count: project.progress.reflection.totalChunks,
+                            failed: project.progress.reflection.failedChunks,
+                            time: new Date(
+                              project.progress.reflection.updatedAt,
+                            ).toLocaleTimeString(uiLocale()),
+                          })}
                         </p>
                       )}
                     </div>
@@ -3432,7 +3672,7 @@ export function MemoryReviewPage({
                           onClick={() => resetMutation.mutate()}
                           disabled={resetMutation.isPending}
                         >
-                          Reset stale review
+                          {t('page.project.resetStale')}
                         </Button>
                       )}
                       <Button
@@ -3441,10 +3681,13 @@ export function MemoryReviewPage({
                         }
                         onClick={async () => {
                           const confirmed = await confirmAction(
-                            `Apply ${project.counts.approved} approved operations for ${project.project_id}? This writes long-term memory.`,
+                            t('page.project.applyConfirm', {
+                              count: project.counts.approved,
+                              project: project.project_id,
+                            }),
                             {
-                              title: 'Apply approved operations?',
-                              confirmLabel: 'Apply',
+                              title: t('page.project.applyTitle'),
+                              confirmLabel: t('page.apply'),
                             },
                           );
                           if (confirmed) applyMutation.mutate();
@@ -3453,7 +3696,7 @@ export function MemoryReviewPage({
                         {applyMutation.isPending && (
                           <Loader2 className="mr-1 size-4 animate-spin" />
                         )}
-                        Apply approved
+                        {t('page.project.applyApproved')}
                       </Button>
                     </div>
                   </div>
@@ -3461,15 +3704,14 @@ export function MemoryReviewPage({
                   {project.batch_status === 'previewing' && (
                     <div className="flex gap-2 rounded-md border border-blue-500/30 bg-blue-500/10 p-3 text-sm text-blue-800 dark:text-blue-200">
                       <Clock3 className="mt-0.5 size-4 shrink-0" />
-                      The batch is still processing. Completed proposals can be
-                      reviewed now; applying is enabled after the writer exits.
+                      {t('page.project.processing')}
                     </div>
                   )}
                   {project.errors.length > 0 && (
                     <div className="rounded-md border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-800 dark:text-red-200">
                       <div className="mb-1 flex items-center gap-2 font-medium">
                         <AlertCircle className="size-4" />
-                        Preview errors
+                        {t('page.project.previewErrors')}
                       </div>
                       {project.errors.map((error) => (
                         <div key={error} className="break-words text-xs">
@@ -3482,15 +3724,16 @@ export function MemoryReviewPage({
                     <div className="rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-800 dark:text-amber-100">
                       <div className="mb-1 flex items-center gap-2 font-medium">
                         <AlertCircle className="size-4" />
-                        Partial preview — ignored failures
+                        {t('page.project.partialTitle')}
                       </div>
                       <p className="mb-2 text-xs text-amber-800/80 dark:text-amber-100/80">
-                        Successfully checkpointed operations were retained and
-                        unfinished candidates were explicitly skipped
                         {project.partial_finalized_at
-                          ? ` on ${new Date(project.partial_finalized_at).toLocaleString()}`
-                          : ''}
-                        .
+                          ? t('page.project.partialNoteOn', {
+                              date: new Date(
+                                project.partial_finalized_at,
+                              ).toLocaleString(uiLocale()),
+                            })
+                          : t('page.project.partialNote')}
                       </p>
                       {project.ignored_errors.map((error) => (
                         <div key={error} className="break-words text-xs">
@@ -3502,8 +3745,7 @@ export function MemoryReviewPage({
                   {!project.review_enabled &&
                     project.project_status === 'pending' && (
                       <div className="rounded-md border border-border bg-muted/20 p-4 text-sm text-muted-foreground">
-                        This project is still extracting or reflecting. The page
-                        will refresh automatically.
+                        {t('page.project.extracting')}
                       </div>
                     )}
 
@@ -3533,7 +3775,7 @@ export function MemoryReviewPage({
                       >
                         <div className="text-lg font-semibold">{count}</div>
                         <div className="text-[11px] capitalize text-muted-foreground">
-                          {name}
+                          {t(`page.filter.${name}`)}
                         </div>
                       </button>
                     ))}
@@ -3542,28 +3784,40 @@ export function MemoryReviewPage({
                   <div className="flex flex-wrap gap-2">
                     <Select
                       compact
-                      aria-label="Filter proposals by operation"
+                      aria-label={t('page.filter.operationAria')}
                       value={operationFilter}
                       onValueChange={(nextValue) =>
                         setOperationFilter(nextValue)
                       }
                     >
-                      <SelectItem value="all">All operations</SelectItem>
-                      <SelectItem value="create">Create</SelectItem>
-                      <SelectItem value="supersede">Supersede</SelectItem>
-                      <SelectItem value="invalidate">Invalidate</SelectItem>
-                      <SelectItem value="forget">Forget</SelectItem>
+                      <SelectItem value="all">
+                        {t('page.filter.allOperations')}
+                      </SelectItem>
+                      <SelectItem value="create">
+                        {t('page.filter.create')}
+                      </SelectItem>
+                      <SelectItem value="supersede">
+                        {t('page.filter.supersede')}
+                      </SelectItem>
+                      <SelectItem value="invalidate">
+                        {t('page.filter.invalidate')}
+                      </SelectItem>
+                      <SelectItem value="forget">
+                        {t('page.filter.forget')}
+                      </SelectItem>
                     </Select>
                     <Select
                       compact
-                      aria-label="Filter proposals by memory type"
+                      aria-label={t('page.filter.typeAria')}
                       value={typeFilter}
                       onValueChange={(nextValue) => setTypeFilter(nextValue)}
                     >
-                      <SelectItem value="all">All memory types</SelectItem>
+                      <SelectItem value="all">
+                        {t('page.filter.allTypes')}
+                      </SelectItem>
                       {MEMORY_TYPES.map((type) => (
                         <SelectItem key={type} value={type}>
-                          {type}
+                          {enumLabel(t, 'memoryType', type)}
                         </SelectItem>
                       ))}
                     </Select>
@@ -3602,7 +3856,7 @@ export function MemoryReviewPage({
                     {project.review_enabled &&
                       visibleOperations.length === 0 && (
                         <div className="rounded-md border border-dashed p-8 text-center text-sm text-muted-foreground">
-                          No operations match the current filters.
+                          {t('page.filter.noMatch')}
                         </div>
                       )}
                   </div>
@@ -3610,8 +3864,9 @@ export function MemoryReviewPage({
                   {project.skipped_candidates.length > 0 && (
                     <details className="rounded-md border border-border bg-card">
                       <summary className="cursor-pointer px-4 py-3 text-sm font-medium">
-                        Reflector-skipped candidates (
-                        {project.skipped_candidates.length})
+                        {t('page.project.skippedCandidates', {
+                          count: project.skipped_candidates.length,
+                        })}
                       </summary>
                       <div className="space-y-3 border-t border-border p-4">
                         {project.skipped_candidates.map((group, index) => (

@@ -1,5 +1,8 @@
 import type { ProjectSettings, RegisteredGroup } from '../../types.js';
-import { commitProjectStageMigration } from '../kanban/db-kanban.js';
+import {
+  commitProjectStageMigration,
+  type CommittedPlacement,
+} from '../kanban/db-kanban.js';
 import { serializeSettingsForDb } from '../../state-manager.js';
 
 /** The project has no parent to inherit stages from. */
@@ -29,6 +32,7 @@ export async function inheritParentStages(
   }
   if (!group.settings?.stages?.length) return;
   const { stages: _overridden, ...settings } = group.settings;
+  const committedPlacement: CommittedPlacement = {};
   await commitProjectStageMigration(
     group.folder,
     serializeSettingsForDb(settings),
@@ -36,8 +40,11 @@ export async function inheritParentStages(
     [],
     undefined,
     undefined,
-    undefined,
+    committedPlacement,
     { excludeArchived: true },
   );
-  await commit(settings);
+  await commit({
+    ...settings,
+    allowUrgentPush: committedPlacement.allowUrgentPush,
+  });
 }

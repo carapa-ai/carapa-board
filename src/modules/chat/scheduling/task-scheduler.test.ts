@@ -1110,7 +1110,7 @@ replace('db', {
 });
 replace('agent-runner', { runChatAgent: async () => ({}) });
 replace('modules/kanban/task-executor', { drainProjectQueue: async () => {} });
-replace('modules/objectives/ws-events', { broadcast: () => {} });
+replace('ws-events', { broadcast: () => {} });
 replace('modules/kanban/stages', { getGroupStages: () => [] });
 replace('modules/transcripts/transcript-store', {
   archiveOldTranscripts: async () => {

@@ -1,0 +1,250 @@
+{
+  "status": {
+    "draft": "Ciornă",
+    "active": "Activ",
+    "achieved": "Atins",
+    "failed": "Eșuat",
+    "paused": "În pauză"
+  },
+  "list": {
+    "loading": "Se încarcă obiectivele...",
+    "loadFailed": "Obiectivele nu au putut fi încărcate",
+    "new": "Obiectiv nou",
+    "creating": "Se creează...",
+    "createFailed": "Obiectivul nu a putut fi creat: {{message}}",
+    "empty": {
+      "title": "Niciun obiectiv încă",
+      "hint": "Creează primul tău obiectiv pentru a începe"
+    },
+    "group": {
+      "active": "activ ({{count}})",
+      "draft": "ciornă ({{count}})",
+      "paused": "în pauză ({{count}})",
+      "achieved": "atins ({{count}})",
+      "failed": "eșuat ({{count}})"
+    }
+  },
+  "card": {
+    "agentRunning": "Agentul rulează",
+    "agentResponding": "Agentul răspunde",
+    "newResponse": "Răspuns nou",
+    "agentFailed": "Hopa! Răspunsul agentului a eșuat",
+    "planPending": "Plan în așteptarea implementării",
+    "progress": "Progres",
+    "noDeadline": "Fără termen",
+    "stats": {
+      "totalCost": "Cost total",
+      "runCount": "Număr de rulări",
+      "lastRun": "Ultima rulare",
+      "avgDuration": "Durată medie",
+      "successRate": "Rată de succes"
+    },
+    "ago": {
+      "minutes": "acum {{n}} min",
+      "hours": "acum {{n}} h",
+      "days": "acum {{n}} z"
+    }
+  },
+  "detail": {
+    "loading": "Se încarcă obiectivul...",
+    "notFound": "Obiectivul nu a fost găsit",
+    "loadFailed": "Obiectivul nu a putut fi încărcat",
+    "unavailable": "Obiectiv indisponibil",
+    "backToList": "Înapoi la obiective",
+    "costTitle": "Costul obiectivului / limita stabilită de utilizator",
+    "editAria": "Editează obiectivul",
+    "statusUpdateFailed": "Starea obiectivului nu a putut fi actualizată",
+    "progress": {
+      "label": "Progres (%)",
+      "save": "Salvează progresul",
+      "invalid": "Introdu un număr de la 0 la 100",
+      "edit": "Apasă pentru a actualiza progresul"
+    },
+    "switcher": {
+      "aria": "Schimbă obiectivul, curent: {{title}}",
+      "current": "Curent"
+    }
+  },
+  "edit": {
+    "title": "Editează obiectivul",
+    "fields": {
+      "title": "Titlu",
+      "description": "Descriere",
+      "status": "Stare",
+      "progress": "Progres (%)",
+      "deadline": "Termen",
+      "costLimit": "Limită de cost (USD)",
+      "noLimit": "Fără limită",
+      "costLimitHint": "Lasă gol pentru nicio limită. Doar utilizatorii pot modifica această valoare."
+    },
+    "runtime": {
+      "label": "Mediu de rulare personalizat pentru evenimentele obiectivului",
+      "keptHint": "Mediul de rulare personalizat curent este păstrat și va fi salvat neschimbat, dar nu poate fi afișat până când se încarcă mediile de rulare.",
+      "inheritReasoning": "Moștenește raționamentul proiectului",
+      "hint": "Se aplică doar evenimentelor autonome ale obiectivului. Implicit moștenește harness-ul, modelul și raționamentul Kanban ale proiectului; conversațiile obiectivului folosesc mediul de rulare obișnuit al conversațiilor."
+    },
+    "updateFailed": "Obiectivul nu a putut fi actualizat",
+    "deleteFailed": "Obiectivul nu a putut fi șters",
+    "deleteConfirm": "Ștergi acest obiectiv?",
+    "deleting": "Se șterge...",
+    "saving": "Se salvează...",
+    "no": "Nu"
+  },
+  "runs": {
+    "loading": "Se încarcă rulările...",
+    "loadError": "Eroare la încărcarea rulărilor: {{message}}",
+    "unknownError": "Eroare necunoscută",
+    "empty": "Nicio rulare înregistrată încă",
+    "columns": {
+      "run": "Rulare",
+      "time": "Ora",
+      "trigger": "Declanșator",
+      "duration": "Durată",
+      "cost": "Cost",
+      "steps": "Pași",
+      "status": "Stare",
+      "links": "Linkuri"
+    },
+    "status": {
+      "running": "În curs",
+      "ok": "OK",
+      "failedCode": "Eșuat ({{code}})",
+      "failed": "Eșuat"
+    },
+    "stepsCodex": "Elemente de flux Codex finalizate",
+    "stepsTurns": "Ture raportate de harness",
+    "hasTranscript": "Are transcriere",
+    "hasReflection": "Are reflecție",
+    "viewOutput": "Vezi rezultatul",
+    "defaultReasoning": "implicit",
+    "stepCostEstimate": "Estimat din model și consumul de tokeni; nu este inclus în costul rulării părinte",
+    "stepTokensTitle_one": "$t(objectives:runs.stepInputTokens, {\"count\": {{input}}}) + {{count}} token de ieșire",
+    "stepTokensTitle_few": "$t(objectives:runs.stepInputTokens, {\"count\": {{input}}}) + {{count}} tokeni de ieșire",
+    "stepTokensTitle_other": "$t(objectives:runs.stepInputTokens, {\"count\": {{input}}}) + {{count}} de tokeni de ieșire",
+    "stepTokens": "{{tokens}} tok",
+    "curatorBrief": "Brief de curator",
+    "reflectionOutput": "Rezultatul reflecției",
+    "transcript": "Transcriere",
+    "reflection": "Reflecție",
+    "rationale": "Justificare: {{text}}",
+    "loadingTranscript": "Se încarcă transcrierea...",
+    "noTranscript": "Nu există date de transcriere",
+    "loadingReflection": "Se încarcă reflecția...",
+    "noReflection": "Nu există date de reflecție",
+    "loadMore_one": "Încarcă mai multe ({{count}} rămas)",
+    "loadMore_few": "Încarcă mai multe ({{count}} rămase)",
+    "loadMore_other": "Încarcă mai multe ({{count}} de rămase)",
+    "stepInputTokens_one": "{{count}} token de intrare",
+    "stepInputTokens_few": "{{count}} tokeni de intrare",
+    "stepInputTokens_other": "{{count}} de tokeni de intrare"
+  },
+  "events": {
+    "searchLabel": "Caută evenimente",
+    "searchPlaceholder": "Caută evenimente…",
+    "allTypes": "Toate tipurile",
+    "loading": "Se încarcă evenimentele...",
+    "loadError": "Eroare la încărcarea evenimentelor: {{message}}",
+    "unknownError": "Eroare necunoscută",
+    "empty": "Nu s-au găsit evenimente",
+    "outcome": "Rezultat: {{text}}",
+    "count_one": "{{count}} eveniment",
+    "count_few": "{{count}} evenimente",
+    "count_other": "{{count}} de evenimente",
+    "loadMore_one": "Încarcă mai multe ({{count}} rămas)",
+    "loadMore_few": "Încarcă mai multe ({{count}} rămase)",
+    "loadMore_other": "Încarcă mai multe ({{count}} de rămase)",
+    "badge": {
+      "deliveryFailed": "Livrare eșuată",
+      "deliveryFailedTitle": "Brain nu a putut stabili sau salva livrarea pentru acest eveniment",
+      "unmatched": "Fără abonați",
+      "unmatchedTitle": "Niciun obiectiv activ nu este abonat la acest eveniment",
+      "delivered": "Livrat",
+      "enqueuedFor": "Pus în coadă pentru {{targets}}",
+      "enqueuedForSubscribers": "Pus în coadă pentru obiectivele abonate",
+      "unknown": "Necunoscut",
+      "unknownTitle": "Acest eveniment sursă vechi nu are un rezultat de rutare salvat",
+      "queued": "În coadă",
+      "queuedTitle": "În coada Brain; rulează când obiectivul este liber",
+      "run": "Rulare",
+      "runProduced": "A produs rularea {{id}}",
+      "runProducedGeneric": "A produs o rulare a agentului",
+      "skipped": "Fără rulare",
+      "skippedTitle": "Nu s-a produs nicio rulare a agentului",
+      "failed": "Eșuat",
+      "failedTitle": "Invocarea agentului nu s-a finalizat",
+      "running": "În curs",
+      "runningTitle": "Rularea {{id}} este încă în curs",
+      "waiting": "În așteptare",
+      "waitingTitle": "Se așteaptă rezultatul unei invocări a agentului"
+    }
+  },
+  "dashboard": {
+    "refresh": "Reîmprospătează tabloul de bord",
+    "frameTitle": "Tabloul de bord {{title}}"
+  },
+  "proposal": {
+    "action": {
+      "replaceSkill": "Înlocuiește întregul folder al skill-ului",
+      "replaceRule": "Înlocuiește fișierul de reguli",
+      "deleteSkill": "Șterge folderul skill-ului",
+      "deleteRule": "Șterge fișierul de reguli",
+      "markLocal": "Adaugă local: true în frontmatter",
+      "none": "Nu schimba nimic",
+      "mergeTask": "Îmbină branch-ul sarcinii",
+      "removePrompt": "Elimină promptul",
+      "replacePrompt": "Înlocuiește promptul „{{type}}”"
+    },
+    "status": {
+      "pending": "Așteaptă decizia ta",
+      "applying": "Se aplică…",
+      "applied": "Aprobat și aplicat",
+      "approved": "Aprobat",
+      "denied": "Respins",
+      "failed": "Eșuat",
+      "stale": "Învechit — nu s-a scris nimic"
+    },
+    "decidedBy": "de {{name}}",
+    "more_one": "… și încă {{count}}",
+    "more_few": "… și încă {{count}}",
+    "more_other": "… și încă {{count}}",
+    "task": "Sarcina",
+    "commit": "Commit",
+    "commits": "Face commit în <code>{{repository}}</code> pe branch-ul <code>{{branch}}</code> și înlocuiește orice copie existentă la:",
+    "previousUnavailable": "Conținutul anterior nu este disponibil: fișierele de mai jos arată conținutul complet propus, nu un diff.",
+    "symlink": "Intrarea curentă este un link generat; este înlocuită cu o copie reală, iar fișierul partajat rămâne neatins.",
+    "symlinkTo": "Intrarea curentă este un link generat către {{target}}; este înlocuită cu o copie reală, iar fișierul partajat rămâne neatins.",
+    "change": {
+      "added": "adăugat",
+      "modified": "modificat",
+      "removed": "eliminat",
+      "unchanged": "nemodificat",
+      "unknown": "conținutul anterior nu este disponibil"
+    },
+    "requestFailed": "Cererea a eșuat",
+    "loading": "Se încarcă propunerea…",
+    "mergeApproval": "Aprobare de îmbinare · reținută de regulile de risc de îmbinare ale proiectului",
+    "promptLine": "prompt <code>{{file}}</code> · proiect <code>{{project}}</code>",
+    "layerLine": "{{kind}} <code>{{name}}</code> · stratul {{layer}}",
+    "kind": {
+      "skill": "skill",
+      "rule": "regulă",
+      "prompt": "prompt",
+      "merge": "îmbinare"
+    },
+    "ifApprove": "Dacă aprobi",
+    "ifDeny": "Dacă respingi",
+    "dismissText": "Închide propunerea fără modificări",
+    "targetChanged": "Ținta s-a schimbat după ce a fost propusă, așa că nu mai poate fi aprobată. Cere agentului o propunere nouă.",
+    "unsupported": "Acest strat nu poate fi aplicat încă.",
+    "approve": "Aprobă",
+    "deny": "Respinge",
+    "dismiss": "Închide",
+    "layer": {
+      "project": "proiect",
+      "objective": "obiectiv",
+      "group_template": "șablon de grup",
+      "objective_template": "șablon de obiectiv",
+      "platform": "platformă"
+    }
+  }
+}

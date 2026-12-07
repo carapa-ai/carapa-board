@@ -1,13 +1,21 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { useProject } from '@/hooks/use-projects';
+import { usePublishedApp } from '@/hooks/use-sandbox';
 import { useAuth } from '@/lib/auth';
 import { canUseProjectShell, showsChangesTab } from '@/lib/project-code';
-import { canViewProjectMail } from '@/lib/mail-state';
-import { MailTab } from './mail-tab';
 import { Tabs, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { WorkspaceTabsList } from './workspace-tabs-list';
+import {
+  CHAT_CORE_TAB_IDS,
+  PluginWorkspaceContents,
+  PluginWorkspaceTriggers,
+  usePluginWorkspaceTabs,
+} from './plugin-workspace-tabs';
+import { AppTab, publishedAppUrl } from './app-tab';
+import { useAppFrameHost } from './app-frame-host';
 import { BashTab } from './bash-tab';
 import { BrowserTab, type BrowserAnnotationSubmission } from './browser-tab';
 import { ChangesTab } from './changes-tab';
@@ -76,28 +84,52 @@ export function ConversationExplorer({
   // to the conversation tabs' natural behavior so the explorer works as a
   // standalone component. Once a preview is open, the caller passes
   // controlled props to drive the body swap.
+  const { t } = useTranslation('workspace');
   const isControlled = tabValue !== undefined && onTabValueChange !== undefined;
   const [uncontrolledTab, setUncontrolledTab] =
     useState<ConversationTabValue>('files');
   const { data: project } = useProject(project_id);
+  const publicationQuery = usePublishedApp(project_id);
+  const appUrl = publishedAppUrl(publicationQuery.data);
+  const appFrameHost = useAppFrameHost();
+  // Tell the persistent frame host the project's current App tab URL (null
+  // when it has none), so a changed or removed App tab URL discards its
+  // frames. Not cleared on unmount: a route change keeps them alive. Only a
+  // settled publication response may discard frames: while the query is
+  // loading or errored (e.g. the cache entry was garbage-collected after
+  // minutes on another project and the refetch is still in flight) the App
+  // tab URL is unknown, not missing, and a surviving frame — unsaved input
+  // included — must stay alive.
+  useEffect(() => {
+    if (!publicationQuery.isSuccess) return;
+    appFrameHost?.declareProjectAppTabUrl(project_id, appUrl ?? null);
+  }, [appFrameHost, project_id, appUrl, publicationQuery.isSuccess]);
   const user = useAuth((s) => s.user);
-  const showMail = canViewProjectMail(project, user);
   const showChanges = showsChangesTab(project);
   const isAndroid =
     Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
   const showBash = !isAndroid && canUseProjectShell(project, user);
   const requestedTab = isControlled ? tabValue : uncontrolledTab;
+  const pluginTabs = usePluginWorkspaceTabs(CHAT_CORE_TAB_IDS, project, user);
+  // A tab that is neither core nor a rendered plugin tab (plugin missing,
+  // disabled or not visible) shows Files, like a hidden core tab.
+  const pluginTabMissing =
+    !CHAT_CORE_TAB_IDS.includes(requestedTab) &&
+    !pluginTabs.tabs.some(({ tab }) => tab.id === requestedTab);
   const tabHidden =
-    (requestedTab === 'mail' && !showMail) ||
     (requestedTab === 'changes' && !showChanges) ||
-    (requestedTab === 'bash' && !showBash);
+    (requestedTab === 'bash' && !showBash) ||
+    (requestedTab === 'app' && !appUrl) ||
+    pluginTabMissing;
   const activeTab = tabHidden ? 'files' : requestedTab;
+  // Keep the stored selection until /api/config says the plugin tab is gone.
+  const resetTab = tabHidden && (!pluginTabMissing || pluginTabs.ready);
   useEffect(() => {
-    if (project && tabHidden) {
+    if (project && resetTab) {
       if (isControlled) onTabValueChange('files');
       else setUncontrolledTab('files');
     }
-  }, [project, tabHidden, isControlled, onTabValueChange]);
+  }, [project, resetTab, isControlled, onTabValueChange]);
   const showPreviewBody =
     isControlled && tabValue === 'preview' && !!previewBody;
   // The open-files tab strip is only relevant when the body is showing
@@ -124,17 +156,22 @@ export function ConversationExplorer({
       >
         <div className="flex items-center justify-between border-b border-border pr-1">
           <WorkspaceTabsList>
-            <TabsTrigger value="files">Files</TabsTrigger>
-            {showChanges && <TabsTrigger value="changes">Changes</TabsTrigger>}
-            <TabsTrigger value="browser">Browser</TabsTrigger>
-            {showMail && <TabsTrigger value="mail">Mail</TabsTrigger>}
-            {showBash && <TabsTrigger value="bash">Bash</TabsTrigger>}
+            <TabsTrigger value="files">{t('tabs.files')}</TabsTrigger>
+            {showChanges && (
+              <TabsTrigger value="changes">{t('tabs.changes')}</TabsTrigger>
+            )}
+            <TabsTrigger value="browser">{t('tabs.browser')}</TabsTrigger>
+            {appUrl && <TabsTrigger value="app">{t('tabs.app')}</TabsTrigger>}
+            <PluginWorkspaceTriggers tabs={pluginTabs.tabs} />
+            {showBash && (
+              <TabsTrigger value="bash">{t('tabs.bash')}</TabsTrigger>
+            )}
           </WorkspaceTabsList>
           {onClose && (
             <button
               onClick={onClose}
               className="shrink-0 p-1.5 rounded hover:bg-muted text-muted-foreground hover:text-foreground"
-              title="Hide panel"
+              title={t('tabs.hidePanel')}
             >
               <X className="size-4" />
             </button>
@@ -142,31 +179,24 @@ export function ConversationExplorer({
         </div>
         {showPreviewStrip && previewStrip}
         {/* `ml-2` (the tab strip's inset) keeps the panel's content off the
-            drag-to-resize handle that sits at `left-0` of the parent `<div>`
-            in `chat-page.tsx` (the handle is `w-1 cursor-col-resize z-10`,
-            and the bash TabsContent below is also `z-10`, so without this
+            drag-to-resize handle that sits at `left-0` of the pane `<div>` in
+            `project-workspace-pane.tsx` (a `ResizeHandle`: 8px grab strip,
+            `z-[31]`; the bash TabsContent below is `z-10`, so without this
             margin the bash panel would visually cover the handle and the
             user couldn't grab it). There is no right margin: that 8px inset
             is `pr-2` inside each tab that scrolls itself (Files, Changes), so
             its scrollbar sits at the pane's right edge. Tabs that run to the
-            edge (Mail, Browser, Bash) own their scroller or iframe and pad
+            edge (Browser, Bash, plugin tabs) own their scroller or iframe and pad
             only their toolbars. Toolbars (workspace-toolbar.tsx) add no
             horizontal padding of their own. */}
         <div className="flex-1 min-h-0 overflow-hidden relative ml-2">
-          {showMail && (
-            <TabsContent
-              value="mail"
-              forceMount
-              className="absolute inset-0 overflow-hidden data-[state=inactive]:hidden"
-            >
-              <MailTab
-                key={project_id}
-                projectId={project_id}
-                active={activeTab === 'mail'}
-                configured={!!project?.settings?.carapaMailTokenSet}
-              />
-            </TabsContent>
-          )}
+          <PluginWorkspaceContents
+            tabs={pluginTabs.tabs}
+            projectId={project_id}
+            project={project}
+            activeTab={activeTab}
+            conversationId={conversation_id}
+          />
           <TabsContent
             value="browser"
             forceMount
@@ -180,6 +210,24 @@ export function ConversationExplorer({
               onAnnotationSubmitted={onAnnotationSubmitted}
             />
           </TabsContent>
+          {appUrl && (
+            <TabsContent
+              value="app"
+              forceMount
+              className="absolute inset-0 overflow-hidden data-[state=inactive]:hidden"
+            >
+              {/* Keyed by project + App tab URL: a change remounts AppTab (its
+                  initializers restore the pending/remembered location), while
+                  the persistent frame host keeps the project's frame alive. */}
+              <AppTab
+                key={`${project_id}\n${appUrl}`}
+                projectId={project_id}
+                url={appUrl}
+                active={activeTab === 'app'}
+                conversationId={conversation_id}
+              />
+            </TabsContent>
+          )}
           {/* forceMount keeps every TabsContent in the DOM at all times
             so switching to a file preview (and back) doesn't reset the
             Files tree state (expanded folders, scroll position). With

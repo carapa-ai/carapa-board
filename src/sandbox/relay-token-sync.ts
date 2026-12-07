@@ -107,32 +107,122 @@ async function callRelayTokenApi(
   }
 }
 
+type RelayWrite = {
+  scope: string;
+  method: 'POST' | 'DELETE';
+  value?: string;
+};
+
+interface PendingRelayWrite {
+  write: RelayWrite;
+  resolvers: Array<(ok: boolean) => void>;
+}
+
+interface RelayWriteState {
+  running: boolean;
+  pending: PendingRelayWrite | null;
+}
+
 /**
- * Sync a project's carapa-mail MCP token into carapa-box's relay-token store.
- * POSTs the token when enabled+present, DELETEs it otherwise. Best-effort:
- * logs and returns false on failure (never throws into the settings route).
- * Inherited children leave the shared owner's relay token untouched.
+ * Per-store-key latest-wins queue. Writes for one key (`${name}::${scope}`)
+ * are serialized in this process: while a write is in flight a newer request
+ * replaces any queued one, and when the in-flight write settles the latest
+ * queued value is written. Different keys never wait on each other, and a
+ * failed write does not block later writes for its key. This keeps rapid
+ * settings saves from racing each other so the store converges on the latest
+ * token instead of whichever write happens to land last.
  */
-export async function syncCarapaMailRelayToken(
+const relayWriteStates = new Map<string, RelayWriteState>();
+
+async function drainRelayWrites(
+  key: string,
+  state: RelayWriteState,
+  perform: (write: RelayWrite) => Promise<boolean>,
+): Promise<void> {
+  try {
+    while (state.pending) {
+      const { write, resolvers } = state.pending;
+      state.pending = null;
+      let ok = false;
+      try {
+        ok = await perform(write);
+      } catch (err) {
+        logger.warn(
+          { key, err: String(err) },
+          'relay-token write threw unexpectedly',
+        );
+      }
+      for (const resolve of resolvers) resolve(ok);
+    }
+  } finally {
+    state.running = false;
+    if (!state.pending) relayWriteStates.delete(key);
+  }
+}
+
+function enqueueRelayWrite(
+  key: string,
+  write: RelayWrite,
+  perform: (write: RelayWrite) => Promise<boolean>,
+): Promise<boolean> {
+  let state = relayWriteStates.get(key);
+  if (!state) {
+    state = { running: false, pending: null };
+    relayWriteStates.set(key, state);
+  }
+  return new Promise<boolean>((resolve) => {
+    if (state.running) {
+      // A write is in flight: queue this one, replacing any earlier queued
+      // write so only the latest value is sent. Superseded callers settle
+      // with the latest write's outcome.
+      if (state.pending) {
+        state.pending.write = write;
+        state.pending.resolvers.push(resolve);
+      } else {
+        state.pending = { write, resolvers: [resolve] };
+      }
+      return;
+    }
+    state.running = true;
+    state.pending = { write, resolvers: [resolve] };
+    void drainRelayWrites(key, state, perform);
+  });
+}
+
+/**
+ * Sync a project's module relay token into carapa-box's relay-token store.
+ * POSTs the token when non-empty, DELETEs it otherwise. Best-effort: logs and
+ * returns false on failure (never throws into the settings route). Inherited
+ * children leave the shared owner's relay token untouched. Writes for the
+ * same store key are serialized with latest-wins (see enqueueRelayWrite).
+ */
+export async function syncRelayToken(
   group: RegisteredGroup,
+  scope: string,
+  token: string | undefined,
 ): Promise<boolean> {
   if (resolveEffectiveSandbox(group).inherited) return true;
   const name = relayTokenKey(group);
-  const token = group.settings?.carapaMailToken;
-  const enabled = group.settings?.carapaMailEnabled;
-  const method = enabled && token ? 'POST' : 'DELETE';
-  const viaHub = await callRelayTokenTool(
-    group,
-    name,
-    'carapa-mail',
-    method,
-    token || undefined,
+  const value = token || undefined;
+  const method = value ? 'POST' : 'DELETE';
+  return enqueueRelayWrite(
+    `${name}::${scope}`,
+    { scope, method, value },
+    async (write) => {
+      const viaHub = await callRelayTokenTool(
+        group,
+        name,
+        write.scope,
+        write.method,
+        write.value,
+      );
+      if (viaHub !== null) return viaHub;
+      if (write.method === 'POST') {
+        return callRelayTokenApi(name, write.scope, 'POST', write.value);
+      }
+      return callRelayTokenApi(name, write.scope, 'DELETE');
+    },
   );
-  if (viaHub !== null) return viaHub;
-  if (method === 'POST') {
-    return callRelayTokenApi(name, 'carapa-mail', 'POST', token);
-  }
-  return callRelayTokenApi(name, 'carapa-mail', 'DELETE');
 }
 
 /**
@@ -150,7 +240,7 @@ export async function syncCarapaMailRelayToken(
  * Returns true on success; false on any failure (network, missing admin token,
  * non-2xx). Caller decides whether to fall back to a full sandbox restart.
  *
- * The service scope is left empty (= bare board token, NOT carapa-mail).
+ * The service scope is left empty (= bare board token, not a module scope).
  */
 export async function syncBoardRelayToken(
   group: RegisteredGroup,
@@ -163,13 +253,20 @@ export async function syncBoardRelayToken(
     );
     return false;
   }
-  const viaHub = await callRelayTokenTool(
-    group,
-    relayTokenKey(group),
-    '',
-    'POST',
-    token,
+  const name = relayTokenKey(group);
+  return enqueueRelayWrite(
+    `${name}::`,
+    { scope: '', method: 'POST', value: token },
+    async (write) => {
+      const viaHub = await callRelayTokenTool(
+        group,
+        name,
+        write.scope,
+        write.method,
+        write.value,
+      );
+      if (viaHub !== null) return viaHub;
+      return callRelayTokenApi(name, write.scope, 'POST', write.value);
+    },
   );
-  if (viaHub !== null) return viaHub;
-  return callRelayTokenApi(relayTokenKey(group), '', 'POST', token);
 }

@@ -1,5 +1,6 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import i18next from 'i18next';
 import { RouterProvider } from '@tanstack/react-router';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { queryClient } from '@/lib/query-client';
@@ -7,6 +8,8 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { router } from '@/lib/router';
 import { installActivityTracker } from '@/lib/activity-tracker';
 import { initTheme } from '@/lib/theme';
+import { initI18n } from '@/lib/i18n';
+import { installAndroidEscapeGuard } from '@/lib/android-escape-guard';
 import './global.css';
 import { isOldAndroid } from '@/lib/platform';
 import { getServerConfig } from '@/lib/api-config';
@@ -19,6 +22,9 @@ installActivityTracker();
 // Re-apply the stored appearance (the inline script in index.html already did
 // before the bundle loaded) and start following OS changes in system mode.
 initTheme();
+// Translations are bundled; initialize them before the first render.
+initI18n();
+installAndroidEscapeGuard();
 
 // Old Android only: blur the focused input on tap-outside so the keyboard-
 // height estimate clears even if the IME is dismissed via back button or swipe.
@@ -77,8 +83,8 @@ function boot(): void {
     console.error('[server-config] reconcile failed', error);
     root.render(
       <div className="flex min-h-screen flex-col items-center justify-center gap-4 p-6 text-center">
-        <p>The server change could not be finished.</p>
-        <Button onClick={boot}>Retry</Button>
+        <p>{i18next.t('misc:home.serverChangeFailed')}</p>
+        <Button onClick={boot}>{i18next.t('common:retry')}</Button>
       </div>,
     );
   });

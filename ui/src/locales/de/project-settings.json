@@ -1,0 +1,189 @@
+{
+  "menu": {
+    "sandboxStart": "Sandbox starten",
+    "sandboxRestartWhenIdle": "Sandbox bei Leerlauf neu starten",
+    "sandboxDetails": "Sandbox-Details",
+    "sandboxNotRunning": "Sandbox läuft nicht",
+    "openMode": "{{mode}} öffnen",
+    "openNewTab": "In neuem Tab öffnen",
+    "copyLink": "Link kopieren",
+    "hideFromList": "Aus Liste ausblenden",
+    "share": "Teilen…",
+    "settings": "Projekteinstellungen",
+    "linkCopied": "Link kopiert",
+    "linkCopyFailed": "Der Link konnte nicht kopiert werden"
+  },
+  "dialog": {
+    "title": "Projekteinstellungen",
+    "description": "Konfiguriere die allgemeinen Einstellungen, Prompts, das Repository, die Sandbox, die Phasen und den Zugriff dieses Projekts.",
+    "loading": "Projekteinstellungen werden geladen…",
+    "loadError": "Die Projekteinstellungen konnten nicht geladen werden. Schließe den Dialog und öffne ihn erneut.",
+    "unsaved": "Nicht gespeicherte Änderungen",
+    "appliesImmediately": "Wird sofort angewendet",
+    "saving": "Wird gespeichert...",
+    "nav": {
+      "project": "Projekt",
+      "codeRuntime": "Code & Laufzeit",
+      "personal": "Persönlich",
+      "off": "Aus",
+      "boardOff": "Der Kanban-Modus ist für dieses Projekt aus.",
+      "unsaved": "Nicht gespeicherte Änderungen in diesem Tab",
+      "error": "Behebe den Fehler in diesem Tab, um zu speichern.",
+      "repositoryOff": "Code-Projekt ist für dieses Projekt aus."
+    },
+    "tabs": {
+      "general": "Allgemein",
+      "agents": "Agents",
+      "memory": "Gedächtnis",
+      "prompts": "Prompts",
+      "board": "Board",
+      "repository": "Repository",
+      "sandbox": "Sandbox",
+      "deploy": "Deploy & Veröffentlichung",
+      "integrations": "Integrationen",
+      "preferences": "Meine Einstellungen",
+      "danger": "Gefahr"
+    },
+    "discard": {
+      "title": "Ungespeicherte Änderungen verwerfen?",
+      "message": "Deine ungespeicherten Änderungen gehen verloren.",
+      "confirm": "Verwerfen"
+    },
+    "saveBlocked": {
+      "stageSuffix": "Schließe die Bearbeitung des Phasen-Alternativ-Suffixes ab oder mache sie rückgängig, um zu speichern.",
+      "stageIdDuplicate": "Gib jeder Phase eine eindeutige ID, um zu speichern.",
+      "stageIdInvalid": "Gib jeder Phase eine gültige ID (Kleinbuchstaben, Ziffern, Unterstriche; beginnt mit einem Buchstaben), um zu speichern.",
+      "chatModes": "{{error}} Korrigiere die Chat-Modi, um zu speichern.",
+      "costLimit": "Korrigiere das Kostenlimit pro Aufgabe, um zu speichern.",
+      "repository": "Korrigiere die Repository-URL, den Standard-Branch oder den Release-Branch, um zu speichern.",
+      "jump": "Zum Tab {{tab}} wechseln.",
+      "noMode": "Wähle mindestens einen Modus, um zu speichern."
+    },
+    "chatModeError": {
+      "tooMany_one": "Höchstens {{count}} Chat-Modus ist erlaubt.",
+      "tooMany_other": "Höchstens {{count}} Chat-Modi sind erlaubt.",
+      "missingId": "Jeder Chat-Modus braucht eine ID.",
+      "invalidId": "Die Chat-Modus-ID „{{id}}“ muss mit einem Buchstaben beginnen und darf nur Kleinbuchstaben, Ziffern, „-“ oder „_“ enthalten (max. 40 Zeichen).",
+      "duplicateId": "Die Chat-Modus-ID „{{id}}“ wird zweimal verwendet.",
+      "invalidLabel_one": "Der Chat-Modus „{{id}}“ braucht eine Bezeichnung mit 1-{{count}} Zeichen.",
+      "invalidLabel_other": "Der Chat-Modus „{{id}}“ braucht eine Bezeichnung mit 1-{{count}} Zeichen."
+    },
+    "costLimitError": "Gib einen Betrag über 0 ein oder leere das Feld für kein Limit.",
+    "toast": {
+      "discoveryUnavailable": "Speichere die Workspace-Einstellungen vor der Suche",
+      "discoveryFailed": "Repository-Suche fehlgeschlagen",
+      "inheritsStages": "Dieses Projekt übernimmt jetzt die Phasen des übergeordneten Projekts",
+      "personasLoadFailed": "Verfügbare Personas konnten nicht geladen werden. Versuche es erneut.",
+      "stagesMoved": "Karten wurden während der Bearbeitung in andere Phasen verschoben. Prüfe das Entfernen der Phase und versuche erneut zu speichern.",
+      "preferencesSaveFailed": "Einstellungen konnten nicht gespeichert werden: {{message}}",
+      "pushPreferenceSaveFailed": "Push-Einstellung konnte nicht gespeichert werden: {{message}}",
+      "unknownError": "unbekannter Fehler",
+      "saved": "Einstellungen gespeichert"
+    }
+  },
+  "general": {
+    "identity": {
+      "title": "Identität",
+      "projectName": "Projektname",
+      "projectNamePlaceholder": "Mein Projekt",
+      "folderSlug": "Ordnername",
+      "folderSlugPlaceholder": "mein-projekt",
+      "folderSlugHint": "Nur Kleinbuchstaben, Ziffern und Bindestriche. Beim Umbenennen wird das Projektverzeichnis verschoben.",
+      "codeProject": "Code-Projekt",
+      "codeProjectHint": "Aktiviere dies, wenn du eine App oder Website baust. Deaktiviere es für Chats und gespeicherte Dateien, die kein Code-Repository brauchen. Für deinen Haupt-Agent standardmäßig aus."
+    },
+    "hierarchy": {
+      "title": "Hierarchie",
+      "parentProject": "Übergeordnetes Projekt",
+      "parentCoordinator": "Eltern- / Koordinator-Projekt",
+      "parentCoordinatorHint": "Koordinator-Projekt. Hat Zugriff auf Erinnerungen und Aufgaben aller untergeordneten Projekte.",
+      "none": "— Keins —",
+      "notVisible": "{{name}} (nicht sichtbar)",
+      "assignParentHint": "Ordne dieses Projekt einem übergeordneten Koordinator-Projekt unter."
+    },
+    "privacy": {
+      "title": "Datenschutz",
+      "description": "Beschränke, welche Modell- und Netzwerk-Endpunkte dieses Projekt nutzen darf.",
+      "mode": "Datenschutzmodus",
+      "adminOnly": "Nur ein Board-Admin kann den Datenschutzmodus ändern.",
+      "effective": "Wirksamer Modus: {{mode}}, geerbt von {{source}}.",
+      "options": {
+        "off": {
+          "label": "Aus",
+          "description": "Keine Einschränkung. Jedes konfigurierte Modell und jeder Endpunkt darf genutzt werden."
+        },
+        "localMemory": {
+          "label": "Lokale Gedächtnis-Pipeline",
+          "description": "Gedächtnis, Jev, Embeddings und Wissensprüfung nutzen nur lokale Endpunkte. Agents und Chats können weiterhin Cloud-Modelle nutzen, das ist also keine Datenschutzgarantie."
+        },
+        "strict": {
+          "label": "Strikt",
+          "description": "Jeder geschützte LLM-, Jev-, Embedding-, Web- und Bild-Aufruf muss lokal sein. Aufgaben ohne lokale Laufzeitumgebung warten in Question. Auch das übergeordnete Projekt und das Hauptprojekt werden privat: Der wirksame Modus ist der strengste aus einem Projekt und seinen untergeordneten Projekten. Der eigene Netzwerkzugriff des Agents in seiner Sandbox ist NICHT abgeriegelt, bis das strikte Egress-Profil von carapa-box erscheint – das ist noch nicht live."
+        }
+      }
+    },
+    "modes": {
+      "title": "Aktivierte Modi",
+      "description": "Wähle die Modi, die für dieses Projekt optional aktiviert sind.",
+      "minimumHint": "Mindestens ein Modus muss aktiviert bleiben.",
+      "objectivesWarning": "⚠ Für „Ziele“ muss ein <code>carapa-brain</code>-Agent laufen, damit es richtig funktioniert."
+    }
+  },
+  "memory": {
+    "shared": {
+      "title": "Gemeinsames Gedächtnis",
+      "description": "Im Modus „Deep Memory“ durchsucht dieses Hauptprojekt automatisch die strukturierten Erinnerungen aller Projekte, auf die du Zugriff hast."
+    },
+    "sources": {
+      "label": "Gedächtnisquellen",
+      "empty": "Keine verknüpften Projekte",
+      "hint": "Wähle genau die Projekte aus, deren Erinnerungen dieses Projekt abrufen darf. Untergeordnete Projekte sind nur enthalten, wenn du sie einzeln auswählst."
+    },
+    "disableObservations": {
+      "label": "Gedächtnis-Beobachtungen deaktivieren",
+      "hint": "Keine Entscheidungen und Fakten mehr aus Chats dieses Projekts extrahieren."
+    }
+  },
+  "preferences": {
+    "mine": {
+      "label": "Deine Einstellungen für dieses Projekt",
+      "placeholder": "z. B. Antworte in diesem Projekt immer auf Deutsch. Bevorzuge kurze Antworten.",
+      "hint": "Persönliche Notizen pro Projekt, die an den System-Prompt jedes Chats angehängt werden, den du hier startest. Sie überschreiben deine Einstellungen auf Kontoebene, wenn sie sich widersprechen. Andere Mitglieder dieses Projekts sehen ihre eigene Version."
+    },
+    "push": {
+      "title": "Push-Benachrichtigungen",
+      "label": "Push-Benachrichtigungen von diesem Projekt erhalten",
+      "receiving": "Du erhältst derzeit Pushes von Agents in diesem Projekt.",
+      "notReceiving": "Du erhältst derzeit keine Pushes von diesem Projekt.",
+      "optIn": "Jedes Projekt erfordert eine ausdrückliche Zustimmung, auch Projekte, die dir gehören. Die Hauptgruppe ist für alle standardmäßig aktiviert.",
+      "useDefault": "Standard verwenden"
+    }
+  },
+  "deploy": {
+    "title": "Deploy",
+    "service": {
+      "label": "Deploy-Service",
+      "hint": "Name des verwalteten Services aus managed-services.json",
+      "adminOnly": "Nur ein Board-Admin kann das ändern"
+    },
+    "stage": {
+      "label": "Deploy-Phase",
+      "default": "Erste Abschluss-Phase (Standard)",
+      "hint": "Phase, die beim Verschieben einer Aufgabe dorthin das automatische Deploy auslöst"
+    },
+    "graceful": {
+      "label": "Sanftes Deploy",
+      "hint": "Nur das Image bauen und den Service sich dann selbst neu starten lassen (erfordert Brain Container)"
+    }
+  },
+  "danger": {
+    "title": "Gefahrenbereich",
+    "description": "Dieses Projekt mit allen Aufgaben, dem Chatverlauf und den Einstellungen endgültig löschen. Das lässt sich nicht rückgängig machen.",
+    "restricted": "Nur der Projektbesitzer oder ein Admin kann dieses Projekt löschen.",
+    "delete": "Projekt löschen",
+    "confirmTitle": "Bist du sicher?",
+    "confirmBody": "Dadurch werden <strong>{{name}}</strong> und alle zugehörigen Daten endgültig gelöscht.",
+    "deleting": "Wird gelöscht...",
+    "confirmDelete": "Ja, Projekt löschen"
+  }
+}

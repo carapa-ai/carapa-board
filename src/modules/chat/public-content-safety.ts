@@ -9,6 +9,7 @@ import {
   type PublicSafetyJudgeEngine,
 } from '../../config.js';
 import type { RegisteredGroup } from '../../types.js';
+import { getSecretProjectSettingKeys } from '../loader.js';
 import { escapeRegex } from '../../utils.js';
 import { isRecord } from '../../lib/type-guards.js';
 
@@ -21,7 +22,7 @@ const CREDENTIAL_PATTERNS: RegExp[] = [
   /-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----/gi,
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g,
   /\bBearer\s+[A-Za-z0-9._~+\/-]{12,}={0,2}/gi,
-  /\b(?:sk-(?:proj-)?|sk_live_|rk_live_|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|ASIA)[A-Za-z0-9_\-]{12,}\b/g,
+  /\b(?:sk-(?:proj-)?|sk_live_|rk_live_|gh[pousr]_|github_pat_|gl(?:pat|dt|rt|cbt|ptt|ft|imt|agent|soat|oas)-|xox[baprs]-|AKIA|ASIA)[A-Za-z0-9_\-]{12,}\b/g,
   /\b(?:api[_ -]?key|access[_ -]?token|auth[_ -]?token|client[_ -]?secret|password|passwd|secret)\s*[:=]\s*["']?[^\s"']{8,}["']?/gi,
 ];
 
@@ -66,8 +67,12 @@ function collectKnownPublicSecrets(group?: RegisteredGroup): string[] {
       .filter(([name]) => SECRET_ENV_NAME.test(name))
       .map(([, value]) => value || ''),
     ...secretValuesFromFiles(),
-    group?.settings?.brainAuthToken || '',
-    group?.settings?.carapaMailToken || '',
+    ...getSecretProjectSettingKeys().map((key) => {
+      const value = (group?.settings as Record<string, unknown> | undefined)?.[
+        key
+      ];
+      return typeof value === 'string' ? value : '';
+    }),
   ];
   return [
     ...new Set(

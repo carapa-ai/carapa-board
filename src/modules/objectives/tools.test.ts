@@ -3,7 +3,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import * as db from '../../db.js';
 import * as brain from './brain-client.js';
 import * as folders from './objective-folder.js';
-import * as events from './ws-events.js';
+import * as events from '../../ws-events.js';
 import * as runStats from './objective-run-stats.js';
 import * as pipeline from '../kanban/task/pipeline.js';
 import * as state from '../../state-manager.js';
@@ -280,4 +280,45 @@ test('MCP update_objective refuses activation at the cost limit and skips the qu
   const accepted = await call();
   expect(accepted.isError).toBeUndefined();
   expect(drain).toHaveBeenCalledTimes(1);
+});
+
+test('MCP objective tools return database errors as a sanitized tool error', async () => {
+  const dbError = Object.assign(
+    new Error('Failed query: select 1\nparams: secret-param'),
+    {
+      query: 'select 1',
+      params: ['secret-param'],
+      cause: Object.assign(new Error('connection terminated'), {
+        code: '57P01',
+      }),
+    },
+  );
+  spyOn(db, 'getObjective').mockRejectedValue(dbError);
+  const handlers = new Map<
+    string,
+    (args: Record<string, unknown>) => Promise<any>
+  >();
+  registerObjectiveTools(
+    {
+      registerTool: (name: string, _def: unknown, handler: any) =>
+        handlers.set(name, handler),
+    } as unknown as McpServer,
+    {
+      getRegisteredGroups: () => ({}),
+      sendMessage: async () => {},
+      registerGroup: () => {},
+      updateGroup: () => {},
+    },
+    { group_folder: 'p', permissions: { p: ['objectives:*'] } },
+  );
+  const result = await handlers.get('get_objective')!({
+    group_folder: 'p',
+    objective_id: 'o',
+  });
+  expect(result).toEqual({
+    isError: true,
+    content: [
+      { type: 'text', text: 'Database error (57P01): connection terminated' },
+    ],
+  });
 });

@@ -230,3 +230,94 @@ test('drops a job whose jobKey is already queued or running in any source', asyn
   await queue.whenIdle();
   expect(calls.sort()).toEqual(['first', 'keyless-a', 'keyless-b', 'second']);
 });
+
+test('backs off exponentially, capped at the maximum, after transient failures and resets on success', async () => {
+  const delays: number[] = [];
+  let runRetry!: () => void;
+  const queue = new AutomaticReflectionQueue(
+    10,
+    1,
+    20,
+    100,
+    () => 0,
+    (callback, delayMs) => {
+      runRetry = callback;
+      delays.push(delayMs);
+      return { unref() {} } as ReturnType<typeof setTimeout>;
+    },
+    50,
+  );
+  let attempts = 0;
+  let resolveCompleted!: () => void;
+  const completed = new Promise<void>((resolve) => {
+    resolveCompleted = resolve;
+  });
+  queue.enqueue({
+    sourceKey: 'project\0transcript',
+    process: async () => {
+      attempts++;
+      if (attempts <= 5) {
+        return {
+          completed: false,
+          transient: true,
+          // Also matches the rate-limit text; the transient classification wins.
+          error: 'LLM request failed (503): server overloaded, rate limit',
+        };
+      }
+      resolveCompleted();
+      return { completed: true };
+    },
+  });
+
+  for (let retry = 1; retry <= 5; retry++) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(delays).toHaveLength(retry);
+    runRetry();
+  }
+  await completed;
+  await queue.whenIdle();
+  expect(delays).toEqual([10, 20, 40, 50, 50]);
+});
+
+test('a failure that is not transient keeps the fixed retry delay', async () => {
+  const delays: number[] = [];
+  let runRetry!: () => void;
+  const queue = new AutomaticReflectionQueue(
+    10,
+    1,
+    20,
+    100,
+    () => 0,
+    (callback, delayMs) => {
+      runRetry = callback;
+      delays.push(delayMs);
+      return { unref() {} } as ReturnType<typeof setTimeout>;
+    },
+    50,
+  );
+  let attempts = 0;
+  let resolveCompleted!: () => void;
+  const completed = new Promise<void>((resolve) => {
+    resolveCompleted = resolve;
+  });
+  queue.enqueue({
+    sourceKey: 'project\0transcript',
+    process: async () => {
+      attempts++;
+      if (attempts <= 3) {
+        return {
+          completed: false,
+          error: 'unknown parameter: presence_penalty',
+        };
+      }
+      resolveCompleted();
+      return { completed: true };
+    },
+  });
+  for (let retry = 1; retry <= 3; retry++) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    runRetry();
+  }
+  await completed;
+  expect(delays).toEqual([10, 10, 10]);
+});

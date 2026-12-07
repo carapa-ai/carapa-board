@@ -8,7 +8,7 @@ import {
   WHISPER_API_KEY,
   WHISPER_LANGUAGE,
   WHISPER_PROMPT,
-} from './config.js';
+} from '../host/transcription.js';
 
 /** Derive a reasonable file extension from a mimetype. */
 function extFromMimetype(mimetype: string): string {

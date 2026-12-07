@@ -1,0 +1,153 @@
+{
+  "dialog": {
+    "title": {
+      "project": "Partajează proiectul",
+      "projectNamed": "Partajează proiectul „{{label}}”",
+      "kb": "Partajează baza de cunoștințe",
+      "kbNamed": "Partajează baza de cunoștințe „{{label}}”",
+      "conversation": "Partajează conversația",
+      "conversationNamed": "Partajează conversația „{{label}}”"
+    },
+    "description": {
+      "conversation": "Creează un link public doar pentru vizualizare sau partajează cu un utilizator autentificat.",
+      "other": "Alege un utilizator, alege nivelul de acces, apoi apasă Adaugă."
+    },
+    "done": "Gata",
+    "search": {
+      "label": "Caută un utilizator după nume de utilizator",
+      "failed": "Căutarea a eșuat",
+      "empty": "Nu s-a găsit niciun utilizator",
+      "add": "Adaugă",
+      "alreadyShared": "Deja partajat"
+    },
+    "access": {
+      "label": "Nivel de acces",
+      "labelFor": "Nivel de acces pentru {{username}}",
+      "viewer": "Cititor",
+      "editor": "Editor",
+      "owner": "proprietar"
+    },
+    "members": {
+      "heading": "Persoane cu acces",
+      "stale": "Lista poate fi depășită",
+      "loadFailed": "Membrii nu au putut fi încărcați.",
+      "empty": "Încă nimeni – adaugă un utilizator mai sus.",
+      "remove": "Elimină"
+    },
+    "errors": {
+      "loadMembers": "Membrii nu au putut fi încărcați",
+      "share": "Partajarea a eșuat",
+      "changeLevel": "Nivelul de acces nu a putut fi schimbat",
+      "remove": "Eliminarea a eșuat",
+      "updatePublicLink": "Linkul public nu a putut fi actualizat",
+      "updateVisitorPrompting": "Mesajele vizitatorilor nu au putut fi actualizate"
+    },
+    "warnings": {
+      "added": "{{username}} a fost adăugat, dar lista de membri nu a putut fi reîmprospătată.",
+      "levelChanged": "Nivelul de acces a fost schimbat, dar lista de membri nu a putut fi reîmprospătată.",
+      "removed": "Eliminat, dar lista de membri nu a putut fi reîmprospătată."
+    },
+    "public": {
+      "heading": "Link public către conversație",
+      "description": "Oricine are acest link poate urmări această conversație și mesajele viitoare până când îl revoci. Opțional, vizitatorii pot trimite mesaje către persona fără instrumente, după o verificare de siguranță. Fișierele proiectului, instrumentele și telemetria rămân private.",
+      "urlLabel": "URL-ul public al conversației",
+      "copy": "Copiază linkul public",
+      "allowPrompts": "Permite vizitatorilor să trimită mesaje către persona",
+      "allowPromptsHelp": "Mesajele sunt verificate pentru siguranță, strict limitate și trimise doar către persona LLM directe, fără instrumente. Răspunsurile persona sunt verificate și curățate înainte de publicare.",
+      "promptingUnavailable": "Mesajele vizitatorilor nu sunt disponibile.",
+      "createFirst": "Creează mai întâi un link public.",
+      "regenerate": "Regenerează",
+      "revoke": "Revocă",
+      "create": "Creează link public",
+      "forbidden": "Doar proprietarul conversației sau un proprietar de proiect poate crea un link public.",
+      "unavailable": "Linkul public nu este disponibil: {{message}}",
+      "loadFailed": "Linkul public nu a putut fi încărcat"
+    }
+  },
+  "action": {
+    "title": "Partajează cu Carapa",
+    "continueLast": "Continuă ultima conversație",
+    "newConversation": "Conversație nouă",
+    "inProject": "În {{name}}",
+    "selectAnother": "Alege alt proiect",
+    "browseAll": "Răsfoiește toate proiectele",
+    "selectProject": "Alege proiectul"
+  },
+  "page": {
+    "title": "Conversație partajată · CarapaBoard",
+    "loading": "Se încarcă conversația partajată…",
+    "label": "Conversație publică",
+    "watchingLive": "Urmărești live",
+    "reconnecting": "Se reconectează",
+    "soundOn": "Sunet activat",
+    "enableSound": "Activează sunetul",
+    "sound": "Sunet",
+    "replay": "Redare",
+    "liveBanner": "<strong>Modul live</strong> este activ. Răspunsurile noi ale persona vor fi citite cu voce tare când sunetul este activat.",
+    "participant": "Participant",
+    "assistant": "Asistent",
+    "persona": "Persona",
+    "personaLower": "persona",
+    "thisMessage": "acest mesaj",
+    "avatarAlt": "Avatarul lui {{name}}",
+    "attachment": {
+      "imageAlt": "Imagine atașată",
+      "download": "Descarcă atașamentul"
+    },
+    "replayControls": {
+      "label": "Comenzi pentru redarea conversației",
+      "reading": "Citire",
+      "phase": {
+        "preparing": "Pregătire",
+        "playing": "Redare",
+        "paused": "Pauzat",
+        "error": "Eroare"
+      },
+      "retryCurrent": "Reîncearcă mesajul curent al redării",
+      "pause": "Pauză",
+      "resume": "Reia",
+      "pauseAria": "Pune redarea pe pauză",
+      "resumeAria": "Reia redarea",
+      "stop": "Oprește redarea"
+    },
+    "dismissError": "Închide eroarea",
+    "loadEarlier": "Încarcă mesajele anterioare",
+    "replayHelp": "Folosește pictograma de redare de lângă o replică pentru a reda de la acel punct.",
+    "messagesLabel": "Mesajele conversației",
+    "empty": "Această conversație nu are încă mesaje publice.",
+    "replayFromHere": "Redă conversația de aici",
+    "replayFrom": "Redă conversația de la {{name}}",
+    "stopSpeech": "Oprește citirea cu voce tare",
+    "hear": "Ascultă {{name}}",
+    "playSpeech": "Redă citirea cu voce tare a lui {{name}}",
+    "visitor": {
+      "heading": "Întreabă persona din conversație",
+      "appearAs": "Vei apărea ca {{name}}.",
+      "note": "Mesajele și răspunsurile sunt verificate pentru siguranță; persona nu pot folosi instrumente.",
+      "inputLabel": "Mesaj către persona",
+      "placeholder": "Scrie un mesaj către persona…",
+      "judging": "Se verifică mesajul tău…",
+      "running": "Persona răspund…",
+      "completed": "Răspunsurile persona sunt gata.",
+      "send": "Trimite"
+    },
+    "footer": {
+      "interactive": "Link public către conversație",
+      "viewOnly": "Link public doar pentru vizualizare",
+      "sharedFrom": "Partajat din CarapaBoard"
+    },
+    "errors": {
+      "unavailable": "Acest link public nu este disponibil.",
+      "loadFailed": "Conversația nu a putut fi încărcată.",
+      "revoked": "Acest link public a fost revocat.",
+      "speechUnavailable": "Citirea cu voce tare nu este disponibilă pentru acest mesaj.",
+      "speechFailed": "Citirea cu voce tare a eșuat.",
+      "visitorUnavailable": "Mesajele vizitatorilor nu sunt disponibile.",
+      "promptGone": "Acest mesaj nu mai este disponibil. Reîncarcă pagina și încearcă din nou.",
+      "promptRejected": "Acest mesaj nu a putut fi trimis în siguranță.",
+      "personasFailed": "Persona nu au putut finaliza această cerere.",
+      "promptSubmitFailed": "Mesajul nu a putut fi trimis.",
+      "olderFailed": "Mesajele mai vechi nu au putut fi încărcate."
+    }
+  }
+}

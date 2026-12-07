@@ -1,3 +1,4 @@
+import i18next from 'i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/query-keys';
 import * as api from '@/lib/api';
@@ -33,10 +34,12 @@ export function useCreateDatasetTask(project_id: string) {
       qc.invalidateQueries({
         queryKey: queryKeys.datasetTasks.all(project_id),
       });
-      toast.success('Dataset task created');
+      toast.success(i18next.t('notices:datasets.created'));
     },
     onError: (err) =>
-      toast.error(`Failed to create dataset task: ${err.message}`),
+      toast.error(
+        i18next.t('notices:datasets.createFailed', { error: err.message }),
+      ),
   });
 }
 
@@ -71,7 +74,9 @@ export function useUpdateDatasetTask(project_id: string) {
       });
     },
     onError: (err) =>
-      toast.error(`Failed to update dataset task: ${err.message}`),
+      toast.error(
+        i18next.t('notices:datasets.updateFailed', { error: err.message }),
+      ),
   });
 }
 
@@ -84,10 +89,12 @@ export function useDeleteDatasetTask(project_id: string) {
       qc.invalidateQueries({
         queryKey: queryKeys.datasetTasks.all(project_id),
       });
-      toast.success('Dataset task deleted');
+      toast.success(i18next.t('notices:datasets.deleted'));
     },
     onError: (err) =>
-      toast.error(`Failed to delete dataset task: ${err.message}`),
+      toast.error(
+        i18next.t('notices:datasets.deleteFailed', { error: err.message }),
+      ),
   });
 }
 
@@ -101,9 +108,12 @@ export function useRunDatasetTask(project_id: string) {
         queryKey: queryKeys.datasetTasks.all(project_id),
       });
       qc.invalidateQueries({ queryKey: queryKeys.tasks.all(project_id) });
-      toast.success('Dataset task started');
+      toast.success(i18next.t('notices:datasets.started'));
     },
-    onError: (err) => toast.error(`Failed to run dataset task: ${err.message}`),
+    onError: (err) =>
+      toast.error(
+        i18next.t('notices:datasets.runFailed', { error: err.message }),
+      ),
   });
 }
 
@@ -117,9 +127,11 @@ export function useRestartDatasetTask(project_id: string) {
         queryKey: queryKeys.datasetTasks.all(project_id),
       });
       qc.invalidateQueries({ queryKey: queryKeys.tasks.all(project_id) });
-      toast.success('Dataset task restarted from the beginning');
+      toast.success(i18next.t('notices:datasets.restarted'));
     },
     onError: (err) =>
-      toast.error(`Failed to restart dataset task: ${err.message}`),
+      toast.error(
+        i18next.t('notices:datasets.restartFailed', { error: err.message }),
+      ),
   });
 }

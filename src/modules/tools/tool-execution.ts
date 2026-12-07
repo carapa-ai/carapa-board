@@ -1,4 +1,5 @@
 import { logger } from '../../logger.js';
+import { dbErrorLogFields } from '../../lib/db-errors.js';
 import {
   hasPermission,
   isBlockedForReadOnlyOAuth,
@@ -34,6 +35,18 @@ export interface ToolExecutionContext extends ToolProgressContext {
   current_agent_id?: string;
   signal?: AbortSignal;
   memoryExecution?: ReflectorMemoryExecutionContext;
+  /**
+   * MCP-only per-call out-param (set by `registerToolsToMcp`): a handler may
+   * assign `value` to attach extra `_meta` to the MCP CallToolResult, forwarded
+   * only in MCP Apps UI sessions.
+   */
+  uiResultMeta?: { value?: Record<string, unknown> };
+  /**
+   * MCP-only per-call out-param (set by `registerToolsToMcp`): a handler may
+   * assign `value` to append extra text content items after the main one,
+   * forwarded only in MCP Apps UI sessions.
+   */
+  uiResultTexts?: { value?: string[] };
 }
 
 /**
@@ -164,6 +177,7 @@ export async function executeToolHandler(
         duration_ms: Date.now() - startedAt,
         status: err instanceof ToolTimeoutError ? 'timeout' : 'error',
         err: String(err),
+        ...dbErrorLogFields(err),
       },
       'MCP tool call finished',
     );

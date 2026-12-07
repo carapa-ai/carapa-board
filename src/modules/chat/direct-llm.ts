@@ -1,6 +1,14 @@
 import OpenAI from 'openai';
 import fsp from 'fs/promises';
 import { readAttachmentFile } from '../../lib/attachment-file.js';
+import { convertDocumentForChat } from '../../lib/document-conversion.js';
+import { MAX_UPLOAD_SERVE_BYTES } from '../../lib/file-content.js';
+import { getGroupByFolder } from '../../state-manager.js';
+import type { RegisteredGroup } from '../../types.js';
+import {
+  openUploadFile,
+  resolveProjectAttachmentPathOrWarn,
+} from './attachment-paths.js';
 import { sha256Hex } from '../../lib/hash.js';
 import path from 'path';
 import { execFile } from 'child_process';
@@ -16,7 +24,7 @@ import {
 import type { ChatMessage, ChatMessageAttachment } from './types.js';
 import { VIDEO_FPS, VIDEO_MAX_DURATION, ENABLE_VIDEO } from '../../config.js';
 import { getOpenAITools, dispatchToolCall } from '../tools/index.js';
-import { ensureMailToolsLoaded } from '../mail/tools.js';
+import { prepareModuleTools } from '../loader.js';
 import { formatToolUse } from '../../stream/parsers.js';
 import type { McpServerDeps } from '../../mcp/auth.js';
 import type { TriggerSource } from '../kanban/types.js';
@@ -27,6 +35,14 @@ import {
   releaseAbsorbedDirectSteering,
 } from '../../db.js';
 import { isLocalEndpoint } from '../../lib/chat-agents.js';
+import { openAiErrorBodyFetch } from '../../lib/openai-error-body.js';
+import {
+  endpointHostLabel,
+  parseRejectedSamplingParam,
+  rememberRejectedSamplingParam,
+  sendsSamplingParam,
+  withoutRejectedSamplingParams,
+} from '../../lib/llm-sampling-params.js';
 import {
   assertEgressAllowed,
   egressTarget,
@@ -77,6 +93,12 @@ export interface DirectLlmOptions {
   apiKey?: string;
   extra_body?: Record<string, any>;
   reasoning_effort?: string;
+  /**
+   * Internal: the originally configured reasoning_effort when this call is a
+   * 400-adapted retry issued by runDirectLlm itself. Never read from agent
+   * config; it only preserves the configured level across that one retry.
+   */
+  reasoning_effort_configured?: string;
   maxContextTokens?: number;
   signal?: AbortSignal;
   skipInitialLog?: boolean;
@@ -258,9 +280,12 @@ export function finalizeChatCompletionWireMessages(
   messages: any[],
   options: Pick<DirectLlmOptions, 'baseUrl' | 'extra_body'>,
 ): any[] {
+  const wireMessages = messages.filter(
+    (message) => !isEmptyAssistantMessage(message),
+  );
   return isLlamaCppBackend(options)
-    ? normalizeLlamaResponsesInput(messages)
-    : normalizeChatCompletionMessages(messages);
+    ? normalizeLlamaResponsesInput(wireMessages)
+    : normalizeChatCompletionMessages(wireMessages);
 }
 
 function normalizeLlamaResponsesInput(messages: any[]): any[] {
@@ -424,6 +449,34 @@ function messageText(content: unknown): string {
     .join('');
 }
 
+/**
+ * Strict providers (e.g. llama.cpp chat templates) reject an assistant
+ * message whose content is empty and that declares no tool calls, so such a
+ * message must never reach the wire — one stored in a transcript bricks every
+ * later turn of that conversation with a 400. Assistant messages with tool
+ * calls are kept (their content is dropped separately, as before).
+ */
+function isEmptyAssistantMessage(message: any): boolean {
+  return (
+    message?.role === 'assistant' &&
+    !message.tool_calls?.length &&
+    !messageText(message.content).trim()
+  );
+}
+
+/** Same rule for a canonical Responses output item replayed from a prior turn. */
+function isEmptyResponsesMessageItem(item: any): boolean {
+  if (item?.type !== 'message') return false;
+  const content = item.content;
+  if (typeof content === 'string') return !content.trim();
+  if (!Array.isArray(content)) return true;
+  return !content.some(
+    (part: any) =>
+      (typeof part?.text === 'string' && part.text.trim()) ||
+      part?.type === 'refusal',
+  );
+}
+
 function toResponsesMessageContent(role: string, content: unknown): unknown {
   if (typeof content === 'string') {
     return [
@@ -465,6 +518,11 @@ function toResponsesMessageContent(role: string, content: unknown): unknown {
   });
 }
 
+/** Codex relay endpoints reject platform-only generation parameters. */
+function isCodexRelayUrl(baseUrl?: string): boolean {
+  return /\/codex\/?$/i.test(baseUrl ?? '');
+}
+
 export function buildDirectLlmResponsesRequest(
   model: string,
   messages: any[],
@@ -473,7 +531,7 @@ export function buildDirectLlmResponsesRequest(
   previousOutputItems: any[] = [],
   toolChoice: 'auto' | 'none' = 'auto',
 ): Record<string, unknown> {
-  const isCodexRelay = /\/codex\/?$/i.test(options.baseUrl ?? '');
+  const isCodexRelay = isCodexRelayUrl(options.baseUrl);
   const isLlamaCpp = isLlamaCppBackend(options);
   const supportsEncryptedReasoning =
     isCodexRelay ||
@@ -577,7 +635,10 @@ function toResponsesInput(
         continue;
       }
       if (message.role === 'assistant' && message.tool_calls?.length) {
-        if (message.content)
+        // Emit the message item only for real text: strict providers reject
+        // an empty/whitespace-only content block, and the function_call items
+        // below carry the turn on their own.
+        if (messageText(message.content).trim())
           input.push({
             type: 'message',
             role: 'assistant',
@@ -594,6 +655,7 @@ function toResponsesInput(
         }
         continue;
       }
+      if (isEmptyAssistantMessage(message)) continue;
       input.push({
         type: 'message',
         role: message.role,
@@ -607,7 +669,7 @@ function toResponsesInput(
   for (const id of previousCallIds) declaredCallIds.add(id);
   return [
     ...head,
-    ...previousOutputItems,
+    ...previousOutputItems.filter((item) => !isEmptyResponsesMessageItem(item)),
     ...convert(messages.slice(assistantIndex + 1)),
   ];
 }
@@ -663,48 +725,87 @@ function cacheVideoFrames(key: string, frames: string[]): void {
 
 /**
  * Extracts frames from a video using ffmpeg (async, time-limited) and caches
- * them per file path + size + mtime, so later turns reuse earlier results.
- * Returns an array of base64 strings (JPEG); empty on failure or timeout.
+ * them per validated file path + size + mtime, so later turns reuse earlier
+ * results. `videoPath` must already be validated by
+ * `resolveProjectAttachmentPath`. The file is read through a pinned directory
+ * and ffmpeg only sees a copy in a private temp dir, so a stored path is never
+ * handed to ffmpeg. Returns an array of base64 strings (JPEG); empty on
+ * failure, timeout, a missing file or one above `MAX_UPLOAD_SERVE_BYTES`.
  */
 async function extractVideoFramesBase64(videoPath: string): Promise<string[]> {
-  let key: string;
+  let opened: Awaited<ReturnType<typeof openUploadFile>>;
   try {
-    const st = await fsp.stat(videoPath);
-    key = `${videoPath}\0${st.size}\0${st.mtimeMs}\0${VIDEO_FPS}\0${VIDEO_MAX_DURATION}`;
+    opened = await openUploadFile(
+      path.dirname(videoPath),
+      path.basename(videoPath),
+    );
   } catch (err) {
     logger.error({ err, videoPath }, 'Error during video frame extraction');
     return [];
   }
+  if (!opened) return [];
+  const { handle, stat } = opened;
+  try {
+    if (stat.size > MAX_UPLOAD_SERVE_BYTES) {
+      logger.warn(
+        { videoPath, size: stat.size },
+        'Video too large for frame extraction',
+      );
+      return [];
+    }
+    const key = `${videoPath}\0${stat.size}\0${stat.mtimeMs}\0${VIDEO_FPS}\0${VIDEO_MAX_DURATION}`;
 
-  const cached = videoFrameCache.get(key);
-  if (cached) {
-    videoFrameCache.delete(key);
-    videoFrameCache.set(key, cached); // refresh LRU position
-    return cached.frames;
+    const cached = videoFrameCache.get(key);
+    if (cached) {
+      videoFrameCache.delete(key);
+      videoFrameCache.set(key, cached); // refresh LRU position
+      return cached.frames;
+    }
+    const inflight = videoFrameInflight.get(key);
+    if (inflight) return await inflight;
+
+    const pending = runVideoFrameExtraction(handle, stat.size, videoPath)
+      .then((frames) => {
+        if (frames.length > 0) cacheVideoFrames(key, frames);
+        return frames;
+      })
+      .finally(() => videoFrameInflight.delete(key));
+    videoFrameInflight.set(key, pending);
+    return await pending;
+  } finally {
+    await handle.close().catch(() => {});
   }
-  const inflight = videoFrameInflight.get(key);
-  if (inflight) return inflight;
-
-  const pending = runVideoFrameExtraction(videoPath)
-    .then((frames) => {
-      if (frames.length > 0) cacheVideoFrames(key, frames);
-      return frames;
-    })
-    .finally(() => videoFrameInflight.delete(key));
-  videoFrameInflight.set(key, pending);
-  return pending;
 }
 
-async function runVideoFrameExtraction(videoPath: string): Promise<string[]> {
+async function runVideoFrameExtraction(
+  video: fsp.FileHandle,
+  size: number,
+  videoPath: string,
+): Promise<string[]> {
   const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'carapa-frames-'));
   try {
+    const copyPath = path.join(tmpDir, 'input');
+    const bytes = Buffer.allocUnsafe(size);
+    let offset = 0;
+    while (offset < size) {
+      const { bytesRead } = await video.read(
+        bytes,
+        offset,
+        size - offset,
+        offset,
+      );
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+    }
+    await fsp.writeFile(copyPath, bytes.subarray(0, offset));
+
     // Extract using configurable fps and max duration
     try {
       await execFileAsync(
         'ffmpeg',
         [
           '-i',
-          videoPath,
+          copyPath,
           '-t',
           String(VIDEO_MAX_DURATION),
           '-vf',
@@ -733,7 +834,9 @@ async function runVideoFrameExtraction(videoPath: string): Promise<string[]> {
       return [];
     }
 
-    const files = (await fsp.readdir(tmpDir)).sort();
+    const files = (await fsp.readdir(tmpDir))
+      .filter((file) => file.startsWith('frame_'))
+      .sort();
     return await Promise.all(
       files.map(async (file) =>
         (await fsp.readFile(path.join(tmpDir, file))).toString('base64'),
@@ -751,6 +854,51 @@ async function runVideoFrameExtraction(videoPath: string): Promise<string[]> {
   }
 }
 
+/**
+ * Text of a document attachment (anything but image, video and audio): the
+ * converted Markdown, or a placeholder when no converter is registered, the
+ * conversion failed or the file cannot be read.
+ */
+async function documentAttachmentText(
+  att: ChatMessageAttachment,
+  attPath: string,
+): Promise<string> {
+  const filename = att.filename || path.basename(attPath);
+  try {
+    const markdown = await convertDocumentForChat({
+      buffer: await readAttachmentFile(attPath),
+      filename,
+      mimetype: att.mimetype,
+    });
+    if (markdown !== null) return `[Document: ${filename}]\n${markdown}`;
+  } catch (err) {
+    logger.warn({ err, path: att.path }, 'Failed to read document attachment');
+  }
+  return `[Document: ${filename} — content not available]`;
+}
+
+/** A document attachment is anything but image, video and audio. */
+function isDocumentAttachment(att: ChatMessageAttachment): boolean {
+  return att.type !== 'image' && att.type !== 'video' && att.type !== 'audio';
+}
+
+/**
+ * Text of the document attachments that belong to the conversation's project,
+ * for the paths that do not go through buildMultimodalParts (native audio).
+ */
+async function buildDocumentTexts(
+  attachments: ChatMessageAttachment[],
+  group: RegisteredGroup | undefined,
+): Promise<string[]> {
+  const texts: string[] = [];
+  for (const att of attachments) {
+    if (!att.path || !isDocumentAttachment(att)) continue;
+    const attPath = resolveProjectAttachmentPathOrWarn(group, att.path);
+    if (attPath) texts.push(await documentAttachmentText(att, attPath));
+  }
+  return texts;
+}
+
 /** Build OpenAI/Compatible multimodal content parts from attachments */
 async function buildMultimodalParts(
   attachments: ChatMessageAttachment[],
@@ -760,7 +908,9 @@ async function buildMultimodalParts(
     video?: boolean;
     baseUrl?: string;
     apiFormat?: 'openai' | 'ollama';
-  } = {},
+  },
+  /** Conversation's project; attachment paths outside its upload dir are skipped. */
+  group: RegisteredGroup | undefined,
 ): Promise<OpenAI.Chat.Completions.ChatCompletionContentPart[]> {
   const parts: OpenAI.Chat.Completions.ChatCompletionContentPart[] = [];
   const canImage = options.image !== false; // default to true
@@ -768,9 +918,23 @@ async function buildMultimodalParts(
 
   for (const att of attachments) {
     if (att.path) {
-      if (att.type === 'image' && canImage) {
+      const isDocument = isDocumentAttachment(att);
+      const readsFile =
+        isDocument ||
+        (att.type === 'image' && canImage) ||
+        (att.type === 'video' && ENABLE_VIDEO) ||
+        (att.type === 'audio' && canAudio && options.apiFormat !== 'ollama');
+      if (!readsFile) continue;
+      const attPath = resolveProjectAttachmentPathOrWarn(group, att.path);
+      if (!attPath) continue;
+      if (isDocument) {
+        parts.push({
+          type: 'text',
+          text: await documentAttachmentText(att, attPath),
+        });
+      } else if (att.type === 'image' && canImage) {
         try {
-          const buffer = await readAttachmentFile(att.path);
+          const buffer = await readAttachmentFile(attPath);
           parts.push({
             type: 'image_url',
             image_url: {
@@ -785,7 +949,7 @@ async function buildMultimodalParts(
         }
       } else if (att.type === 'video' && ENABLE_VIDEO) {
         try {
-          const frames = await extractVideoFramesBase64(att.path);
+          const frames = await extractVideoFramesBase64(attPath);
           logger.debug(
             { frameCount: frames.length, filename: att.filename },
             'Extracted video frames',
@@ -816,7 +980,7 @@ async function buildMultimodalParts(
         options.apiFormat !== 'ollama'
       ) {
         try {
-          const raw = await readAttachmentFile(att.path);
+          const raw = await readAttachmentFile(attPath);
           const prepared = await prepareAudioBufferForLlm(
             raw,
             att.mimetype,
@@ -824,7 +988,7 @@ async function buildMultimodalParts(
           );
           if (!prepared) {
             logger.warn(
-              { path: att.path },
+              { path: attPath },
               'Failed to prepare audio attachment',
             );
             continue;
@@ -940,6 +1104,82 @@ export function isModelCapacityError(err: any): boolean {
     marker,
   );
 }
+
+/** Reasoning-effort levels in increasing order, as chat templates rank them. */
+const REASONING_EFFORT_LEVELS: string[] = [
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+];
+
+/**
+ * Parse a provider rejection of a reasoning_effort level, e.g.
+ * `reasoning_effort "medium" is not supported by the chat template, supported levels: low, high, xhigh`.
+ * The message is read from the usual error surfaces; returns null when no
+ * supported-levels list parses.
+ */
+export function parseReasoningEffortRejection(
+  err: any,
+): { level: string; supported: string[] } | null {
+  const candidates = [
+    err?.message,
+    err?.error?.message,
+    err?.response?.data?.error?.message,
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate !== 'string') continue;
+    const match =
+      /reasoning[_ ]effort\s+"([^"]+)"\s+is not supported[\s\S]*?supported\s+levels?\s*:\s*([a-z0-9_,\s-]+)/i.exec(
+        candidate,
+      );
+    if (!match) continue;
+    const level = match[1].trim().toLowerCase();
+    const supported = match[2]
+      .split(',')
+      .map((part) => part.trim().toLowerCase())
+      .filter((part) => /^[a-z0-9_-]+$/.test(part));
+    if (!level || supported.length === 0) continue;
+    return { level, supported };
+  }
+  return null;
+}
+
+/**
+ * Pick the supported reasoning-effort level nearest to `configured` on the
+ * order minimal < low < medium < high < xhigh: the next higher supported
+ * level, otherwise the highest lower one. Null when nothing ranks.
+ */
+export function pickNearestReasoningEffort(
+  configured: string,
+  supported: string[],
+): string | null {
+  const rankOf = (level: string) =>
+    REASONING_EFFORT_LEVELS.indexOf(level.toLowerCase());
+  const configuredRank = rankOf(String(configured));
+  if (configuredRank < 0) return null;
+  const ranked = supported
+    .map((level) => ({ level: level.toLowerCase(), rank: rankOf(level) }))
+    .filter((entry) => entry.rank >= 0)
+    .sort((a, b) => a.rank - b.rank);
+  if (ranked.length === 0) return null;
+  const nextHigher = ranked.find((entry) => entry.rank > configuredRank);
+  return nextHigher ? nextHigher.level : ranked[ranked.length - 1].level;
+}
+
+/**
+ * Remembered reasoning_effort adaptations, keyed by baseUrl + modelId +
+ * configured level and holding the level actually used. A backend whose chat
+ * template rejected the configured level gets the adapted level applied to
+ * later runs' first request.
+ */
+const reasoningEffortAdaptations = new Map<string, string>();
+const reasoningEffortAdaptationKey = (
+  baseUrl: string,
+  modelId: string,
+  configured: string,
+) => `${baseUrl}\0${modelId}\0${configured}`;
 
 interface BudgetResult {
   messages: any[];
@@ -1627,6 +1867,7 @@ async function runOpenAiCompatible(
             const multimodalParts = await buildMultimodalParts(
               msg.attachments,
               options,
+              group_folder ? getGroupByFolder(group_folder) : undefined,
             );
             parts.push(...multimodalParts);
           }
@@ -1687,7 +1928,7 @@ async function runOpenAiCompatible(
     }
 
     // Lazily discover carapa-mail tools (gitnexus-style) before the sync registry read.
-    if (group_folder) await ensureMailToolsLoaded(group_folder);
+    if (group_folder) await prepareModuleTools({ group_folder }, 'direct-llm');
 
     const tools = getOpenAITools(
       group_folder ? { group_folder, permissions } : undefined,
@@ -2006,38 +2247,45 @@ async function runOpenAiCompatible(
     options.signal?.throwIfAborted();
     // The final request is never allowed to run tools; drop any calls it made.
     if (finalAnswerTurn) toolCalls = [];
-    // Add assistant response (including tool calls) to history
-    messages.push({
-      role: 'assistant',
-      content: currentTurnText || null,
-      ...currentTurnReasoning,
-      // Strict OpenAI-compatible providers reject an empty tool_calls array.
-      ...(toolCalls.length > 0 && {
-        tool_calls: toolCalls.map((tc) => ({
-          id: tc.id,
-          type: 'function',
-          function: {
-            name: tc.function.name,
-            arguments: tc.function.arguments,
-          },
-        })),
-      }),
-    } as any);
-
-    // Save this turn's assistant message to the transcript immediately
-    if (onTranscriptEntry) {
-      onTranscriptEntry({
-        type: 'message',
+    // A step that produced neither answer text nor tool calls (reasoning
+    // only) must not become an empty assistant entry: strict providers reject
+    // those on the wire, and a persisted one bricks every later turn of the
+    // conversation. The wire filters drop them regardless.
+    const turnIsEmpty = toolCalls.length === 0 && !currentTurnText.trim();
+    if (!turnIsEmpty) {
+      // Add assistant response (including tool calls) to history
+      messages.push({
         role: 'assistant',
-        content: currentTurnText,
-        telemetry: {
-          tok_input: lastInputTokens,
-          tok_output: totalOutputTokens,
-          tok_cache_read: lastCachedInputTokens,
-          tok_cache_write: lastCacheWriteTokens,
-          model_name: responseModel,
-        },
-      });
+        content: currentTurnText || null,
+        ...currentTurnReasoning,
+        // Strict OpenAI-compatible providers reject an empty tool_calls array.
+        ...(toolCalls.length > 0 && {
+          tool_calls: toolCalls.map((tc) => ({
+            id: tc.id,
+            type: 'function',
+            function: {
+              name: tc.function.name,
+              arguments: tc.function.arguments,
+            },
+          })),
+        }),
+      } as any);
+
+      // Save this turn's assistant message to the transcript immediately
+      if (onTranscriptEntry) {
+        onTranscriptEntry({
+          type: 'message',
+          role: 'assistant',
+          content: currentTurnText,
+          telemetry: {
+            tok_input: lastInputTokens,
+            tok_output: totalOutputTokens,
+            tok_cache_read: lastCachedInputTokens,
+            tok_cache_write: lastCacheWriteTokens,
+            model_name: responseModel,
+          },
+        });
+      }
     }
 
     if (finalAnswerTurn) {
@@ -2105,7 +2353,23 @@ async function runOpenAiCompatible(
         continue;
       }
       await closeSteeringAdmission();
-      if (!(await checkSteering())) break;
+      if (!(await checkSteering())) {
+        // A reasoning-only step ends the turn without answer or action;
+        // surface that in chat instead of ending silently. One-shot helper
+        // calls (no transcript) keep returning an empty result as before.
+        if (turnIsEmpty && onTranscriptEntry) {
+          const notice =
+            '\n\nThe model ended its turn without an answer or action. Nothing further was done.\n\n';
+          onChunk({ type: 'text', content: notice });
+          finalResultText += notice;
+          onTranscriptEntry({
+            type: 'message',
+            role: 'assistant',
+            content: notice,
+          });
+        }
+        break;
+      }
       turnCount++;
       continue;
     }
@@ -2356,11 +2620,44 @@ export async function runDirectLlm(
   conversation_id?: string,
 ): Promise<DirectLlmResult> {
   const startMs = Date.now();
+  const attachmentGroup = group_folder
+    ? getGroupByFolder(group_folder)
+    : undefined;
 
   if (!options.baseUrl) {
     throw new Error(
       `Direct LLM error: No baseUrl provided for model "${modelId}". Please ensure the agent is correctly configured in board_agents.jsonc.`,
     );
+  }
+
+  // Apply a remembered reasoning_effort adaptation for this backend+model:
+  // the chat template rejected the configured level on an earlier run, so
+  // send the remembered supported level on this run's first request.
+  const requestBaseUrl = options.baseUrl;
+  const configuredReasoningEffort =
+    options.reasoning_effort_configured ?? options.reasoning_effort;
+  if (
+    options.reasoning_effort !== undefined &&
+    configuredReasoningEffort !== undefined
+  ) {
+    const remembered = reasoningEffortAdaptations.get(
+      reasoningEffortAdaptationKey(
+        requestBaseUrl,
+        modelId,
+        configuredReasoningEffort,
+      ),
+    );
+    if (remembered !== undefined && remembered !== options.reasoning_effort) {
+      options = { ...options, reasoning_effort: remembered };
+    }
+  }
+
+  // Drop the sampling parameters this backend+model rejected on an earlier
+  // run: sending one again answers 400 before the request is ever judged. The
+  // Codex relay is excluded, so a rejection recorded on another wire of the same
+  // endpoint cannot strip fields it forwards on purpose.
+  if (!isCodexRelayUrl(requestBaseUrl)) {
+    options = withoutRejectedSamplingParams(options, requestBaseUrl, modelId);
   }
 
   // Locality is judged from URLs only: a capacity fallback may send the same
@@ -2371,17 +2668,20 @@ export async function runDirectLlm(
     projectId: options.privacy?.projectId ?? group_folder,
     purpose: options.privacy?.purpose ?? 'unknown',
     locality:
-      isLocalEndpoint(options.baseUrl) &&
+      isLocalEndpoint(requestBaseUrl) &&
       (!options.fallback ||
         (!!fallbackBaseUrl && isLocalEndpoint(fallbackBaseUrl)))
         ? 'local'
         : 'remote',
-    target: egressTarget(options.baseUrl),
+    target: egressTarget(requestBaseUrl),
   });
 
   const openai = new OpenAI({
     apiKey: options.apiKey || 'sk-no-key-required',
     baseURL: options.baseUrl,
+    // Providers like Gemini wrap error bodies in a JSON array the SDK cannot
+    // read; unwrap them so the real provider message reaches the chat.
+    fetch: openAiErrorBodyFetch(),
   });
 
   const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
@@ -2430,10 +2730,20 @@ export async function runDirectLlm(
         options.audio &&
         audioAttachments.length > 0
       ) {
-        const images = await readOllamaAudioImages(audioAttachments);
+        const images = await readOllamaAudioImages(
+          audioAttachments,
+          attachmentGroup,
+        );
         if (images.length > 0) {
+          const documentTexts = await buildDocumentTexts(
+            msg.attachments ?? [],
+            attachmentGroup,
+          );
           messages.push(
-            buildOllamaAudioUserMessage(msg.content, images) as any,
+            buildOllamaAudioUserMessage(
+              [...documentTexts, msg.content].filter(Boolean).join('\n\n'),
+              images,
+            ) as any,
           );
           continue;
         }
@@ -2443,12 +2753,17 @@ export async function runDirectLlm(
         const multimodalParts = await buildMultimodalParts(
           msg.attachments,
           options,
+          attachmentGroup,
         );
         parts.push(...multimodalParts);
       }
       parts.push({ type: 'text', text: msg.content });
       messages.push({ role: 'user', content: parts });
     } else if (msg.role === 'assistant') {
+      // A stored transcript can hold an assistant entry with empty content
+      // and no tool calls (a reasoning-only step). Strict providers reject
+      // those on the wire, so drop them when rebuilding the request history.
+      if (isEmptyAssistantMessage(msg)) continue;
       messages.push({
         role: 'assistant',
         content: msg.content || null,
@@ -2491,17 +2806,28 @@ export async function runDirectLlm(
 
   const currentAudioImages =
     options.apiFormat === 'ollama' && hasAudioAttachments
-      ? await readOllamaAudioImages(attachments)
+      ? await readOllamaAudioImages(attachments, attachmentGroup)
       : [];
 
   if (currentAudioImages.length > 0) {
+    const documentTexts = await buildDocumentTexts(
+      attachments,
+      attachmentGroup,
+    );
     messages.push(
-      buildOllamaAudioUserMessage(userMessage, currentAudioImages) as any,
+      buildOllamaAudioUserMessage(
+        [...documentTexts, userMessage].filter(Boolean).join('\n\n'),
+        currentAudioImages,
+      ) as any,
     );
   } else {
     const currentContent: OpenAI.Chat.Completions.ChatCompletionContentPart[] =
       [];
-    const multimodalParts = await buildMultimodalParts(attachments, llmOptions);
+    const multimodalParts = await buildMultimodalParts(
+      attachments,
+      llmOptions,
+      attachmentGroup,
+    );
     currentContent.push(...multimodalParts);
     currentContent.push({ type: 'text', text: userMessage });
     messages.push({ role: 'user', content: currentContent });
@@ -2542,7 +2868,7 @@ export async function runDirectLlm(
         '\n\nThe current model supports native audio input. When a user message includes audio, listen to it and answer its meaning directly. Never claim that audio is unavailable and never ask the user to transcribe it.';
     }
     const text = await ollamaNativeChat({
-      baseUrl: options.baseUrl,
+      baseUrl: requestBaseUrl,
       model: modelId,
       messages: nativeMessages,
       think: false,
@@ -2641,26 +2967,161 @@ export async function runDirectLlm(
         conversation_id,
       );
     }
+    // A chat template that rejects the configured reasoning_effort answers
+    // 400 with the supported levels listed; retry once with the nearest
+    // supported level instead of failing the whole turn.
+    const rejectedReasoningEffort = parseReasoningEffortRejection(err);
+    if (
+      !emittedMeaningfulOutput &&
+      (err?.status ?? err?.statusCode ?? err?.response?.status) === 400 &&
+      rejectedReasoningEffort &&
+      options.reasoning_effort !== undefined &&
+      configuredReasoningEffort !== undefined
+    ) {
+      // Always recompute from the configured level and the latest list.
+      const picked = pickNearestReasoningEffort(
+        configuredReasoningEffort,
+        rejectedReasoningEffort.supported,
+      );
+      if (picked) {
+        reasoningEffortAdaptations.set(
+          reasoningEffortAdaptationKey(
+            requestBaseUrl,
+            modelId,
+            configuredReasoningEffort,
+          ),
+          picked,
+        );
+      }
+      if (
+        picked &&
+        picked !== options.reasoning_effort &&
+        options.reasoning_effort_configured === undefined
+      ) {
+        logger.warn(
+          {
+            modelId,
+            baseUrlHost: endpointHostLabel(requestBaseUrl),
+            configured_reasoning_effort: configuredReasoningEffort,
+            used_reasoning_effort: picked,
+          },
+          'DirectLLM reasoning_effort not supported by the chat template; retrying once with the nearest supported level',
+        );
+        return runDirectLlm(
+          systemPrompt,
+          userMessage,
+          modelId,
+          onChunk,
+          attachments,
+          history,
+          {
+            ...options,
+            reasoning_effort: picked,
+            reasoning_effort_configured: configuredReasoningEffort,
+            skipInitialLog: true,
+          },
+          deps,
+          onTranscriptEntry,
+          session_id,
+          group_folder,
+          task_id,
+          permissions,
+          conversation_id,
+        );
+      }
+    }
+    // An endpoint that does not know one of the optional sampling parameters
+    // answers 400 instead of ignoring it. Retry without that parameter and
+    // remember the removal for this backend+model, so later runs leave it out of
+    // their first request. Each parameter can only be dropped once per run, so
+    // this is at most one retry per optional parameter. The Codex relay never
+    // receives these parameters, so a rejection there is not a parameter
+    // problem.
+    const rejectedSamplingParam = parseRejectedSamplingParam(err);
+    if (
+      !emittedMeaningfulOutput &&
+      (err?.status ?? err?.statusCode ?? err?.response?.status) === 400 &&
+      rejectedSamplingParam !== null &&
+      sendsSamplingParam(options, rejectedSamplingParam) &&
+      !isCodexRelayUrl(requestBaseUrl)
+    ) {
+      // The warn fires once per endpoint+model+parameter; the retry does not
+      // depend on it, so a run whose request was already in flight when another
+      // run recorded the same rejection still recovers.
+      if (
+        rememberRejectedSamplingParam(
+          requestBaseUrl,
+          modelId,
+          rejectedSamplingParam,
+        )
+      ) {
+        logger.warn(
+          {
+            modelId,
+            baseUrlHost: endpointHostLabel(requestBaseUrl),
+            dropped_param: rejectedSamplingParam,
+          },
+          'DirectLLM endpoint rejected an optional sampling parameter; retrying once without it',
+        );
+      }
+      try {
+        // The remembered removal reaches the retry through the same lookup that
+        // serves later runs.
+        return await runDirectLlm(
+          systemPrompt,
+          userMessage,
+          modelId,
+          onChunk,
+          attachments,
+          history,
+          { ...options, skipInitialLog: true },
+          deps,
+          onTranscriptEntry,
+          session_id,
+          group_folder,
+          task_id,
+          permissions,
+          conversation_id,
+        );
+      } catch (retryErr: any) {
+        // Removing an optional field cannot rescue a run that fails anyway, and
+        // the caller should see the rejection that named the parameter. A
+        // cancelled run keeps its own error.
+        if (options.signal?.aborted) throw retryErr;
+        throw err;
+      }
+    }
     // Only retry a turn that produced nothing: once output was emitted (tool
     // calls and results are streamed as output) a re-run would replay tool side
-    // effects and duplicate the streamed text.
+    // effects and duplicate the streamed text. A reasoning_effort rejection is
+    // not an attachment problem either: retrying without attachments would
+    // resend the same rejected level and fail the same way.
     if (
       ATTACHMENT_RETRY_STATUSES.has(err?.status) &&
       !emittedMeaningfulOutput &&
       attachments.length > 0 &&
-      !hasAudioAttachments
+      (attachments.some((a) => !isDocumentAttachment(a)) ||
+        history.some((m) =>
+          m.attachments?.some((a) => !isDocumentAttachment(a)),
+        )) &&
+      !hasAudioAttachments &&
+      !rejectedReasoningEffort
     ) {
       logger.warn(
         { modelId, err: err.message },
-        'Vision failed, retrying without attachments',
+        'Vision failed, retrying without media attachments',
       );
-      const textOnlyHistory = history.map((m) => ({ ...m, attachments: null }));
+      // Documents become text parts, so they stay; only media is dropped.
+      const textOnlyHistory = history.map((m) => ({
+        ...m,
+        attachments: m.attachments?.filter(isDocumentAttachment) ?? null,
+      }));
       return await runDirectLlm(
         systemPrompt,
         userMessage,
         modelId,
         onChunk,
-        [],
+        attachments.filter(isDocumentAttachment),
         textOnlyHistory,
         { ...options, skipInitialLog: true },
         deps,

@@ -1,4 +1,12 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import {
+  afterAll,
+  beforeAll,
+  describe,
+  expect,
+  spyOn,
+  test,
+  type Mock,
+} from 'bun:test';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
@@ -7,6 +15,7 @@ import { drizzleDbRef } from '../../db/drizzle-client.js';
 import { memoryReflectorRuns, projects } from '../../db/schema.js';
 import { getGroupDir } from '../../group-dir.js';
 import { loadState } from '../../state-manager.js';
+import * as memoryConfigModule from '../memory/config.js';
 import { admitNativeImportForReflection } from './native-import-reflect.js';
 
 const projectId = 'native-reflect-test';
@@ -63,7 +72,17 @@ const baseInput = (transcriptPath: string, newestMessageAt: string | null) => ({
   now,
 });
 
+let memoryConfig: Mock<typeof memoryConfigModule.getMemoryConfig>;
+
 beforeAll(async () => {
+  // Automatic admission needs a configured defaults.reflector runtime.
+  const base = memoryConfigModule.getMemoryConfig();
+  memoryConfig = spyOn(memoryConfigModule, 'getMemoryConfig').mockReturnValue({
+    ...base,
+    reflector: {
+      llm: { runtimeSelection: { harnessId: 'direct', modelId: 'probe' } },
+    },
+  });
   await initDatabase(':memory:');
   for (const id of [projectId, otherProjectId, quietProjectId]) {
     await drizzleDbRef.current.insert(projects).values({
@@ -82,6 +101,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  memoryConfig.mockRestore();
   for (const id of [projectId, otherProjectId, quietProjectId])
     await fs.rm(getGroupDir(id), { recursive: true, force: true });
 });

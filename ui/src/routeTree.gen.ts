@@ -26,6 +26,7 @@ import { Route as AdminMcpConnectionsRouteImport } from './routes/admin.mcp-conn
 import { Route as AdminDevicesRouteImport } from './routes/admin.devices'
 import { Route as AdminAiUsersRouteImport } from './routes/admin.ai-users'
 import { Route as ObjectiveProjectIdObjectiveIdRouteImport } from './routes/objective.$projectId.$objectiveId'
+import { Route as McpOauthCallbackLoginIdRouteImport } from './routes/mcp-oauth.callback.$loginId'
 
 const UsersRoute = UsersRouteImport.update({
   id: '/users',
@@ -113,6 +114,11 @@ const ObjectiveProjectIdObjectiveIdRoute =
     path: '/objective/$projectId/$objectiveId',
     getParentRoute: () => rootRouteImport,
   } as any)
+const McpOauthCallbackLoginIdRoute = McpOauthCallbackLoginIdRouteImport.update({
+  id: '/mcp-oauth/callback/$loginId',
+  path: '/mcp-oauth/callback/$loginId',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -131,6 +137,7 @@ export interface FileRoutesByFullPath {
   '/oauth/consent': typeof OauthConsentRoute
   '/objectives/$projectId': typeof ObjectivesProjectIdRoute
   '/share/$token': typeof ShareTokenRoute
+  '/mcp-oauth/callback/$loginId': typeof McpOauthCallbackLoginIdRoute
   '/objective/$projectId/$objectiveId': typeof ObjectiveProjectIdObjectiveIdRoute
 }
 export interface FileRoutesByTo {
@@ -150,6 +157,7 @@ export interface FileRoutesByTo {
   '/oauth/consent': typeof OauthConsentRoute
   '/objectives/$projectId': typeof ObjectivesProjectIdRoute
   '/share/$token': typeof ShareTokenRoute
+  '/mcp-oauth/callback/$loginId': typeof McpOauthCallbackLoginIdRoute
   '/objective/$projectId/$objectiveId': typeof ObjectiveProjectIdObjectiveIdRoute
 }
 export interface FileRoutesById {
@@ -170,6 +178,7 @@ export interface FileRoutesById {
   '/oauth/consent': typeof OauthConsentRoute
   '/objectives/$projectId': typeof ObjectivesProjectIdRoute
   '/share/$token': typeof ShareTokenRoute
+  '/mcp-oauth/callback/$loginId': typeof McpOauthCallbackLoginIdRoute
   '/objective/$projectId/$objectiveId': typeof ObjectiveProjectIdObjectiveIdRoute
 }
 export interface FileRouteTypes {
@@ -191,6 +200,7 @@ export interface FileRouteTypes {
     | '/oauth/consent'
     | '/objectives/$projectId'
     | '/share/$token'
+    | '/mcp-oauth/callback/$loginId'
     | '/objective/$projectId/$objectiveId'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -210,6 +220,7 @@ export interface FileRouteTypes {
     | '/oauth/consent'
     | '/objectives/$projectId'
     | '/share/$token'
+    | '/mcp-oauth/callback/$loginId'
     | '/objective/$projectId/$objectiveId'
   id:
     | '__root__'
@@ -229,6 +240,7 @@ export interface FileRouteTypes {
     | '/oauth/consent'
     | '/objectives/$projectId'
     | '/share/$token'
+    | '/mcp-oauth/callback/$loginId'
     | '/objective/$projectId/$objectiveId'
   fileRoutesById: FileRoutesById
 }
@@ -249,6 +261,7 @@ export interface RootRouteChildren {
   OauthConsentRoute: typeof OauthConsentRoute
   ObjectivesProjectIdRoute: typeof ObjectivesProjectIdRoute
   ShareTokenRoute: typeof ShareTokenRoute
+  McpOauthCallbackLoginIdRoute: typeof McpOauthCallbackLoginIdRoute
   ObjectiveProjectIdObjectiveIdRoute: typeof ObjectiveProjectIdObjectiveIdRoute
 }
 
@@ -373,6 +386,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ObjectiveProjectIdObjectiveIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/mcp-oauth/callback/$loginId': {
+      id: '/mcp-oauth/callback/$loginId'
+      path: '/mcp-oauth/callback/$loginId'
+      fullPath: '/mcp-oauth/callback/$loginId'
+      preLoaderRoute: typeof McpOauthCallbackLoginIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -393,6 +413,7 @@ const rootRouteChildren: RootRouteChildren = {
   OauthConsentRoute: OauthConsentRoute,
   ObjectivesProjectIdRoute: ObjectivesProjectIdRoute,
   ShareTokenRoute: ShareTokenRoute,
+  McpOauthCallbackLoginIdRoute: McpOauthCallbackLoginIdRoute,
   ObjectiveProjectIdObjectiveIdRoute: ObjectiveProjectIdObjectiveIdRoute,
 }
 export const routeTree = rootRouteImport

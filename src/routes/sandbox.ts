@@ -1,18 +1,12 @@
-import fs from 'node:fs';
-import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { Router } from 'express';
 import { getSandboxClient } from '../lib/mcp-client.js';
 import { registeredGroups, getGroupByFolder } from '../state-manager.js';
-import {
-  DATA_DIR,
-  ENABLE_GITNEXUS,
-  GITNEXUS_REGISTRY_PATH,
-} from '../config.js';
+import { DATA_DIR } from '../config.js';
 import { finalizeSandboxBrowsers } from '../sandbox/browser-lifecycle.js';
 import { prepareSandboxIpcRunsDir } from '../sandbox/ipc-directories.js';
 import { buildSandboxEnv } from '../sandbox/sandbox-env.js';
-import { broadcast } from '../modules/objectives/ws-events.js';
+import { broadcast } from '../ws-events.js';
 import { logger } from '../logger.js';
 import {
   resolveBrainContainer,
@@ -441,7 +435,7 @@ router.post('/sandbox/:stack/start', async (req: any, res) => {
 
     const env = target
       ? await (async () => {
-          const baseEnv = buildSandboxEnv(target.owner, stack);
+          const baseEnv = await buildSandboxEnv(target.owner, stack);
 
           await revokeGroupTokens(target.owner.folder);
           const perms = await getAgentPermissionsResolved(
@@ -915,36 +909,6 @@ router.get('/sandbox/versions', async (_req, res) => {
 
   versionsCache = { data: results, ts: now };
   return res.json(results);
-});
-
-/**
- * GET /api/gitnexus/repos
- * List all repositories indexed in the mounted GitNexus registry.
- */
-router.get('/gitnexus/repos', async (_req, res) => {
-  if (!ENABLE_GITNEXUS) {
-    return res.json([]);
-  }
-  try {
-    logger.debug(
-      { path: GITNEXUS_REGISTRY_PATH },
-      'Fetching GitNexus repos from registry',
-    );
-    if (!fs.existsSync(GITNEXUS_REGISTRY_PATH)) {
-      logger.warn(
-        { path: GITNEXUS_REGISTRY_PATH },
-        'GitNexus registry file not found',
-      );
-      return res.json([]);
-    }
-    const content = await fsp.readFile(GITNEXUS_REGISTRY_PATH, 'utf8');
-    const registry = JSON.parse(content);
-    logger.debug({ count: registry.length }, 'Loaded GitNexus repos');
-    res.json(registry);
-  } catch (err) {
-    logger.error({ err }, 'Failed to read GitNexus registry');
-    res.status(500).json({ error: 'Failed to load GitNexus repositories' });
-  }
 });
 
 export default router;

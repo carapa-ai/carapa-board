@@ -15,6 +15,12 @@ import {
   evaluateMergeRisk,
   type MergeRiskDependencies,
 } from './merge-risk-gate.js';
+import {
+  mergeRequestFailureNotice,
+  publishesMergeRequest,
+  pushAndOpenMergeRequest,
+  type MergeRequestDependencies,
+} from './merge-request.js';
 
 export interface ManualCompletionDependencies {
   commitTaskBranch: typeof commitTaskBranch;
@@ -23,6 +29,7 @@ export interface ManualCompletionDependencies {
   sharedCheckoutIsSafe?: typeof sharedCheckoutIsSafe;
   acquireSharedCheckoutLease?: typeof acquireSharedCheckoutLease;
   riskGate?: MergeRiskDependencies;
+  mergeRequest?: MergeRequestDependencies;
 }
 
 /** A manual move waits at most this long for each of the lease and the git lock. */
@@ -103,6 +110,18 @@ export async function mergeTaskForManualCompletion(
     return { mergeOk: true, output: '' };
   }
 
+  const publishes = await publishesMergeRequest(task, group);
+  // In PR/MR mode a failed step parks the card with a notice like any other
+  // publication failure, instead of leaving it where it was.
+  const refuse = (output: string): TaskBranchMergeResult =>
+    publishes
+      ? {
+          mergeOk: false,
+          output: mergeRequestFailureNotice(output),
+          failureKind: 'merge_request',
+        }
+      : { mergeOk: false, output };
+
   const acquireLease =
     dependencies.acquireSharedCheckoutLease ?? acquireSharedCheckoutLease;
   const lease = await acquireLease(
@@ -129,10 +148,7 @@ export async function mergeTaskForManualCompletion(
               : [],
           ))
         ) {
-          return {
-            mergeOk: false,
-            output: 'Shared checkout is dirty or on an unexpected branch',
-          };
+          return refuse('Shared checkout is dirty or on an unexpected branch');
         }
         // Branch mode just proved the shared checkout clean. Merge the persisted
         // ref directly, including when an agent already merged it into default;
@@ -142,11 +158,22 @@ export async function mergeTaskForManualCompletion(
         if (usesTaskBranch && !usesBranchCheckout) {
           const committed = await dependencies.commitTaskBranch(task, group);
           if (!committed) {
-            return {
-              mergeOk: false,
-              output: 'Task worktree changes could not be committed',
-            };
+            return refuse('Task worktree changes could not be committed');
           }
+        }
+        // PR/MR mode: publish the branch for a person to merge on the host
+        // instead of merging it here; the caller keeps the card out of done.
+        if (publishes) {
+          const outcome = await pushAndOpenMergeRequest(
+            task,
+            group,
+            dependencies.mergeRequest,
+          );
+          return {
+            mergeOk: false,
+            output: outcome.notice,
+            failureKind: 'merge_request' as const,
+          };
         }
         if (isAbExperimentTask(task)) {
           return {

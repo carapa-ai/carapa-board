@@ -1,5 +1,7 @@
 // @ts-nocheck
 import { afterEach, beforeAll, describe, expect, mock, test } from 'bun:test';
+import i18next from 'i18next';
+import notices from '../locales/en/notices.json';
 import { completionOwnsConversationLifecycle } from './chat-completion-ownership';
 import { useStore } from '@/store';
 import { ApiError } from './api';
@@ -15,6 +17,12 @@ let setWebSocketQueryClientForTest: typeof SetWebSocketQueryClientForTest;
 const toastError = mock(() => {});
 
 beforeAll(async () => {
+  // Pin English: `bun test` does not load the bundled locales like the app does.
+  await i18next.init({
+    lng: 'en',
+    resources: { en: { notices } },
+    interpolation: { escapeValue: false },
+  });
   mock.module('sonner', () => ({
     Toaster() {},
     toast: { error: toastError, success() {}, info() {}, warning() {} },
@@ -801,7 +809,10 @@ describe('background queued prompts', () => {
     await flushQueuedPromptsAfterCompletion(completion, senders);
 
     expect(sendChatMessage).toHaveBeenCalledTimes(1);
-    expect(sendChatMessage.mock.calls[0]?.at(-2)).toBe('objective-a');
+    // trailing args: …, objective_id, openFileContext, workspaceViewContext
+    expect(sendChatMessage.mock.calls[0]?.at(-3)).toBe('objective-a');
+    expect(sendChatMessage.mock.calls[0]?.at(-2)).toBeUndefined();
+    expect(sendChatMessage.mock.calls[0]?.at(-1)).toBeUndefined();
     expect(useStore.getState().queuedPromptsByConv[conversationId]).toEqual([
       expect.objectContaining({
         id: 'objective-browser-direct',

@@ -100,6 +100,12 @@ the tail elapses, the VAD noise floor learned during playback is reset, so
 speech is heard again from its first word — there is no multi-second deaf
 period after a long reply.
 
+The level meter beside the microphone toggle (`data-ui="live-mode-mic-level"`)
+shows what the microphone hears. Moving red bars mean it hears you and the
+guard is off; dimmed grey bars (`data-echo-guard="on"`) mean a reply is playing
+and only clearly louder speech counts. No meter means the microphone is muted
+or no capture is running (no permission, error, or still reconnecting).
+
 Troubleshooting a reply stuck on "Preparing voice…":
 
 1. Open the Live queue state of the conversation (`conversation_live_queue_items`)

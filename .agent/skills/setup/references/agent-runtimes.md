@@ -62,8 +62,11 @@ In Board, open the administration menu, then **Provider accounts**. Use **Connec
 If the screen says _Provider account operation failed_, CarapaBox's
 `PROVIDER_ACCOUNTS_DIR` is not set up (CarapaBox `docs/provider-accounts.md`,
 one-time operator setup). The quick installer sets it; re-run it for an older
-installation. If a sign-in ends in _Login failed_, check that the Squid egress
-proxy is running (SKILL.md, _Troubleshooting_).
+installation. If a sign-in ends in _Login failed_, check first that the
+provider's CLI is installed in the harness volume (`harness.py status`; the
+installer's default set is `codex claude playwright`, so a run with
+`--harnesses` that leaves out `claude` or `codex` has no sign-in for it), then
+that the Squid egress proxy is running (SKILL.md, _Troubleshooting_).
 
 On a box connected to a hub (`RELAY_MODE=forward` in CarapaBox's
 `egress-proxy/.env`), accounts must be connected on the **hub's** Board; an
@@ -88,15 +91,17 @@ docker logs carapa-board 2>&1 | grep -E "board_agents|Discovered models"
 
 **Where models come from:**
 
-- `discover: { "account": "<provider>" }` takes the models from a connected account. Only `anthropic`, `codex` and `antigravity` provide a list.
+- `discover: { "account": "<provider>" }` takes the models from a connected account. The accounts that provide a list are `anthropic`, `codex`, `antigravity` and, for API keys, `anthropic-api`, `openai` and `mistral-eu` (the key accounts need a CarapaBox that reports their lists; without it they list none). `discover` may also be an array of blocks (several accounts on one harness; the first block wins a duplicate model id). Section 4 shows the Direct block list.
 - Add `"from": "harness"` when the harness only accepts names it reports itself. After its account connects, Board runs one probe session in the main group's sandbox to collect them.
-- When neither applies (API-key accounts, Pi, OMP, Prime, Hermes, OpenCode), declare models by hand under `models.<id>.bindings.<harnessId>.model`. Section 4 shows how these harnesses reach a ChatGPT sign-in or an Anthropic API key.
+- When neither applies (Google, OpenRouter and NVIDIA keys, Pi, OMP, Prime, Hermes, OpenCode), declare models by hand under `models.<id>.bindings.<harnessId>.model`. Section 4 shows how these harnesses reach a ChatGPT sign-in or an Anthropic API key.
 
-**Hidden harnesses:** a harness with no models is hidden in the picker. Adding entries for accounts that aren't connected yet is harmless.
+**Hidden harnesses:** a harness with no models is hidden in the picker. Adding entries for accounts that aren't connected yet is harmless: the picker also hides every runtime whose provider account is not connected (for example the `/codex` relay route until a ChatGPT account is), and with none connected the chat shows a welcome panel linking to Provider accounts. A relay that uses environment keys instead of accounts needs `PROVIDER_ACCOUNT_GATING=false` (see `docs/AGENTS-CONFIG.md`, "Runtimes without a provider account").
 
 **`env`** on a harness or binding overrides the sandbox stack's environment.
 
 **Defaults:** `defaults.chat` and `defaults.kanban.fallback` must name a harness and model that exist. Set them to the first harness the user verifies.
+
+Defaults follow the connected providers: a role whose default needs an account that is not connected resolves to the first available runtime (nothing is stored), and the admin reviews it under Default models; the configured default applies again once its account is connected. A role without any candidate, such as Direct-based automatic memory with only a Claude subscription, keeps failing as before.
 
 **Reasoning:** the selected reasoning effort reaches every adapter as `reasoningEffort`. Use `reasoning.envVar` only if a launcher needs an extra variable. No CarapaBox adapter reads `CODEX_REASONING_EFFORT`.
 
@@ -156,7 +161,7 @@ Add the `direct` harness (`{ "label": "Direct LLM", "kind": "direct" }`) if the 
 ```
 
 - The `carapa-codex` providers list a fixed set of models (`gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-astra`, `gpt-6-luna`). For another model, add it to the provider in CarapaBox's `stacks/carapa-bot/<pi|omp|prime>-models.json` and rebuild the image.
-- Only the `codex` harness discovers models from the account. Every other binding is written by hand: after the account connects, take each model's `id`, `name` (as the `label`) and `contextSize` from `accounts.codex.models` in `$DATA_DIR/data/board_agents.discovered.json`, and write one `models` entry per id, with a `direct` binding for all of them and a `pi` binding for those in Pi's list. The example above shows the shape for one model.
+- The `codex` harness and, with a `discover` block, the `direct` harness take their models from the account (see "Direct LLM: discover blocks" below). The Pi, OMP, Prime and Hermes bindings are written by hand: after the account connects, take each model's `id`, `name` (as the `label`) and `contextSize` from `accounts.codex.models` in `$DATA_DIR/data/board_agents.discovered.json`, and write one `models` entry per id with a `pi` binding for those in Pi's list. The example above shows the shape for one model.
 - Usage on all of these counts against the same ChatGPT plan.
 
 ### Claude for other harnesses: API key only (`anthropic-api`): in use
@@ -201,19 +206,45 @@ Harnesses that can use it:
     "discover": {
       "account": "anthropic", "connection": "anthropic-api", "model": "${id}[1m]",
       "capabilities": ["image"],
-      "reasoning": { "options": ["low", "medium", "high"], "default": "medium" }
+      "reasoning": { "options": ["low", "medium", "high", "xhigh", "max"], "default": "medium" }
     }
   }
 }
 ```
 
-- **The model list still comes from the sign-in.** API-key accounts give no model list, so `discover.account: "anthropic"` fills in only when a Claude sign-in is also connected. The `connection` then sends those models to the API key. With an API key and no sign-in, drop `discover` and declare each model by hand:
+- **The model list for Pi and Claude Code (API credits) comes from the sign-in.** Those blocks name `account: "anthropic"`, which fills in only when a Claude sign-in is also connected; the `connection` then sends those models to the API key. With an API key and no sign-in, drop `discover` and declare each model by hand (Direct needs no such entry, see the next section):
   ```jsonc
   "claude-sonnet-5-5": { "label": "Claude Sonnet 5.5",
     "bindings": { "pi": { "connection": "anthropic-api", "model": "anthropic/claude-sonnet-5-5" } } }
   ```
 - Do not use a reasoning option of `off` with Pi: the Claude 5.5 models reject disabled thinking.
 - OMP, Prime and Hermes have no managed Anthropic provider. Do not point them at `/anthropic`. To run Claude there, add an `/anthropic-api` provider to their models file in CarapaBox (untested).
+
+### Direct LLM: discover blocks for existing installations
+
+A fresh quick install seeds the `direct` harness with one `discover` block per account that lists models, so a ChatGPT sign-in or an Anthropic, OpenAI or Mistral key gives Direct its models with no hand-written entry. An existing `board_agents.jsonc` is never rewritten. To get the same, add the connections (`codex-relay` and `anthropic-api` are shown above) and replace the `direct` harness:
+
+```jsonc
+"connections": {
+  "openai": { "baseUrl": "http://api-relay:8080/openai/v1" },
+  "mistral-eu": { "baseUrl": "http://api-relay:8080/mistral-eu/v1" }
+},
+"harnesses": {
+  "direct": {
+    "label": "Direct LLM", "kind": "direct",
+    "discover": [
+      { "account": "codex", "connection": "codex-relay" },
+      { "account": "anthropic-api", "connection": "anthropic-api" },
+      { "account": "openai", "connection": "openai" },
+      { "account": "mistral-eu", "connection": "mistral-eu" }
+    ]
+  }
+}
+```
+
+- Each block generates one `direct` binding per discovered model, on the block's connection. When two accounts list the same id, the first block wins.
+- Models you declared by hand stay and override the generated fields.
+- The key accounts list models only when CarapaBox reports them; without that, they list none. The OpenAI route (`/openai/v1`) is unverified live. Google, OpenRouter and NVIDIA keys still need hand-written models.
 
 ## 5. Recipes
 
@@ -229,16 +260,23 @@ Harnesses that can use it:
   "sessionFamily": "claude", "icon": "/harness-icons/anthropic.svg",
   "discover": {
     "account": "anthropic", "model": "${id}[1m]", "capabilities": ["image"],
-    "reasoning": { "options": ["low", "medium", "high"], "default": "medium" }
+    "reasoning": { "options": ["low", "medium", "high", "xhigh", "max"], "default": "medium" }
   }
 }
 ```
+
+The `reasoning` block is only the fallback for models that report no levels of
+their own. Claude Code 2.1.334 takes `--effort low|medium|high|xhigh|max`. Real
+calls to `claude-haiku-5-5`, Sonnet and Opus with `--effort xhigh` and
+`--effort max` all succeeded with no error, so the five-level fallback is safe
+for models that lack a level. An unknown value is ignored with a warning.
 
 ### Codex: verified
 
 - Install: `codex`.
 - Account: **codex** (ChatGPT sign-in).
 - Own config: CarapaBox does not create one. Write `$AGENT_HOME_DIR/.codex/config.toml` (an existing one only needs `model_provider` pointing at a provider whose `base_url` is the `/codex` route; `forced_login_method = "api"` is optional and verification passed without it):
+
   ```toml
   forced_login_method = "api"
   model_provider = "relay"
@@ -248,6 +286,7 @@ Harnesses that can use it:
   base_url = "http://api-relay:8080/codex"
   wire_api = "responses"
   ```
+
 - Make sure `$AGENT_HOME_DIR/.codex/auth.json` does **not** exist. With it, Codex goes to chatgpt.com directly, bypassing the relay.
 - Each run copies `config.toml` (and any `<profile>.config.toml`) into a per-run Codex home. Edits apply on the next run.
 - `CODEX_PROFILE` (catalog `env`) selects `$AGENT_HOME_DIR/.codex/<profile>.config.toml`. Its `model_provider` must name a provider defined in `config.toml`.
@@ -281,7 +320,7 @@ The account's model list carries the reasoning levels, so no `reasoning` block i
   },
   "discover": {
     "account": "antigravity", "from": "harness",
-    "effortVariants": ["low", "medium", "high"]
+    "effortVariants": ["low", "medium", "high", "xhigh"]
   }
 }
 ```
@@ -423,10 +462,13 @@ ids is unverified; prefer `antigravity-acp`.
    - check that the account shows as connected;
    - for an `-acp` harness, check that its id equals its `agentCmd`.
 2. **A chat answers.** Start a new chat with that harness and send _Reply with OK_, using the provider's **cheapest model** (for ChatGPT `gpt-6-luna`, for Claude Haiku). A check needs no capability, and it spends the user's plan or credits. The same applies to any test call you run yourself in the sandbox. If it spins:
+
    ```bash
    docker exec <sandbox>-agent-1 sh -c 'ls -td /workspace/ipc/runs/run-* | head -1'
    # in that run directory: <harness>.raw.jsonl / output.jsonl / agent-stderr.log
    ```
+
    - A repeated `401` / `authentication_failed` means the relay has no credential for that route: wrong account type, or a box in hub mode.
    - `Forwarder not authorized` means the box is in hub mode; see section 2.
+
 3. **Record the result.** Tell the user which harnesses were verified, and which were configured but could not be tested because the account isn't connected.

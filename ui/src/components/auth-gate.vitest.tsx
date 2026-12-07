@@ -61,6 +61,8 @@ vi.mock('@/lib/router', () => ({
   router: { navigate: vi.fn(async () => {}) },
 }));
 vi.mock('@/lib/push', () => ({ initPush: vi.fn(), disposePush: vi.fn() }));
+// Language packs are listed over the same native HTTP the tests count.
+vi.mock('@/lib/i18n', () => ({ loadLanguagePacks: vi.fn() }));
 vi.mock('@/lib/websocket', () => ({
   connectWebSocket: vi.fn(),
   disconnectWebSocket: vi.fn(),

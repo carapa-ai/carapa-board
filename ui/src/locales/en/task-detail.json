@@ -1,0 +1,431 @@
+{
+  "stageNote": {
+    "updated": "Stage note updated.",
+    "cleared": "Stage note cleared.",
+    "updateError": "Could not update the stage note.",
+    "updatedAgo": "Updated {{time}}",
+    "editLabel": "Edit {{stage}} persistent stage note",
+    "clear": "Clear note",
+    "saved": "Stage note saved.",
+    "saveError": "Could not save the stage note.",
+    "stageForNew": "Stage for new persistent note",
+    "label": "Persistent stage note",
+    "placeholder": "Add a persistent note for this stage…",
+    "save": "Save note"
+  },
+  "stageId": "Stage ID: {{id}}",
+  "runDivider": {
+    "run": "Run {{number}}",
+    "cacheHitActive": "{{pct}}% cache hit (Anthropic cache_control active)",
+    "cacheHitUnderlying": "{{pct}}% cache hit on a {{path}} run — from the underlying API, not the board",
+    "runId": "Run id (on-disk dir: {{dir}})"
+  },
+  "lazyBubble": {
+    "large": "Large historical message ({{size}} KB) — click to render"
+  },
+  "streamingOutput": {
+    "loadErrorDetail": "Could not load earlier output: {{message}}",
+    "loadError": "Could not load earlier output",
+    "loading": "Loading earlier output…",
+    "load": "Load earlier output"
+  },
+  "changes": {
+    "loadError": "Could not load changes"
+  },
+  "defaultBranch": {
+    "title": "Default branch",
+    "titleWithName": "Default branch: {{branch}}",
+    "refresh": "Refresh",
+    "loading": "Loading default-branch status…",
+    "statusErrorDetail": "Status unavailable: {{message}}",
+    "statusError": "Status unavailable.",
+    "unresolved": "An unresolved merge/rebase requires resolution before merging again.",
+    "upToDate": "Up to date.",
+    "behind_one": "{{count}} commit from {{branch}} missing from this task.",
+    "behind_other": "{{count}} commits from {{branch}} missing from this task.",
+    "dirty": "Commit or move tracked, staged, and untracked changes out of the worktree before merging.",
+    "merging": "Merging…",
+    "merge": "Merge {{branch}} into task",
+    "mergingNotifying": "Merging and notifying the agent…",
+    "result": {
+      "merged": "Merged into task.",
+      "conflicted": "Merge conflicts require resolution.",
+      "uncommitted": "Merge requires inspection and a merge commit.",
+      "interrupted": "Merge interrupted; inspect the task worktree before retrying.",
+      "upToDate": "Already up to date; no notification sent.",
+      "failed": "Git merge failed."
+    },
+    "delivery": {
+      "steered": "Agent notified through steering.",
+      "queued": "Agent instruction queued for the next execution."
+    }
+  },
+  "recordings": {
+    "stopLabel": "Stop recording {{filename}}",
+    "playLabel": "Play recording {{filename}}",
+    "deleteLabel": "Delete recording {{filename}}",
+    "delete": "Delete recording",
+    "deleted_one": "Deleted {{count}} recording and freed {{freed}}.",
+    "deleted_other": "Deleted {{count}} recordings and freed {{freed}}.",
+    "deleteError": "Could not delete the task recordings.",
+    "title": "Recordings",
+    "description": "Browser recordings captured while this task was running.",
+    "deleteAll": "Delete all",
+    "loading": "Loading recordings…",
+    "loadError": "Could not load recordings",
+    "empty": "No recordings for this task yet.",
+    "deleteAllTitle": "Delete all recordings?",
+    "deleteTitle": "Delete recording?",
+    "deleteAllMessage_one": "This will permanently delete all {{count}} recordings for this task.",
+    "deleteAllMessage_other": "This will permanently delete all {{count}} recordings for this task.",
+    "deleteMessage": "This will permanently delete {{name}}.",
+    "thisRecording": "this recording",
+    "deleteAllConfirm": "Delete all recordings"
+  },
+  "description": {
+    "title": "Description",
+    "cancelEdit": "Cancel description edit",
+    "edit": "Edit description",
+    "editShort": "Edit desc",
+    "aiTitle": "Generate an AI draft of this description",
+    "aiEdit": "AI edit",
+    "placeholder": "Describe the task…",
+    "save": "Save description",
+    "empty": "No description provided.",
+    "editEmpty": "Add a description"
+  },
+  "externalIssue": {
+    "syncedWithComments_one": "Synced {{host}} issue and {{count}} new comment.",
+    "syncedWithComments_other": "Synced {{host}} issue and {{count}} new comments.",
+    "upToDate": "{{host}} issue is up to date.",
+    "syncError": "Could not sync the {{host}} issue.",
+    "sync": "Sync {{host}}"
+  },
+  "sourceRun": {
+    "noLink": "The source run has no linked task or conversation.",
+    "openError": "Could not open the source run."
+  },
+  "chatAboutTask": {
+    "error": "Could not start a new chat for this task.",
+    "aboutTask": "Chat about task"
+  },
+  "sendMessage": {
+    "errorDetail": "Could not send the message: {{message}}",
+    "error": "Could not send the message."
+  },
+  "deleteTask": {
+    "message": "This cannot be undone.",
+    "title": "Delete this task?"
+  },
+  "stoppedByUser": "Stopped by user",
+  "steering": {
+    "steered": "Message steered into the current run.",
+    "queued": "Message queued for the continuation."
+  },
+  "notFound": {
+    "title": "Task not found",
+    "description": "This task may have been deleted, archived or belong to another project."
+  },
+  "dialog": {
+    "waitForDescription": "Wait for the description update to finish",
+    "copyTaskId": "Copy task ID",
+    "copyLink": "Copy link",
+    "linkCopied": "Link copied to clipboard",
+    "linkCopyError": "Could not copy the link",
+    "description": "Task details, description, stage and run transcript.",
+    "sourceConversation": "Source conversation",
+    "sourceRun": "Source run"
+  },
+  "header": {
+    "stage": {
+      "label": "Stage",
+      "merging": "Wait for the merge to finish before moving this task.",
+      "forkedParent": "This A/B parent task cannot be moved; its variants run on their own."
+    },
+    "phase": {
+      "running": "Running",
+      "preparing": "Preparing",
+      "queued": "Queued",
+      "stalled": "Stalled",
+      "stalledHint": "Killed by idle timeout (no agent output)",
+      "error": "Last run failed"
+    },
+    "stop": "Stop",
+    "queueHint": "Queue → {{stage}}",
+    "moreActions": "Task actions"
+  },
+  "navigation": {
+    "openPrevious": "Open previous task: {{title}}",
+    "previous": "Previous: {{title}} (Alt+← or [)",
+    "noPrevious": "No previous task in this stage (Alt+← or [)",
+    "openNext": "Open next task: {{title}}",
+    "next": "Next: {{title}} (Alt+→ or ])",
+    "noNext": "No next task in this stage (Alt+→ or ])"
+  },
+  "fields": {
+    "taskTitle": "Task title",
+    "title": "Title",
+    "priority": "Priority",
+    "priorityNext": "Next in line",
+    "priorityTop": "Top priority",
+    "executeInStage": "Execute in stage"
+  },
+  "properties": {
+    "label": "Task properties",
+    "toggleShow": "Show properties panel",
+    "toggleHide": "Hide properties panel",
+    "execution": "Execution",
+    "dependencies": "Dependencies",
+    "pipelineOverrides": "Pipeline overrides",
+    "info": "Info & usage"
+  },
+  "dependencies": {
+    "count": "Depends on {{number}}",
+    "placeholder": "Depends on…",
+    "projectTasks": "Project Tasks",
+    "showingCurrent": "Showing only current tasks",
+    "showingAll": "Showing all tasks",
+    "search": "Search tasks...",
+    "clearSelection": "Clear selection",
+    "noMatches": "No tasks found matching \"{{query}}\"",
+    "tryDisablingFilter": "Try disabling \"Current Only\" filter",
+    "label": "Depends on:",
+    "blocks": "Blocks:",
+    "remove": "Remove dependency {{title}}",
+    "open": "Open task: {{title}}",
+    "openStage": "Open task: {{title}} ({{stage}})"
+  },
+  "skipStages": {
+    "count": "Skip {{number}}",
+    "placeholder": "Skip stages…",
+    "title": "Skip during auto-advance",
+    "clearAll": "Clear all",
+    "hint": "These stages will be skipped during auto-advance. Manual moves and agent update_task stage changes still work normally.",
+    "label": "Skip on auto-advance:",
+    "remove": "Remove from skip list",
+    "removeNamed": "Remove {{title}} from skip list"
+  },
+  "usage": {
+    "outputTitle": "output: {{tokens}}",
+    "out": "{{tokens}} out",
+    "cacheWrite": "cache write: {{tokens}}",
+    "cacheRead": "cache read: {{tokens}}",
+    "cacheActiveTitle": "Anthropic prompt cache — the board's cache_control markers are active for this run",
+    "cacheUnderlyingTitle": "Cache stats from the underlying API call. Not driven by the board's cache_control markers on CLI runs.",
+    "cacheHitBoardTitle": "{{pct}}% of cacheable input was served from the Anthropic cache this run (board-driven)",
+    "cacheHitUnderlyingTitle": "{{pct}}% cache hit on a {{path}} run — these stats come from the underlying API call, not from the board's cache_control markers",
+    "cachePct": "{{pct}}% cache",
+    "approxTokens_one": "~{{tokens}} token",
+    "approxTokens_other": "~{{tokens}} tokens",
+    "calls_one": "{{count}} calls",
+    "calls_other": "{{count}} calls",
+    "total": "{{cost}} total",
+    "estimatedTitle": "Estimated total tokens across all messages",
+    "inputTitle": "input: {{tokens}}",
+    "runCacheHitBoardTitle": "{{pct}}% cache hit (board-driven — Anthropic cache_control active)",
+    "runCacheHitUnderlyingTitle": "{{pct}}% cache hit on a {{path}} run — stats come from the underlying API call, not from the board's cache_control markers",
+    "contextSnapshot_one": "Context window snapshot: {{tokens}} token",
+    "contextSnapshot_other": "Context window snapshot: {{tokens}} tokens",
+    "olderEstimateTitle": "Older estimate — breakdown unavailable",
+    "toolCallsTitle": "Tool calls made",
+    "details": "Usage details",
+    "detailsTitle": "Run usage",
+    "labels": {
+      "output": "Output tokens",
+      "cumulativeInput": "Input tokens (cumulative)",
+      "cacheWrite": "Cache write ↑",
+      "cacheRead": "Cache read ↓",
+      "cacheHit": "Cache hit",
+      "context": "Active context",
+      "toolCalls": "Tool calls",
+      "totalCost": "Total cost",
+      "estimate": "Estimated tokens"
+    }
+  },
+  "archiveTask": {
+    "message": "Its worktree and any uncommitted changes in it will be removed.",
+    "title": "Archive this task?",
+    "confirm": "Archive",
+    "restore": "Restore"
+  },
+  "moveTask": {
+    "button": "Move to project",
+    "dialogTitle": "Move task to another project",
+    "description": "Only tasks in a backlog/queue stage can be moved. The task's chat history will start empty here — the original transcript remains in the source project's storage. Dependencies that don't exist in the target will be dropped.",
+    "pickerLabel": "Move task to project"
+  },
+  "abVariant": "Variant {{label}}",
+  "meta": {
+    "branch": "Branch:",
+    "copyBranch": "Copy branch name",
+    "owner": "Owner",
+    "ownerName": "Owner: {{name}}",
+    "ownerUnavailable": "Owner unavailable",
+    "unknown": "Unknown",
+    "triggeredBy": "Triggered by",
+    "triggeredByName": "Triggered by: {{name}}",
+    "automation": "Automation",
+    "created": "Created {{time}}",
+    "lastRun": "Last run {{time}}",
+    "executionDuration": "Execution duration"
+  },
+  "tabs": {
+    "label": "Task sections",
+    "details": "Details",
+    "chat": "Chat",
+    "history": "History",
+    "runHistory": "Run History",
+    "changes": "Changes",
+    "recordings": "Recordings",
+    "live": "Task is running"
+  },
+  "chat": {
+    "loadOlder": "Scroll up to load older messages",
+    "preparingWorktree": "Preparing worktree… The agent starts once it is ready.",
+    "waitingInQueue": "Waiting in queue…",
+    "agentRunning": "Agent is running…",
+    "loadingMessages": "Loading messages…",
+    "empty": "No messages yet. Write a prompt below to queue this task."
+  },
+  "history": {
+    "loadError": "Could not load run history",
+    "unknownError": "Unknown error",
+    "loading": "Loading run history…",
+    "stageNotes": "Persistent Stage Notes",
+    "addNote": "Add note",
+    "noStageNotes": "No persistent stage notes yet.",
+    "noLogs": "No execution logs for this task yet.",
+    "pastExecutions": "Past Executions",
+    "stageNotRecorded": "Stage was not recorded for this run",
+    "runId": "Run id: {{id}}",
+    "session": "Session: {{id}}"
+  },
+  "fork": {
+    "forking": "Forking conversation from here:",
+    "placeholder": "What should the fork do differently?",
+    "label": "Fork"
+  },
+  "composer": {
+    "followUp": "Follow-up message…",
+    "describeTask": "Describe the task… (paste screenshots with Ctrl+V)",
+    "extraInstructions": "Optional extra instructions… (leave blank to run the description)",
+    "attachFiles": "Attach files",
+    "hintQueue": "Queue → {{queue}}. Backlog → {{backlog}}. ↵ to act · ⇧↵ for newline",
+    "hintSend": "Send adds a message. ↵ to act · ⇧↵ for newline",
+    "stageBacklog": "backlog",
+    "stageActive": "active",
+    "backlog": "Backlog",
+    "queue": "Queue",
+    "rerun": "Re-run",
+    "continue": "Continue",
+    "continueHint": "Keep chat history, append new run",
+    "freshSession": "Continue in fresh session",
+    "freshSessionHint": "Keep worktree, resend full task context",
+    "startOver": "Start over",
+    "startOverHint": "Clear history, reset worktree and queue",
+    "stop": "Stop",
+    "send": "Send"
+  },
+  "actionCannotBeUndone": "This action cannot be undone.",
+  "aiDescription": {
+    "title": "AI edit description",
+    "openInChat": "Open in chat",
+    "openInChatTitle": "Open a new chat with this task as context",
+    "closeTitleSaving": "Saving the draft",
+    "closeTitleDiscard": "Discard and close",
+    "closeLabel": "Close AI edit panel",
+    "generating": "Generating draft…",
+    "generateFailed": "Could not generate a draft",
+    "saveFailed": "Could not save the draft",
+    "retry": "Retry",
+    "retryGenerateTitle": "Retry with the same instruction",
+    "retrySaveTitle": "Retry saving this draft",
+    "proposedHeading": "Proposed description (not saved yet)",
+    "currentHeading": "Current description",
+    "noDescription": "No description yet.",
+    "discard": "Discard",
+    "applyTitle": {
+      "running": "Description updates are locked while a run is active",
+      "updatePending": "Wait for the other task update to finish",
+      "ready": "Save this draft as the task description"
+    },
+    "apply": "Apply",
+    "applying": "Saving…",
+    "placeholder": {
+      "idle": "e.g. add acceptance criteria, tighten the scope",
+      "refine": "Refine the draft, e.g. make it shorter"
+    },
+    "instructionLabel": "Instruction",
+    "refineInstructionLabel": "Refine instruction",
+    "sendTitle": {
+      "saving": "Saving the current draft",
+      "refine": "Refine the draft",
+      "generate": "Generate draft"
+    },
+    "send": "Send",
+    "refine": "Refine"
+  },
+  "runHistoryEntry": {
+    "status": {
+      "success": "success",
+      "error": "error",
+      "stopped": "stopped",
+      "running": "running",
+      "finalizing": "finalizing",
+      "completed": "completed",
+      "timeout": "timeout",
+      "stalled": "stalled",
+      "passed": "passed",
+      "failed": "failed",
+      "blocked": "blocked"
+    },
+    "model": "Model:",
+    "tokens_one": "~{{tokens}} token",
+    "tokens_other": "~{{tokens}} tokens",
+    "runIdTitle": "Run id: {{id}}",
+    "costTitle": "Measured cost for this run",
+    "jumpTitle": "Jump to this run in chat",
+    "reviewScoreTitle": "Review score"
+  },
+  "stageDuration": {
+    "heading": "Time by stage",
+    "empty": "No measurable run time yet.",
+    "unknownLabel": "Unknown",
+    "unknownStageTitle": "Unknown stage"
+  },
+  "reviewTesting": {
+    "heading": "Review & testing",
+    "openInChat": "Open in chat",
+    "verdict": {
+      "review": {
+        "approved": "Review approved",
+        "rejected": "Review rejected",
+        "passed": "Review passed",
+        "failed": "Review failed",
+        "blocked": "Review blocked"
+      },
+      "testing": {
+        "approved": "Testing approved",
+        "rejected": "Testing rejected",
+        "passed": "Testing passed",
+        "failed": "Testing failed",
+        "blocked": "Testing blocked"
+      }
+    },
+    "rejectionRound": "rejection {{round}}",
+    "moreIssues_one": "+{{count}} more in the chat",
+    "moreIssues_other": "+{{count}} more in the chat",
+    "showFewer": "Show fewer",
+    "showEarlier_one": "Show {{count}} earlier",
+    "showEarlier_other": "Show {{count}} earlier",
+    "scoreTitle": "Review score",
+    "rejections_one": "rejection",
+    "rejections_other": "rejections"
+  },
+  "runtimeScope": {
+    "label": "Apply override to",
+    "allStages": "All stages",
+    "missingStage": "{{stage}} (stage no longer exists)",
+    "hint": "Other stages use their configured runtime."
+  }
+}

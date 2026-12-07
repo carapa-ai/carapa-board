@@ -85,25 +85,24 @@ export function nextFreeSuffix(
   }
 }
 
+export type AlternativeSuffixError = 'format' | 'reserved' | 'exists';
+
 /**
- * Validate an alternative's suffix like the server does. `currentId` is the
- * alternative being renamed, which may keep its own suffix.
+ * Validate an alternative's suffix like the server does; the caller words the
+ * error. `currentId` is the alternative being renamed, which may keep its own
+ * suffix.
  */
 export function validateAlternativeSuffix(
   suffix: string,
   baseId: string,
   stages: readonly StageDefinition[],
   currentId?: string,
-): string | null {
-  if (!VARIANT_SUFFIX_PATTERN.test(suffix)) {
-    return 'Use 1–8 lowercase letters or digits, starting with a letter.';
-  }
-  if (suffix === 'a') {
-    return '"a" is reserved for the base stage.';
-  }
+): AlternativeSuffixError | null {
+  if (!VARIANT_SUFFIX_PATTERN.test(suffix)) return 'format';
+  if (suffix === 'a') return 'reserved';
   const id = `${baseId}.${suffix}`;
   if (id !== currentId && stages.some((stage) => stage.id === id)) {
-    return `${variantLabel(suffix)} already exists for this stage.`;
+    return 'exists';
   }
   return null;
 }
@@ -193,14 +192,14 @@ export function abVariantsPayload(
 
 /**
  * The `stage_variant` value to send for a "Run variants" selection: exactly one
- * non-A variant runs the card on that stage alternative. A, none or an
- * experiment (two or more) leave the base stages, stored as null.
+ * variant selects it, including A for base stages. None or an experiment
+ * (two or more) uses project defaults.
  */
 export function stageVariantPayload(
   selected: readonly string[],
 ): string | null {
   const unique = [...new Set(selected)];
-  return unique.length === 1 && unique[0] !== 'a' ? unique[0] : null;
+  return unique.length === 1 ? unique[0] : null;
 }
 
 export function sameVariantSelection(
@@ -210,4 +209,26 @@ export function sameVariantSelection(
   const left = [...new Set(a)].sort();
   const right = [...new Set(b)].sort();
   return left.length === right.length && left.every((v, i) => v === right[i]);
+}
+
+/** Effective configured default for a stage, excluding stale alternatives. */
+export function effectiveStageDefault(
+  project: Project | undefined,
+  stageId: string,
+  own = project?.settings?.stageVariantDefaults,
+): string | null {
+  const suffix =
+    own && Object.hasOwn(own, stageId)
+      ? own[stageId]
+      : project?.stagesInherited
+        ? project.inheritedStageVariantDefaults?.[stageId]
+        : undefined;
+  const alternatives = project?.stagesInherited
+    ? project.inheritedStageAlternatives
+    : project?.settings?.stages;
+  return suffix &&
+    suffix !== 'a' &&
+    alternatives?.some((stage) => stage.id === `${stageId}.${suffix}`)
+    ? suffix
+    : null;
 }

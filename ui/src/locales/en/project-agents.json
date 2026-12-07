@@ -1,0 +1,159 @@
+{
+  "agents": {
+    "chat": {
+      "title": "Chat agent & personas",
+      "agent": "Chat Agent",
+      "agentHint": "Harness, model, and reasoning used by default in this project's chats. Choosing Default runtime resets this project to the board chat default.",
+      "defaultPersona": "Default persona",
+      "defaultPersonaNone": "None",
+      "defaultPersonaHint": "Used by conversations set to Project default. Individual conversations can override it or select No persona.",
+      "invitedPersonas": "Default invited personas",
+      "invitedPersonasNone": "No invited personas",
+      "invitedPersonasSelected_one": "{{count}} selected",
+      "invitedPersonasSelected_other": "{{count}} selected",
+      "invitedPersonasHint": "Invited to new conversations by default. A conversation's explicit invite list replaces these defaults.",
+      "invitedTeams": "Default invited teams",
+      "invitedTeamsNone": "No invited teams",
+      "invitedTeamsSelected_one": "{{count}} selected",
+      "invitedTeamsSelected_other": "{{count}} selected",
+      "invitedTeamsHint": "Each team's enabled members are expanded when the conversation is created.",
+      "toolActivity": {
+        "label": "Expand tool activity by default",
+        "hint": "Show full tool requests and results when chat opens. Leave unchecked for a compact summary that can still be expanded manually."
+      }
+    },
+    "runtime": {
+      "loading": "Loading runtimes…",
+      "loadError": "Couldn't load runtimes.",
+      "runtime": "Runtime",
+      "default": "Default runtime",
+      "model": "Model",
+      "reasoning": "Reasoning",
+      "reasoningDefault": "Default reasoning",
+      "unavailableSuffix": " (unavailable)"
+    },
+    "tasks": {
+      "title": "Tasks & runtime",
+      "toolsets": {
+        "title": "Agent Toolsets",
+        "hint": "Uncheck toolsets agents in this project must not use. Default toolsets are active immediately; on-demand toolsets can be loaded by the agent when needed.",
+        "required": "Required",
+        "default": "Default",
+        "onDemand": "On demand",
+        "names": {
+          "core": "Core",
+          "fs": "Filesystem",
+          "transcripts": "Transcripts",
+          "kanban": "Kanban",
+          "scheduling": "Scheduling",
+          "memory": "Memory",
+          "knowledge": "Knowledge",
+          "advanced": "Advanced project tools",
+          "push": "Push messaging",
+          "images": "Image generation",
+          "web": "Web"
+        }
+      },
+      "skills": {
+        "inherited": "Agent skills are managed by {{owner}}, whose sandbox this project shares.",
+        "title": "Agent Skills",
+        "hint": "Uncheck skills agents in this project must not load. Running agent sessions keep their skills until they restart.",
+        "notInstalled": "Not installed"
+      },
+      "allowTaskCreation": "Allow agent task creation",
+      "allowTaskCreationHint": "When disabled, only manually created tasks are allowed — agents cannot create tasks here.",
+      "allowUrgentPush": "Agents may send urgent pushes during users' quiet hours",
+      "allowUrgentPushHint": "When enabled, notify_user with urgent: true reaches users who let urgent notifications through even inside their quiet hours. Only the project owner or a board admin can change this.",
+      "defaultTaskRuntime": "Default task runtime",
+      "defaultTaskRuntimeHint": "Harness, model, and reasoning used by default for tasks in this project.",
+      "costLimit": "Per-task cost limit (USD)",
+      "costLimitPlaceholder": "No limit",
+      "costLimitHint": "Once a card's runs cost this much, automatic runs stop and the card moves to Backlog. Runs you start yourself still work. A cost_limit_usd value on a card overrides this."
+    }
+  },
+  "prompts": {
+    "regenerate": {
+      "title": "Generated Root Prompt",
+      "hint": "Regenerating overwrites the generated root <code>AGENTS.md</code> from the parent-project template and refreshes the registered child-project list.",
+      "repositoryBacked": "Repository-backed projects use a repository-owned prompt and cannot regenerate this generated file.",
+      "button": "Regenerate Prompt",
+      "success": "Prompt regenerated",
+      "failed": "Failed: {{message}}"
+    },
+    "agentPrompts": {
+      "title": "Agent prompts",
+      "worker": "Worker Prompt",
+      "workerPlaceholder": "Instructions prepended to each task...",
+      "workerHint": "Prepended to the task description when the worker runs",
+      "system": "System Prompt",
+      "systemPlaceholder": "You are a senior software engineer working on this repository...",
+      "systemHint": "Passed as <code>--system-prompt</code> to the agent. Sets the agent's role and constraints."
+    },
+    "chatModes": {
+      "title": "Chat Modes",
+      "description": "Configure chat modes and prompt overrides. Prompts are saved as markdown files in <code>.agent/prompts/</code> (e.g. <code>chat-mode-ask.md</code>).",
+      "idPlaceholder": "mode id",
+      "idAria": "Mode id for {{name}}",
+      "labelPlaceholder": "Mode label",
+      "labelAria": "Mode label for {{name}}",
+      "remove": "Remove mode",
+      "removeAria": "Remove mode {{name}}",
+      "promptPlaceholder": "Prompt override for \"{{id}}\"",
+      "add": "Add Mode",
+      "newModeLabel": "New Mode",
+      "customPrompt": "Custom prompt",
+      "invalidCue": "Invalid",
+      "toggleAria": "Toggle editor for mode {{name}}"
+    },
+    "starter": {
+      "title": "Starter Prompts",
+      "description": "Clickable buttons shown when a new chat conversation is empty. Clicking populates the input field.",
+      "moveUp": "Move up",
+      "moveDown": "Move down",
+      "labelPlaceholder": "Button label (e.g. Summarise today)",
+      "promptPlaceholder": "Full prompt text injected into the chat input…",
+      "removeAria": "Remove starter prompt {{number}}",
+      "add": "Add Prompt"
+    }
+  },
+  "board": {
+    "stages": {
+      "title": "Stages",
+      "inheritedTitle": "Inherited from parent project",
+      "inheritedHint": "Parent stage changes apply automatically until this project creates an override.",
+      "override": "Override stages for this project",
+      "ownTitle": "This project has its own stages",
+      "ownHint": "Remove the override to follow the parent project's stages again. This saves immediately.",
+      "inherit": "Inherit from parent",
+      "reset": "Reset",
+      "resetToParent": "Reset to parent stages",
+      "confirm": {
+        "title": "Inherit stages from parent?",
+        "message": "Parent stage changes will apply to this project automatically.",
+        "disappearing": "These stages will disappear: {{stages}}.",
+        "confirm": "Inherit"
+      },
+      "default": "Default",
+      "resetDefault": "Reset to parent",
+      "defaultInherited": "Inherited"
+    },
+    "customValues": {
+      "title": "Custom Values",
+      "description": "Define value fields that agents can set on tasks via <code>update_values</code>",
+      "keyPlaceholder": "key",
+      "labelPlaceholder": "label (optional)",
+      "typeAria": "Custom value type",
+      "types": {
+        "text": "text",
+        "number": "number"
+      },
+      "removeAria": "Remove custom value {{key}}",
+      "removeAriaUnnamed": "Remove custom value",
+      "add": "Add Value"
+    },
+    "cardTemplate": {
+      "label": "Card Template",
+      "hint": "HTML template rendered on task cards. Use <code>{{placeholder}}</code> placeholders matching your value keys above."
+    }
+  }
+}

@@ -3,7 +3,7 @@
  * by the conversation routes (`objective_id` selects the objective).
  */
 import { createHash } from 'crypto';
-import fsp, { type FileHandle } from 'fs/promises';
+import { type FileHandle } from 'fs/promises';
 import path from 'path';
 import { Router, type Response } from 'express';
 import {
@@ -30,7 +30,7 @@ import {
   summarizeCarapaRunV1,
 } from '../modules/transcripts/carapa-run-v1.js';
 import fs from 'fs';
-import { broadcast } from '../modules/objectives/ws-events.js';
+import { broadcast } from '../ws-events.js';
 import { drainQueuesForObjective } from '../modules/objectives/drain-linked-queues.js';
 import { logger } from '../logger.js';
 import { validateRuntimeSelection } from '../lib/chat-agents.js';
@@ -125,11 +125,11 @@ async function openObjectiveDir(
 }
 
 /**
- * Read `rel` below an objective folder through pinned descriptors. Only the
- * board's own relative links (`.claude -> .agent`) are followed, and only
- * while they stay inside the objective folder. Null when the file is missing;
- * refusals (link leaving the folder, not a regular file, too large) throw a
- * GroupFsError.
+ * Read `rel` below a pinned directory (objective folder or brain run dir)
+ * through pinned descriptors. Only the board's own relative links
+ * (`.claude -> .agent`) are followed, and only while they stay inside that
+ * directory. Null when the file is missing; refusals (link leaving the
+ * folder, not a regular file, too large without `tail`) throw a GroupFsError.
  */
 async function readObjectiveFileAt(
   objectiveDir: string,
@@ -863,12 +863,23 @@ router.use('/projects/:pid/objectives', (_req, res, next) => {
 const runningCache = new Map<string, { value: boolean; ts: number }>();
 const RUNNING_CACHE_TTL = 30_000; // 30 seconds
 
+/**
+ * `<objectiveDir>:<runId>` pairs whose `agent_invoked` event has been seen in
+ * events.jsonl. Once true the check is not repeated on later polls.
+ */
+const invokedRunCache = new Set<string>();
+
 /** Invalidate running cache for a specific objective directory (or all if omitted). */
 export function invalidateRunningCache(objectiveDir?: string): void {
   if (objectiveDir) {
     runningCache.delete(objectiveDir);
+    const prefix = `${objectiveDir}:`;
+    for (const key of invokedRunCache) {
+      if (key.startsWith(prefix)) invokedRunCache.delete(key);
+    }
   } else {
     runningCache.clear();
+    invokedRunCache.clear();
   }
 }
 
@@ -1923,24 +1934,40 @@ router.get(
     if (!objective || objective.project_id !== pid) {
       return res.status(404).json({ error: 'Objective not found' });
     }
-    const events = await readContainedJsonl(
-      getObjectiveDir(pid, oid),
-      'events.jsonl',
-    );
-    const invoked = events.some(
-      (event) =>
-        event.type === 'agent_invoked' &&
-        (event.payload as Record<string, unknown> | undefined)?.run_id ===
-          runId,
-    );
+    const objectiveDir = getObjectiveDir(pid, oid);
+    const invokedKey = `${objectiveDir}:${runId}`;
+    let invoked = invokedRunCache.has(invokedKey);
+    if (!invoked) {
+      const events = await readContainedJsonl(objectiveDir, 'events.jsonl');
+      invoked = events.some(
+        (event) =>
+          event.type === 'agent_invoked' &&
+          (event.payload as Record<string, unknown> | undefined)?.run_id ===
+            runId,
+      );
+      if (invoked) invokedRunCache.add(invokedKey);
+    }
     const group = getGroupByFolder(pid);
     const brainContainer = group ? resolveBrainContainer(group) : undefined;
     const runDir =
       invoked && brainContainer ? liveBrainRunDir(brainContainer, runId) : null;
     if (!runDir) return res.status(404).json({ error: 'Run not found' });
     const v1Paths = carapaRunV1Paths(runDir);
-    const readRunFile = (file: string) =>
-      fsp.readFile(file, 'utf-8').catch(() => null);
+    // Same capped, tail-reading reader as events.jsonl: output.v1.jsonl grows
+    // while the agent works and must not be read into memory without a cap.
+    const readRunFile = async (file: string): Promise<string | null> => {
+      try {
+        const data = await readObjectiveFileAt(
+          runDir,
+          path.basename(file),
+          MAX_JSONL_BYTES,
+          true,
+        );
+        return data ? data.toString('utf-8') : null;
+      } catch {
+        return null;
+      }
+    };
     const [eventText, manifestText, prompt] = await Promise.all([
       readRunFile(v1Paths.events),
       readRunFile(v1Paths.manifest),

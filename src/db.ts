@@ -26,6 +26,7 @@ import {
   and,
   or,
   lt,
+  lte,
   gt,
   inArray,
   isNull,
@@ -47,6 +48,51 @@ import {
 import { getGroupStages } from './modules/kanban/stages.js';
 import { registeredGroups } from './state-manager.js';
 import type { RegisteredGroup } from './types.js';
+import { isRecord } from './lib/type-guards.js';
+import type { UserRuntimeDefaults } from './lib/chat-agents.js';
+
+export async function getUserRuntimeDefaults(
+  userId: string,
+): Promise<UserRuntimeDefaults | null> {
+  const rows = await drizzleDbRef.current
+    .select({ runtimeDefaults: schema.users.runtimeDefaults })
+    .from(schema.users)
+    .where(eq(schema.users.id, userId))
+    .limit(1);
+  return rows[0]?.runtimeDefaults ?? null;
+}
+
+export async function setUserRuntimeDefaults(
+  userId: string,
+  defaults: UserRuntimeDefaults | null,
+): Promise<void> {
+  await drizzleDbRef.current
+    .update(schema.users)
+    .set({ runtimeDefaults: defaults })
+    .where(eq(schema.users.id, userId));
+}
+
+export async function getRuntimeDefaultOverrides(): Promise<
+  Record<string, unknown>
+> {
+  const rows = await drizzleDbRef.current
+    .select()
+    .from(schema.runtimeDefaultOverrides)
+    .where(eq(schema.runtimeDefaultOverrides.id, 'board'));
+  return rows[0]?.overrides ?? {};
+}
+
+export async function putRuntimeDefaultOverrides(
+  overrides: Record<string, unknown>,
+): Promise<void> {
+  await drizzleDbRef.current
+    .insert(schema.runtimeDefaultOverrides)
+    .values({ id: 'board', overrides })
+    .onConflictDoUpdate({
+      target: schema.runtimeDefaultOverrides.id,
+      set: { overrides },
+    });
+}
 
 let isPostgres = false;
 let pgliteLocation: string | undefined;
@@ -176,6 +222,7 @@ async function tryInitMemoryDbFromTemplate(
 export * from './db/active-runs.js';
 export * from './db/external-run-costs.js';
 export * from './db/file-favorites.js';
+export * from './db/prompt-bookmarks.js';
 export * from './db/task-stage-comments.js';
 export * from './modules/knowledge/db-kb.js';
 export * from './modules/chat/db-chats.js';
@@ -516,6 +563,19 @@ export async function getAllDevices(): Promise<
   }));
 }
 
+// A device is valid when it is active, approved and not expired. Request
+// signing, token issuance and push delivery all share this rule.
+function validDeviceCondition() {
+  return and(
+    eq(schema.deviceKeys.is_active, true),
+    eq(schema.deviceKeys.is_approved, true),
+    or(
+      isNull(schema.deviceKeys.expiresAt),
+      gt(schema.deviceKeys.expiresAt, new Date().toISOString()),
+    ),
+  );
+}
+
 // Signature verification and token issuance only honor *active* AND *approved*
 // device keys. Deactivating or revoking approval on a device must immediately
 // revoke its ability to sign requests or mint new bearer tokens, regardless
@@ -527,15 +587,7 @@ export async function getDevicePublicKey(
     .select({ public_key: schema.deviceKeys.public_key })
     .from(schema.deviceKeys)
     .where(
-      and(
-        eq(schema.deviceKeys.device_id, device_id),
-        eq(schema.deviceKeys.is_active, true),
-        eq(schema.deviceKeys.is_approved, true),
-        or(
-          isNull(schema.deviceKeys.expiresAt),
-          gt(schema.deviceKeys.expiresAt, new Date().toISOString()),
-        ),
-      ),
+      and(eq(schema.deviceKeys.device_id, device_id), validDeviceCondition()),
     );
   return rows[0]?.public_key;
 }
@@ -547,15 +599,7 @@ export async function getUserIdByDevice(
     .select({ user_id: schema.deviceKeys.user_id })
     .from(schema.deviceKeys)
     .where(
-      and(
-        eq(schema.deviceKeys.device_id, device_id),
-        eq(schema.deviceKeys.is_active, true),
-        eq(schema.deviceKeys.is_approved, true),
-        or(
-          isNull(schema.deviceKeys.expiresAt),
-          gt(schema.deviceKeys.expiresAt, new Date().toISOString()),
-        ),
-      ),
+      and(eq(schema.deviceKeys.device_id, device_id), validDeviceCondition()),
     );
   return rows[0]?.user_id || undefined;
 }
@@ -853,6 +897,8 @@ export async function upsertDevicePushToken(
     });
 }
 
+// Only tokens of devices that pass the signing check, owned by an enabled
+// user: the push itself carries notification text.
 export async function getPushTokensForUser(
   user_id: string,
 ): Promise<Array<{ device_id: string; platform: string; token: string }>> {
@@ -863,7 +909,24 @@ export async function getPushTokensForUser(
       token: schema.devicePushTokens.token,
     })
     .from(schema.devicePushTokens)
-    .where(eq(schema.devicePushTokens.user_id, user_id));
+    .innerJoin(
+      schema.deviceKeys,
+      and(
+        eq(schema.deviceKeys.device_id, schema.devicePushTokens.device_id),
+        eq(schema.deviceKeys.user_id, schema.devicePushTokens.user_id),
+      ),
+    )
+    .innerJoin(
+      schema.users,
+      eq(schema.users.id, schema.devicePushTokens.user_id),
+    )
+    .where(
+      and(
+        eq(schema.devicePushTokens.user_id, user_id),
+        validDeviceCondition(),
+        eq(schema.users.disabled, 0),
+      ),
+    );
 }
 
 export async function getDevicePushTokenRow(
@@ -927,9 +990,10 @@ export async function resolvePushTargetUser(
   const project = await getProjectOwnerAndMain(project_id);
   if (!project) return { allowed: false, reason: 'not_member' };
 
-  // Owner gets no special treatment — they go through the same opt-in check as
-  // anyone else. To receive push from a project they own, the owner must tick
-  // the toggle once (which creates a project_members row with push_enabled=1).
+  // Outside their personal main the owner gets no special treatment — they go
+  // through the same opt-in check as anyone else. To receive push from a
+  // project they own, the owner must tick the toggle once (which creates a
+  // project_members row with push_enabled=1).
   const rows = await drizzleDbRef.current
     .select({ push_enabled: schema.projectMembers.push_enabled })
     .from(schema.projectMembers)
@@ -941,7 +1005,14 @@ export async function resolvePushTargetUser(
     )
     .limit(1);
 
-  if (rows.length === 0) return { allowed: false, reason: 'not_member' };
+  if (rows.length === 0) {
+    // A personal main registers no membership row for its owner (ownership is
+    // the access), so the main's default-on rule below would never reach them.
+    // An explicit opt-out is a row with the flag off and still refuses.
+    if (project.is_main && project.owner_id === target_user_id)
+      return { allowed: true };
+    return { allowed: false, reason: 'not_member' };
+  }
 
   const flag = rows[0].push_enabled;
   if (flag === 1) return { allowed: true };
@@ -1021,7 +1092,7 @@ function nextNotificationPayloadCreatedAt(wallClockMs: number): string {
 
 export async function createNotificationPayload(args: {
   user_id: string;
-  kind: 'text' | 'json_form' | 'html_form';
+  kind: 'text' | 'json_form' | 'html_form' | 'mcp_elicitation';
   summary: string;
   content: string;
   action_url?: string | null;
@@ -1035,6 +1106,8 @@ export async function createNotificationPayload(args: {
    * (NULL) for notify_user — NULLs are distinct, so those never conflict.
    */
   source_tool_use_id?: string | null;
+  /** Born acknowledged: stays out of the bell, but a push ref still opens it. */
+  acked?: boolean;
 }): Promise<{ id: string; created: boolean }> {
   const id = randomUUID();
   const now = Date.now();
@@ -1062,7 +1135,7 @@ export async function createNotificationPayload(args: {
       form_response: null,
       created_at: createdAt,
       delivered_at: null,
-      acked_at: null,
+      acked_at: args.acked ? new Date(now).toISOString() : null,
       expires_at: expires,
     })
     .onConflictDoNothing({
@@ -1079,6 +1152,95 @@ export async function createNotificationPayload(args: {
     : { id, created: false };
 }
 
+/** Hold the push for a payload until `until` (ISO); false when it does not exist. */
+export async function deferNotificationPayloadPush(args: {
+  id: string;
+  user_id: string;
+  until: string;
+  group_folder: string;
+}): Promise<boolean> {
+  const updated = await drizzleDbRef.current
+    .update(schema.notificationPayloads)
+    .set({
+      push_deferred_until: args.until,
+      push_group_folder: args.group_folder,
+    })
+    .where(
+      and(
+        eq(schema.notificationPayloads.id, args.id),
+        eq(schema.notificationPayloads.user_id, args.user_id),
+      ),
+    )
+    .returning();
+  return updated.length > 0;
+}
+
+/** Hold the pushes of already claimed payloads until a later `until`. */
+export async function redeferNotificationPayloadPushes(
+  ids: string[],
+  until: string,
+): Promise<void> {
+  if (ids.length === 0) return;
+  await drizzleDbRef.current
+    .update(schema.notificationPayloads)
+    .set({ push_deferred_until: until })
+    .where(inArray(schema.notificationPayloads.id, ids));
+}
+
+export interface ClaimedDeferredPush {
+  id: string;
+  summary: string;
+  acked_at: string | null;
+  expires_at: string;
+  push_group_folder: string | null;
+}
+
+/**
+ * Claim every payload whose deferred push is due, one UPDATE … RETURNING per
+ * user, so two sweeps never send the same payload. `window_end` is the latest
+ * due time among the user's claimed payloads: it names the quiet episode.
+ */
+export async function claimDueDeferredPushes(nowIso: string): Promise<
+  Array<{
+    user_id: string;
+    window_end: string;
+    payloads: ClaimedDeferredPush[];
+  }>
+> {
+  const table = schema.notificationPayloads;
+  const due = lte(table.push_deferred_until, nowIso);
+  const owners = await drizzleDbRef.current
+    .selectDistinct({ user_id: table.user_id })
+    .from(table)
+    .where(due);
+  const claims = [];
+  for (const { user_id } of owners) {
+    const [{ latest }] = await drizzleDbRef.current
+      .select({ latest: sql<string | null>`max(${table.push_deferred_until})` })
+      .from(table)
+      .where(and(eq(table.user_id, user_id), due));
+    const payloads = await drizzleDbRef.current
+      .update(table)
+      .set({ push_deferred_until: null })
+      .where(and(eq(table.user_id, user_id), due))
+      .returning();
+    if (payloads.length === 0 || !latest) continue;
+    payloads.sort((a, b) => a.created_at.localeCompare(b.created_at));
+    claims.push({
+      user_id,
+      window_end: latest,
+      payloads: payloads.map((row) => ({
+        id: row.id,
+        summary: row.summary,
+        acked_at: row.acked_at,
+        expires_at: row.expires_at,
+        push_group_folder: row.push_group_folder,
+      })),
+    });
+  }
+  return claims;
+}
+
 // Delete at most one batch, atomically selecting only rows beyond the grace period.
 // Keep key-expiry:* rows so their (user_id, source_tool_use_id) index continues
 // to deduplicate unchanged expiring/expired keys across polls and restarts.
@@ -1091,6 +1253,7 @@ export async function purgeExpiredNotificationPayloads(): Promise<number> {
     .where(
       and(
         lt(table.expires_at, cutoff),
+        ne(table.kind, 'mcp_elicitation'),
         or(
           isNull(table.source_tool_use_id),
           notLike(table.source_tool_use_id, 'key-expiry:%'),
@@ -1184,6 +1347,85 @@ export async function getPayloadById(
   };
 }
 
+/** Relay-only lookup; callers must authenticate the relay secret first. */
+export async function getMcpElicitation(id: string) {
+  const table = schema.notificationPayloads;
+  const [row] = await drizzleDbRef.current
+    .select()
+    .from(table)
+    .where(and(eq(table.id, id), eq(table.kind, 'mcp_elicitation')));
+  return row;
+}
+
+/** Find confirmations that still need an expiry timer, including after restart. */
+export async function getPendingMcpElicitations() {
+  const table = schema.notificationPayloads;
+  return drizzleDbRef.current
+    .select({ id: table.id, expires_at: table.expires_at })
+    .from(table)
+    .where(and(eq(table.kind, 'mcp_elicitation'), isNull(table.form_response)));
+}
+
+/** Claim an unanswered expiry once, without racing a user's answer. */
+export async function expireMcpElicitation(id: string) {
+  const table = schema.notificationPayloads;
+  const now = new Date().toISOString();
+  return drizzleDbRef.current.transaction(async (tx) => {
+    const [row] = await tx
+      .update(table)
+      .set({ form_response: { status: 'expired' } })
+      .where(
+        and(
+          eq(table.id, id),
+          eq(table.kind, 'mcp_elicitation'),
+          isNull(table.form_response),
+          lte(table.expires_at, now),
+        ),
+      )
+      .returning();
+    if (row) {
+      const { instance, service, tool } = JSON.parse(row.content);
+      logger.info(
+        { id, instance, service, tool, status: 'expired' },
+        '[mcp-elicitation] expired',
+      );
+    }
+    return row;
+  });
+}
+
+/** Atomically record the first outcome, including dismissals and cancellations. */
+export async function answerMcpElicitation(
+  id: string,
+  userId: string,
+  answer: {
+    status: 'accepted' | 'declined' | 'cancelled';
+    content?: Record<string, unknown>;
+    source?: 'relay';
+  },
+): Promise<PersistFormResponseResult> {
+  const table = schema.notificationPayloads;
+  const owned = and(
+    eq(table.id, id),
+    eq(table.user_id, userId),
+    eq(table.kind, 'mcp_elicitation'),
+  );
+  const now = new Date().toISOString();
+  const updated = await drizzleDbRef.current
+    .update(table)
+    .set({ form_response: answer, acked_at: now })
+    .where(and(owned, isNull(table.form_response), gt(table.expires_at, now)))
+    .returning();
+  if (updated.length) return 'stored';
+  const [row] = await drizzleDbRef.current
+    .select({ response: table.form_response })
+    .from(table)
+    .where(owned);
+  if (isRecord(row?.response) && row.response.status === 'expired')
+    return 'expired';
+  return row?.response != null ? 'already_answered' : 'expired';
+}
+
 export type PersistFormResponseResult =
   | 'stored'
   | 'already_answered'
@@ -1249,6 +1491,7 @@ export async function ackUnreadPayloads(
         eq(schema.notificationPayloads.user_id, user_id),
         isNull(schema.notificationPayloads.acked_at),
         gt(schema.notificationPayloads.expires_at, now),
+        ne(schema.notificationPayloads.kind, 'mcp_elicitation'),
         ids ? inArray(schema.notificationPayloads.id, [...ids]) : undefined,
       ),
     )
@@ -1751,4 +1994,51 @@ export async function updateIntegrationGrant(
     );
     return 'ok';
   });
+}
+
+/** Last commit successfully built by the task deploy pipeline for a service. */
+export async function getDeployBuildCommit(
+  service: string,
+): Promise<string | undefined> {
+  const [row] = await drizzleDbRef.current
+    .select()
+    .from(schema.deployBuildCommits)
+    .where(eq(schema.deployBuildCommits.service, service));
+  return row?.retryRequired ? undefined : row?.commit;
+}
+
+export async function setDeployBuildCommit(
+  service: string,
+  commit: string,
+): Promise<void> {
+  await drizzleDbRef.current
+    .insert(schema.deployBuildCommits)
+    .values({ service, commit })
+    .onConflictDoUpdate({
+      target: schema.deployBuildCommits.service,
+      set: { commit, retryRequired: false },
+    });
+}
+
+/** Forget a receipt when a successful build's commit is unknown. */
+export async function clearDeployBuildCommit(service: string): Promise<void> {
+  await drizzleDbRef.current
+    .delete(schema.deployBuildCommits)
+    .where(eq(schema.deployBuildCommits.service, service));
+}
+
+/** Retain the successful receipt but require a retry after a failed rebuild. */
+export async function markDeployBuildFailed(
+  service: string,
+  commit: string,
+): Promise<void> {
+  await drizzleDbRef.current
+    .update(schema.deployBuildCommits)
+    .set({ retryRequired: true })
+    .where(
+      and(
+        eq(schema.deployBuildCommits.service, service),
+        eq(schema.deployBuildCommits.commit, commit),
+      ),
+    );
 }

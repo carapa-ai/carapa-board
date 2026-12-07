@@ -184,7 +184,7 @@ mock.module('./lib/mcp-client.js', () => ({
       }
       // Browser targets for worktrees in projects without a Workspace Path are
       // rooted at the sandbox service's cwd.
-      if (command === 'pwd') {
+      if (command === 'fs-tool.sh cwd') {
         return { stdout: '/workspace/test-proj\n', isError: false };
       }
       // Real killRun() invokes stop-agent.sh — pretend the agent is gone.
@@ -404,7 +404,7 @@ describe('Part A: recovery waitForRun args', () => {
     const { createConversation, createTask, insertActiveRun, updateTask } =
       await import('./db.js');
     const { taskFixture } = await import('./test-helpers.js');
-    const wsEvents = await import('./modules/objectives/ws-events.js');
+    const wsEvents = await import('./ws-events.js');
     const { reattachOrphanedRuns } = await import('./recovery.js');
 
     const events: Array<{ type: string; payload: any }> = [];
@@ -4975,7 +4975,7 @@ describe('orphaned IPC output recovery', () => {
     const stateManager = await import('./state-manager.js');
     const { getGroupByFolder, loadState, registerGroup, unregisterGroup } =
       stateManager;
-    const wsEvents = await import('./modules/objectives/ws-events.js');
+    const wsEvents = await import('./ws-events.js');
     const { recoverStalledRuns, reattachOrphanedRuns } =
       await import('./recovery.js');
     await loadState();
@@ -5284,10 +5284,11 @@ describe('orphaned IPC output recovery', () => {
     }
   });
 
-  test('releases the admission of a run reattach reaps as stalled, timed out or missing its run dir', async () => {
+  test('releases the admission of a run reattach reaps as stalled, timed out or missing its run dir, but keeps a handed-off continuation admission', async () => {
     const {
       bindTaskAdmissionRun,
       claimNormalTaskAdmission,
+      completeActiveRun,
       createTask,
       getActiveRunById,
       insertActiveRun,
@@ -5299,7 +5300,8 @@ describe('orphaned IPC output recovery', () => {
       await import('./modules/kanban/task-executor.js');
     const { getGroupByFolder, loadState, registerGroup, unregisterGroup } =
       await import('./state-manager.js');
-    const { reattachOrphanedRuns } = await import('./recovery.js');
+    const { recoverStalledRuns, reattachOrphanedRuns } =
+      await import('./recovery.js');
     await loadState();
     const projectId = `recovery-early-reap-${Date.now()}`;
     const jid = `${projectId}@web`;
@@ -5382,6 +5384,82 @@ describe('orphaned IPC output recovery', () => {
             false,
         ).toBe(false);
       }
+
+      // A continuation handed off during boot keeps its admission through the
+      // reattach sweep even once its run row is non-running: executeTask is
+      // still in post-run work and owns the release. Boot shares one snapshot
+      // across both recovery phases (src/index.ts).
+      const continued = await createTask(
+        taskFixture({
+          project_id: projectId,
+          status: 'in_progress',
+          session_id: 'reattach-continuation-session',
+          last_agent_name: 'codex',
+        }),
+      );
+      const continuationSource = {
+        ...makeRun(),
+        group_folder: projectId,
+        task_id: continued.id,
+        chat_jid: `task-${continued.id}@kanban`,
+        stage: 'in_progress',
+        session_id: 'reattach-continuation-session',
+        agent_name: 'codex',
+        session_agent_key: 'codex',
+        runtime_variant: 'deadbeef',
+      };
+      const continuationAdmission = await claimNormalTaskAdmission(
+        projectId,
+        () => ({ claimed: true }),
+        false,
+        continued.id,
+      );
+      await insertActiveRun(continuationSource);
+      await bindTaskAdmissionRun(
+        projectId,
+        continued.id,
+        continuationSource.id,
+        continuationAdmission.ownerToken,
+      );
+      let announceTurnEnded!: () => void;
+      const turnEnded = new Promise<void>((resolve) => {
+        announceTurnEnded = resolve;
+      });
+      let releasePostRunWork!: () => void;
+      const postRunWork = new Promise<void>((resolve) => {
+        releasePostRunWork = resolve;
+      });
+      const bootDependencies = {
+        admissionSnapshot: await snapshotTaskAdmissionOwners(),
+        executeTask: async (
+          _task: unknown,
+          _group: unknown,
+          options: { restartRecovery?: { continuationRunId: string } },
+        ) => {
+          // The turn ends while boot is still between the stalled-run and the
+          // reattach phase; the executor then stays in post-run work.
+          await completeActiveRun(
+            options.restartRecovery!.continuationRunId,
+            'completed',
+            { result: 'done' },
+            's1',
+          );
+          announceTurnEnded();
+          await postRunWork;
+        },
+        drainProjectQueue: async () => {},
+      };
+      await recoverStalledRuns(bootDependencies as any);
+      await turnEnded;
+      await (
+        await reattachOrphanedRuns(bootDependencies as any)
+      ).settled;
+      expect(
+        (await snapshotTaskAdmissionOwners())
+          .get(projectId)
+          ?.has(continued.id) ?? false,
+      ).toBe(true);
+      releasePostRunWork();
     } finally {
       await unregisterGroup(jid);
     }

@@ -3,7 +3,8 @@ import type { RegisteredGroup } from '../../../types.js';
 import type { Task } from '../types.js';
 import { computeEffectiveWorkspaceRoot } from '../../../sandbox/effective-settings.js';
 import { logger } from '../../../logger.js';
-import { getTask, getTaskRunStats } from '../db-kanban.js';
+import { getTask, getTaskMergeRequest, getTaskRunStats } from '../db-kanban.js';
+import { getGroupByFolder } from '../../../state-manager.js';
 import {
   publishEventWithResult,
   resolveBrainContainer,
@@ -54,6 +55,12 @@ export async function taskOutcomeEventData(
     if (!task) return {};
     const stats = await getTaskRunStats(taskId);
     const values = task.custom_values ?? {};
+    // PR/MR mode: a merge request the host merged counts even without a commit.
+    const hostMerged =
+      !task.merge_commit &&
+      getGroupByFolder(task.project_id)?.settings?.taskMergeMode ===
+        'pull_request' &&
+      (await getTaskMergeRequest(taskId))?.state === 'merged';
     const rejectionCount = Number(values.rejection_count);
     const testingFailureTotal = values.testing_failure_total;
     return {
@@ -71,7 +78,7 @@ export async function taskOutcomeEventData(
         Number.isFinite(testingFailureTotal)
           ? testingFailureTotal
           : 0,
-      merged: !!task.merge_commit,
+      merged: !!task.merge_commit || hostMerged,
       ...(task.merge_commit ? { merge_commit: task.merge_commit } : {}),
       cost_usd: stats.cost_usd,
       run_count: stats.run_count,

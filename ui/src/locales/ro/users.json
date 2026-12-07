@@ -1,0 +1,123 @@
+{
+  "denied": {
+    "title": "Este necesar accesul de administrator",
+    "body": "Doar administratorii pot vedea și gestiona conturile de utilizator."
+  },
+  "header": {
+    "title": "Utilizatori și roluri",
+    "badge": "ADMIN",
+    "subtitle": "Gestionează accesul la sistem, creează conturi de utilizator și controlează rolurile.",
+    "filterLabel": "Filtrează utilizatorii",
+    "filterPlaceholder": "Filtrează utilizatorii...",
+    "create": "Creează utilizator"
+  },
+  "roles": {
+    "admin": "administrator",
+    "user": "utilizator",
+    "standard": "Utilizator standard",
+    "administrator": "Administrator"
+  },
+  "create": {
+    "title": "Înregistrează un cont nou",
+    "description": "Creează un profil de utilizator nou, cu date de acces. Utilizatorul primește propriul board izolat și propriile proiecte.",
+    "username": "Nume de utilizator",
+    "usernamePlaceholder": "Introdu un nume de utilizator...",
+    "password": "Parolă",
+    "passwordPlaceholder": "Alege o parolă puternică...",
+    "role": "Rol",
+    "submit": "Salvează utilizatorul nou"
+  },
+  "list": {
+    "loading": "Se încarcă utilizatorii...",
+    "errorTitle": "Utilizatorii nu au putut fi încărcați",
+    "errorBody": "Accesul este limitat la profilurile de administrator. Verifică nivelul tău de autentificare sau încearcă din nou.",
+    "emptyTitle": "Nu s-a găsit niciun utilizator potrivit",
+    "emptyHint": "Apasă „Creează utilizator” pentru a începe.",
+    "emptyAction": "Creează primul utilizator"
+  },
+  "card": {
+    "you": "(tu)",
+    "id": "ID: {{id}}",
+    "disabled": "Dezactivat",
+    "active": "Activ",
+    "registered": "Înregistrat: {{date}}",
+    "editTitle": "Editează utilizatorul",
+    "editLabel": "Editează utilizatorul {{username}}",
+    "deleteTitle": "Șterge utilizatorul",
+    "deleteSelfTitle": "Nu îți poți șterge propriul cont",
+    "deleteLabel": "Șterge utilizatorul {{username}}"
+  },
+  "edit": {
+    "title": "Editează utilizatorul — {{username}}",
+    "description": "Schimbă rolul, resetează parola sau dezactivează contul.",
+    "role": "Rol",
+    "selfDemote": "Nu îți poți retrograda propriul cont.",
+    "resetPassword": "Resetează parola (opțional)",
+    "resetPasswordPlaceholder": "Gol = parola rămâne la fel",
+    "disableAccount": "Dezactivează contul",
+    "disableHint": "Utilizatorii dezactivați nu se pot autentifica și pierd imediat accesul.",
+    "save": "Salvează modificările"
+  },
+  "delete": {
+    "title": "Șterge utilizatorul",
+    "description": "<name>{{username}}</name> va fi șters definitiv și eliminat din toate proiectele, bazele de cunoștințe și conversațiile partajate.",
+    "confirm": "Șterge utilizatorul",
+    "projects": {
+      "title": "Proiectele acestui utilizator",
+      "description": "Alege un singur proprietar nou pentru proiectele păstrate. Bifează Șterge pentru a elimina un proiect împreună cu subproiectele lui.",
+      "main": "proiect personal",
+      "delete": "Șterge",
+      "deleteLabel": "Șterge {{name}}",
+      "newOwner": "Proprietar nou",
+      "newOwnerPlaceholder": "Alege un utilizator",
+      "mainTransferred": "Proiectul personal devine un proiect obișnuit numit former-main-<utilizator> al noului proprietar, care îi poate citi conversațiile și memoria.",
+      "mainArchived": "Fără proprietar nou, proiectul personal este arhivat și nu mai poate fi restaurat.",
+      "loading": "Se încarcă proiectele…",
+      "loadFailed": "Proiectele utilizatorului nu au putut fi încărcate"
+    }
+  },
+  "toast": {
+    "created": "Contul de utilizator a fost creat!",
+    "createFailed": "Contul de utilizator nu a putut fi creat",
+    "updated": "Utilizator actualizat",
+    "updateFailed": "Utilizatorul nu a putut fi actualizat",
+    "deleted": "Utilizator șters",
+    "deleteFailed": "Utilizatorul nu a putut fi șters",
+    "credentialsRequired": "Numele de utilizator și parola sunt obligatorii.",
+    "noChanges": "Nicio modificare de salvat"
+  },
+  "ownerless": {
+    "title": "Proiecte fără proprietar",
+    "description": "Aceste proiecte nu au un proprietar înregistrat. Transferul face din utilizatorul ales proprietarul proiectului și al tuturor proiectelor fără proprietar de sub el.",
+    "transfer": "Transferă…",
+    "transferLabel": "Transferă {{name}}",
+    "dialog": {
+      "title": "Transferă {{name}}",
+      "description": "Utilizatorul ales devine proprietarul acestui proiect și al subproiectelor sale fără proprietar. Proiectele care au deja un proprietar nu se modifică.",
+      "userLabel": "Proprietar nou",
+      "userPlaceholder": "Alege un utilizator",
+      "affected_one": "Se transferă și: {{count}} subproiect",
+      "affected_few": "Se transferă și: {{count}} subproiecte",
+      "affected_other": "Se transferă și: {{count}} de subproiecte",
+      "confirm": "Transferă proprietatea"
+    },
+    "toast": {
+      "transferred": "Proprietate transferată",
+      "transferFailed": "Transferul proprietății a eșuat"
+    }
+  },
+  "deletionRequest": {
+    "marker": "Ștergere solicitată",
+    "approve": "Aprobă…",
+    "approveLabel": "Aprobă ștergerea lui {{username}}",
+    "reject": "Respinge…",
+    "rejectLabel": "Respinge cererea de ștergere a lui {{username}}",
+    "rejectTitle": "Respinge cererea de ștergere",
+    "rejectDescription": "<name>{{username}}</name> își păstrează contul. Utilizatorul este notificat despre respingere.",
+    "reasonLabel": "Motiv (opțional)",
+    "reasonPlaceholder": "Afișat utilizatorului…",
+    "rejectConfirm": "Respinge cererea",
+    "rejected": "Cererea de ștergere a fost respinsă.",
+    "rejectFailed": "Cererea de ștergere nu a putut fi respinsă"
+  }
+}

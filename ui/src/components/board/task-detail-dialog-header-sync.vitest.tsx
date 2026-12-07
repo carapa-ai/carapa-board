@@ -23,6 +23,7 @@ const TASK_ID = 'task-header-sync';
 const server = vi.hoisted(() => ({
   tasks: [] as unknown[],
   updateTask: vi.fn(),
+  bulkUpdateTasks: vi.fn(),
   executeTask: vi.fn(),
   sendTaskMessage: vi.fn(),
   fetchTask: vi.fn(),
@@ -190,8 +191,7 @@ function externalUpdate(overrides: Partial<Task>) {
 const titleInput = () => screen.getByPlaceholderText<HTMLInputElement>('Title');
 const chatInput = () =>
   screen.getByPlaceholderText<HTMLTextAreaElement>('Follow-up message…');
-const clickSave = () =>
-  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+const commitTitle = () => fireEvent.blur(titleInput());
 
 async function clickRerunContinue() {
   const user = userEvent.setup();
@@ -217,6 +217,10 @@ function stubTaskRequests() {
         );
         return Response.json(server.tasks[0]);
       }
+      if (method === 'PATCH' && path.endsWith('/tasks/bulk')) {
+        await server.bulkUpdateTasks(body?.ids, { status: body?.status });
+        return Response.json({ ok: true });
+      }
       if (method === 'POST' && path.includes(`/tasks/${TASK_ID}/execute`)) {
         await server.executeTask(TASK_ID, body?.prompt);
         return new Response(null, { status: 200 });
@@ -229,6 +233,7 @@ function stubTaskRequests() {
 beforeEach(() => {
   server.tasks = [makeTask()];
   server.updateTask.mockReset().mockResolvedValue(undefined);
+  server.bulkUpdateTasks.mockReset().mockResolvedValue(undefined);
   server.executeTask.mockReset().mockResolvedValue(undefined);
   server.sendTaskMessage.mockReset().mockResolvedValue(undefined);
   server.fetchTask.mockReset();
@@ -254,7 +259,6 @@ describe('TaskDetailDialog header field sync', () => {
     externalUpdate({ title: 'New', depends_on_ids: ['task-x'] });
     await waitFor(() => expect(titleInput().value).toBe('New'));
 
-    clickSave();
     await clickRerunContinue();
     await waitFor(() => expect(server.executeTask).toHaveBeenCalledTimes(1));
     expect(server.updateTask).not.toHaveBeenCalled();
@@ -269,7 +273,7 @@ describe('TaskDetailDialog header field sync', () => {
     await screen.findByText('Skip 1');
     expect(titleInput().value).toBe('Mine');
 
-    clickSave();
+    commitTitle();
     await waitFor(() =>
       expect(server.updateTask).toHaveBeenCalledWith(TASK_ID, {
         title: 'Mine',
@@ -284,7 +288,7 @@ describe('TaskDetailDialog header field sync', () => {
     server.updateTask.mockReturnValueOnce(failed.promise);
 
     fireEvent.change(titleInput(), { target: { value: 'Mine' } });
-    clickSave();
+    commitTitle();
     await waitFor(() => expect(server.updateTask).toHaveBeenCalledTimes(1));
     failed.reject(new Error('boom'));
     // The optimistic update is rolled back once the rejection settles.
@@ -296,7 +300,9 @@ describe('TaskDetailDialog header field sync', () => {
     );
     expect(titleInput().value).toBe('Mine');
 
-    clickSave();
+    // Enter blurs the focused title, which commits it.
+    titleInput().focus();
+    fireEvent.keyDown(titleInput(), { key: 'Enter' });
     await waitFor(() => expect(server.updateTask).toHaveBeenCalledTimes(2));
     expect(server.updateTask).toHaveBeenLastCalledWith(TASK_ID, {
       title: 'Mine',
@@ -313,21 +319,28 @@ describe('TaskDetailDialog close', () => {
     ],
   ];
 
-  it.each(closers)(
-    'saves a dirty title before closing with %s',
-    async (_n, close) => {
-      await renderDialog();
-      fireEvent.change(titleInput(), { target: { value: 'Mine' } });
-      close();
+  it('saves a dirty title before closing with the Close button', async () => {
+    await renderDialog();
+    fireEvent.change(titleInput(), { target: { value: 'Mine' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
 
-      await waitFor(() =>
-        expect(server.updateTask).toHaveBeenCalledWith(TASK_ID, {
-          title: 'Mine',
-        }),
-      );
-      await waitFor(() => expect(useStore.getState().detailTaskId).toBeNull());
-    },
-  );
+    await waitFor(() =>
+      expect(server.updateTask).toHaveBeenCalledWith(TASK_ID, {
+        title: 'Mine',
+      }),
+    );
+    await waitFor(() => expect(useStore.getState().detailTaskId).toBeNull());
+  });
+
+  it('reverts a dirty title on Escape without saving or closing', async () => {
+    await renderDialog();
+    fireEvent.change(titleInput(), { target: { value: 'Mine' } });
+    fireEvent.keyDown(titleInput(), { key: 'Escape' });
+
+    await waitFor(() => expect(titleInput().value).toBe('Old'));
+    expect(useStore.getState().detailTaskId).toBe(TASK_ID);
+    expect(server.updateTask).not.toHaveBeenCalled();
+  });
 
   it.each(closers)(
     'sends nothing when closing clean with %s',
@@ -376,7 +389,7 @@ describe('TaskDetailDialog close', () => {
     server.updateTask.mockReturnValueOnce(failed.promise);
 
     fireEvent.change(titleInput(), { target: { value: 'Mine' } });
-    fireEvent.keyDown(titleInput(), { key: 'Escape' });
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(server.updateTask).toHaveBeenCalledTimes(1));
     failed.reject(new Error('boom'));
     await waitFor(() => expect(queryClient.isMutating()).toBe(0));
@@ -392,11 +405,20 @@ describe('TaskDetailDialog extra stages', () => {
     const option = (id: string) =>
       screen.getByRole('checkbox', { name: `Also run ${id}` });
 
+    // Pipeline overrides stay collapsed until something is configured.
+    expect(
+      screen.queryByRole('checkbox', { name: 'Also run testing.u' }),
+    ).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Pipeline overrides' }));
     fireEvent.click(option('testing.u'));
-    fireEvent.click(option('review.o'));
-    clickSave();
     await waitFor(() =>
-      expect(server.updateTask).toHaveBeenCalledWith(TASK_ID, {
+      expect(server.updateTask).toHaveBeenLastCalledWith(TASK_ID, {
+        coStages: ['testing.u'],
+      }),
+    );
+    fireEvent.click(option('review.o'));
+    await waitFor(() =>
+      expect(server.updateTask).toHaveBeenLastCalledWith(TASK_ID, {
         coStages: ['review.o', 'testing.u'],
       }),
     );
@@ -405,7 +427,6 @@ describe('TaskDetailDialog extra stages', () => {
 
     fireEvent.click(option('review.o'));
     fireEvent.click(option('testing.u'));
-    clickSave();
     await waitFor(() =>
       expect(server.updateTask).toHaveBeenLastCalledWith(TASK_ID, {
         coStages: [],
@@ -423,7 +444,8 @@ describe('TaskDetailDialog tabs', () => {
   it('exposes a tablist with the selected tab marked', async () => {
     await renderDialog();
     const tabButtons = within(screen.getByRole('tablist')).getAllByRole('tab');
-    expect(tabButtons).toHaveLength(5);
+    // Recordings stays hidden while the task has none.
+    expect(tabButtons).toHaveLength(4);
     expect(
       tabButtons.filter((t) => t.getAttribute('aria-selected') === 'true'),
     ).toHaveLength(1);
@@ -431,13 +453,7 @@ describe('TaskDetailDialog tabs', () => {
 
   it('shows only Details for a forked A/B parent and all tabs otherwise', async () => {
     await renderDialog();
-    expect(tabs()).toEqual([
-      'details',
-      'chat',
-      'history',
-      'changes',
-      'recordings',
-    ]);
+    expect(tabs()).toEqual(['details', 'chat', 'history', 'changes']);
 
     externalUpdate({ ab_variants: ['a', 'b', 'o'], ab_fork_commit: 'abc123' });
     await waitFor(() => expect(tabs()).toEqual(['details']));
@@ -542,13 +558,45 @@ describe('TaskDetailDialog task switching', () => {
     );
   });
 
+  it('saves pending header edits before the stage switcher moves the task, and aborts when the save fails', async () => {
+    await renderDialog();
+    const switcher = () =>
+      document.querySelector<HTMLElement>('[data-ui="task-stage-switcher"]')!;
+
+    server.updateTask.mockRejectedValueOnce(new Error('rejected'));
+    fireEvent.change(titleInput(), { target: { value: 'Mine' } });
+    await chooseOption(switcher(), 'In progress');
+    await waitFor(() => expect(server.updateTask).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(switcher().getAttribute('data-disabled')).toBeNull(),
+    );
+    expect(server.bulkUpdateTasks).not.toHaveBeenCalled();
+
+    await chooseOption(switcher(), 'In progress');
+    await waitFor(() =>
+      expect(server.bulkUpdateTasks).toHaveBeenCalledWith([TASK_ID], {
+        status: 'in_progress',
+      }),
+    );
+    expect(server.updateTask).toHaveBeenLastCalledWith(TASK_ID, {
+      title: 'Mine',
+    });
+    expect(server.updateTask.mock.invocationCallOrder[1]).toBeLessThan(
+      server.bulkUpdateTasks.mock.invocationCallOrder[0],
+    );
+  });
+
   it('ignores a GitLab sync that returns after switching to another task', async () => {
     server.tasks = [makeTask(), makeTask({ id: OTHER_ID, title: 'Other' })];
     await renderDialog();
     const sync = deferred<unknown>();
     server.syncExternalIssue.mockReturnValueOnce(sync.promise);
 
-    fireEvent.click(await screen.findByRole('button', { name: /Sync GitLab/ }));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Task actions' }));
+    await user.click(
+      await screen.findByRole('menuitem', { name: /Sync GitLab/ }),
+    );
     await waitFor(() => expect(server.syncExternalIssue).toHaveBeenCalled());
     switchTo(OTHER_ID);
     await waitFor(() => expect(titleOf()).toBe('Other'));

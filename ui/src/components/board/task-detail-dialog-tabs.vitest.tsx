@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -46,7 +47,15 @@ vi.mock('@/lib/api', async (importOriginal) => ({
       ],
     };
   }),
-  fetchTaskRecordings: vi.fn(async () => []),
+  // The Recordings tab is only rendered once a task has a recording.
+  fetchTaskRecordings: vi.fn(async () => [
+    {
+      filename: 'run.webm',
+      url: 'http://localhost/run.webm',
+      size: 1,
+      mtime: '2026-08-20T00:00:00.000Z',
+    },
+  ]),
   fetchRuntimeCatalog: vi.fn(async () => ({
     version: 2,
     harnesses: [],
@@ -115,6 +124,8 @@ vi.mock('@/hooks/use-task-mutations', () => {
     useStopTask: mutation,
     useExecuteTask: mutation,
     useForkTask: mutation,
+    useMoveTask: () => ({ moveTask: vi.fn(), bulkMoveTasks: vi.fn() }),
+    useMergingTasks: () => new Map(),
     useMoveTaskToProject: mutation,
   };
 });
@@ -189,6 +200,7 @@ afterEach(() => {
 describe('TaskDetailDialog tab strip keyboard model', () => {
   it('uses a roving tabindex and labels the active tabpanel', async () => {
     await renderDialog();
+    await waitFor(() => expect(tabs()).toHaveLength(5));
     expect(selectedTab()).toBe('chat');
     expect(tabs().map((t) => t.tabIndex)).toEqual([-1, 0, -1, -1, -1]);
     const panel = document.querySelector('[data-ui="task-tab-content"]')!;
@@ -198,6 +210,7 @@ describe('TaskDetailDialog tab strip keyboard model', () => {
 
   it('moves focus and selection with arrows, wrapping at the ends', async () => {
     await renderDialog();
+    await waitFor(() => expect(tabs()).toHaveLength(5));
     fireEvent.click(tab('details'));
     pressKey('details', 'ArrowRight');
     expect(selectedTab()).toBe('chat');
@@ -211,6 +224,7 @@ describe('TaskDetailDialog tab strip keyboard model', () => {
 
   it('jumps to the first and last tab with Home and End', async () => {
     await renderDialog();
+    await waitFor(() => expect(tabs()).toHaveLength(5));
     pressKey('chat', 'End');
     expect(selectedTab()).toBe('recordings');
     expect(document.activeElement).toBe(tab('recordings'));
@@ -252,7 +266,7 @@ describe('TaskDetailDialog persistent stage notes', () => {
         },
       ],
     });
-    fireEvent.click(tab('history'));
+    fireEvent.click(tab('details'));
     fireEvent.click(
       await screen.findByLabelText('Edit review persistent stage note'),
     );
@@ -261,6 +275,8 @@ describe('TaskDetailDialog persistent stage notes', () => {
     ).toBeTruthy();
 
     act(() => useStore.getState().setDetailTaskId(OTHER_TASK));
+    // A picked tab belongs to its task, so the other task opens on its default.
+    fireEvent.click(tab('details'));
     await waitFor(() =>
       expect(
         document.querySelector(
@@ -312,7 +328,9 @@ describe('TaskDetailDialog run history load states', () => {
     fireEvent.click(tab('history'));
 
     const errorBlock = await waitFor(() => {
-      const el = document.querySelector('[data-ui="run-history-error"]');
+      const el = document.querySelector<HTMLElement>(
+        '[data-ui="run-history-error"]',
+      );
       expect(el).toBeTruthy();
       return el!;
     });
@@ -326,7 +344,7 @@ describe('TaskDetailDialog run history load states', () => {
       document.querySelector('[data-ui="persistent-stage-note-add"]'),
     ).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    fireEvent.click(within(errorBlock).getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText('Review note')).toBeTruthy();
     expect(document.querySelector('[data-ui="run-history-error"]')).toBeNull();
   });
@@ -339,6 +357,17 @@ describe('TaskDetailDialog run history load states', () => {
     expect(
       await screen.findByText('No execution logs for this task yet.'),
     ).toBeTruthy();
+    // Stage notes belong to Details, not to the run history panel.
+    expect(
+      document.querySelector(
+        '[data-ui="task-detail-details-panel"] [data-ui="persistent-stage-notes"]',
+      ),
+    ).toBeTruthy();
+    expect(
+      document.querySelector(
+        '[data-ui="task-tab-content"] [data-ui="persistent-stage-notes"]',
+      ),
+    ).toBeNull();
     expect(screen.getByText('No persistent stage notes yet.')).toBeTruthy();
     expect(document.querySelector('[data-ui="run-history-error"]')).toBeNull();
   });

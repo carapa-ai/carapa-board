@@ -30,7 +30,7 @@ import {
 } from '../../db.js';
 import { runFixture, taskFixture, truncateTestDb } from '../../test-helpers.js';
 import { storePayload } from '../push/payload-store.js';
-import { updateConversationPresence } from '../objectives/ws-events.js';
+import { updateConversationPresence } from '../../ws-events.js';
 import { drizzleDbRef } from '../../db/drizzle-client.js';
 import { conversations, projects } from '../../db/schema.js';
 import { eq } from 'drizzle-orm';
@@ -511,6 +511,32 @@ describe('ownership-aware notification recipients', () => {
     expect(await getUnreadPayloads(owner.id)).toHaveLength(0);
   });
 
+  test('rejects respond_to fields that do not belong to its kind', async () => {
+    const call = (respond_to: Record<string, string>) =>
+      notifyUserTool.handler(
+        {
+          kind: 'json_form',
+          summary: 'Bad target',
+          content:
+            '{"type":"object","properties":{"answer":{"type":"string"}}}',
+          wait: false,
+          respond_to,
+        },
+        {} as any,
+        { group_folder: 'respond-to-shape-project', task_id: 'ignored' },
+      );
+
+    await expect(
+      call({ kind: 'task', task_id: 't1', objective_id: 'o1' }),
+    ).rejects.toThrow("respond_to.kind='task' does not accept objective_id");
+    await expect(
+      call({ kind: 'chat', conversation_id: 'c1', task_id: 't1' }),
+    ).rejects.toThrow("respond_to.kind='chat' does not accept task_id");
+    await expect(
+      call({ kind: 'objective', conversation_id: 'c1' }),
+    ).rejects.toThrow("respond_to.kind='objective' needs an objective_id");
+  });
+
   test('run-scoped DirectLLM forms ignore unrelated concurrent project runs', async () => {
     const conversationOwner = await createUser(
       'direct-conversation-owner',
@@ -773,6 +799,7 @@ describe('push transport eligibility boundary', () => {
         return { delivered: ['device-1'], stale: [], failed: [] };
       },
       deleteStaleTokens: async () => {},
+      loadQuietHours: async () => null,
     });
 
     expect(calls).toEqual(['device-1:payload']);
@@ -803,6 +830,7 @@ describe('push transport eligibility boundary', () => {
         return { delivered: [], stale: [], failed: [] };
       },
       deleteStaleTokens: async () => {},
+      loadQuietHours: async () => null,
     });
 
     expect(sent).toBe(false);
@@ -835,6 +863,7 @@ describe('push transport eligibility boundary', () => {
           return { delivered: [], stale: [], failed: [] };
         },
         deleteStaleTokens: async () => {},
+        loadQuietHours: async () => null,
       },
       new Set(['device-1']),
     );

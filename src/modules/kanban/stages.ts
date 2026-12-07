@@ -79,6 +79,16 @@ export function getGroupStages(
   return withoutStageAlternatives(getRawGroupStages(group, lookup));
 }
 
+/**
+ * Whether a run of this stage resumes the stage's own earlier session. Active
+ * stages persist by default; Testing/Review start fresh unless overridden.
+ */
+export function stagePersistsSession(
+  stage: StageDefinition | undefined,
+): boolean {
+  return stage?.persistSession ?? stage?.type === 'active';
+}
+
 /** Stage alternatives (`<base>.<suffix>`) configured for a group, including inherited ones. */
 export function getStageAlternatives(
   group?: RegisteredGroup,
@@ -168,6 +178,31 @@ export function hasStageAlternative(
   );
 }
 
+/** Resolve the configured alternative for a task's stage. */
+export function resolveTaskStageVariant(
+  group: RegisteredGroup | undefined,
+  stageId: string,
+  taskVariant: string | null | undefined,
+  lookup: (folder: string) => RegisteredGroup | undefined = getGroupByFolder,
+): string | null {
+  if (taskVariant === 'a') return null;
+  if (hasStageAlternative(group, stageId, taskVariant, lookup))
+    return taskVariant!;
+  const own = group?.settings?.stageVariantDefaults;
+  const defaults =
+    own && Object.hasOwn(own, stageId)
+      ? own
+      : !group?.settings?.stages?.length && group?.parentId
+        ? lookup(group.parentId)?.settings?.stageVariantDefaults
+        : undefined;
+  const variant = defaults?.[stageId];
+  return variant &&
+    variant !== 'a' &&
+    hasStageAlternative(group, stageId, variant, lookup)
+    ? variant
+    : null;
+}
+
 /**
  * Effective stages including alternatives (`<base>.<suffix>`), for configuration
  * and setup consumers. Topology consumers (columns, transitions, initial and
@@ -212,7 +247,7 @@ export type ValidateStageVariantResult =
 
 /**
  * Validate a task's `stage_variant` against the project's configured
- * suffixes. Unset, null, '' and 'a' all mean the base stages, stored as null.
+ * suffixes. Unset, null and '' use project defaults; 'a' explicitly selects base stages.
  */
 export function validateStageVariant(
   group: RegisteredGroup | undefined,
@@ -225,7 +260,8 @@ export function validateStageVariant(
   if (typeof requested !== 'string') {
     return { valid: false, error: 'stage_variant must be a string or null' };
   }
-  if (!requested || requested === 'a') return { valid: true, variant: null };
+  if (!requested) return { valid: true, variant: null };
+  if (requested === 'a') return { valid: true, variant: 'a' };
   const suffixes = listVariantSuffixes(group, lookup);
   if (!suffixes.includes(requested)) {
     return {
@@ -302,10 +338,12 @@ export function resolveCoStages(
   if (!isBase) return [];
   if (hasStageAlternative(group, stageId, task.stageVariant)) return [];
   const configured = new Set(getStageAlternatives(group).map((s) => s.id));
+  const primary = resolveTaskStageVariant(group, stageId, task.stageVariant);
   return coStages.filter(
     (id) =>
       isStageAlternativeId(id) &&
       configured.has(id) &&
+      id !== `${stageId}.${primary}` &&
       id.slice(0, id.indexOf('.')) === stageId,
   );
 }

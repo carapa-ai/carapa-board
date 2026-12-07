@@ -32,6 +32,11 @@ export interface DiscoveryCache {
   harnesses: Record<string, DiscoverySource>;
 }
 export type DiscoveryFlag = 'discovered' | 'unavailable';
+/** Provider account of the `discover` block that generated a binding: model id, then harness id. */
+export type GeneratedAccounts = Record<
+  string,
+  Record<string, string | undefined>
+>;
 
 /** A missing or damaged cache only means nothing has been discovered yet. */
 export function readDiscoveryCache(file: string): DiscoveryCache | undefined {
@@ -56,6 +61,10 @@ export const DISCOVER_KEYS = [
 ];
 
 type Json = Record<string, any>;
+
+/** A harness's `discover` value as a list of blocks: one block, an array, or none. */
+export const discoverBlocks = (discover: unknown): Json[] =>
+  Array.isArray(discover) ? discover : discover ? [discover as Json] : [];
 
 // Harnesses report efforts in their own order; the picker lists them weakest first.
 const EFFORT_ORDER = [
@@ -108,8 +117,11 @@ interface Candidate {
  */
 function mergeEffortVariants(
   list: Candidate[],
-  efforts: string[],
+  configured: string[],
 ): Candidate[] {
+  // Known efforts are always merged, so an older `effortVariants` list that
+  // stops at "high" still folds "-xhigh" into the model; the list adds suffixes.
+  const efforts = [...new Set([...EFFORT_ORDER, ...configured])];
   const suffix = new RegExp(`^(.+)-(${efforts.join('|')})$`);
   const groups = new Map<string, Map<string, Candidate>>();
   const merged: Array<Candidate | string> = [];
@@ -291,71 +303,100 @@ function mergeModel(generated: Json, existing: Json | undefined): Json {
 export function applyDiscoveredModels(
   raw: any,
   cache: DiscoveryCache | undefined,
-): { raw: any; flags: Record<string, DiscoveryFlag> } {
+): {
+  raw: any;
+  flags: Record<string, DiscoveryFlag>;
+  accounts: GeneratedAccounts;
+} {
   const flags: Record<string, DiscoveryFlag> = {};
-  if (!cache || !raw?.harnesses || !raw?.models) return { raw, flags };
+  const accounts: GeneratedAccounts = {};
+  if (!cache || !raw?.harnesses || !raw?.models)
+    return { raw, flags, accounts };
   const offered = new Set<string>();
   const referenced = referencedModels(raw);
   const models: Json = { ...raw.models };
   for (const [harnessId, harness] of Object.entries<Json>(raw.harnesses)) {
-    const discover = harness?.discover;
-    if (!discover) continue;
-    const found = candidates(harnessId, discover, cache);
-    const list = Array.isArray(discover.effortVariants)
-      ? mergeEffortVariants(found, discover.effortVariants)
-      : found;
-    const newest = newestOffered(list);
-    for (const c of list) if (c.offered) offered.add(c.key);
-    const seen = new Set<string>();
-    for (const c of list) {
-      if (seen.has(c.key) || !VALID_ID.test(c.key)) continue;
-      seen.add(c.key);
-      const curated = raw.models[c.key];
-      if (!newest.has(c.key) && !referenced.has(c.key) && !curated) continue;
-      const settings = Object.fromEntries(
-        Object.entries(discover).filter(([k]) => !DISCOVER_KEYS.includes(k)),
-      );
-      const contextSize = settings.contextSize ?? c.contextSize;
-      const binding: Json = {
-        ...settings,
-        model:
-          typeof discover.model === 'string'
-            ? discover.model.replaceAll('${id}', c.bindingModel)
-            : c.bindingModel,
-        ...(contextSize ? { contextSize } : {}),
-      };
-      const reasoning =
-        discover.reasoning ??
-        (c.reasoning?.length
+    // A model id that an earlier block of this harness generated stays as it is.
+    const generated = new Set<string>();
+    for (const discover of discoverBlocks(harness?.discover)) {
+      const found = candidates(harnessId, discover, cache);
+      const list = Array.isArray(discover.effortVariants)
+        ? mergeEffortVariants(found, discover.effortVariants)
+        : found;
+      const newest = newestOffered(list);
+      for (const c of list) if (c.offered) offered.add(c.key);
+      const seen = new Set<string>();
+      for (const c of list) {
+        if (seen.has(c.key) || !VALID_ID.test(c.key)) continue;
+        seen.add(c.key);
+        if (generated.has(c.key)) continue;
+        const curated = raw.models[c.key];
+        if (!newest.has(c.key) && !referenced.has(c.key) && !curated) continue;
+        generated.add(c.key);
+        (accounts[c.key] ??= {})[harnessId] = discover.account;
+        const settings = Object.fromEntries(
+          Object.entries(discover).filter(([k]) => !DISCOVER_KEYS.includes(k)),
+        );
+        const contextSize = settings.contextSize ?? c.contextSize;
+        const binding: Json = {
+          ...settings,
+          model:
+            typeof discover.model === 'string'
+              ? discover.model.replaceAll('${id}', c.bindingModel)
+              : c.bindingModel,
+          ...(contextSize ? { contextSize } : {}),
+        };
+        // The model's own levels win; `discover.reasoning` covers models that
+        // report none.
+        const defaultReasoning = [
+          c.defaultReasoning,
+          discover.reasoning?.default,
+        ].find((d) => d && c.reasoning?.includes(d));
+        // Harness-level `map`, `envVar` and `models` describe how the harness
+        // takes a level, so they stay with the model's own levels.
+        const { map, envVar, models: levelModels } = discover.reasoning ?? {};
+        const sharedModels = Object.fromEntries(
+          Object.entries<string>(levelModels ?? {}).filter(([choice]) =>
+            c.reasoning?.includes(choice),
+          ),
+        );
+        const reasoning = c.reasoning?.length
           ? {
+              ...(map ? { map } : {}),
+              ...(envVar ? { envVar } : {}),
               options: c.reasoning,
-              ...(c.defaultReasoning && c.reasoning.includes(c.defaultReasoning)
-                ? { default: c.defaultReasoning }
-                : {}),
-              ...(c.variantModels ? { models: c.variantModels } : {}),
+              ...(defaultReasoning ? { default: defaultReasoning } : {}),
+              ...(c.variantModels
+                ? { models: c.variantModels }
+                : Object.keys(sharedModels).length
+                  ? { models: sharedModels }
+                  : {}),
             }
-          : undefined);
-      const capabilities = [
-        ...new Set([
-          ...(discover.capabilities || []),
-          ...(c.inputs?.includes('image') ? ['image'] : []),
-        ]),
-      ];
-      models[c.key] = mergeModel(
-        {
-          label: c.label,
-          ...(capabilities.length ? { capabilities } : {}),
-          // Merged variants are specific to this harness; another harness
-          // listing the same model keeps its own reasoning.
-          ...(reasoning && !c.variantModels ? { reasoning } : {}),
-          bindings: {
-            [harnessId]: c.variantModels ? { ...binding, reasoning } : binding,
+          : discover.reasoning;
+        const capabilities = [
+          ...new Set([
+            ...(discover.capabilities || []),
+            ...(c.inputs?.includes('image') ? ['image'] : []),
+          ]),
+        ];
+        models[c.key] = mergeModel(
+          {
+            label: c.label,
+            ...(capabilities.length ? { capabilities } : {}),
+            // Merged variants are specific to this harness; another harness
+            // listing the same model keeps its own reasoning.
+            ...(reasoning && !c.variantModels ? { reasoning } : {}),
+            bindings: {
+              [harnessId]: c.variantModels
+                ? { ...binding, reasoning }
+                : binding,
+            },
           },
-        },
-        models[c.key],
-      );
-      if (!c.offered) flags[c.key] = 'unavailable';
-      else if (!curated && !flags[c.key]) flags[c.key] = 'discovered';
+          models[c.key],
+        );
+        if (!c.offered) flags[c.key] = 'unavailable';
+        else if (!curated && !flags[c.key]) flags[c.key] = 'discovered';
+      }
     }
   }
   for (const key of offered) {
@@ -363,5 +404,5 @@ export function applyDiscoveredModels(
     if (raw.models[key]) delete flags[key];
     else flags[key] = 'discovered';
   }
-  return { raw: { ...raw, models }, flags };
+  return { raw: { ...raw, models }, flags, accounts };
 }

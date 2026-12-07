@@ -15,6 +15,8 @@ import type {
   PointerEvent,
   ReactNode,
 } from 'react';
+import { useTranslation } from 'react-i18next';
+import { ResizeHandle } from '@/components/ui/resize-handle';
 import { PreviewPane } from '@/components/chat/preview-pane';
 import type { BrowserAnnotationSubmission } from '@/components/chat/browser-tab';
 
@@ -181,6 +183,7 @@ export function ProjectWorkspacePane({
   marker: string;
   children?: ReactNode;
 }) {
+  const { t } = useTranslation('workspace');
   useEffect(() => {
     return () => onResizeCancel?.();
   }, [onResizeCancel]);
@@ -188,14 +191,14 @@ export function ProjectWorkspacePane({
   return (
     <div
       data-ui={marker}
-      className="absolute inset-0 z-30 flex min-h-0 w-full bg-background sm:relative sm:inset-auto sm:z-auto sm:shrink-0 sm:w-[var(--artifacts-panel-width)]"
+      className="absolute inset-0 z-30 flex min-h-0 w-full bg-background sm:relative sm:inset-auto sm:z-auto sm:ml-px sm:shrink-0 sm:w-[var(--artifacts-panel-width)]"
       style={{ '--artifacts-panel-width': `${width}px` } as CSSProperties}
     >
-      <div
+      <ResizeHandle
         data-ui="workspace-pane-resize"
         onPointerDown={onResize}
-        className="absolute left-0 top-0 z-[31] hidden h-full w-1 touch-none cursor-col-resize bg-border transition-colors hover:bg-primary/50 sm:block [@media(pointer:coarse)]:after:absolute [@media(pointer:coarse)]:after:inset-y-0 [@media(pointer:coarse)]:after:-inset-x-2"
-        title="Drag to resize"
+        title={t('tabs.dragToResize')}
+        className="left-0 z-[31] hidden sm:block"
       />
       {children ?? (
         <PersistentPreviewPane

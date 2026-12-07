@@ -1,5 +1,6 @@
 import { useEffect, useState, type RefObject } from 'react';
 import { ArrowDown } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 
 /** The newest content counts as "away" once it is this far below the fold. */
 const AWAY_THRESHOLD_PX = 160;
@@ -22,6 +23,7 @@ export function ChatJumpToLatest({
   resetKey?: unknown;
   onJump: () => void;
 }) {
+  const { t } = useTranslation('chat-parts');
   const [away, setAway] = useState(false);
 
   useEffect(() => {
@@ -51,12 +53,12 @@ export function ChatJumpToLatest({
       <button
         type="button"
         data-ui="chat-jump-to-latest"
-        aria-label="Jump to latest message"
+        aria-label={t('jumpToLatest.label')}
         onClick={onJump}
-        className="pointer-events-auto inline-flex -translate-y-[calc(100%+0.75rem)] items-center gap-1.5 rounded-full border border-border bg-background/95 px-3 py-1.5 text-xs font-medium text-foreground shadow-lg backdrop-blur transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="pointer-events-auto inline-flex -translate-y-[calc(100%+0.75rem)] items-center gap-1.5 rounded-full border border-border bg-background/95 px-3 py-1.5 text-xs font-medium text-foreground shadow-lg transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <ArrowDown className="size-3.5" aria-hidden="true" />
-        Jump to latest
+        {t('jumpToLatest.button')}
       </button>
     </div>
   );

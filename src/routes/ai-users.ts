@@ -152,7 +152,7 @@ async function runDraftingPrompt(
     {
       wireApi: agent.wireApi,
       reasoning_effort: agent.reasoning_effort,
-      temperature: 0.35,
+      temperature: agent.temperature,
       max_tokens: agent.max_tokens,
       skipInitialLog: true,
       baseUrl: directRuntimeBaseUrl(agent),

@@ -13,7 +13,7 @@ import { STUCK_RESTART_MARKER } from '../../recovery.js';
 import { getTask } from '../kanban/db-kanban.js';
 import { getObjective } from '../objectives/db-objectives.js';
 import { appendTaskMessageDurableAsync } from '../transcripts/transcript-store.js';
-import { broadcast } from '../objectives/ws-events.js';
+import { broadcast } from '../../ws-events.js';
 import { presentAccountIdentity } from '../account/profile.js';
 import { getGroupByFolder } from '../../state-manager.js';
 import { runChatAgent } from '../../agent-runner.js';
@@ -56,16 +56,23 @@ export function formResponseRunAttribution(respondingUserId: string) {
 }
 
 export function classifyFormResponseLifecycle(
-  result: { failed?: boolean; pending?: boolean },
+  result: {
+    failed?: boolean;
+    pending?: boolean;
+    awaitingUserAnswer?: boolean;
+  },
   hasContent: boolean,
+  stopped: boolean,
 ) {
-  return result.failed
-    ? ('failed' as const)
-    : result.pending
-      ? ('needs_input' as const)
-      : hasContent
-        ? ('completed' as const)
-        : ('failed' as const);
+  return stopped
+    ? ('needs_input' as const)
+    : result.failed
+      ? ('failed' as const)
+      : result.pending || result.awaitingUserAnswer
+        ? ('needs_input' as const)
+        : hasContent
+          ? ('completed' as const)
+          : ('failed' as const);
 }
 
 /**
@@ -436,6 +443,7 @@ export async function startConversationTurnForMessage(
             agentCmd: formRuntimeConfig.id,
             runtimeSelection: formRuntimeSelection,
             senderUserId: attribution.senderUserId,
+            ...(input.agentAskId ? { agentAskId: input.agentAskId } : {}),
             ...(lifecycleRecipientUserIds
               ? { lifecycleRecipientUserIds: [...lifecycleRecipientUserIds] }
               : {}),
@@ -590,6 +598,8 @@ export async function startConversationTurnForMessage(
         : {}),
       mainPersonaGeneration,
       ...attribution,
+      // Stop aborts this reservation; the runner must not dispatch after it.
+      signal: reservation.signal,
     },
     sharedDeps,
   )
@@ -610,6 +620,9 @@ export async function startConversationTurnForMessage(
           created_at: new Date().toISOString(),
           conversation_id,
           telemetry: runResult.telemetry,
+          failed: runResult.failed === true,
+          pending:
+            runResult.awaitingUserAnswer === true && runResult.failed !== true,
           skipTranscript: true,
         } as any);
         broadcast({
@@ -627,12 +640,18 @@ export async function startConversationTurnForMessage(
           conversation_id,
           streamKey,
           telemetry: runResult.telemetry,
-          liveState: cleanResult?.content ? undefined : 'failed',
+          ...(reservation.signal.aborted
+            ? {
+                liveState: 'needs_input',
+                completionSummary: 'Stopped by user.',
+              }
+            : { liveState: cleanResult?.content ? undefined : 'failed' }),
         },
       });
       const event = classifyFormResponseLifecycle(
         runResult,
         Boolean(cleanResult?.content),
+        reservation.signal.aborted,
       );
       await notifyEntityLifecycle({
         group_folder,

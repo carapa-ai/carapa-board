@@ -8,6 +8,8 @@ const api = vi.hoisted(() => ({
   createUserAccount: vi.fn(),
   updateUserAccount: vi.fn(),
   deleteUserAccount: vi.fn(),
+  fetchOwnerlessProjects: vi.fn().mockResolvedValue([]),
+  transferOwnerlessProject: vi.fn(),
 }));
 
 vi.mock('sonner', () => ({

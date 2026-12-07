@@ -9,7 +9,7 @@ import { logger } from '../../../logger.js';
 import type { PrivacyRefusal } from '../../../lib/privacy-policy.js';
 import type { RegisteredGroup } from '../../../types.js';
 import { notifyEntityLifecycle } from '../../tools/push-tools.js';
-import { broadcast } from '../../objectives/ws-events.js';
+import { broadcast } from '../../../ws-events.js';
 import { appendTaskMessageDurableAsync } from '../../transcripts/transcript-store.js';
 import { getGroupStages, getTestingBlockedStage } from '../stages.js';
 import type { Task } from '../types.js';

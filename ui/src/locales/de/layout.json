@@ -1,0 +1,241 @@
+{
+  "modes": {
+    "chat": "Chat",
+    "kanban": "Kanban",
+    "objectives": "Ziele",
+    "state": {
+      "working": "aktiv",
+      "finished": "fertig"
+    },
+    "modeLabel": "{{mode}}-Modus",
+    "modeLabelWithState": "{{mode}}-Modus, {{state}}",
+    "statusLabel": "{{mode}} {{state}}"
+  },
+  "header": {
+    "projectViews": "Projektansichten",
+    "openMenu": "Menü öffnen",
+    "showSidebar": "Projekt-Seitenleiste einblenden",
+    "showSidebarHint": "Projekt-Seitenleiste einblenden ({{shortcut}})",
+    "run": {
+      "parallel": "Parallel",
+      "parallelColon": "Parallel:",
+      "parallelWorktrees": "Parallele Worktrees",
+      "parallelWorktreesRange": "Parallele Worktrees (1–10)",
+      "increase": "Erhöhen",
+      "decrease": "Verringern",
+      "increaseParallelWorktrees": "Parallele Worktrees erhöhen",
+      "decreaseParallelWorktrees": "Parallele Worktrees verringern",
+      "stopAllAgents": "Alle Agenten stoppen",
+      "pauseHint": "Pausieren (aktuelle beenden, keine neuen Aufgaben)",
+      "start": "Starten",
+      "controls": "Projekt-Steuerung",
+      "startProcessing": "Verarbeitung starten",
+      "pause": "Pausieren",
+      "stopAll": "Alle stoppen",
+      "stopAllConfirmTitle": "Alle Agenten stoppen?",
+      "stopAllConfirmMessage": "Alle laufenden Agenten und Aufgaben auf diesem Board werden sofort gestoppt.",
+      "stopAllConfirmLabel": "Alle stoppen"
+    },
+    "boardStatus": {
+      "paused": "Board pausiert",
+      "stopped": "Board gestoppt",
+      "tooltip": "Zum Kanban-Board wechseln"
+    },
+    "create": {
+      "triggerLabel": "Neue Aufgabe, Datensatz-Aufgabe oder Cronjob",
+      "new": "Neu",
+      "addTask": "Aufgabe hinzufügen",
+      "addDatasetTask": "Datensatz-Aufgabe hinzufügen",
+      "addCronjob": "Cronjob hinzufügen"
+    },
+    "newChat": "Neuer Chat",
+    "workspace": {
+      "label": "Arbeitsbereich",
+      "open": "Arbeitsbereich öffnen",
+      "close": "Arbeitsbereich schließen"
+    }
+  },
+  "sidebar": {
+    "drawerLabel": "Projektmenü",
+    "closeMenu": "Menü schließen",
+    "hideSidebar": "Projekt-Seitenleiste ausblenden",
+    "hideSidebarHint": "Projekt-Seitenleiste ausblenden ({{shortcut}})",
+    "sections": {
+      "now": "Jetzt",
+      "projects": "Projekte",
+      "sandboxes": "Sandboxes"
+    },
+    "now": {
+      "quietCount_one": "{{count}} ungelesene Antwort oder abgeschlossener Eintrag",
+      "quietCount_other": "{{count}} ungelesene Antworten oder abgeschlossene Einträge"
+    },
+    "projects": {
+      "searchLabel": "Projekte durchsuchen",
+      "searchPlaceholder": "Suchen...",
+      "clearSearch": "Projektsuche leeren",
+      "reorder": "Projekte sortieren",
+      "doneReordering": "Sortieren beenden",
+      "connectWhatsApp": "WhatsApp-Gruppe verbinden",
+      "new": "Neues Projekt",
+      "refreshError": "Projekte konnten nicht aktualisiert werden",
+      "loadError": "Projekte konnten nicht geladen werden",
+      "loading": "Projekte werden geladen…",
+      "stillLoading": "Lädt noch…",
+      "empty": "Noch keine Projekte",
+      "noMatch": "Keine Projekte passend zu „{{query}}“",
+      "activeNav": "Aktive Projekte",
+      "activeCue_one": "{{count}} aktiv",
+      "activeCue_other": "{{count}} aktiv",
+      "activeCueTooltip": "Kürzlich aktive Projekte bleiben sichtbar, solange Projekte eingeklappt ist",
+      "notReordered": "Einige Projekte wurden nicht neu sortiert: Du kannst nur Projekte sortieren, die dir gehören oder die du bearbeiten darfst.",
+      "expand": "Ausklappen",
+      "collapse": "Einklappen",
+      "expandProject": "{{name}} ausklappen",
+      "collapseProject": "{{name}} einklappen",
+      "hostOffline": "Host „{{boxId}}“ ist offline",
+      "sandboxNotRunning": "Sandbox „{{name}}“ läuft nicht",
+      "containsOpen": "(enthält das geöffnete Projekt)",
+      "childWorking_one": "{{count}} Unterprojekt arbeitet",
+      "childWorking_other": "{{count}} Unterprojekte arbeiten",
+      "childFinished_one": "{{count}} Unterprojekt fertig",
+      "childFinished_other": "{{count}} Unterprojekte fertig",
+      "actionsFor": "Aktionen für {{name}}",
+      "reorderProject": "{{name}} neu anordnen",
+      "dnd": {
+        "roleDescription": "sortierbar",
+        "instructions": "Drücke die Leertaste, um ein Element anzuheben. Verwende beim Ziehen die Pfeiltasten, um es zu verschieben. Drücke erneut die Leertaste, um es an der neuen Position abzulegen, oder Escape zum Abbrechen.",
+        "dragStart": "Element {{id}} aufgenommen.",
+        "dragOver": "Element {{id}} wurde über {{overId}} bewegt.",
+        "dragOverNone": "Element {{id}} befindet sich über keinem Ablagebereich mehr.",
+        "dragEnd": "Element {{id}} wurde über {{overId}} abgelegt.",
+        "dragEndNone": "Element {{id}} wurde abgelegt.",
+        "dragCancel": "Ziehen abgebrochen. Element {{id}} wurde abgelegt."
+      }
+    },
+    "account": {
+      "label": "Konto",
+      "menuLabel": "Kontomenü",
+      "roleAdmin": "Administrator",
+      "roleUser": "Benutzer",
+      "sections": {
+        "aiIntegrations": "KI & Integrationen",
+        "administration": "Administration",
+        "system": "System"
+      },
+      "knowledgeHub": "Wissenszentrum",
+      "defaultModels": "Standardmodelle",
+      "providerAccounts": "Anbieterkonten",
+      "mcpConnections": "MCP-Verbindungen",
+      "carapaBoxHosts": "CarapaBox-Hosts",
+      "aiUsers": "KI-Benutzer",
+      "memoryReview": "Gedächtnis-Review",
+      "apiCostReport": "API-Kostenbericht",
+      "usersAndRoles": "Benutzer & Rollen",
+      "devices": "Geräte",
+      "buildApp": "App bauen",
+      "buildConfirmTitle": "App bauen",
+      "buildConfirmMessage": "Server- und Web-Build starten? Das Board wird im Hintergrund neu gebaut und ein Neustart-Hinweis erscheint, sobald es fertig ist.",
+      "buildConfirmLabel": "App bauen",
+      "buildStarted": "Server- & Web-Build gestartet. Neustart erscheint, sobald er fertig ist.",
+      "buildStartFailed": "Build konnte nicht gestartet werden: {{error}}",
+      "logOut": "Abmelden",
+      "deletion": {
+        "badgeTitle_one": "{{count}} Anfrage zur Kontolöschung",
+        "badgeTitle_other": "{{count}} Anfragen zur Kontolöschung"
+      }
+    },
+    "build": {
+      "development": "Entwicklung",
+      "installedTooltip": "Installierter Server- & Web-Build {{version}}",
+      "installedTooltipWithTime": "Installierter Server- & Web-Build {{version}}, gebaut {{time}}",
+      "buildVersion": "Build {{version}}",
+      "webBuildVersion": "Web-Build {{version}}",
+      "ota": {
+        "current": "Android · Aktuell",
+        "ready": "Android · Update bereit",
+        "incompatible": "Android · APK-Update erforderlich",
+        "unavailableNoKey": "Android · OTA deaktiviert (APK ohne OTA-Schlüssel gebaut; über ui/android/install-apk.sh neu installieren)",
+        "unavailableNotPublished": "Android · Kein Update veröffentlicht",
+        "error": "Android · Prüfung fehlgeschlagen",
+        "checking": "Android · Suche nach Update…"
+      }
+    },
+    "whatsapp": {
+      "disconnect": "WhatsApp-Sitzung trennen",
+      "resetAndShowQr": "Sitzung zurücksetzen & QR anzeigen",
+      "checking": "Prüfe...",
+      "connected": "WhatsApp verbunden",
+      "scanQr": "QR-Code zum Verbinden scannen",
+      "disconnected": "WhatsApp getrennt"
+    },
+    "restartBanner": {
+      "clockOutOfSyncTitle": "Gerätezeit ist nicht synchron",
+      "clockOutOfSyncHint": "Synchronisiere Datum und Uhrzeit und lade diese Seite dann neu.",
+      "pendingWaitingFor": "Neustart ausstehend — warte auf {{waitingOn}}",
+      "restartNow": "Jetzt neu starten",
+      "buildFailed": "Build fehlgeschlagen",
+      "viewLog": "Log anzeigen",
+      "building": "Wird gebaut...",
+      "newBuild": "Neuer Build",
+      "restarting": "Neustart...",
+      "pleaseWait": "Bitte warten",
+      "restart": "Neu starten",
+      "waitingOn": {
+        "directChat_one": "{{count}} Direkt-Chat",
+        "directChat_other": "{{count}} Direkt-Chats",
+        "memoryAudit_one": "{{count}} Gedächtnis-Audit",
+        "memoryAudit_other": "{{count}} Gedächtnis-Audits",
+        "historyReview_one": "{{count}} Verlaufs-Review",
+        "historyReview_other": "{{count}} Verlaufs-Reviews",
+        "reflector_one": "{{count}} Reflektor",
+        "reflector_other": "{{count}} Reflektoren",
+        "titleJob_one": "{{count}} Titel-Job",
+        "titleJob_other": "{{count}} Titel-Jobs",
+        "indexingJob_one": "{{count}} Indexierungs-Job",
+        "indexingJob_other": "{{count}} Indexierungs-Jobs",
+        "maintenanceJob_one": "{{count}} Wartungs-Job",
+        "maintenanceJob_other": "{{count}} Wartungs-Jobs"
+      }
+    },
+    "sandbox": {
+      "details": "Sandbox-Details",
+      "selectProject": "Projekt auswählen",
+      "checking": "Prüfe...",
+      "restarting": "Neustart...",
+      "externallyManaged": "Sandbox extern verwaltet",
+      "crashLooping": "Sandbox-Dienst stürzt wiederholt ab",
+      "running": "Sandbox läuft",
+      "stopped": "Sandbox gestoppt",
+      "serviceUpToDate": "{{service}}: aktuell",
+      "serviceOutdated": "{{service}}: veraltet — neueres Image verfügbar",
+      "restartWhenIdle": "Bei Leerlauf neu starten",
+      "restartWhenIdleLabel": "Sandbox bei Leerlauf neu starten",
+      "start": "Starten",
+      "restartPending": "Neustart ausstehend",
+      "restartPendingWaitingOn": "Neustart ausstehend — warte auf {{waitingOn}}",
+      "restartNow": "Jetzt neu starten",
+      "restartNowConfirmTitle": "Sandbox jetzt neu starten?",
+      "restartNowConfirmMessage": "Noch laufende Durchläufe werden unterbrochen.",
+      "restartNowConfirmMessageWithWaiting": "Läuft noch: {{waitingOn}}. Noch laufende Durchläufe werden unterbrochen.",
+      "routeNotReady": "Route nicht bereit",
+      "openPublishedApp": "Veröffentlichte App für {{name}} öffnen",
+      "openPublishedAppNotReady": "Veröffentlichte App für {{name}} öffnen (Route nicht bereit)",
+      "otherSandboxes_one": "{{count}} weitere Sandbox",
+      "otherSandboxes_other": "{{count}} weitere Sandboxes",
+      "waitingOn": {
+        "task_one": "{{count}} Aufgabe",
+        "task_other": "{{count}} Aufgaben",
+        "chat_one": "{{count}} Chat",
+        "chat_other": "{{count}} Chats",
+        "launch_one": "{{count}} Start",
+        "launch_other": "{{count}} Starts",
+        "objective_one": "{{count}} Ziel",
+        "objective_other": "{{count}} Ziele",
+        "build_one": "{{count}} Build",
+        "build_other": "{{count}} Builds",
+        "hold_one": "{{count}} Neustart-Sperre",
+        "hold_other": "{{count}} Neustart-Sperren"
+      }
+    }
+  }
+}

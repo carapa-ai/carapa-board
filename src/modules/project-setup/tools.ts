@@ -1,8 +1,21 @@
 import {
   appPublicationInput,
   getAppPublication,
+  getAppTabUrl,
   setAppPublication,
+  type AppTabUrl,
 } from '../../sandbox/app-publication.js';
+import { broadcast, type WsEvent } from '../../ws-events.js';
+import {
+  getActiveRunById,
+  getActiveRunForConversation,
+  getConversation,
+} from '../../db.js';
+import { getProjectOwnerUserId } from '../knowledge/db-kb.js';
+import {
+  resolveShowUserTarget,
+  type ShowUserTargetDeps,
+} from '../tools/show-user.js';
 import {
   lifecycleSandboxInstance,
   resolveEffectiveSandbox,
@@ -28,7 +41,10 @@ import { effectiveMaxParallel, type RegisteredGroup } from '../../types.js';
 import type { StageDefinition } from '../kanban/types.js';
 import { hasPermission } from '../../mcp/auth.js';
 import { STAGE_ID_PATTERN, validateStages } from '../kanban/stages.js';
-import { commitProjectStageMigration } from '../kanban/db-kanban.js';
+import {
+  commitProjectStageMigration,
+  type CommittedPlacement,
+} from '../kanban/db-kanban.js';
 import { inheritParentStages } from './stage-inheritance.js';
 import { withReparentMutex } from '../projects/reparent-project.js';
 import {
@@ -205,12 +221,18 @@ export const setProjectTaskCheckoutModeTool: ToolDefinition = {
     const { jid, group } = findCurrentGroup(groups, target);
     await requireRevision(expected_revision, group, groups);
     const previousMaxParallel = effectiveMaxParallel(group.settings);
+    if (mode === 'shared' && group.settings?.taskMergeMode === 'pull_request') {
+      throw new Error(
+        "A project in PR/MR mode (taskMergeMode 'pull_request') needs a branch or worktree checkout; switch the merge mode to 'local' first.",
+      );
+    }
     const nextSettings = { ...(group.settings ?? {}), taskCheckoutMode: mode };
-    await updateProjectSettingsWithAdmissionLock(
+    const committed = await updateProjectSettingsWithAdmissionLock(
       group.folder,
       serializeSettingsForDb(nextSettings) ?? '{}',
     );
     nextSettings.appPublication = group.settings?.appPublication;
+    nextSettings.allowUrgentPush = committed.allowUrgentPush;
     group.settings = nextSettings;
     applyGroupUpdateInMemory(jid, { settings: nextSettings });
     // Queue drains are event-driven: switching to worktree mode with
@@ -326,11 +348,17 @@ export const setProjectStagesTool: ToolDefinition = {
     }
 
     const settings = { ...(group.settings ?? {}), stages };
+    const committedPlacement: CommittedPlacement = {};
     await commitProjectStageMigration(
       group.folder,
       serializeSettingsForDb(settings),
       [],
+      undefined,
+      undefined,
+      undefined,
+      committedPlacement,
     );
+    settings.allowUrgentPush = committedPlacement.allowUrgentPush;
     group.settings = settings;
     applyGroupUpdateInMemory(jid, { settings });
     return JSON.stringify({
@@ -422,18 +450,159 @@ export const publishAppTool: ToolDefinition = {
 export const getPublishedAppTool: ToolDefinition = {
   name: 'get_published_app',
   description:
-    'Inspect this project app publication and its external URL without exposing a new port. Readiness refers to the ingress route, not application health or external DNS/TLS.',
+    "Inspect this project app publication and its external URL without exposing a new port. Readiness refers to the ingress route, not application health or external DNS/TLS. The response also carries appUrl/appUrlSource: the URL the user's App workspace tab frames (the publication URL, or the sandbox's own website when no app is published).",
   inputSchema: { target_project: z.string().min(1).optional() },
   requiredPermissions: ['project_setup:read'],
   handler: async ({ target_project }, deps, context) => {
     const target = targetFolder(target_project, context.group_folder);
     requireTargetPermission(context.permissions, target, 'project_setup:read');
     const { group } = findCurrentGroup(deps.getRegisteredGroups(), target);
-    return JSON.stringify(await getAppPublication(group));
+    const publication = await getAppPublication(group);
+    const appTab = await getAppTabUrl(group, publication);
+    return JSON.stringify({
+      ...publication,
+      appUrl: appTab.url,
+      appUrlSource: appTab.source,
+    });
   },
 };
 
 export const SANDBOX_RESTART_COOLDOWN_MS = 10 * 60_000;
+
+export const SHOW_IN_APP_MAX_URL_CHARS = 2048;
+
+const SHOW_IN_APP_SENT_NOTE =
+  'The App tab shows it only if the user has this conversation open in the board; this result does not confirm that the user saw it.';
+
+/**
+ * Resolve `input` against the App tab URL. Returns the absolute URL, or
+ * undefined when the input is over 2048 characters, does not parse, is not
+ * http(s), carries credentials, or leaves the App tab URL's origin.
+ */
+export function resolveShowInAppUrl(
+  appTabUrl: string,
+  input: unknown,
+): string | undefined {
+  if (typeof input !== 'string' || input.length > SHOW_IN_APP_MAX_URL_CHARS)
+    return undefined;
+  let base: URL;
+  try {
+    base = new URL(appTabUrl);
+  } catch {
+    return undefined;
+  }
+  let target: URL;
+  try {
+    target = new URL(input, base);
+  } catch {
+    return undefined;
+  }
+  if (target.protocol !== 'https:' && target.protocol !== 'http:')
+    return undefined;
+  if (target.username || target.password) return undefined;
+  if (target.origin !== base.origin) return undefined;
+  return target.href;
+}
+
+/** Injectable for tests; the default resolves the App tab URL (published app,
+ *  else the sandbox's own web route) from the live status. The conversation and
+ *  recipient collaborators are the ones `resolveShowUserTarget` needs. */
+export interface ShowInAppToolDeps extends ShowUserTargetDeps {
+  getAppTabUrl: (group: RegisteredGroup) => Promise<AppTabUrl>;
+  broadcast: (event: WsEvent) => void;
+}
+
+const defaultShowInAppToolDeps: ShowInAppToolDeps = {
+  getAppTabUrl: (group) => getAppTabUrl(group),
+  getRun: (runId) => getActiveRunById(runId),
+  getActiveRunForConversation,
+  getConversation: (conversationId) => getConversation(conversationId),
+  getProjectOwnerUserId,
+  broadcast,
+};
+
+export function createShowInAppTool(
+  deps: ShowInAppToolDeps = defaultShowInAppToolDeps,
+): ToolDefinition {
+  return {
+    name: 'show_in_app',
+    description:
+      'Point the App workspace tab at a URL of this project\'s App tab URL (its published app, or its sandbox\'s website), so the user who has the calling conversation open in the board sees it there ("look at this invoice"). `url` is an absolute URL or a path/query/fragment relative to the App tab URL (for example "#model=a&select=b") and must resolve to the App tab URL\'s origin; anything else is refused. The app itself decides what the URL shows — the board only navigates its frame. Not available to task runs, objective runs or cronjobs.',
+    inputSchema: {
+      url: z
+        .string()
+        .describe(
+          'Absolute URL on the App tab URL origin, or a reference relative to the App tab URL (path, query, fragment). At most 2048 characters.',
+        ),
+      conversation_id: z
+        .string()
+        .max(128)
+        .optional()
+        .describe(
+          'Your conversation id from the AGENT_CONTEXT line. Needed when the board cannot tell which conversation is calling.',
+        ),
+    },
+    requiredPermissions: ['project_setup:read'],
+    handler: async ({ url, conversation_id }, toolDeps, context) => {
+      requireTargetPermission(
+        context.permissions,
+        context.group_folder,
+        'project_setup:read',
+      );
+      // The conversation and the recipient are resolved by the shared helper
+      // `showWorkspaceTab` uses too. The App tab URL and its URL rules are this
+      // tool's own target check, raised after the conversation id is required
+      // and before the conversation is read, so the order of the refusals is
+      // unchanged.
+      let resolvedUrl = '';
+      const { conversationId, userId } = await resolveShowUserTarget(deps, {
+        group_folder: context.group_folder,
+        context_conversation_id: context.conversation_id,
+        run_id: context.run_id,
+        conversation_id,
+        tool_name: 'show_in_app',
+        target: 'App tab',
+        check_target: async () => {
+          const { group } = findCurrentGroup(
+            toolDeps.getRegisteredGroups(),
+            context.group_folder,
+          );
+          const appTab = await deps.getAppTabUrl(group);
+          const appUrl = appTab.url;
+          if (!appUrl) {
+            throw new Error(
+              'app_not_published: this project has no App tab URL — no app publication that is enabled and ready with a URL, and its sandbox exposes no web route',
+            );
+          }
+          const resolved = resolveShowInAppUrl(appUrl, url);
+          if (!resolved) {
+            throw new Error(
+              "url_not_allowed: the URL must be http(s), carry no username or password, be at most 2048 characters and resolve to the App tab URL's origin",
+            );
+          }
+          resolvedUrl = resolved;
+        },
+      });
+      deps.broadcast({
+        type: 'app_navigate',
+        payload: {
+          project_id: context.group_folder,
+          conversation_id: conversationId,
+          url: resolvedUrl,
+          request_id: crypto.randomUUID(),
+          user_id: userId,
+        },
+      });
+      return JSON.stringify({
+        status: 'sent',
+        url: resolvedUrl,
+        note: SHOW_IN_APP_SENT_NOTE,
+      });
+    },
+  };
+}
+
+export const showInAppTool = createShowInAppTool();
 
 export interface SandboxRestartWillTerminate {
   tmuxSessions?: number;

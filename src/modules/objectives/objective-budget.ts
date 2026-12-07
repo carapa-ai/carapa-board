@@ -5,7 +5,7 @@ import {
   getObjective,
   pauseObjectiveIfCostLimitReached,
 } from './db-objectives.js';
-import { broadcast } from './ws-events.js';
+import { broadcast } from '../../ws-events.js';
 import {
   publishObjectiveStateEvent,
   resolveBrainContainer,

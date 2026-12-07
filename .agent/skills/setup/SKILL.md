@@ -110,16 +110,16 @@ questions:
    - **Objectives (carapa-brain)** (not published yet; the installer refuses `--with-brain` unless your `--git-base` hosts it, so offer it only then) — SMART goals that agents track and work towards; needs a one-time project setting in step 5b.
    - **Mail protection (carapa-mail)** — a filter between your mail app and your mail provider that quarantines dangerous mail and lets agents read or send mail; needs your mailbox details in step 5c.
 2. (multiSelect) Which coding agents should run your Kanban tasks? — **Claude Code**, **Codex** (the seeded default), **Antigravity**, **Pi**, **OpenCode**, or others from the list below. Each needs its provider account connected later (step 8); [references/agent-runtimes.md](references/agent-runtimes.md) lists which account each one uses.
-3. Automatic memory: should agents remember facts from past conversations, and which provider writes those memories? Off by default; each chat and task then makes extra model calls that count against the chosen account.
-   - **Off (Recommended)** — agents still have the `memorize`/`recall` tools; nothing runs in the background, and DirectLLM's `/reflect` command is unavailable.
-   - **ChatGPT sign-in** — the codex account from step 8, through Direct (`codex-relay`).
-   - **Anthropic API key** — an `anthropic-api` account, through Direct.
-   - **Local model** — Ollama or another OpenAI-compatible endpoint on this machine.
+3. Automatic memory: should agents remember facts from past conversations, and which model writes those memories? On by default: the installer seeds `gpt-6-luna` through Direct (`codex-relay`), which works once the codex account from step 8 is connected. Each chat and task makes extra model calls that count against the chosen account.
+   - **Keep gpt-6-luna (Recommended)** — nothing to change.
+   - **Another model** — a different ChatGPT model, an Anthropic API key (`anthropic-api` account, through Direct), or a local Ollama or other OpenAI-compatible endpoint.
+   - **Off** — agents still have the `memorize`/`recall` tools; nothing runs in the background, and DirectLLM's `/reflect` command is unavailable.
 
    The model itself is chosen in step 8b, once the account is connected.
 
 Map the answers to `--with-whatsapp`, `--with-brain`, `--with-mail`, and
-`--harnesses "<names> playwright"` with the names `codex`, `claude`,
+`--harnesses "<names> playwright"` (without the flag the installer installs
+`codex claude playwright`) with the names `codex`, `claude`,
 `opencode`, `pi` (`playwright` backs the browser skill; it is tooling, not an
 agent, so keep it and give it no catalog entry). Other valid names: `omp`,
 `grok`, `cursor`, `prime-agent`, `hermes`, `antigravity`, `antigravity-acp`,
@@ -129,7 +129,9 @@ re-run.
 
 ## 3. Run the installer (if needed)
 
-**Prerequisite:** carapa-box and the carapa-bot sandbox image pull from `dhi.io` (Docker Hardened Images). The user must be logged in to that registry, otherwise the build steps fail with "pull access denied":
+**Image mode.** The installer either builds every image from source (`--images build`, the default, for developers changing the code) or pulls the published images from Docker Hub (`--images prebuilt`, namespace `carapaai` unless `--image-namespace` names another). Prebuilt needs no dhi.io login and skips the long build, but only works when the checkouts' versions are published: the installer checks every tag with `docker manifest inspect` and stops before changing anything if one is missing; then use `--images build`. Published images are amd64 only. A re-run keeps the previous mode.
+
+**Prerequisite (build mode only):** carapa-box and the carapa-bot sandbox image pull from `dhi.io` (Docker Hardened Images). The user must be logged in to that registry, otherwise the build steps fail with "pull access denied":
 
 ```bash
 docker login dhi.io
@@ -141,14 +143,16 @@ Free with any Docker Hub account. Verify with:
 grep -q '"dhi.io"' "${DOCKER_CONFIG:-$HOME/.docker}/config.json" && echo "logged in" || echo "NOT logged in"
 ```
 
-The installer will refuse to proceed without this — re-run it once login is set up. (Or pass `--skip-prereqs` if you've configured a credential helper that doesn't write to `config.json`.)
+If `config.json` has no entry (a credential helper keeps the login elsewhere), the installer checks the login against the registry with a read-only `docker manifest inspect` after cloning. It stops only when the registry rejects the login; re-run it once the login is set up. A network failure during that check is a warning, not a stop.
+
+On **Windows 11**, run the installer inside WSL2 (Ubuntu distro, version 2), not on Windows itself. Prepare the distro first — NAT networking for gVisor, Docker Engine inside the distro, systemd autostart, the host tools and the dhi.io login — with [docs/INSTALL-WSL.md](../../../docs/INSTALL-WSL.md). The installer detects WSL, warns when WSL's init carries a seccomp filter (mirrored networking breaks `runsc`), and smoke-tests `docker run --rm --runtime=runsc hello-world` whenever the runtime is registered.
 
 Other things the installer needs from the user's computer:
 
 - **sudo** (the administrator password) on Linux hosts with AppArmor (Ubuntu, Debian): the installer loads the CarapaBox AppArmor profiles, security rules Docker applies to sandboxes, the egress proxy and Board's browser helper. Without them those containers refuse to start. The terminal asks for the password; tell the user before running. An agent's shell usually cannot answer that prompt: check `sudo -n true`, and if it fails, give the user the installer command to run in their own terminal (not with `!`, which has no TTY), piped to a log you can read (`2>&1 | tee ~/carapa-install.log`). Re-runs skip the AppArmor step while the profiles are unchanged, so you can run them yourself.
 - **gVisor (`runsc`)** on Linux: the carapa-bot sandbox sets `runtime: runsc`. If Docker lacks that runtime, the installer stops before building and prints the command, `sudo bash ~/.carapa/deploy/security/install-gvisor.sh`. That command reloads the Docker daemon. Tell the user, let them run it, then re-run the installer.
 - **A CVE scanner is optional.** With Trivy or Docker Scout installed, the sandbox image is scanned for known vulnerabilities after building; without one it is built unscanned and the installer prints a warning.
-- Building the sandbox image and installing the agent CLIs downloads several GB and can take 10–30 minutes.
+- Building the sandbox image and installing the agent CLIs downloads several GB and can take 10–30 minutes (pulling the prebuilt images is faster, but still several GB).
 - **Existing checkouts.** For repositories already cloned in the install dir, the installer runs `git checkout <branch>` and `git pull --ff-only` (`--branch`, default `main`). Check their branches and uncommitted changes first, and ask the user before switching a development checkout.
 
 The installer also prepares the parts Board's **Provider accounts** page needs (CarapaBox `docs/provider-accounts.md`): the credential directory `~/.carapa/provider-accounts` (mode 0700, outside every sandbox mount; an existing `PROVIDER_ACCOUNTS_DIR` is kept), the same path in Box's and the relay's `.env`, the relay-clients directory, the sign-in image and the harness volume. It also creates `squid-generated.conf` as a file and seeds the base network policy `config/policies/network-base.yaml`.
@@ -164,7 +168,11 @@ else
 fi
 ```
 
-If the script fails, surface the last 20 lines of its output and stop — don't continue blindly. Re-running is safe (idempotent).
+If the script fails (exit code 1), surface the last 20 lines of its output and stop — don't continue blindly. Re-running is safe (idempotent). Read the exit code:
+
+- `0`: installed. If the closing banner says "Carapa is up with N warning(s)", read the listed warnings to the user (they are also printed above) and fix those that matter before continuing, such as a stack build that failed or a guessed Docker gateway.
+- `1`: a required part failed; the output names the step. Fix the cause and re-run.
+- `2`: either a component requested with `--with-*` failed after Box and Board came up (it is listed under the banner): continue with the parts that work, tell the user which component failed, and re-run once its cause is fixed; or the command line or a `--with-*` repository was invalid and nothing was installed (see the first lines of the output): fix the flags and re-run.
 
 After it succeeds, re-source state:
 
@@ -195,6 +203,8 @@ Tell the user:
 > Change it after signing in. The browser you used is auto-approved as a trusted device on first login (since you're the lone admin). Any later sign-ins from a different browser/device land in an approval queue visible in the admin UI. Sign in first from the browser profile the operator will keep, not a private window: its device key is discarded on close and the auto-approval is not repeated (recovery: README, _4. Verify_).
 >
 > The board serves HTTPS from a local CA: import `$DATA_DIR/store/certs/ca.crt` (default `~/carapa/my-data/store/certs/ca.crt`) as a trusted **authority**, then reload. Firefox keeps its own store: Settings → Privacy & Security → Certificates → View Certificates → Authorities → Import, and tick _Trust this CA to identify websites_. See `docs/tls-cert-trust.md`.
+
+A fresh install has no provider account yet, so the chat shows a welcome panel instead of the composer. Tell the user to click **Connect a provider account** (or open the account menu → **Provider accounts**), sign in with a subscription or save an API key, and that the chat appears by itself once a runtime of that account is available.
 
 The Ubuntu Firefox snap cannot open files in hidden directories, so copy the CA
 for the user first: `cp "$DATA_DIR/store/certs/ca.crt" ~/Downloads/carapa-board-ca.crt`.
@@ -367,6 +377,8 @@ Read [references/agent-runtimes.md](references/agent-runtimes.md) and, for
 4. Add or update its catalog entry from the recipe, keeping existing entries,
    and set `defaults.chat` and `defaults.kanban.fallback` to the first harness
    that verifies. Check Board's log for `Invalid board_agents.jsonc`.
+   Until then the defaults follow the first connected provider (Default models
+   shows what was chosen automatically).
    When a harness should use another provider's account (a ChatGPT sign-in in
    Pi, OMP, Prime, Hermes or Direct; Claude models outside Claude Code), follow
    _Connections_ in the reference. Claude outside Claude Code needs an
@@ -378,13 +390,24 @@ Recipes marked _from code_ have not been run end to end; tell the user, and
 report what had to change. Finish by listing which harnesses were verified and
 which were configured but not tested.
 
-## 8b. Automatic memory (only if chosen in step 2)
+## 8b. Automatic memory (only if the user chose another model or Off in step 2)
 
-Automatic transcript memory is off by default (`ENABLE_MEMORY_REFLECTOR`). When
-it is on, Board's memory reflector calls `defaults.reflector` after chats and
-tasks. `defaults.observer` is used only for History Review candidates in the
-memory review. Both must select an HTTP-capable `direct` binding
-(`docs/AGENTS-CONFIG.md`). Skip this step when the user chose **Off**.
+Automatic transcript memory is on by default (`ENABLE_MEMORY_REFLECTOR`). Board's
+memory reflector calls `defaults.reflector` after chats and tasks;
+`defaults.observer` is used only for History Review candidates in the memory
+review. Both must select an HTTP-capable `direct` binding
+(`docs/AGENTS-CONFIG.md`). A fresh install seeds `gpt-6-luna` for both through
+`codex-relay`. Without a `defaults.reflector` the reflector is skipped and the
+board logs one warning per start. While no provider that serves the memory
+model is connected (for example a Claude-only board), automatic memory is
+paused with one warning until one is. Skip this step when the user kept the seeded
+model.
+
+**Off:** set `ENABLE_MEMORY_REFLECTOR=false` in `$DEPLOY_DIR/carapa-board/.env`,
+then `(cd "$DEPLOY_DIR/carapa-board" && docker compose up -d carapa-board)`.
+Nothing else is needed.
+
+**Another model:**
 
 1. Make sure the chosen provider works first: its account is connected
    (step 8) and, for a local model, the endpoint answers from the board
@@ -407,12 +430,11 @@ memory review. Both must select an HTTP-capable `direct` binding
    `{ "harnessId": "direct", "modelId": "<id>" }`. Optionally offer the same model for
    `defaults.commitMessage` (Git commit messages). Show the user what you write,
    then check Board's log for `Invalid board_agents.jsonc`.
-4. Enable it: set `ENABLE_MEMORY_REFLECTOR=true` in
-   `$DEPLOY_DIR/carapa-board/.env`, then
+4. Restart Board to apply it:
    `(cd "$DEPLOY_DIR/carapa-board" && docker compose up -d carapa-board)`.
 5. Verify after the next chat turn: `docker logs carapa-board 2>&1 | grep -i reflector | tail`
    must show no `Connection error` or `401`. Tell the user how to turn it off
-   again (`ENABLE_MEMORY_REFLECTOR=false`, same restart).
+   again (`ENABLE_MEMORY_REFLECTOR=false`, restart as above).
 
 `defaults.peekFiles` also needs a `direct` binding; offer the same model if the
 user wants file previews condensed.
@@ -434,7 +456,7 @@ commands (root-owned leftovers, `--host`) instead of running them.
 
 **Provider accounts: "Provider account operation failed"** → CarapaBox has no credential directory: `PROVIDER_ACCOUNTS_DIR` is empty in `$DEPLOY_DIR/carapa-box/.env` or `$DEPLOY_DIR/egress-proxy/.env` (installs made before the installer set it). Re-run the installer, which sets it (step 3), then click **Retry**.
 
-**Provider sign-in: "Login failed — cancel and retry"** → the sign-in reaches the provider through Squid. Check `docker ps | grep squid`: a `Restarting` container whose log ends in `FATAL: No HTTP, HTTPS, or FTP ports configured` mounted `$DEPLOY_DIR/carapa-box/state/squid-generated.conf` while it was missing, so Docker created a directory there. Replace it with an empty file (`rmdir` works without sudo when it is empty), remove the container and restart Box, which starts Squid again:
+**Provider sign-in: "Login failed — cancel and retry"** → first cause: the provider's CLI is not installed in the harness volume. Check with `python3 "$STACKS_DIR/carapa-bot/harness.py" status`; install the missing one with `python3 "$STACKS_DIR/carapa-bot/harness.py" install <name>` (`claude` for a Claude sign-in, `codex` for ChatGPT), then cancel the login and connect again. Second cause: the sign-in reaches the provider through Squid. Check `docker ps | grep squid`: a `Restarting` container whose log ends in `FATAL: No HTTP, HTTPS, or FTP ports configured` mounted `$DEPLOY_DIR/carapa-box/state/squid-generated.conf` while it was missing, so Docker created a directory there. Replace it with an empty file (`rmdir` works without sudo when it is empty), remove the container and restart Box, which starts Squid again:
 
 ```bash
 f="$DEPLOY_DIR/carapa-box/state/squid-generated.conf"
@@ -453,6 +475,8 @@ Re-running the installer does the same repair. Also check Box's log for `PROVIDE
 **Sandbox does not start: `No harness selection` or `Image changed`** → no agent CLIs are installed for the current image. Run `python3 "$STACKS_DIR/carapa-bot/harness.py" install codex` (or the CLIs chosen in step 2), then `python3 "$STACKS_DIR/carapa-bot/harness.py" check`.
 
 **Sandbox does not start: `unknown or invalid runtime name: runsc`** → gVisor is not installed, or was removed by an uninstall with `--host`. Run `sudo bash ~/.carapa/deploy/security/install-gvisor.sh` (re-run the installer first if that file is missing), then start the project again. Do not switch the stack to `runc`.
+
+**On WSL, runsc containers fail with `creating process: out of memory`** → misleading: WSL mirrored networking makes init hold a seccomp filter that breaks gVisor. Switch to NAT networking (`networkingMode=nat` under `[wsl2]` in `%UserProfile%\.wslconfig`, then `wsl --shutdown` in PowerShell), reopen the distro, verify `grep Seccomp_filters /proc/1/status` prints 0, then re-run the installer — its gVisor step smoke-tests `docker run --rm --runtime=runsc hello-world`. See [docs/INSTALL-WSL.md](../../../docs/INSTALL-WSL.md).
 
 **Container fails with `apparmor` / `profile not found`** → the CarapaBox AppArmor profiles are not loaded: `sudo bash ~/.carapa/deploy/security/install-apparmor.sh`, then retry.
 

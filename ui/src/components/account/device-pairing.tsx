@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Select, SelectItem } from '@/components/ui/select';
@@ -12,10 +13,12 @@ import {
   decideDevicePairing,
   updateIntegrationGrant,
   fetchUsers,
+  fetchDevicePairingScopes,
   type PairingDetails,
   type DeviceEntry,
 } from '@/lib/api';
 import { queryKeys } from '@/lib/query-keys';
+import { uiLocale } from '@/lib/i18n';
 
 const selectClass = 'w-full min-w-0';
 function Duration({
@@ -27,22 +30,25 @@ function Duration({
   onChange: (value: string) => void;
   keep?: boolean;
 }) {
+  const { t } = useTranslation('auth');
   return (
     <label className="block space-y-1 text-sm">
-      Authorization expires
+      {t('pairing.authorizationExpires')}
       <Select
-        aria-label="Authorization duration"
+        aria-label={t('pairing.authorizationDuration')}
         className={selectClass}
         value={value}
         onValueChange={(nextValue) => onChange(nextValue)}
       >
-        {keep && <SelectItem value="keep">Keep current expiry</SelectItem>}
+        {keep && (
+          <SelectItem value="keep">{t('pairing.keepExpiry')}</SelectItem>
+        )}
         {[1, 7, 30, 90].map((days) => (
           <SelectItem key={days} value={String(days)}>
-            {days} {days === 1 ? 'day' : 'days'} from approval
+            {t('pairing.daysFromApproval', { count: days })}
           </SelectItem>
         ))}
-        <SelectItem value="never">Never — until revoked</SelectItem>
+        <SelectItem value="never">{t('pairing.neverExpires')}</SelectItem>
       </Select>
     </label>
   );
@@ -56,6 +62,7 @@ function ScopePicker({
   selected: string[];
   onChange: (scopes: string[]) => void;
 }) {
+  const { t } = useTranslation('auth');
   const options = available.map((id) => {
     const [domain, action] = id.split(':');
     return {
@@ -98,11 +105,11 @@ function ScopePicker({
                 />
                 <span className="min-w-0 break-words capitalize">
                   {scope.action === 'write'
-                    ? 'Create and update'
+                    ? t('pairing.scopeWrite')
                     : scope.action}
                   {scope.powerful && (
                     <span className="block text-xs font-normal text-muted-foreground">
-                      Explicit action permission
+                      {t('pairing.explicitPermission')}
                     </span>
                   )}
                 </span>
@@ -114,6 +121,7 @@ function ScopePicker({
   );
 }
 export function PairDeviceCard() {
+  const { t } = useTranslation('auth');
   const [code, setCode] = useState('');
   const [request, setRequest] = useState<PairingDetails | null>(null);
   const [scopes, setScopes] = useState<string[]>([]);
@@ -126,6 +134,25 @@ export function PairDeviceCard() {
     queryFn: fetchUsers,
     enabled: !!request,
   });
+  const scopesQuery = useQuery({
+    queryKey: queryKeys.devices.pairingScopes,
+    queryFn: fetchDevicePairingScopes,
+    enabled: !!request,
+  });
+  const availableScopeIds = useMemo(
+    () => new Set((scopesQuery.data ?? []).map((s) => s.id)),
+    [scopesQuery.data],
+  );
+  // A new pairing only offers scopes the board currently serves: module-owned
+  // scopes (e.g. mail:*) are omitted from the catalog while not enabled.
+  const offeredScopes = useMemo(
+    () =>
+      request
+        ? request.requestedScopes.filter((id) => availableScopeIds.has(id))
+        : [],
+    [request, availableScopeIds],
+  );
+  const selectedScopes = scopes.filter((id) => offeredScopes.includes(id));
   const resolve = useMutation({
     mutationFn: resolveDevicePairing,
     onSuccess: (r) => {
@@ -140,12 +167,15 @@ export function PairDeviceCard() {
       decideDevicePairing(request!.id, {
         decision,
         ownerId,
-        scopes: decision === 'denied' ? request!.requestedScopes : scopes,
+        scopes:
+          decision === 'denied' ? request!.requestedScopes : selectedScopes,
         days: days === 'never' ? null : Number(days),
       }),
     onSuccess: (r) => {
       toast.success(
-        r.status === 'approved' ? 'Device paired' : 'Pairing denied',
+        r.status === 'approved'
+          ? t('pairing.pairedToast')
+          : t('pairing.deniedToast'),
       );
       setRequest(null);
       setCode('');
@@ -156,11 +186,9 @@ export function PairDeviceCard() {
   return (
     <Card data-ui="device-pairing">
       <CardContent className="space-y-4 p-4 sm:p-6">
-        <CardTitle className="text-base">Pair device</CardTitle>
+        <CardTitle className="text-base">{t('pairing.title')}</CardTitle>
         <p className="text-sm text-muted-foreground">
-          Enter the code shown by the script or CLI you are connecting. Only
-          approve a request you started. If the client generates a replacement
-          code, choose “Use another code” below to enter it.
+          {t('pairing.description')}
         </p>
         {!request ? (
           <form
@@ -172,7 +200,7 @@ export function PairDeviceCard() {
             }}
           >
             <Input
-              aria-label="Pairing code"
+              aria-label={t('pairing.codeLabel')}
               placeholder="ABCD-EFGH"
               className="min-w-0 font-mono uppercase sm:max-w-xs"
               value={code}
@@ -185,7 +213,7 @@ export function PairDeviceCard() {
                 resolve.isPending || code.replace(/[\s-]/g, '').length !== 8
               }
             >
-              Review device
+              {t('pairing.reviewDevice')}
             </Button>
           </form>
         ) : (
@@ -193,23 +221,33 @@ export function PairDeviceCard() {
             <div>
               <p className="break-words font-medium">{request.label}</p>
               <p className="text-sm text-muted-foreground">
-                Reviewing code <span className="font-mono">{code}</span>
+                <Trans
+                  i18nKey="pairing.reviewingCode"
+                  ns="auth"
+                  values={{ code }}
+                  components={{ code: <span className="font-mono" /> }}
+                />
               </p>
               <p className="text-xs text-muted-foreground">
-                Name supplied by the client · Code expires{' '}
-                {new Date(request.expiresAt).toLocaleTimeString()}
+                {t('pairing.clientNameExpires', {
+                  time: new Date(request.expiresAt).toLocaleTimeString(
+                    uiLocale(),
+                  ),
+                })}
               </p>
             </div>
             <label className="block space-y-1 text-sm">
-              Device owner
+              {t('pairing.deviceOwner')}
               <Select
-                aria-label="Device owner"
+                aria-label={t('pairing.deviceOwner')}
                 className={selectClass}
                 value={ownerId}
                 onValueChange={(nextValue) => setOwnerId(nextValue)}
               >
                 {user && (
-                  <SelectItem value={user.id}>{user.username} (you)</SelectItem>
+                  <SelectItem value={user.id}>
+                    {t('pairing.ownerYou', { username: user.username })}
+                  </SelectItem>
                 )}
                 {users
                   .filter((u) => !u.disabled && u.id !== user?.id)
@@ -221,32 +259,33 @@ export function PairDeviceCard() {
               </Select>
             </label>
             <p className="text-sm text-muted-foreground">
-              Permissions apply only where this account has access. Execution
-              can run agents with their configured tools and permissions.
+              {t('pairing.permissionsHint')}
             </p>
             <ScopePicker
-              available={request.requestedScopes}
-              selected={scopes}
+              available={offeredScopes}
+              selected={selectedScopes}
               onChange={setScopes}
             />
             <Duration value={days} onChange={setDays} />
             <details className="text-xs text-muted-foreground">
-              <summary>Key fingerprint</summary>
+              <summary>{t('pairing.keyFingerprint')}</summary>
               <p className="break-all pt-2 font-mono">{request.fingerprint}</p>
             </details>
             <div className="flex flex-wrap gap-2">
               <Button
-                disabled={decide.isPending || !scopes.length || !ownerId}
+                disabled={
+                  decide.isPending || !selectedScopes.length || !ownerId
+                }
                 onClick={() => decide.mutate('approved')}
               >
-                Approve pairing
+                {t('pairing.approve')}
               </Button>
               <Button
                 variant="outline"
                 disabled={decide.isPending}
                 onClick={() => decide.mutate('denied')}
               >
-                Deny
+                {t('pairing.deny')}
               </Button>
               <Button
                 variant="ghost"
@@ -258,14 +297,14 @@ export function PairDeviceCard() {
                   decide.reset();
                 }}
               >
-                Use another code
+                {t('pairing.useAnotherCode')}
               </Button>
             </div>
           </div>
         )}
-        {(resolve.error || decide.error) && (
+        {(resolve.error || decide.error || scopesQuery.error) && (
           <p role="alert" className="break-words text-sm text-destructive">
-            {(resolve.error || decide.error)?.message}
+            {(resolve.error || decide.error || scopesQuery.error)?.message}
           </p>
         )}
       </CardContent>
@@ -279,6 +318,7 @@ export function IntegrationDetails({
   device: DeviceEntry;
   admin?: boolean;
 }) {
+  const { t } = useTranslation('auth');
   const [editing, setEditing] = useState(false);
   const [scopes, setScopes] = useState(device.scopes || []);
   const [days, setDays] = useState('keep');
@@ -295,7 +335,7 @@ export function IntegrationDetails({
       setEditing(false);
       queryClient.invalidateQueries({ queryKey: queryKeys.devices.admin });
       queryClient.invalidateQueries({ queryKey: queryKeys.devices.account });
-      toast.success('Integration access updated');
+      toast.success(t('integration.updatedToast'));
     },
   });
   if (device.kind !== 'integration') return null;
@@ -306,10 +346,15 @@ export function IntegrationDetails({
       className="min-w-0 space-y-2 pt-2"
     >
       <p className="text-xs text-muted-foreground">
-        Integration ·{' '}
         {device.expiresAt
-          ? `${Date.parse(device.expiresAt) <= Date.now() ? 'Expired' : 'Expires'} ${new Date(device.expiresAt).toLocaleDateString()}`
-          : 'Until revoked'}
+          ? Date.parse(device.expiresAt) <= Date.now()
+            ? t('integration.expiredOn', {
+                date: new Date(device.expiresAt).toLocaleDateString(uiLocale()),
+              })
+            : t('integration.expiresOn', {
+                date: new Date(device.expiresAt).toLocaleDateString(uiLocale()),
+              })
+          : t('integration.untilRevoked')}
       </p>
       <p className="break-words text-xs text-muted-foreground">
         {(device.scopes || []).join(', ')}
@@ -324,14 +369,13 @@ export function IntegrationDetails({
             setEditing(true);
           }}
         >
-          Manage access
+          {t('integration.manageAccess')}
         </Button>
       )}
       {admin && editing && (
         <div className="space-y-3 rounded-md border p-3">
           <p className="text-sm text-muted-foreground">
-            Reduce permissions or renew authorization. Additional permissions
-            require a new pairing.
+            {t('integration.editHint')}
           </p>
           <ScopePicker
             available={device.scopes}
@@ -345,10 +389,10 @@ export function IntegrationDetails({
               disabled={update.isPending || !scopes.length}
               onClick={() => update.mutate()}
             >
-              Save access
+              {t('integration.saveAccess')}
             </Button>
             <Button variant="ghost" size="sm" onClick={() => setEditing(false)}>
-              Cancel
+              {t('common:cancel')}
             </Button>
           </div>
           {update.error && (

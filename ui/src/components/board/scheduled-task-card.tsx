@@ -1,4 +1,5 @@
 import { memo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   CalendarClock,
   ChevronDown,
@@ -22,10 +23,7 @@ import {
 import { confirmAction } from '@/components/confirm-dialog';
 import { ScheduledTaskDetailsDialog } from '@/components/scheduled-task-details-dialog';
 import { cn, formatDuration, formatRelativeTime } from '@/lib/utils';
-import {
-  FRESH_CONTEXT_DESCRIPTION,
-  formatScheduledTaskCadence,
-} from '@/lib/scheduled-task-format';
+import { formatScheduledTaskCadence } from '@/lib/scheduled-task-format';
 import {
   useUpdateScheduledTask,
   useDeleteScheduledTask,
@@ -45,6 +43,7 @@ export const ScheduledTaskCard = memo(function ScheduledTaskCard({
   project_id,
   onOpen,
 }: ScheduledTaskCardProps) {
+  const { t } = useTranslation('board-automations');
   const updateMutation = useUpdateScheduledTask(project_id);
   const deleteMutation = useDeleteScheduledTask(project_id);
   const [resultExpanded, setResultExpanded] = useState(false);
@@ -92,9 +91,9 @@ export const ScheduledTaskCard = memo(function ScheduledTaskCard({
 
   const handleDelete = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    const confirmed = await confirmAction('This cannot be undone.', {
-      title: 'Delete this scheduled task?',
-      confirmLabel: 'Delete',
+    const confirmed = await confirmAction(t('confirm.cannotUndo'), {
+      title: t('scheduled.card.deleteTitle'),
+      confirmLabel: t('common:delete'),
       destructive: true,
     });
     if (!confirmed) return;
@@ -128,7 +127,9 @@ export const ScheduledTaskCard = memo(function ScheduledTaskCard({
             <button
               type="button"
               data-ui="scheduled-task-details-trigger"
-              aria-label={`Open scheduled task: ${scheduledTask.prompt}`}
+              aria-label={t('scheduled.card.open', {
+                prompt: scheduledTask.prompt,
+              })}
               className="flex items-center gap-1.5 min-w-0 flex-1 text-left"
               onClick={(event) => {
                 event.stopPropagation();
@@ -148,7 +149,7 @@ export const ScheduledTaskCard = memo(function ScheduledTaskCard({
                 <Button
                   variant="ghost"
                   size="icon-xs"
-                  title={isPaused ? 'Resume' : 'Pause'}
+                  title={isPaused ? t('actions.resume') : t('actions.pause')}
                   onClick={toggleStatus}
                   disabled={updateMutation.isPending}
                 >
@@ -162,7 +163,7 @@ export const ScheduledTaskCard = memo(function ScheduledTaskCard({
               <Button
                 variant="ghost"
                 size="icon-xs"
-                title="Delete"
+                title={t('common:delete')}
                 onClick={handleDelete}
                 disabled={deleteMutation.isPending}
                 className="text-destructive hover:text-destructive"
@@ -186,14 +187,18 @@ export const ScheduledTaskCard = memo(function ScheduledTaskCard({
                 className="text-[10px] h-5 px-1.5 gap-1 border-sky-600 bg-sky-500/10 text-sky-700 dark:border-sky-500/60 dark:text-sky-400"
                 title={
                   scheduledTask.runningSince
-                    ? `Running since ${scheduledTask.runningSince}`
-                    : 'Waiting to start'
+                    ? t('scheduled.card.runningSince', {
+                        since: scheduledTask.runningSince,
+                      })
+                    : t('board:card.status.waitingToStart')
                 }
               >
                 <LoaderCircle className="size-3 animate-spin" />
                 {scheduledTask.runningSince
-                  ? `Running ${formatDuration(runningElapsed)}`
-                  : 'Starting'}
+                  ? t('scheduled.card.running', {
+                      duration: formatDuration(runningElapsed),
+                    })
+                  : t('scheduled.card.starting')}
               </Badge>
             )}
             <Badge
@@ -207,15 +212,15 @@ export const ScheduledTaskCard = memo(function ScheduledTaskCard({
                     : 'border-sky-600 text-sky-700 dark:border-sky-500/50 dark:text-sky-600',
               )}
             >
-              {scheduledTask.status}
+              {t(`status.${scheduledTask.status}`)}
             </Badge>
             {scheduledTask.contextMode === 'isolated' && (
               <Badge
                 variant="outline"
                 className="text-[10px] h-4 px-1"
-                title={FRESH_CONTEXT_DESCRIPTION}
+                title={t('scheduled.card.freshContextDescription')}
               >
-                fresh context
+                {t('scheduled.card.freshContext')}
               </Badge>
             )}
             <div className="flex items-center gap-2 ml-auto">
@@ -223,18 +228,26 @@ export const ScheduledTaskCard = memo(function ScheduledTaskCard({
                 <span
                   data-ui="scheduled-task-last-run"
                   className="text-[10px] text-muted-foreground"
-                  title={`Last run: ${scheduledTask.lastRun}`}
+                  title={t('scheduled.card.lastRunTitle', {
+                    time: scheduledTask.lastRun,
+                  })}
                 >
-                  ran {formatRelativeTime(scheduledTask.lastRun)}
+                  {t('board:card.ranAt', {
+                    time: formatRelativeTime(scheduledTask.lastRun),
+                  })}
                 </span>
               )}
               {scheduledTask.nextRun && !isCompleted && nextRunIsFuture && (
                 <span
                   data-ui="scheduled-task-next-run"
                   className="text-[10px] text-muted-foreground"
-                  title={`Next run: ${scheduledTask.nextRun}`}
+                  title={t('scheduled.card.nextRunTitle', {
+                    time: scheduledTask.nextRun,
+                  })}
                 >
-                  next {formatRelativeTime(scheduledTask.nextRun)}
+                  {t('scheduled.card.next', {
+                    time: formatRelativeTime(scheduledTask.nextRun),
+                  })}
                 </span>
               )}
             </div>
@@ -255,7 +268,7 @@ export const ScheduledTaskCard = memo(function ScheduledTaskCard({
                 ) : (
                   <ChevronRight className="size-3" />
                 )}
-                Last result
+                {t('scheduled.card.lastResult')}
               </button>
               {resultExpanded && (
                 <p className="text-[11px] text-muted-foreground mt-1 whitespace-pre-wrap break-words line-clamp-6">
@@ -278,10 +291,9 @@ export const ScheduledTaskCard = memo(function ScheduledTaskCard({
           data-scheduled-task-id={scheduledTask.id}
         >
           <DialogHeader>
-            <DialogTitle>Pause this scheduled task?</DialogTitle>
+            <DialogTitle>{t('scheduled.pause.title')}</DialogTitle>
             <DialogDescription>
-              This task is currently running. Choose what should happen to the
-              current run; either choice pauses all future runs.
+              {t('scheduled.pause.description')}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -290,7 +302,7 @@ export const ScheduledTaskCard = memo(function ScheduledTaskCard({
               onClick={() => setPauseDialogOpen(false)}
               disabled={updateMutation.isPending}
             >
-              Cancel
+              {t('common:cancel')}
             </Button>
             <Button
               variant="secondary"
@@ -298,7 +310,7 @@ export const ScheduledTaskCard = memo(function ScheduledTaskCard({
               onClick={() => pauseRunningTask('finish')}
               disabled={updateMutation.isPending}
             >
-              Let it finish
+              {t('scheduled.pause.letFinish')}
             </Button>
             <Button
               variant="destructive"
@@ -306,7 +318,7 @@ export const ScheduledTaskCard = memo(function ScheduledTaskCard({
               onClick={() => pauseRunningTask('stop')}
               disabled={updateMutation.isPending}
             >
-              Stop now and pause
+              {t('scheduled.pause.stopNow')}
             </Button>
           </DialogFooter>
         </DialogContent>

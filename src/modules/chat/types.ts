@@ -63,6 +63,8 @@ export interface DirectChatFollowupMetadata {
   lifecycleRecipientUserIds?: string[];
   triggeredByUserId?: string | null;
   triggerSource?: 'user' | 'agent' | 'schedule' | 'public' | 'system';
+  /** Agent ask whose turn this queued follow-up executes; its end settles the ask. */
+  agentAskId?: string;
   delivery?:
     | {
         kind: 'whatsapp';

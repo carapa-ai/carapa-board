@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useDroppable } from '@dnd-kit/core';
 import {
   SortableContext,
@@ -49,6 +50,7 @@ export function KanbanColumn({
   isDropTarget = false,
   children,
 }: KanbanColumnProps) {
+  const { t } = useTranslation('board');
   const { setNodeRef, isOver } = useDroppable({ id });
   const sentinelRef = useRef<HTMLDivElement>(null);
   const hasMoreRef = useRef(hasMore);
@@ -119,7 +121,11 @@ export function KanbanColumn({
             return next;
           })
         }
-        title={collapsed ? `Expand ${title}` : `Collapse ${title}`}
+        title={
+          collapsed
+            ? t('column.expand', { title })
+            : t('column.collapse', { title })
+        }
       >
         {collapsed ? (
           <>
@@ -153,7 +159,7 @@ export function KanbanColumn({
                 }
                 onCheckedChange={(checked) => onSelectAll(!!checked)}
                 className={SELECT_CHECKBOX_CLASS}
-                aria-label={`Select all in ${title}`}
+                aria-label={t('column.selectAll', { title })}
                 disabled={taskIds.length === 0}
               />
             </div>
@@ -199,7 +205,7 @@ export function KanbanColumn({
                 {children}
                 {taskIds.length === 0 && (
                   <div className="py-8 text-center text-sm text-muted-foreground italic px-4">
-                    {emptyMessage || 'No tasks'}
+                    {emptyMessage || t('column.empty')}
                   </div>
                 )}
               </div>

@@ -224,13 +224,14 @@ await cli([
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.evaluate(() => {
       localStorage.setItem('artifactsPanelOpenByProject', JSON.stringify({ 'ui-chat': true }));
-      localStorage.setItem('artifactsPanelWidth', '512');
+      // 400 fits the layout clamp at 1280px (max 452: 960 container - 208 list - 300 chat min).
+      localStorage.setItem('artifactsPanelWidth', '400');
     });
     await page.goto('${uiUrl}/chat/ui-chat?conversationId=ui-conversation-pinned');
     await page.locator('[data-ui="chat-project-surface"]').waitFor();
     const chatPane = page.locator('[data-ui="chat-files-changes-panel"]');
     await chatPane.waitFor({ state: 'visible' });
-    if ((await chatPane.evaluate(element => getComputedStyle(element).width)) !== '512px') throw new Error('Chat did not restore the persisted pane width');
+    if ((await chatPane.evaluate(element => getComputedStyle(element).width)) !== '400px') throw new Error('Chat did not restore the persisted pane width');
 
     // Keep the selected top-level view as the pane crosses the real route
     // boundary. This intentionally uses the production ChatPage,
@@ -249,7 +250,7 @@ await cli([
     await page.locator('[data-ui="kanban-content"]').waitFor();
     const kanbanPane = page.locator('[data-ui="kanban-workspace-pane"]');
     await kanbanPane.waitFor({ state: 'visible' });
-    if ((await kanbanPane.evaluate(element => getComputedStyle(element).width)) !== '512px') throw new Error('Kanban did not restore the persisted pane width');
+    if ((await kanbanPane.evaluate(element => getComputedStyle(element).width)) !== '400px') throw new Error('Kanban did not restore the persisted pane width');
     await assertSelectedWorkspaceTab(workspaceSurface, 'Files');
 
     // Kanban must use the main checkout even though the selected Changes view
@@ -301,7 +302,7 @@ await cli([
     await workspaceSurface.getByRole('button', { name: 'Close fixture-report.md', exact: true }).click();
     await assertSelectedWorkspaceTab(workspaceSurface, 'Files');
 
-    if ((await returnedChatPane.evaluate(element => getComputedStyle(element).width)) !== '512px') throw new Error('Chat did not retain the pane width after returning from Kanban');
+    if ((await returnedChatPane.evaluate(element => getComputedStyle(element).width)) !== '400px') throw new Error('Chat did not retain the pane width after returning from Kanban');
 
     // A real editable preview must block the production Kanban toggle once it
     // becomes dirty, then allow the close after the discard decision.
@@ -393,11 +394,18 @@ await cli([
     const chatOwner = page.locator('[data-ui="chat-owner-badge"][data-conversation-id="ui-conversation-pinned"]');
     const chatTrigger = page.locator('[data-ui="chat-trigger-badge"][data-conversation-id="ui-conversation-pinned"]');
     if (!await chatOwner.getAttribute('title') || !await chatTrigger.getAttribute('title')) throw new Error('mobile chat attribution lost full-value titles');
-    if (!await page.getByTitle('Show conversations').isVisible()) throw new Error('mobile conversation control is unreachable');
-    await page.getByTitle('Show conversations').click();
+    if (!await page.locator('[data-ui="conversation-sidebar-expand"]').isVisible()) throw new Error('mobile conversation control is unreachable');
+    await page.locator('[data-ui="conversation-sidebar-expand"]').click();
     await legacyRow.waitFor();
     await assertNoHorizontalOverflow(page.locator('[data-ui="conversations-list"]'), 'mobile conversation sidebar');
-    if (!await pinnedRow.getByLabel('Conversation actions').isVisible()) throw new Error('conversation menu is unreachable beside attribution');
+    // The pinned row renders with the drawer's conversation list, which can
+    // settle slightly after the unread row waited on above; wait for the
+    // actions menu instead of polling it once.
+    try {
+      await pinnedRow.getByLabel('Conversation actions').waitFor({ state: 'visible' });
+    } catch {
+      throw new Error('conversation menu is unreachable beside attribution');
+    }
 
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto('${uiUrl}/board/ui-running?taskId=ui-task-completed');
@@ -419,14 +427,14 @@ await cli([
     await taskDialog.locator('[data-ui="task-ai-description-input"]').waitFor({ state: 'visible' });
     await taskDialog.locator('[data-ui="task-ai-description"]').getByRole('button', { name: 'Close AI edit panel' }).click();
     await page.getByRole('tab', { name: /^Run History/ }).click();
-    if (await detailAttribution.isVisible()) throw new Error('task attribution is visible outside Details');
+    if (!await detailAttribution.isVisible()) throw new Error('task attribution left the desktop properties sidebar on Run History');
     await page.getByRole('tab', { name: 'Details', exact: true }).click();
 
     await page.setViewportSize({ width: 390, height: 844 });
     await assertNoHorizontalOverflow(taskDialog, 'mobile task dialog');
     if (await taskHeader.locator('[data-ui="task-detail-owner-badge"], [data-ui="task-detail-trigger-badge"]').count()) throw new Error('mobile task header contains attribution');
     if (!await detailAttribution.isVisible()) throw new Error('mobile task attribution is missing from Details');
-    if (!await taskDialog.getByText('View Task', { exact: true }).isVisible()) throw new Error('mobile task heading is obscured');
+    if (!await taskHeader.locator('[data-ui="task-detail-id"][data-task-id="ui-task-completed"]').isVisible()) throw new Error('mobile task heading is obscured');
     await taskDialog.locator('[data-slot="dialog-close"]').click();
 
     await page.setViewportSize({ width: 1280, height: 900 });
@@ -476,7 +484,7 @@ await cli([
     };
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('${uiUrl}/chat/ui-chat');
-    await page.getByTitle('Show conversations').click();
+    await page.locator('[data-ui="conversation-sidebar-expand"]').click();
     const completedOnceTask = await revealScheduledTask('ui-scheduled-completed-once');
     const completedOnceDetail = page.waitForResponse(response => response.url().endsWith('/api/projects/ui-chat/scheduled-tasks/ui-scheduled-completed-once') && response.ok());
     await completedOnceTask.locator('[data-ui="scheduled-task-details-trigger"]').click();
@@ -494,7 +502,7 @@ await cli([
     await page.locator('[data-slot="dialog-close"]').click();
     await scheduledDialog.waitFor({ state: 'hidden' });
     await page.goto('${uiUrl}/chat/ui-chat');
-    await page.getByTitle('Show conversations').click();
+    await page.locator('[data-ui="conversation-sidebar-expand"]').click();
     const targetRow = await revealScheduledTask('ui-scheduled-chat');
     const quickStatus = targetRow.locator('[data-ui="scheduled-task-sidebar-status"]');
     await quickStatus.focus();
@@ -525,7 +533,7 @@ await cli([
     await page.locator('[data-slot="dialog-close"]').click();
     await scheduledDialog.waitFor({ state: 'hidden' });
     await page.goto('${uiUrl}/chat/ui-chat');
-    await page.getByTitle('Show conversations').click();
+    await page.locator('[data-ui="conversation-sidebar-expand"]').click();
     const emptyTask = await revealScheduledTask('ui-scheduled-empty');
     await emptyTask.click();
     await page.locator('[data-ui="scheduled-task-runs-tab"]').click();
@@ -533,7 +541,7 @@ await cli([
     await page.locator('[data-slot="dialog-close"]').click();
     await scheduledDialog.waitFor({ state: 'hidden' });
     await page.goto('${uiUrl}/chat/ui-chat');
-    await page.getByTitle('Show conversations').click();
+    await page.locator('[data-ui="conversation-sidebar-expand"]').click();
     const runningTask = await revealScheduledTask('ui-scheduled-running-state');
 
     await page.route('**/api/projects/ui-chat/scheduled-tasks/ui-scheduled-running-state/runs', async route => {
@@ -549,7 +557,7 @@ await cli([
     await page.locator('[data-slot="dialog-close"]').click();
     await scheduledDialog.waitFor({ state: 'hidden' });
     await page.goto('${uiUrl}/chat/ui-chat');
-    await page.getByTitle('Show conversations').click();
+    await page.locator('[data-ui="conversation-sidebar-expand"]').click();
     const errorTask = await revealScheduledTask('ui-scheduled-error-state');
 
     await page.route('**/api/projects/ui-chat/scheduled-tasks/ui-scheduled-error-state/runs', route => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'fixture failure' }) }));

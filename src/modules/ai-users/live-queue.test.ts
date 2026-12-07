@@ -9,7 +9,7 @@ import {
   spyOn,
 } from 'bun:test';
 import { mock as nodeMock } from 'node:test';
-import * as wsEvents from '../objectives/ws-events.js';
+import * as wsEvents from '../../ws-events.js';
 import type { LiveQueueSnapshot } from './live-queue.js';
 import { initDatabase } from '../../db.js';
 import { drizzleDbRef } from '../../db/drizzle-client.js';

@@ -2,6 +2,7 @@ import { logger } from '../logger.js';
 import type { LLMEndpointConfig } from '../modules/memory/config.js';
 import type { ReflectorMemoryExecutionContext } from '../modules/memory/execution-context.js';
 import {
+  directRuntimeBaseUrl,
   getChatAgents,
   getRuntimeCatalog,
   resolveAgentReferenceFromCatalog,
@@ -17,6 +18,13 @@ import {
   type PrivacyPurpose,
 } from './privacy-policy.js';
 import { sleep } from './async.js';
+import {
+  endpointHostLabel,
+  parseRejectedSamplingParam,
+  rememberRejectedSamplingParam,
+  sendsSamplingParam,
+  withoutRejectedSamplingParams,
+} from './llm-sampling-params.js';
 
 export interface LLMClientDependencies {
   getChatAgents: typeof getChatAgents;
@@ -125,6 +133,8 @@ export function buildLLMRequest(
   url: string;
   body: Record<string, unknown>;
   wireApi: 'chat_completions' | 'responses';
+  /** Codex relay requests never carry the optional sampling parameters. */
+  isCodexRelay: boolean;
 } {
   const wireApi = agent.wireApi ?? 'chat_completions';
   const normalizedBaseUrl = baseUrl.replace(/\/+$/, '');
@@ -156,7 +166,7 @@ export function buildLLMRequest(
           top_p: topP,
           ...extraBody,
         };
-  return { url, body, wireApi };
+  return { url, body, wireApi, isCodexRelay };
 }
 
 /** Pure response normalization shared by Chat Completions and Responses. */
@@ -235,6 +245,24 @@ export function parseResponsesStream(raw: string): LLMResponse {
     content: content.trim() || completed?.content || '',
     usage: completed?.usage,
   };
+}
+
+/**
+ * The body's own error text, when the body states one. Reading only that keeps
+ * a provider that echoes the request out of the rejection scan.
+ */
+function errorBodyOf(responseText: string): string | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(responseText);
+  } catch {
+    return undefined;
+  }
+  if (!parsed || typeof parsed !== 'object') return undefined;
+  const record = parsed as Record<string, any>;
+  const nested = record.error?.message;
+  if (typeof nested === 'string') return nested;
+  return typeof record.message === 'string' ? record.message : undefined;
 }
 
 export function formatLLMError(status: number, responseText: string): string {
@@ -346,7 +374,8 @@ export async function llmComplete(
     );
   }
 
-  const baseUrl = options?.baseUrlOverride?.trim() || agent.baseUrl;
+  const baseUrl =
+    options?.baseUrlOverride?.trim() || directRuntimeBaseUrl(agent);
   if (!baseUrl) {
     throw new Error(
       `Memory system configuration error: Agent "${agent.id}" is missing "baseUrl" in board_agents.jsonc.`,
@@ -447,7 +476,12 @@ export async function llmComplete(
     headers['Authorization'] = `Bearer ${apiKey}`;
   }
 
-  const { url, body, wireApi } = buildLLMRequest(
+  const {
+    url,
+    body: requestedBody,
+    wireApi,
+    isCodexRelay,
+  } = buildLLMRequest(
     agent,
     baseUrl,
     model,
@@ -459,22 +493,42 @@ export async function llmComplete(
     presence_penalty,
     extraBody,
   );
+  // Drop the sampling parameters this endpoint+model rejected on an earlier
+  // call: sending one again answers 400 before the request is ever judged. The
+  // Codex relay is excluded, so a rejection recorded on another wire of the same
+  // endpoint cannot strip fields it forwards on purpose.
+  const body = isCodexRelay
+    ? requestedBody
+    : withoutRejectedSamplingParams(requestedBody, baseUrl, model);
 
   const startMs = Date.now();
   const max429Retries = evalLlmDelayMs() > 0 ? 3 : 0;
   let attempt429 = 0;
   let attempt503 = 0;
+  // One removal per call, and the rejection that named the parameter stays the
+  // error the caller sees if the retry fails anyway.
+  let droppedSamplingParam = false;
+  let originalFailure: Error | undefined;
 
   for (;;) {
     await evalLlmThrottle();
 
     const timeoutMs = resolveTimeoutMs(options);
-    const res = await fetch(url, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (transportErr: any) {
+      // A request already known to fail on a rejected parameter keeps that
+      // error: the caller should see the reason the endpoint gave, not a
+      // transport failure of the attempt that removed the field.
+      if (originalFailure) throw originalFailure;
+      throw transportErr;
+    }
 
     if (res.status === 503 && attempt503 < LLM_LOADING_MAX_RETRIES) {
       const waitMs = loading503DelayMs(res);
@@ -506,7 +560,43 @@ export async function llmComplete(
 
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
-      throw new Error(formatLLMError(res.status, errText));
+      const failure = new Error(formatLLMError(res.status, errText));
+      // An endpoint that does not know one of the optional sampling parameters
+      // answers 400 instead of ignoring it; retry once without that parameter
+      // and remember the removal for this endpoint+model. The parsed body is
+      // read rather than the truncated message, and only its own error text is
+      // scanned, so a body echoing the request cannot name a rejection. The
+      // Codex relay is left alone.
+      const rejectedParam =
+        res.status === 400 && !droppedSamplingParam && !isCodexRelay
+          ? parseRejectedSamplingParam(errorBodyOf(errText) ?? errText)
+          : null;
+      if (rejectedParam !== null && sendsSamplingParam(body, rejectedParam)) {
+        droppedSamplingParam = true;
+        originalFailure = failure;
+        // The warn fires once per endpoint+model+parameter; the retry does not
+        // depend on it, so a call already in flight when another call recorded
+        // the same rejection still recovers.
+        if (rememberRejectedSamplingParam(baseUrl, model, rejectedParam)) {
+          logger.warn(
+            {
+              model,
+              baseUrlHost: endpointHostLabel(baseUrl),
+              dropped_param: rejectedParam,
+            },
+            'LLM endpoint rejected an optional sampling parameter; retrying once without it',
+          );
+        }
+        delete body[rejectedParam];
+        if (body.extra_body && typeof body.extra_body === 'object') {
+          // Copied before the delete: the nested object can be the agent's own.
+          const extraBody = { ...(body.extra_body as Record<string, unknown>) };
+          delete extraBody[rejectedParam];
+          body.extra_body = extraBody;
+        }
+        continue;
+      }
+      throw originalFailure ?? failure;
     }
 
     const parsed =

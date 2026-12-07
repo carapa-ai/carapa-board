@@ -1,17 +1,25 @@
 import { beforeAll, beforeEach, describe, expect, test } from 'bun:test';
+import { eq } from 'drizzle-orm';
 import { createTask, initDatabase, updateTask } from '../../../db.js';
 import { drizzleDbRef } from '../../../db/drizzle-client.js';
-import { objectiveTaskEventHolds } from '../../../db/schema.js';
+import { insertObjectiveTaskEventHold } from '../../../db/objective-task-event-holds.js';
+import {
+  objectiveTaskEventHolds,
+  projects,
+  stageEntryEvents,
+} from '../../../db/schema.js';
 import { taskFixture, truncateTestDb } from '../../../test-helpers.js';
 import type { RegisteredGroup } from '../../../types.js';
 import type { PublishEventResult } from '../../objectives/brain-client.js';
 import type { notifyEntityLifecycle } from '../../tools/push-tools.js';
-import type { Task } from '../types.js';
+import type { StageDefinition, Task } from '../types.js';
 import {
   OBJECTIVE_EVENT_HOLD_TIMEOUT_MS,
+  OBJECTIVE_EVENT_RECEIPT_TIMEOUT_MS,
   acknowledgeObjectiveTaskEvent,
   publishEventAndNotify,
   publishTaskEventAndNotify,
+  releaseStalledObjectiveEventReceipts,
   settleOverdueObjectiveTaskEventHolds,
 } from './objective-event-holds.js';
 
@@ -146,6 +154,97 @@ describe('objective task-event notification holds', () => {
       Date.now() + 2 * OBJECTIVE_EVENT_HOLD_TIMEOUT_MS,
     );
     expect(notified).toHaveLength(1);
+  });
+
+  test('an ack after a restart resolves the receipt before notifying once', async () => {
+    const QUESTION_HOOKED: StageDefinition = {
+      id: 'question',
+      title: 'Question',
+      type: 'queue',
+      color: '#F59E02',
+      runOnEntry: true,
+    };
+    await drizzleDbRef.current.delete(stageEntryEvents);
+    await drizzleDbRef.current.insert(projects).values({
+      id: PROJ,
+      jid: `${PROJ}@board`,
+      name: 'Hold',
+      folder: PROJ,
+      trigger: '@Hold',
+      added_at: new Date().toISOString(),
+      settings: JSON.stringify({
+        stages: [
+          { id: 'backlog', title: 'Backlog', type: 'queue', color: '#64748b' },
+          QUESTION_HOOKED,
+          {
+            id: 'in_progress',
+            title: 'In Progress',
+            type: 'active',
+            color: '#3B82F6',
+          },
+          {
+            id: 'completed',
+            title: 'Completed',
+            type: 'done',
+            color: '#22C55E',
+          },
+          { id: 'failed', title: 'Failed', type: 'queue', color: '#EF4444' },
+        ],
+      }),
+    });
+    const task = await createTask(
+      taskFixture({
+        project_id: PROJ,
+        status: 'backlog',
+        objective_id: OBJECTIVE,
+      }),
+    );
+    const entryEvent = await updateTask(
+      task.id,
+      { status: 'question' },
+      { awaitObjectiveEvent: true },
+    );
+    expect(entryEvent?.state).toBe('awaiting_objective');
+    // A restart between the hold insert and the in-memory receipt settlement
+    // leaves only the persisted rows: the hold and the still-waiting receipt.
+    const timestamp = new Date().toISOString();
+    await insertObjectiveTaskEventHold({
+      id: 'hold-restart',
+      project_id: PROJ,
+      task_id: task.id,
+      objective_id: OBJECTIVE,
+      stage_id: 'question',
+      event_type: 'task_question',
+      event_timestamp: timestamp,
+      notification: JSON.stringify({
+        group_folder: PROJ,
+        task_id: task.id,
+        run_id: 'run-1',
+        event: 'needs_input',
+        title: 'Task needs input',
+        defer_stage_entry: true,
+        stage_entry_event_id: entryEvent?.id,
+      }),
+      created_at: new Date().toISOString(),
+    });
+
+    expect(
+      await acknowledgeObjectiveTaskEvent(ack(task, timestamp), { notify }),
+    ).toBe(1);
+    expect(notified).toHaveLength(1);
+    expect(notified[0].defer_stage_entry).toBe(false);
+    expect(notified[0].stage_entry_event_id).toBeUndefined();
+    const [receipt] = await drizzleDbRef.current
+      .select()
+      .from(stageEntryEvents)
+      .where(eq(stageEntryEvents.task_id, task.id));
+    expect(receipt?.state).toBe('resolved');
+    // The stalled-receipt sweep must not turn it claimable afterwards.
+    expect(
+      await releaseStalledObjectiveEventReceipts(
+        Date.now() + OBJECTIVE_EVENT_RECEIPT_TIMEOUT_MS + 60_000,
+      ),
+    ).toBe(0);
   });
 
   test('an ack drops the notification when the agent moved the task', async () => {

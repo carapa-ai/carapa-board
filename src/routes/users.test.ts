@@ -62,6 +62,8 @@ mock.module('../db.js', () => ({
 
 // Same pattern for the archive step, so a test can make one dependency fail.
 const realArchivePersonalMain = archiveMain.archivePersonalMain;
+const realConvertPersonalMain = archiveMain.convertPersonalMainToProject;
+const realAssertMainRelocatable = archiveMain.assertMainRelocatable;
 let archiveOverrides: Partial<archiveMain.ArchiveMainDeps> = {};
 mock.module('../modules/projects/archive-main.js', () => ({
   ...archiveMain,
@@ -71,6 +73,20 @@ mock.module('../modules/projects/archive-main.js', () => ({
   ) =>
     realArchivePersonalMain(folder, {
       // Never reach a live CarapaBox from the archive's key cleanup.
+      deleteIntegrationKeys: async () => 0,
+      ...deps,
+      ...archiveOverrides,
+    }),
+  assertMainRelocatable: (
+    folder: string,
+    deps: Partial<archiveMain.ArchiveMainDeps> = {},
+  ) => realAssertMainRelocatable(folder, { ...deps, ...archiveOverrides }),
+  convertPersonalMainToProject: (
+    folder: string,
+    ownerId: string,
+    deps: Partial<archiveMain.ArchiveMainDeps> = {},
+  ) =>
+    realConvertPersonalMain(folder, ownerId, {
       deleteIntegrationKeys: async () => 0,
       ...deps,
       ...archiveOverrides,
@@ -133,12 +149,19 @@ async function datasetStatus(id: string): Promise<string | undefined> {
   return row?.status;
 }
 
-async function deleteUserRequest(id: string): Promise<{
+async function deleteUserRequest(
+  id: string,
+  body?: { newOwnerId?: string; deleteProjects?: string[] },
+): Promise<{
   status: number;
   json: any;
 }> {
   const response = await fetch(`${baseUrl}/api/users/${id}`, {
     method: 'DELETE',
+    ...(body && {
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
   });
   return { status: response.status, json: await response.json() };
 }
@@ -943,6 +966,80 @@ describe('DELETE /api/users/:id', () => {
     expect(fs.existsSync(ipcDir)).toBe(true);
     expect(await db.getUserById(created.json.id)).toBeDefined();
     expect(getGroupByFolder(`main-${username}`)?.user_id).toBe(created.json.id);
+  });
+
+  test('hands the projects of a deleted user to the new owner', async () => {
+    const username = `${tag}-handover`;
+    const mainFolder = `main-${username}`;
+    const created = await postUser({ username, password: 'secret-password' });
+    const heir = await postUser({
+      username: `${tag}-heir`,
+      password: 'secret-password',
+    });
+    const [parent, child, second] = ['parent', 'child', 'second'].map(
+      (name) => `${tag}-handover-${name}`,
+    );
+    for (const [folder, parentId] of [
+      [parent, undefined],
+      [child, parent],
+      [second, undefined],
+    ] as const) {
+      await registerGroup(`${folder}@web`, {
+        name: folder,
+        folder,
+        trigger: '!',
+        added_at: new Date().toISOString(),
+        user_id: created.json.id,
+        parentId,
+      });
+    }
+    const owned = await fetch(
+      `${baseUrl}/api/users/${created.json.id}/owned-projects`,
+    );
+    const roots = (await owned.json()) as Array<{ folder: string }>;
+    expect(roots.map((root) => root.folder).sort()).toEqual(
+      [mainFolder, parent, second].sort(),
+    );
+
+    // Projects the user owns need an owner, or a deletion for each.
+    expect((await deleteUserRequest(created.json.id)).status).toBe(400);
+    expect(
+      (
+        await deleteUserRequest(created.json.id, {
+          newOwnerId: heir.json.id,
+          deleteProjects: [child],
+        })
+      ).status,
+    ).toBe(400);
+
+    const result = await deleteUserRequest(created.json.id, {
+      newOwnerId: heir.json.id,
+      deleteProjects: [second],
+    });
+    expect(result.status).toBe(200);
+    expect(getGroupByFolder(parent)?.user_id).toBe(heir.json.id);
+    expect(getGroupByFolder(child)?.user_id).toBe(heir.json.id);
+    expect(getGroupByFolder(second)).toBeUndefined();
+    expect(getGroupByFolder(mainFolder)).toBeUndefined();
+    const former = getGroupByFolder(`former-main-${username}`);
+    expect(former?.is_main).toBeFalsy();
+    expect(former?.user_id).toBe(heir.json.id);
+    expect(former?.settings?.codeEnabled).toBe(false);
+    expect(former?.name).toBe(`former-main-${username}`);
+    const [row] = await drizzleDbRef.current
+      .select({
+        is_main: projects.is_main,
+        user_id: projects.user_id,
+        name: projects.name,
+      })
+      .from(projects)
+      .where(eq(projects.id, `former-main-${username}`));
+    expect(row).toEqual({
+      is_main: 0,
+      user_id: heir.json.id,
+      name: `former-main-${username}`,
+    });
+    expect(await db.getUserById(created.json.id)).toBeUndefined();
   });
 
   test('refuses with a conflict while the main has running tasks', async () => {

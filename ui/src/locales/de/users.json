@@ -1,0 +1,122 @@
+{
+  "denied": {
+    "title": "Admin-Zugriff erforderlich",
+    "body": "Nur Admins können Benutzerkonten ansehen und verwalten."
+  },
+  "header": {
+    "title": "Benutzer & Rollen",
+    "badge": "ADMIN",
+    "subtitle": "Verwalte den Systemzugriff, lege Benutzerkonten an und steuere Rollen.",
+    "filterLabel": "Benutzer filtern",
+    "filterPlaceholder": "Benutzer filtern...",
+    "create": "Benutzer anlegen"
+  },
+  "roles": {
+    "admin": "Admin",
+    "user": "Benutzer",
+    "standard": "Standardbenutzer",
+    "administrator": "Admin"
+  },
+  "create": {
+    "title": "Neues Konto anlegen",
+    "description": "Lege ein neues Benutzerprofil mit Zugangsdaten an. Der Benutzer erhält ein eigenes, getrenntes Board mit eigenen Projekten.",
+    "username": "Benutzername",
+    "usernamePlaceholder": "Benutzernamen eingeben...",
+    "password": "Passwort",
+    "passwordPlaceholder": "Sicheres Passwort wählen...",
+    "role": "Rolle",
+    "submit": "Neuen Benutzer speichern"
+  },
+  "list": {
+    "loading": "Benutzer werden geladen...",
+    "errorTitle": "Benutzer konnten nicht geladen werden",
+    "errorBody": "Der Zugriff ist auf Admin-Profile beschränkt. Prüfe deine Berechtigung oder versuche es erneut.",
+    "emptyTitle": "Keine passenden Benutzer gefunden",
+    "emptyHint": "Klicke auf „Benutzer anlegen“, um zu starten.",
+    "emptyAction": "Ersten Benutzer anlegen"
+  },
+  "card": {
+    "you": "(du)",
+    "id": "ID: {{id}}",
+    "disabled": "Deaktiviert",
+    "active": "Aktiv",
+    "registered": "Registriert: {{date}}",
+    "editTitle": "Benutzer bearbeiten",
+    "editLabel": "Benutzer {{username}} bearbeiten",
+    "deleteTitle": "Benutzer löschen",
+    "deleteSelfTitle": "Dein eigenes Konto kannst du nicht löschen",
+    "deleteLabel": "Benutzer {{username}} löschen"
+  },
+  "edit": {
+    "title": "Benutzer bearbeiten — {{username}}",
+    "description": "Ändere die Rolle, setze das Passwort zurück oder deaktiviere das Konto.",
+    "role": "Rolle",
+    "selfDemote": "Du kannst dein eigenes Konto nicht herabstufen.",
+    "resetPassword": "Passwort zurücksetzen (optional)",
+    "resetPasswordPlaceholder": "Leer = Passwort unverändert",
+    "disableAccount": "Konto deaktivieren",
+    "disableHint": "Deaktivierte Benutzer können sich nicht anmelden und verlieren sofort den Zugriff.",
+    "save": "Änderungen speichern"
+  },
+  "delete": {
+    "title": "Benutzer löschen",
+    "description": "<name>{{username}}</name> wird dauerhaft gelöscht und aus allen Projekten, Wissensdatenbanken und geteilten Unterhaltungen entfernt.",
+    "confirm": "Benutzer löschen",
+    "projects": {
+      "title": "Projekte dieses Benutzers",
+      "description": "Wähle einen neuen Eigentümer für die Projekte, die erhalten bleiben. Mit Löschen wird ein Projekt samt Unterprojekten entfernt.",
+      "main": "persönliches Projekt",
+      "delete": "Löschen",
+      "deleteLabel": "{{name}} löschen",
+      "newOwner": "Neuer Eigentümer",
+      "newOwnerPlaceholder": "Benutzer auswählen",
+      "mainTransferred": "Das persönliche Projekt wird ein reguläres Projekt namens former-main-<Benutzername> des neuen Eigentümers, der seine Unterhaltungen und Erinnerungen lesen kann.",
+      "mainArchived": "Ohne neuen Eigentümer wird das persönliche Projekt archiviert und kann nicht wiederhergestellt werden.",
+      "loading": "Projekte werden geladen…",
+      "loadFailed": "Projekte des Benutzers konnten nicht geladen werden"
+    }
+  },
+  "toast": {
+    "created": "Benutzerkonto erfolgreich angelegt!",
+    "createFailed": "Benutzerkonto konnte nicht angelegt werden",
+    "updated": "Benutzer aktualisiert",
+    "updateFailed": "Benutzer konnte nicht aktualisiert werden",
+    "deleted": "Benutzer gelöscht",
+    "deleteFailed": "Benutzer konnte nicht gelöscht werden",
+    "credentialsRequired": "Benutzername und Passwort sind erforderlich.",
+    "noChanges": "Keine Änderungen zum Speichern"
+  },
+  "ownerless": {
+    "title": "Projekte ohne Eigentümer",
+    "description": "Diese Projekte haben keinen eingetragenen Eigentümer. Bei einer Übertragung wird der gewählte Benutzer Eigentümer des Projekts und aller Projekte ohne Eigentümer darunter.",
+    "transfer": "Übertragen…",
+    "transferLabel": "{{name}} übertragen",
+    "dialog": {
+      "title": "{{name}} übertragen",
+      "description": "Der gewählte Benutzer wird Eigentümer dieses Projekts und seiner Unterprojekte ohne Eigentümer. Projekte, die bereits einen Eigentümer haben, bleiben unverändert.",
+      "userLabel": "Neuer Eigentümer",
+      "userPlaceholder": "Benutzer auswählen",
+      "affected_one": "Wird ebenfalls übertragen: {{count}} Unterprojekt",
+      "affected_other": "Werden ebenfalls übertragen: {{count}} Unterprojekte",
+      "confirm": "Eigentum übertragen"
+    },
+    "toast": {
+      "transferred": "Eigentum übertragen",
+      "transferFailed": "Eigentum konnte nicht übertragen werden"
+    }
+  },
+  "deletionRequest": {
+    "marker": "Löschung beantragt",
+    "approve": "Genehmigen…",
+    "approveLabel": "Löschung von {{username}} genehmigen",
+    "reject": "Ablehnen…",
+    "rejectLabel": "Löschanfrage von {{username}} ablehnen",
+    "rejectTitle": "Löschanfrage ablehnen",
+    "rejectDescription": "<name>{{username}}</name> behält das Konto. Die Person wird über die Ablehnung benachrichtigt.",
+    "reasonLabel": "Grund (optional)",
+    "reasonPlaceholder": "Wird der Person angezeigt…",
+    "rejectConfirm": "Anfrage ablehnen",
+    "rejected": "Löschanfrage abgelehnt.",
+    "rejectFailed": "Löschanfrage konnte nicht abgelehnt werden"
+  }
+}

@@ -5,7 +5,7 @@
 ### Small Enough to Understand
 
 Each service should be something you can read and understand individually. The system is composed of focused services that communicate via MCP:
-CarapaBoard, CarapaBot (main orchestrator/assistant, per project agents), CarapaBox, CarapaWaLink, CarapaMail.
+CarapaBoard, CarapaBot (the agent running inside a project's sandbox, including a per-user main project's agent), CarapaBox, CarapaWaLink, CarapaMail.
 Each service has a clear boundary and a small codebase.
 
 ### Security Through True Isolation
@@ -26,7 +26,7 @@ A personal coding/work assistant used through project chat, with an optional kan
 **Core components:**
 
 - **CarapaBoard** as the primary interface — create projects, chat with the agents, and optionally write task cards, execute agents and track progress on the board
-- **CarapaBot** - with Claude Code, Codex, Pi, OpenCode, Cursor, Hermes, OMP, Prime Agent, or Antigravity as the agent harness (runs inside Docker containers)
+- **CarapaBot** - with Claude Code, Codex, Pi, OpenCode, Cursor, Hermes, Muse Code, Grok Build, Mistral Vibe, OMP, Prime Agent, or Antigravity as the agent harness (runs inside Docker containers)
 - **Docker containers** for isolated agent execution
 - **CarapaBox** as the container orchestrator (agents never touch Docker directly)
 - **Optional modules** enabled by environment variables, for example WhatsApp access through CarapaWaLink (see [MODULES.md](MODULES.md))
@@ -70,9 +70,11 @@ Each stack defines a `policy.rego` (compiled to `policy.wasm`) that controls whi
 
 ### Message Routing (WhatsApp)
 
+Optional WhatsApp module, enabled with `ENABLE_WHATSAPP` (see [MODULES.md](MODULES.md)).
+
 - A router listens to WhatsApp and routes messages based on configuration
 - Only messages from registered groups are processed
-- Trigger: `@Capa` prefix (case insensitive), configurable via `ASSISTANT_NAME` env var
+- Trigger: per group; defaults to the `@Capa` prefix (case insensitive), i.e. `@` + `ASSISTANT_NAME` (default `Capa`). The main group needs no trigger
 - Unregistered groups are ignored completely
 
 ### Kanban Task Execution
@@ -108,7 +110,7 @@ Each stack defines a `policy.rego` (compiled to `policy.wasm`) that controls whi
 
 ### Main Channel Privileges
 
-- Each user has a personal main project (`main-<username>`), the control project for that user. With the optional WhatsApp module it is typically linked to the operator's self-chat. Set `WHATSAPP_SELF_CHAT_MAIN` to the operator's main project folder to enable first-pairing auto-link; the shared WhatsApp session does not identify its Board owner. An explicit unlink or link to a group is respected until the main is explicitly linked to self-chat again. Existing links are preserved.
+- Each user has a personal main project (`main-<username>`), the control project for that user. With the optional WhatsApp module it is typically linked to the operator's self-chat. Set `WHATSAPP_SELF_CHAT_MAIN` to the operator's main project folder to enable first-pairing auto-link; the shared WhatsApp session does not identify its Board owner. An explicit unlink or link to a group is respected until the main is explicitly linked to self-chat again. Existing links are preserved. When an admin deletes the user, the main is either archived or, when the admin names a new owner for the user's projects, converted into that owner's regular project `former-main-<username>` (see `docs/SECURITY.md` §17).
 - Can schedule tasks for the projects its owner can reach
 - Can view and manage tasks of the projects its owner can reach
 

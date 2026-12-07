@@ -1,16 +1,21 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Tags, X } from 'lucide-react';
 import { toast } from 'sonner';
 import type { KnowledgeFile, KnowledgeTag } from '@/lib/api';
 import { useUpdateKnowledgeFileTags } from '@/hooks/use-knowledge';
 import { Button } from '@/components/ui/button';
+import { FieldRow } from '@/components/ui/field-row';
 import { Input } from '@/components/ui/input';
 import { SearchInput } from '@/components/ui/search-input';
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
-  Dialog,
-  DialogTrigger,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover';
+import {
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -29,74 +34,86 @@ export function KnowledgeTagFilter({
   selected: string[];
   onChange: (tags: string[]) => void;
 }) {
+  const { t } = useTranslation('knowledge');
   const [search, setSearch] = useState('');
+  const [open, setOpen] = useState(false);
+  // Reset on the close edge (not only in a close handler) so every way of
+  // closing the popover clears the local tag search.
+  useEffect(() => {
+    if (!open) setSearch('');
+  }, [open]);
   return (
     <div
       data-ui="knowledge-tag-filter"
       className="mb-3 flex flex-wrap items-center gap-2 min-w-0"
     >
-      <Dialog>
-        <DialogTrigger asChild>
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
           <Button size="xs" variant="outline" className="gap-1.5">
-            <Tags className="size-3" /> Filter by tags
+            <Tags className="size-3" /> {t('tags.filter.button')}
             {selected.length > 0 && ` (${selected.length})`}
           </Button>
-        </DialogTrigger>
-        <DialogContent
-          className="w-72 max-w-[calc(100vw-2rem)] space-y-3"
+        </PopoverTrigger>
+        <PopoverContent
+          className="w-72 max-w-[calc(100vw-2rem)]"
           data-ui="knowledge-tag-options"
         >
-          <DialogHeader>
-            <DialogTitle>Filter by tags</DialogTitle>
-            <DialogDescription>
-              Documents must match all selected tags.
-            </DialogDescription>
-          </DialogHeader>
-          <SearchInput
-            aria-label="Find tags"
-            placeholder="Find tags…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-          <div className="max-h-52 overflow-y-auto space-y-2">
-            {tags
-              .filter((tag) => tagKey(tag.name).includes(tagKey(search)))
-              .map((tag) => (
-                <label
-                  key={tagKey(tag.name)}
-                  className="flex items-start gap-2 text-sm cursor-pointer"
-                >
-                  <Checkbox
-                    className="mt-0.5"
-                    checked={selected.some(
-                      (name) => tagKey(name) === tagKey(tag.name),
-                    )}
-                    onCheckedChange={(checked) =>
-                      onChange(
-                        checked
-                          ? [...selected, tag.name]
-                          : selected.filter(
-                              (name) => tagKey(name) !== tagKey(tag.name),
-                            ),
-                      )
-                    }
-                  />
-                  <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
-                    {tag.name}
-                  </span>
-                  <span className="text-xs text-muted-foreground shrink-0">
-                    {tag.count}
-                  </span>
-                </label>
-              ))}
-            {!tags.length && (
-              <p className="text-xs text-muted-foreground">
-                No tags yet. Add tags to a document to get started.
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <p className="text-sm font-medium leading-none">
+                {t('tags.filter.button')}
               </p>
-            )}
+              <p className="text-xs text-muted-foreground">
+                {t('tags.filter.description')}
+              </p>
+            </div>
+            <SearchInput
+              compact
+              aria-label={t('tags.filter.findLabel')}
+              placeholder={t('tags.filter.findPlaceholder')}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            <div className="max-h-52 overflow-y-auto space-y-2">
+              {tags
+                .filter((tag) => tagKey(tag.name).includes(tagKey(search)))
+                .map((tag) => (
+                  <label
+                    key={tagKey(tag.name)}
+                    className="flex items-start gap-2 text-sm cursor-pointer"
+                  >
+                    <Checkbox
+                      className="mt-0.5"
+                      checked={selected.some(
+                        (name) => tagKey(name) === tagKey(tag.name),
+                      )}
+                      onCheckedChange={(checked) =>
+                        onChange(
+                          checked
+                            ? [...selected, tag.name]
+                            : selected.filter(
+                                (name) => tagKey(name) !== tagKey(tag.name),
+                              ),
+                        )
+                      }
+                    />
+                    <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
+                      {tag.name}
+                    </span>
+                    <span className="text-xs text-muted-foreground shrink-0">
+                      {tag.count}
+                    </span>
+                  </label>
+                ))}
+              {!tags.length && (
+                <p className="text-xs text-muted-foreground">
+                  {t('tags.filter.empty')}
+                </p>
+              )}
+            </div>
           </div>
-        </DialogContent>
-      </Dialog>
+        </PopoverContent>
+      </Popover>
       {selected.map((tag) => (
         <Badge
           key={tagKey(tag)}
@@ -108,7 +125,7 @@ export function KnowledgeTagFilter({
           </span>
           <button
             type="button"
-            aria-label={`Remove filter ${tag}`}
+            aria-label={t('tags.filter.remove', { tag })}
             className="shrink-0"
             onClick={() =>
               onChange(selected.filter((name) => tagKey(name) !== tagKey(tag)))
@@ -120,7 +137,7 @@ export function KnowledgeTagFilter({
       ))}
       {selected.length > 0 && (
         <Button size="xs" variant="ghost" onClick={() => onChange([])}>
-          Clear filters
+          {t('tags.filter.clear')}
         </Button>
       )}
     </div>
@@ -138,6 +155,7 @@ export function KnowledgeDocumentTagEditor({
   suggestions: KnowledgeTag[];
   onSaved: () => void;
 }) {
+  const { t } = useTranslation('knowledge');
   const [tags, setTags] = useState(file.tags);
   const [input, setInput] = useState('');
   const suggestionId = useId();
@@ -158,11 +176,11 @@ export function KnowledgeDocumentTagEditor({
         filename: file.name,
         tags: withInput(),
       });
-      toast.success('Document tags updated');
+      toast.success(t('tags.editor.updated'));
       onSaved();
     } catch (error) {
       toast.error(
-        error instanceof Error ? error.message : 'Failed to update tags',
+        error instanceof Error ? error.message : t('tags.editor.failed'),
       );
     }
   };
@@ -173,7 +191,7 @@ export function KnowledgeDocumentTagEditor({
       className="sm:max-w-md"
     >
       <DialogHeader>
-        <DialogTitle>Edit document tags</DialogTitle>
+        <DialogTitle>{t('tags.editor.title')}</DialogTitle>
         <DialogDescription className="break-words [overflow-wrap:anywhere]">
           {file.name}
         </DialogDescription>
@@ -191,7 +209,7 @@ export function KnowledgeDocumentTagEditor({
               </span>
               <button
                 type="button"
-                aria-label={`Remove tag ${tag}`}
+                aria-label={t('tags.editor.remove', { tag })}
                 className="shrink-0"
                 onClick={() =>
                   setTags(tags.filter((name) => tagKey(name) !== tagKey(tag)))
@@ -202,16 +220,19 @@ export function KnowledgeDocumentTagEditor({
             </Badge>
           ))}
           {!tags.length && (
-            <p className="text-sm text-muted-foreground">No tags assigned.</p>
+            <p className="text-sm text-muted-foreground">
+              {t('tags.editor.none')}
+            </p>
           )}
         </div>
-        <div className="flex items-center gap-2">
+        <FieldRow>
           <Input
-            aria-label="Add a tag"
+            aria-label={t('tags.editor.addLabel')}
             list={suggestionId}
-            placeholder="Choose or type a tag…"
+            placeholder={t('tags.editor.placeholder')}
             value={input}
             onChange={(e) => setInput(e.target.value)}
+            className="min-w-0 flex-1"
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
                 e.preventDefault();
@@ -229,14 +250,14 @@ export function KnowledgeDocumentTagEditor({
               setInput('');
             }}
           >
-            Add
+            {t('tags.editor.add')}
           </Button>
           <datalist id={suggestionId}>
             {suggestions.map((tag) => (
               <option key={tagKey(tag.name)} value={tag.name} />
             ))}
           </datalist>
-        </div>
+        </FieldRow>
       </fieldset>
       <DialogFooter>
         <Button
@@ -244,10 +265,10 @@ export function KnowledgeDocumentTagEditor({
           disabled={mutation.isPending}
           onClick={onSaved}
         >
-          Cancel
+          {t('common:cancel')}
         </Button>
         <Button disabled={mutation.isPending} onClick={save}>
-          {mutation.isPending ? 'Saving…' : 'Save tags'}
+          {mutation.isPending ? t('saving') : t('tags.editor.save')}
         </Button>
       </DialogFooter>
     </DialogContent>

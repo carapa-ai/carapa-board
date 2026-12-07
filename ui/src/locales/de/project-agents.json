@@ -1,0 +1,159 @@
+{
+  "agents": {
+    "chat": {
+      "title": "Chat-Agent & Personas",
+      "agent": "Chat-Agent",
+      "agentHint": "Harness, Modell und Reasoning, die standardmäßig in den Chats dieses Projekts verwendet werden. Wenn du „Standard-Laufzeitumgebung“ wählst, nutzt dieses Projekt wieder den Chat-Standard des Boards.",
+      "defaultPersona": "Standard-Persona",
+      "defaultPersonaNone": "Keine",
+      "defaultPersonaHint": "Wird von Unterhaltungen verwendet, die auf „Projektstandard“ stehen. Einzelne Unterhaltungen können sie überschreiben oder „Keine Persona“ wählen.",
+      "invitedPersonas": "Standardmäßig eingeladene Personas",
+      "invitedPersonasNone": "Keine eingeladenen Personas",
+      "invitedPersonasSelected_one": "{{count}} ausgewählt",
+      "invitedPersonasSelected_other": "{{count}} ausgewählt",
+      "invitedPersonasHint": "Werden standardmäßig zu neuen Unterhaltungen eingeladen. Die eigene Einladungsliste einer Unterhaltung ersetzt diese Standards.",
+      "invitedTeams": "Standardmäßig eingeladene Teams",
+      "invitedTeamsNone": "Keine eingeladenen Teams",
+      "invitedTeamsSelected_one": "{{count}} ausgewählt",
+      "invitedTeamsSelected_other": "{{count}} ausgewählt",
+      "invitedTeamsHint": "Die aktiven Mitglieder jedes Teams werden beim Erstellen der Unterhaltung aufgelöst.",
+      "toolActivity": {
+        "label": "Tool-Aktivität standardmäßig aufklappen",
+        "hint": "Zeigt vollständige Tool-Anfragen und -Ergebnisse, wenn der Chat geöffnet wird. Lass das Feld leer für eine kompakte Zusammenfassung, die sich weiterhin manuell aufklappen lässt."
+      }
+    },
+    "runtime": {
+      "loading": "Laufzeitumgebungen werden geladen…",
+      "loadError": "Laufzeitumgebungen konnten nicht geladen werden.",
+      "runtime": "Laufzeitumgebung",
+      "default": "Standard-Laufzeitumgebung",
+      "model": "Modell",
+      "reasoning": "Reasoning",
+      "reasoningDefault": "Standard-Reasoning",
+      "unavailableSuffix": " (nicht verfügbar)"
+    },
+    "tasks": {
+      "title": "Aufgaben & Laufzeitumgebung",
+      "toolsets": {
+        "title": "Agent-Toolsets",
+        "hint": "Entferne das Häkchen bei Toolsets, die Agents in diesem Projekt nicht nutzen dürfen. Standard-Toolsets sind sofort aktiv; On-Demand-Toolsets kann der Agent bei Bedarf nachladen.",
+        "required": "Erforderlich",
+        "default": "Standard",
+        "onDemand": "On-Demand",
+        "names": {
+          "core": "Kern",
+          "fs": "Dateisystem",
+          "transcripts": "Transkripte",
+          "kanban": "Kanban",
+          "scheduling": "Zeitplanung",
+          "memory": "Gedächtnis",
+          "knowledge": "Wissen",
+          "advanced": "Erweiterte Projekt-Tools",
+          "push": "Push-Nachrichten",
+          "images": "Bilderzeugung",
+          "web": "Web"
+        }
+      },
+      "skills": {
+        "inherited": "Agent-Skills werden von {{owner}} verwaltet, dessen Sandbox dieses Projekt mitnutzt.",
+        "title": "Agent-Skills",
+        "hint": "Entferne das Häkchen bei Skills, die Agents in diesem Projekt nicht laden dürfen. Laufende Agent-Sitzungen behalten ihre Skills bis zum Neustart.",
+        "notInstalled": "Nicht installiert"
+      },
+      "allowTaskCreation": "Aufgabenerstellung durch Agents erlauben",
+      "allowTaskCreationHint": "Wenn deaktiviert, sind nur manuell erstellte Aufgaben erlaubt – Agents können hier keine Aufgaben erstellen.",
+      "allowUrgentPush": "Agents dürfen dringende Pushes in den Ruhezeiten der Nutzer senden",
+      "allowUrgentPushHint": "Wenn aktiviert, erreicht notify_user mit urgent: true auch Nutzer in ihren Ruhezeiten, sofern diese dringende Benachrichtigungen durchlassen. Nur der Projektbesitzer oder ein Board-Admin kann das ändern.",
+      "defaultTaskRuntime": "Standard-Laufzeitumgebung für Aufgaben",
+      "defaultTaskRuntimeHint": "Harness, Modell und Reasoning, die standardmäßig für Aufgaben in diesem Projekt verwendet werden.",
+      "costLimit": "Kostenlimit pro Aufgabe (USD)",
+      "costLimitPlaceholder": "Kein Limit",
+      "costLimitHint": "Sobald die Läufe einer Karte so viel kosten, enden automatische Läufe und die Karte wandert ins Backlog. Läufe, die du selbst startest, funktionieren weiterhin. Ein cost_limit_usd-Wert an einer Karte hat Vorrang."
+    }
+  },
+  "prompts": {
+    "regenerate": {
+      "title": "Generierter Root-Prompt",
+      "hint": "Beim Neugenerieren wird die generierte Root-<code>AGENTS.md</code> aus der Vorlage des übergeordneten Projekts überschrieben und die Liste der registrierten Unterprojekte aktualisiert.",
+      "repositoryBacked": "Projekte mit Repository nutzen einen Prompt, der im Repository liegt, und können diese generierte Datei nicht neu generieren.",
+      "button": "Prompt neu generieren",
+      "success": "Prompt neu generiert",
+      "failed": "Fehlgeschlagen: {{message}}"
+    },
+    "agentPrompts": {
+      "title": "Agent-Prompts",
+      "worker": "Worker-Prompt",
+      "workerPlaceholder": "Anweisungen, die jeder Aufgabe vorangestellt werden...",
+      "workerHint": "Wird der Aufgabenbeschreibung vorangestellt, wenn der Worker läuft",
+      "system": "System-Prompt",
+      "systemPlaceholder": "Du bist ein erfahrener Softwareentwickler und arbeitest an diesem Repository...",
+      "systemHint": "Wird als <code>--system-prompt</code> an den Agent übergeben. Legt Rolle und Einschränkungen des Agents fest."
+    },
+    "chatModes": {
+      "title": "Chat-Modi",
+      "description": "Konfiguriere Chat-Modi und Prompt-Überschreibungen. Prompts werden als Markdown-Dateien in <code>.agent/prompts/</code> gespeichert (z. B. <code>chat-mode-ask.md</code>).",
+      "idPlaceholder": "Modus-ID",
+      "idAria": "Modus-ID für {{name}}",
+      "labelPlaceholder": "Modusname",
+      "labelAria": "Modusname für {{name}}",
+      "remove": "Modus entfernen",
+      "removeAria": "Modus {{name}} entfernen",
+      "promptPlaceholder": "Prompt-Überschreibung für „{{id}}“",
+      "add": "Modus hinzufügen",
+      "newModeLabel": "Neuer Modus",
+      "customPrompt": "Eigenes Prompt",
+      "invalidCue": "Ungültig",
+      "toggleAria": "Editor für Modus {{name}} umschalten"
+    },
+    "starter": {
+      "title": "Starter-Prompts",
+      "description": "Anklickbare Schaltflächen, die in einer leeren neuen Chat-Unterhaltung angezeigt werden. Ein Klick füllt das Eingabefeld.",
+      "moveUp": "Nach oben",
+      "moveDown": "Nach unten",
+      "labelPlaceholder": "Beschriftung (z. B. Heute zusammenfassen)",
+      "promptPlaceholder": "Vollständiger Prompt-Text für das Chat-Eingabefeld…",
+      "removeAria": "Starter-Prompt {{number}} entfernen",
+      "add": "Prompt hinzufügen"
+    }
+  },
+  "board": {
+    "stages": {
+      "title": "Phasen",
+      "inheritedTitle": "Vom übergeordneten Projekt geerbt",
+      "inheritedHint": "Änderungen an den Phasen des übergeordneten Projekts gelten automatisch, bis dieses Projekt eine eigene Version anlegt.",
+      "override": "Phasen für dieses Projekt überschreiben",
+      "ownTitle": "Dieses Projekt hat eigene Phasen",
+      "ownHint": "Entferne die Überschreibung, um wieder den Phasen des übergeordneten Projekts zu folgen. Das wird sofort gespeichert.",
+      "inherit": "Vom übergeordneten Projekt erben",
+      "reset": "Zurücksetzen",
+      "resetToParent": "Auf Phasen des übergeordneten Projekts zurücksetzen",
+      "confirm": {
+        "title": "Phasen vom übergeordneten Projekt erben?",
+        "message": "Änderungen an den Phasen des übergeordneten Projekts gelten für dieses Projekt automatisch.",
+        "disappearing": "Diese Phasen verschwinden: {{stages}}.",
+        "confirm": "Erben"
+      },
+      "default": "Standard",
+      "resetDefault": "Auf übergeordnetes Projekt zurücksetzen",
+      "defaultInherited": "Geerbt"
+    },
+    "customValues": {
+      "title": "Eigene Werte",
+      "description": "Definiere Wertfelder, die Agents über <code>update_values</code> an Aufgaben setzen können",
+      "keyPlaceholder": "Schlüssel",
+      "labelPlaceholder": "Beschriftung (optional)",
+      "typeAria": "Typ des eigenen Werts",
+      "types": {
+        "text": "Text",
+        "number": "Zahl"
+      },
+      "removeAria": "Eigenen Wert {{key}} entfernen",
+      "removeAriaUnnamed": "Eigenen Wert entfernen",
+      "add": "Wert hinzufügen"
+    },
+    "cardTemplate": {
+      "label": "Kartenvorlage",
+      "hint": "HTML-Vorlage, die auf Aufgabenkarten gerendert wird. Verwende <code>{{placeholder}}</code>-Platzhalter passend zu den Wertschlüsseln oben."
+    }
+  }
+}

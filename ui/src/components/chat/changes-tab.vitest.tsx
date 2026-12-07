@@ -5,6 +5,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Conversation, ConversationDiff } from '@/types';
 import { ChangesTab } from './changes-tab';
 
+/** Toolbar actions stay mounted but disabled until the diff has loaded. */
+async function findEnabledButton(name: string) {
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name }).hasAttribute('disabled')).toBe(
+      false,
+    ),
+  );
+  return screen.getByRole('button', { name });
+}
+
 const api = vi.hoisted(() => ({
   getConversationDiff: vi.fn(),
   commitConversationChanges: vi.fn(),
@@ -12,6 +22,8 @@ const api = vi.hoisted(() => ({
   mergeConversationWorktree: vi.fn(),
   discardConversationWorktree: vi.fn(),
   updateConversationGitIndex: vi.fn(),
+  resetConversationLinkedRepository: vi.fn(),
+  getDefaultBranchSyncStatus: vi.fn().mockResolvedValue({ available: false }),
 }));
 
 vi.mock('@/lib/api', () => api);
@@ -82,6 +94,7 @@ describe('ChangesTab conversation worktree actions', () => {
         'staged.txt',
         'unstage',
         undefined,
+        undefined,
       ),
     );
     await waitFor(() =>
@@ -98,6 +111,7 @@ describe('ChangesTab conversation worktree actions', () => {
         conversation.id,
         'unstaged.txt',
         'stage',
+        undefined,
         undefined,
       ),
     );
@@ -116,6 +130,7 @@ describe('ChangesTab conversation worktree actions', () => {
         undefined,
         'stageAll',
         undefined,
+        undefined,
       ),
     );
     fireEvent.click(screen.getByRole('button', { name: /^Commit$/ }));
@@ -129,6 +144,7 @@ describe('ChangesTab conversation worktree actions', () => {
         conversation.id,
         'Save selected file',
         true,
+        undefined,
       ),
     );
   });
@@ -150,7 +166,7 @@ describe('ChangesTab conversation worktree actions', () => {
       uncommitted: true,
     });
 
-    const merge = await screen.findByRole('button', { name: 'Merge' });
+    const merge = await findEnabledButton('Merge');
     const discard = screen.getByRole('button', { name: 'Discard' });
 
     fireEvent.click(merge);
@@ -188,7 +204,7 @@ describe('ChangesTab conversation worktree actions', () => {
       uncommitted: true,
     });
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Commit' }));
+    fireEvent.click(await findEnabledButton('Commit'));
     expect(screen.getByText('Commit conversation changes')).toBeTruthy();
     fireEvent.change(screen.getByPlaceholderText('Commit message'), {
       target: { value: 'fix: checkpoint the conversation changes' },
@@ -200,6 +216,8 @@ describe('ChangesTab conversation worktree actions', () => {
         'project-one',
         conversation.id,
         'fix: checkpoint the conversation changes',
+        false,
+        undefined,
       ),
     );
     expect(api.mergeConversationWorktree).not.toHaveBeenCalled();
@@ -222,7 +240,7 @@ describe('ChangesTab conversation worktree actions', () => {
       uncommitted: false,
     });
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Merge' }));
+    fireEvent.click(await findEnabledButton('Merge'));
     expect(screen.queryByPlaceholderText('Commit message')).toBeNull();
     fireEvent.click(
       screen.getByRole('checkbox', { name: 'Remove worktree after merge' }),
@@ -288,7 +306,7 @@ describe('ChangesTab conversation worktree actions', () => {
       </QueryClientProvider>,
     );
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Merge' }));
+    fireEvent.click(await findEnabledButton('Merge'));
     fireEvent.change(screen.getByPlaceholderText('Commit message'), {
       target: { value: 'merge A' },
     });
@@ -362,6 +380,8 @@ describe('ChangesTab first commit', () => {
         'initial-project',
         null,
         'Initial commit',
+        false,
+        undefined,
       ),
     );
     await waitFor(() =>

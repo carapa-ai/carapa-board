@@ -22,7 +22,8 @@ to one Board origin. Never commit or share them. Remote connections require
 HTTPS and redirects are rejected. A server token or password is not required.
 
 Run `--list-scopes` for the catalog. Explicit mappings in
-`src/lib/device-auth/policy.ts` document the supported HTTP operations. Unmapped
+`src/lib/device-auth/policy.ts` and the `deviceRoutes` of enabled modules
+document the supported HTTP operations. Unmapped
 operations are denied, even when a client is owned by an administrator. New APIs
 must be explicitly reviewed and mapped before integrations can use them.
 

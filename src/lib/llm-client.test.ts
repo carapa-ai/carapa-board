@@ -348,6 +348,60 @@ describe('llmComplete agentIdOverride', () => {
   });
 });
 
+describe('llmComplete optional sampling parameter fallback', () => {
+  const okResponse = () =>
+    new Response(
+      JSON.stringify({ choices: [{ message: { content: 'ok' } }] }),
+      {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      },
+    );
+
+  test('retries the request-less path once without the rejected parameter', async () => {
+    setStubbedAgents([
+      {
+        id: 'llm:memory',
+        label: 'Memory',
+        baseUrl: 'http://sampling-plain.test',
+      },
+    ]);
+    const bodies: any[] = [];
+    let attempts = 0;
+    globalThis.fetch = mock(async (_input: any, init?: any) => {
+      bodies.push(JSON.parse(init.body));
+      // Only the very first request of the suite is rejected.
+      return ++attempts === 1
+        ? Response.json(
+            { error: { message: 'unknown parameter: presence_penalty' } },
+            { status: 400 },
+          )
+        : okResponse();
+    }) as any;
+
+    const first = await llmCompleteForTests(
+      { agentId: 'llm:memory', maxTokens: 10 },
+      'system',
+      'user',
+    );
+    expect(first.content).toBe('ok');
+    expect(bodies).toHaveLength(2);
+    expect(bodies[0].presence_penalty).toBe(0);
+    expect(bodies[1].presence_penalty).toBeUndefined();
+
+    // The removal is remembered for this endpoint+model, so the next call
+    // leaves it out of its first request.
+    const second = await llmCompleteForTests(
+      { agentId: 'llm:memory', maxTokens: 10 },
+      'system',
+      'user',
+    );
+    expect(second.content).toBe('ok');
+    expect(bodies).toHaveLength(3);
+    expect(bodies[2].presence_penalty).toBeUndefined();
+  });
+});
+
 describe('llmComplete privacy gate', () => {
   const strictJid = `llm-privacy-${process.pid}@web`;
   const strictFolder = `llm-privacy-${process.pid}`;

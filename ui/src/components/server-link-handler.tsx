@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { App } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { toast } from 'sonner';
+import i18next from 'i18next';
 import { confirmAction } from '@/components/confirm-dialog';
 import {
   type ServerConfig,
@@ -41,11 +42,19 @@ function addressLines(label: string, url?: string, certSha256?: string) {
 /** Everything the dialog shows about what the link would apply. */
 function describeServerConfig(config: ServerConfig): string {
   return [
-    'A link asks this app to connect to:',
-    ...addressLines('Home / LAN', config.homeUrl, config.homeCertSha256),
-    ...addressLines('Remote', config.remoteUrl, config.remoteCertSha256),
+    i18next.t('misc:serverLink.intro'),
+    ...addressLines(
+      i18next.t('misc:serverLink.home'),
+      config.homeUrl,
+      config.homeCertSha256,
+    ),
+    ...addressLines(
+      i18next.t('misc:serverLink.remote'),
+      config.remoteUrl,
+      config.remoteCertSha256,
+    ),
     config.otaPublicKey && describeOtaKey(config.otaPublicKey),
-    'Saved logins are removed. Only continue if you trust this server.',
+    i18next.t('misc:serverLink.warning'),
   ]
     .filter(Boolean)
     .join('\n');
@@ -59,16 +68,15 @@ function describeServerConfig(config: ServerConfig): string {
 async function handleServerLink(link: string) {
   const result = parseServerLink(link);
   if ('error' in result) {
-    toast.error(`Invalid server link: ${result.error}`);
+    toast.error(i18next.t('misc:serverLink.invalid', { error: result.error }));
     return;
   }
-  const notice = () =>
-    toast.info('The server can only be changed after signing out.');
+  const notice = () => toast.info(i18next.t('misc:serverLink.signOutFirst'));
   if (serverChangeBlocked()) return notice();
 
   const confirmed = await confirmAction(describeServerConfig(result.config), {
-    title: 'Use this server?',
-    confirmLabel: 'Use this server',
+    title: i18next.t('misc:serverLink.confirmTitle'),
+    confirmLabel: i18next.t('misc:serverLink.confirmLabel'),
   });
   if (!confirmed) return;
   // The user may have signed in while the dialog was open.
@@ -87,9 +95,7 @@ async function handleServerLink(link: string) {
       return;
     }
     useAuth.getState().setServerChanging(false);
-    toast.error(
-      'Could not remove the saved device credentials, so the server was not changed. Try again or restart the app.',
-    );
+    toast.error(i18next.t('misc:serverLink.credentialsFailed'));
   }
 }
 

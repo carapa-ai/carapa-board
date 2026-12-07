@@ -1,4 +1,5 @@
 import { memo } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Archive,
   ArchiveRestore,
@@ -45,6 +46,7 @@ export const CronjobCard = memo(function CronjobCard({
   objectiveTitle,
   objectiveStatus,
 }: CronjobCardProps) {
+  const { t } = useTranslation('board-automations');
   const updateMutation = useUpdateCronjob(project_id);
   const deleteMutation = useDeleteCronjob(project_id);
   const runMutation = useRunCronjob(project_id);
@@ -80,8 +82,12 @@ export const CronjobCard = memo(function CronjobCard({
   };
 
   const isAlwaysQueue = cronjob.queue_mode === 'always';
-  const queueModeLabel = isAlwaysQueue ? 'always' : 'if empty';
-  const nextQueueModeLabel = isAlwaysQueue ? 'if empty' : 'always';
+  const queueModeLabel = t(
+    isAlwaysQueue ? 'cronjob.card.modeAlways' : 'cronjob.card.modeIfEmpty',
+  );
+  const nextQueueModeLabel = t(
+    isAlwaysQueue ? 'cronjob.card.modeIfEmpty' : 'cronjob.card.modeAlways',
+  );
 
   const toggleQueueMode = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -92,9 +98,9 @@ export const CronjobCard = memo(function CronjobCard({
   };
 
   const remove = async () => {
-    const confirmed = await confirmAction('This cannot be undone.', {
-      title: `Delete "${cronjob.title}"?`,
-      confirmLabel: 'Delete',
+    const confirmed = await confirmAction(t('confirm.cannotUndo'), {
+      title: t('cronjob.card.deleteTitle', { title: cronjob.title }),
+      confirmLabel: t('common:delete'),
       destructive: true,
     });
     if (!confirmed) return;
@@ -137,7 +143,7 @@ export const CronjobCard = memo(function CronjobCard({
               <Button
                 variant="ghost"
                 size="icon-xs"
-                title="Edit"
+                title={t('common:edit')}
                 onClick={(e) => {
                   e.stopPropagation();
                   setEditCronjobId(cronjob.id);
@@ -150,7 +156,7 @@ export const CronjobCard = memo(function CronjobCard({
               <Button
                 variant="ghost"
                 size="icon-xs"
-                title={isPaused ? 'Resume' : 'Pause'}
+                title={isPaused ? t('actions.resume') : t('actions.pause')}
                 onClick={toggleStatus}
                 disabled={updateMutation.isPending}
               >
@@ -165,7 +171,7 @@ export const CronjobCard = memo(function CronjobCard({
               <Button
                 variant="ghost"
                 size="icon-xs"
-                title="Run Now"
+                title={t('actions.runNow')}
                 onClick={handleRunNow}
                 disabled={runMutation.isPending}
                 className="text-primary hover:text-primary/80"
@@ -178,8 +184,8 @@ export const CronjobCard = memo(function CronjobCard({
                 <Button
                   variant="ghost"
                   size="icon-xs"
-                  title="More automation actions"
-                  aria-label="More automation actions"
+                  title={t('actions.more')}
+                  aria-label={t('actions.more')}
                   onClick={(e) => e.stopPropagation()}
                 >
                   <MoreHorizontal className="size-3" />
@@ -192,7 +198,7 @@ export const CronjobCard = memo(function CronjobCard({
                     disabled={updateMutation.isPending}
                   >
                     <ArchiveRestore />
-                    Restore
+                    {t('board:bulk.restore')}
                   </DropdownMenuItem>
                 ) : (
                   <DropdownMenuItem
@@ -200,7 +206,7 @@ export const CronjobCard = memo(function CronjobCard({
                     disabled={updateMutation.isPending}
                   >
                     <Archive />
-                    Archive
+                    {t('board:bulk.archive')}
                   </DropdownMenuItem>
                 )}
                 <DropdownMenuItem
@@ -209,7 +215,7 @@ export const CronjobCard = memo(function CronjobCard({
                   disabled={deleteMutation.isPending}
                 >
                   <Trash2 />
-                  Delete
+                  {t('common:delete')}
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -227,15 +233,21 @@ export const CronjobCard = memo(function CronjobCard({
               variant="outline"
               className="text-[10px] h-4 px-1 border-muted-foreground/40 text-muted-foreground"
             >
-              Paused
+              {t('badges.paused')}
             </Badge>
           )}
           <Badge asChild variant="outline">
             <button
               type="button"
               data-ui="cronjob-queue-mode-toggle"
-              aria-label={`Queue mode: ${queueModeLabel}. Switch to ${nextQueueModeLabel}`}
-              title={`Queue mode: ${queueModeLabel}. Click to switch to ${nextQueueModeLabel}`}
+              aria-label={t('cronjob.card.queueToggleAria', {
+                mode: queueModeLabel,
+                next: nextQueueModeLabel,
+              })}
+              title={t('cronjob.card.queueToggleTitle', {
+                mode: queueModeLabel,
+                next: nextQueueModeLabel,
+              })}
               disabled={updateMutation.isPending}
               onClick={toggleQueueMode}
               className={cn(
@@ -245,7 +257,9 @@ export const CronjobCard = memo(function CronjobCard({
                   : 'border-orange-600 dark:border-orange-500/50',
               )}
             >
-              {isAlwaysQueue ? 'Always' : 'If empty'}
+              {isAlwaysQueue
+                ? t('cronjob.card.badgeAlways')
+                : t('cronjob.card.badgeIfEmpty')}
             </button>
           </Badge>
           <RuntimeOverrideBadges
@@ -261,7 +275,9 @@ export const CronjobCard = memo(function CronjobCard({
               className="text-[10px] text-muted-foreground ml-auto"
               title={cronjob.next_run}
             >
-              next {formatRelativeTime(cronjob.next_run!)}
+              {t('cronjob.card.next', {
+                time: formatRelativeTime(cronjob.next_run!),
+              })}
             </span>
           )}
         </div>

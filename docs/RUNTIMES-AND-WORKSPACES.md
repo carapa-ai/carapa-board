@@ -102,6 +102,21 @@ Chat sessions are conversation-scoped. Eligible Claude and Codex chat bindings
 may keep a warm harness process, but every cold start still follows the same
 `run-agent.sh` path.
 
+Compaction (`/compact` or auto-compaction at 80% context) starts a fresh
+provider session: the number of `compaction_marker` entries in the conversation
+transcript is part of the warm process key, so the next turn gets a new session
+directory and no `--resume`. The compaction summary is handed over as a
+`[CONTEXT_SUMMARY: …]` block. The previous warm process idles out on its own.
+A failed or stopped compaction keeps the current session and writes no summary.
+
+Text after `/compact` (`/compact` alone or followed by whitespace; `/compaction`
+is an ordinary message) is sent as the next user message of the conversation
+once the compaction has finished, so it runs in that fresh session. If the
+compaction fails, produces no summary or is stopped, nothing is sent and the text
+stays in the stored `/compact …` message. The composer's `/` autocomplete lists
+`/compact` with the other commands (a board-native entry of type `command`; it
+wins over a same-named skill or sandbox command).
+
 ### Work mode (Kanban)
 
 Moving or executing a card in an executable stage enters through
@@ -146,6 +161,107 @@ branch) needs only the task branch and its `.worktrees/<branch>` folder, not
 `worktree_path`. If the folder is missing, it reports "Task worktree is
 missing…"; a task without a branch reports "The task has no branch."
 
+The Changes tab also lists nested repositories reported by the project's
+`.agent/worktree-inspect.sh` hook (files and patch, grouped under the
+repository name), for task cards and for worktree chats. Chats on the main
+checkout show them too: the board runs the same hook with the repository root
+as the working directory, and the list holds each nested repository with at
+least one commit, also when it is clean and fully pushed (uncommitted changes
+or commits that are not pushed are counted, not listed).
+These entries are listed below the staged and unstaged sections, apart from the
+project's own files. A hook that only knows task worktrees must print an empty
+list there. Without the hook, or if it fails, only the project's own branch is
+shown. Chats on the main checkout can stage, unstage, discard and commit nested
+repository changes right there — each nested repository renders the same
+controls as the project's own block, and its file rows are relative to its
+root. Worktree chats render the same controls per nested repository as for the
+project's own block (Stage, Unstage, Discard per file, Stage all, Discard all,
+Commit — each acting only inside that repository's clone), plus a Discard
+button in the repository's toolbar that resets the clone to the base commit
+the hook reports while the worktree and the other repositories stay; task
+cards still show the entries read-only.
+
+Every nested repository block of a main-checkout chat also shows the same
+default-branch sync row as the project (ahead/behind counts after a Fetch, and
+Fetch, Pull and Push buttons). The board never takes a nested repository's
+remote from its `.git/config` — that file is writable by sandbox agents, and
+the host's SSH keys must not be sent wherever an agent points them. Instead the
+hook reports the remote URL it finds (`remote_url`), the owner confirms that URL
+once in a dialog on the first Fetch, Pull or Push, and the board stores the
+confirmed URL in the project settings (`confirmedNestedRepositoryRemotes`) and
+uses only that stored URL from then on. If the configured remote later changes,
+the row warns and offers to confirm the new URL; until then the buttons keep
+using the stored one. A nested repository without any remote has its buttons
+disabled. Pull keeps the project's rules inside the nested repository
+(fast-forward only, no uncommitted changes, same shared-checkout lease).
+
+Every sync row — the project's own and each nested repository's — also knows
+the repository's other remotes, read keyless from the local config
+(`git config --get-regexp '^remote\..*\.url$'`). One remote is the primary:
+the project's stored `repositoryUrl`, or for a nested repository the confirmed
+remote above. Every other remote is extra, and an extra remote's URL is used
+only after a signed-in user confirmed it once
+(`POST /api/projects/:pid/git/confirm-remote` with `repository` and `remote`;
+the project's own extra remotes are confirmed with `repository: "."`, and only
+SSH URLs are accepted). Push sends the captured snapshot commit to the primary
+first, then to each confirmed extra remote in name order — one git call per
+remote, each pinned to that remote's confirmed URL, all under one lock with one
+snapshot, and a failure on one remote does not stop the others (unconfirmed
+extras are skipped and reported as needing confirmation). Fetch fetches the
+default branch from the primary and from every confirmed extra remote. The
+ahead/behind counts and Pull always use the primary remote only (fast-forward,
+as before); an extra remote's counts come from its own tracking ref
+(`refs/board/remotes/<remote>/<branch>`), with no network access. The row's
+remotes indicator lists each remote with its state — confirmed with its counts,
+or needing confirmation — and clicking an unconfirmed one opens the
+confirmation dialog for that remote.
+
+A project can also set a release branch (Project settings → Repository →
+Release Branch, next to Default Branch; it must be a valid branch name and
+differ from the effective default branch). The release branch applies to the
+project and to every nested repository that has both branches locally: when
+`releaseBranch` is set and the repository has `refs/heads/<releaseBranch>`,
+its block shows a second sync row for that branch, with the same counts, Fetch
+and Push (to every confirmed remote) as the default-branch row. Pull follows
+the existing rules, so it stays disabled with the existing reason while that
+branch is not checked out. The four sync routes accept an optional `branch`
+parameter, which must be the configured default branch or the release
+branch (anything else is a 400 before any git command runs). Unset, the tab
+behaves exactly as without the setting.
+
+When both configured branches (the default and the release branch) exist
+locally in the repository, the block also shows a "Promote \<source\> →
+\<target\>" button that opens a preview dialog (`GET …/git/promote-preview`,
+no network: the commits of `target..source` up to 50 plus their total, the
+remotes that will be pushed and those skipped, and the first refusal if any).
+The source is always the configured default branch — also for a nested
+repository whose sync row shows its own checked-out branch — so Promote
+publishes the staging-tested branch, never an arbitrary one. Confirming runs
+`POST /api/projects/:pid/git/promote` (human-only: a signed-in user with
+project write access), which fast-forwards the release branch to the default
+branch — never a merge commit — and pushes both branches to every confirmed
+remote, so what production deploys is exactly the commit staging tested.
+Everything runs under one project git lock: both branches are fetched from
+the primary into their tracking refs first, then the route refuses with 409
+and sends no push command when the source or target is missing locally, the
+source SHA changed since the preview, the target is checked out in the
+shared checkout or any worktree, the local source is behind its primary
+tracking ref, the local target is not an ancestor of the source, the primary's
+tracking target has commits the source lacks, or `target..source` is empty on
+a completed delivery. A required inspection that git cannot answer (worktree
+listing, ahead/behind or range counts) also refuses: Promote fails closed
+rather than treating an unknown state as safe. Otherwise the source commit is
+pinned as `refs/board/push-snapshot` and pushed to the primary first, then
+each confirmed extra remote in name order — one push per remote with both
+refspecs, never forced. When the primary push succeeded, the local target
+moves with an old-value-guarded `update-ref` and each pushed remote's tracking
+refs for both branches are set to the promoted commit; when it failed, the
+local target is not moved and the extras are not attempted. The result lines
+per remote show as for Push. A remote that refuses an extra while the primary
+already moved is not atomic: running Promote again pushes the same commit
+(the empty `target..source` range is only refused once every pushed remote
+already tracks the commit), and an up-to-date remote accepts it as a no-op.
+
 ## Components and access
 
 | Component                                 | Runtime location                                                  | Persistent scope                      | Repository access                                                                            | Mutation authority                                                                                                 |
@@ -178,6 +294,28 @@ A project without a repository will usually use DirectLLM more often, but it
 can still use a CLI harness when its task needs the harness's tools. Conversely,
 a repository-backed project can use DirectLLM for fast chat and read-only code
 inspection.
+
+The chat offers only runtimes whose provider account is connected. With no
+account connected, it shows a welcome panel linking to Provider accounts instead
+of the composer, and connecting an account makes its runtimes appear without a
+reload (rules in `docs/AGENTS-CONFIG.md`, "Runtimes without a provider account").
+
+A conversation saved on a runtime whose provider account is later removed keeps
+that runtime listed in the picker with a "provider not connected" mark (or
+"cannot run" for a binding without an endpoint). While another runtime is
+available, the composer shows a notice, Send is disabled, and one button switches
+to the runtime a new conversation would get; picking any available runtime in the
+picker also clears the notice. Retry, question-card answers, plan implementation
+and queued prompts follow the same rule: they are not submitted while their
+runtime cannot run, and what is pending (the answer, the queue) stays until a
+runtime is picked or the provider reconnects. Queued prompts move to the
+runtime only when the user picks it (picker or switch button), never when the
+conversation is merely opened. The runtime is never switched
+without a click, since switching can change the session family. The notice follows the board's
+catalog: removing the account in the board shows it at once, while a removal made
+in CarapaBox directly shows with the next account poll, up to about 60 seconds
+later. Scheduled tasks, cronjobs and Kanban cards with a saved runtime show the
+mark in their dialogs only; their runs still fail as before.
 
 ## Board memory reflector source profiles
 

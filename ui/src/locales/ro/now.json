@@ -1,0 +1,35 @@
+{
+  "empty": "Totul la zi",
+  "groups": {
+    "running": "În desfășurare",
+    "needs-you": "Te așteaptă",
+    "unread": "Răspunsuri",
+    "completed": "Finalizate"
+  },
+  "item": {
+    "openNotification": "Deschide notificarea",
+    "openNotificationFor": "Deschide notificarea: {{title}}",
+    "dismiss": "Ascunde",
+    "dismissItem": "Ascunde {{title}}"
+  },
+  "group": {
+    "checkOffAllCount_one": "Bifează {{count}}",
+    "checkOffAllCount_few": "Bifează toate cele {{count}}",
+    "checkOffAllCount_other": "Bifează toate cele {{count}}",
+    "checkOffAllLabel": "Bifează toate: {{group}}",
+    "checkAll": "Bifează toate",
+    "showLess": "Arată mai puțin",
+    "showLessOlderNotListed_one": "Arată mai puțin · {{count}} mai vechi nelistat",
+    "showLessOlderNotListed_few": "Arată mai puțin · {{count}} mai vechi nelistate",
+    "showLessOlderNotListed_other": "Arată mai puțin · {{count}} de mai vechi nelistate",
+    "more_one": "+{{count}} în plus",
+    "more_few": "+{{count}} în plus",
+    "more_other": "+{{count}} în plus"
+  },
+  "errors": {
+    "dismissFailed": "Nu s-a putut ascunde",
+    "checkOffFailed": "Nu s-a putut bifa: {{group}}",
+    "unknown": "eroare necunoscută",
+    "withReason": "{{message}}: {{reason}}"
+  }
+}

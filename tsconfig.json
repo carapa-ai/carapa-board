@@ -11,6 +11,6 @@
     "resolveJsonModule": true,
     "types": ["bun-types"]
   },
-  "include": ["src/**/*"],
+  "include": ["src/**/*", "plugins/*/server/**/*"],
   "exclude": ["node_modules"]
 }

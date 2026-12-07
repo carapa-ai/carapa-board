@@ -51,6 +51,9 @@ describe('State Manager without module mocking (optimized)', () => {
       recursive: true,
     });
 
+    // The link earlier versions created is removed.
+    fs.symlinkSync('AGENTS.md', path.join(symlinkTestDir, 'GEMINI.md'));
+
     ensureAgentSymlinks(symlinkTestDir, {
       name: 'Symlink Test',
       folder: 'symlink-test',
@@ -59,11 +62,10 @@ describe('State Manager without module mocking (optimized)', () => {
       settings: {},
     });
 
-    for (const name of ['CLAUDE.md', 'GEMINI.md']) {
-      const link = path.join(symlinkTestDir, name);
-      expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
-      expect(fs.readlinkSync(link)).toBe('AGENTS.md');
-    }
+    expect(fs.readlinkSync(path.join(symlinkTestDir, 'CLAUDE.md'))).toBe(
+      'AGENTS.md',
+    );
+    expect(fs.existsSync(path.join(symlinkTestDir, 'GEMINI.md'))).toBe(false);
     for (const agentDir of ['.claude', '.gemini']) {
       const link = path.join(symlinkTestDir, agentDir, 'rules');
       expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);

@@ -21,7 +21,7 @@ import {
   getChatMessageById,
 } from '../../db.js';
 import { sendMessage } from '../messaging/send-message.js';
-import { broadcast } from '../objectives/ws-events.js';
+import { broadcast } from '../../ws-events.js';
 import { logger } from '../../logger.js';
 import {
   registeredGroups,
@@ -548,6 +548,8 @@ export async function processMessage(
         source: 'whatsapp',
         created_at: new Date().toISOString(),
         conversation_id: conversation_id ?? null,
+        failed: runResult.failed === true,
+        pending: runResult.awaitingUserAnswer === true && !runResult.failed,
         skipTranscript: true,
       });
       broadcast({
@@ -558,7 +560,7 @@ export async function processMessage(
       if (conversation_id) {
         const lifecycleEvent = runResult.failed
           ? 'failed'
-          : runResult.pending
+          : runResult.pending || runResult.awaitingUserAnswer
             ? 'needs_input'
             : 'completed';
         await notifyEntityLifecycle({

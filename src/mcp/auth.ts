@@ -7,6 +7,7 @@
 import { trackGrants } from '../lib/folder-identity.js';
 import type { RegisteredGroup } from '../types.js';
 import { logger } from '../logger.js';
+import { getModuleAgentPermissions } from '../modules/loader.js';
 import {
   getProjectChangeEpoch,
   stampResolvedEpoch,
@@ -155,8 +156,7 @@ export function getAgentPermissions(
     'sandbox:restart',
     'images:generate',
     'images:fetch',
-    'gitnexus:read',
-    'gitnexus:write',
+    ...getModuleAgentPermissions(),
   ];
 
   const permissions: Record<string, string[]> = {};

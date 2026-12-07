@@ -1,0 +1,396 @@
+{
+  "moveDialog": {
+    "current": "current",
+    "loading": "Loading",
+    "loadMore": "Load more",
+    "loadMoreRetry": "Could not load more · Retry",
+    "noSubfolders": "No subfolders.",
+    "title": "Move {{name}}",
+    "description": "Choose the folder to move it into.",
+    "destinationFolder": "Destination folder",
+    "groupFolder": "Group folder",
+    "noneSelected": "No folder selected.",
+    "into": "Into {{folder}}",
+    "intoGroupFolder": "Into the group folder"
+  },
+  "changesView": {
+    "loading": "Loading diff…",
+    "notInitialized": {
+      "title": "Git is not initialized",
+      "body": "Ask the agent to initialize Git in this project's configured repository on the <code>{{branch}}</code> branch, then refresh Changes. You can review the files here and create the first commit.",
+      "setup": "Set up this project"
+    },
+    "reason": {
+      "noRepo": "Connect a repository in Project Settings → Repository → Repository Location, then recreate the sandbox to apply its mount.",
+      "noWorktree": "No code changes — this task isn't running in a git worktree.",
+      "readFailed": "Couldn't read the git diff."
+    },
+    "empty": {
+      "unborn": "No commits yet on <code>{{branch}}</code>. Add your app files and refresh Changes to create the first commit.",
+      "workingTree": "No uncommitted changes in the repository.",
+      "merged": "No changes in the merge commit.",
+      "base": "No changes against <code>{{base}}</code>."
+    },
+    "refreshing": "Refreshing…",
+    "unbornNote": "No commits yet on <code>{{branch}}</code>. Review these files, stage the files to include, then create the first commit to enable worktrees.",
+    "sharedWorkingTree": "Uncommitted changes in the repo's working tree (shared across conversations — not isolated to this chat).",
+    "blockers": "These entries are in the shared default checkout. They are not changes attributed to this task and do not prevent non-deploy completion, but integration remains pending until the checkout is clean.",
+    "branchVsBase": "<branch>{{branch}}</branch> vs <base>{{base}}</base>",
+    "uncommitted": "(uncommitted)",
+    "mergedCommit": "merged commit <commit>{{hash}}</commit>",
+    "firstCommitFiles": "Files for the first commit",
+    "workingTreeVsBase": "working tree vs {{base}}",
+    "sections": {
+      "committed": {
+        "title": "Committed Changes ({{total}})",
+        "empty": "No committed changes."
+      },
+      "staged": {
+        "title": "Staged Changes ({{total}})",
+        "empty": "No staged changes."
+      },
+      "unstaged": {
+        "title": "Unstaged Changes ({{total}})",
+        "empty": "No unstaged changes."
+      }
+    },
+    "discardAll": "Discard all",
+    "stageAll": "Stage all",
+    "unnamedFile": "file {{number}}",
+    "changeType": {
+      "new": "New",
+      "modified": "Modified",
+      "deleted": "Deleted",
+      "renamed": "Renamed",
+      "symlink": "Symlink"
+    },
+    "mainRepository": "Main repository",
+    "repositoryNotPushed_one": "{{count}} commit not pushed",
+    "repositoryNotPushed_other": "{{count}} commits not pushed",
+    "dragHint": "Drag into chat to reference this file",
+    "defaultCheckout": "Default checkout",
+    "discardChanges": "Discard changes",
+    "discard": "Discard",
+    "stage": "Stage",
+    "unstage": "Unstage",
+    "noVisualPatch": "No visual patch is available for this entry.",
+    "repositoryNoChanges": "No uncommitted changes in this repository."
+  },
+  "changesTab": {
+    "worktreeDiscarded": "Worktree changes discarded",
+    "commitFailed": "Commit failed",
+    "mergeFailed": "Merge failed",
+    "updateFailed": "Update failed",
+    "indexFailed": "Could not update Git index",
+    "mergedAndRemoved": "Merged into {{base}} and removed worktree",
+    "merged": "Merged into {{base}}",
+    "updated": "Updated from {{base}}",
+    "upToDate": "Already up to date with {{base}}",
+    "defaultBranchTarget": "the default branch",
+    "defaultBranch": "Default branch",
+    "refresh": "Refresh changes",
+    "commit": {
+      "label": "Commit",
+      "noChanges": "No changes to commit",
+      "noUncommitted": "No uncommitted changes to commit",
+      "stageFirst": "Stage files to commit",
+      "createFirst": "Create first commit",
+      "staged": "Commit staged changes",
+      "all": "Commit changes"
+    },
+    "merge": {
+      "label": "Merge",
+      "into": "Merge into {{target}}",
+      "noChanges": "No changes to merge"
+    },
+    "discard": {
+      "label": "Discard",
+      "worktree": "Discard worktree",
+      "title": "Discard this worktree?",
+      "description": "All committed and uncommitted changes on this conversation branch will be permanently discarded, and the worktree will be removed. The conversation itself will remain.",
+      "failed": "The worktree action failed"
+    },
+    "discardAll": {
+      "title": "Discard all unstaged changes?",
+      "description_one": "{{count}} unstaged file will be reverted to their staged state. New (untracked) files will be deleted from disk. Staged changes and commits are kept. This cannot be undone.",
+      "description_other": "{{count}} unstaged files will be reverted to their staged state. New (untracked) files will be deleted from disk. Staged changes and commits are kept. This cannot be undone.",
+      "failed": "Could not discard changes",
+      "confirm": "Discard all"
+    },
+    "discardRepository": {
+      "label": "Discard repository",
+      "tooltip": "Discard all changes of {{name}} in this worktree",
+      "title": "Discard {{name}}?",
+      "description": "The uncommitted changes and the commits made for {{name}} in this chat's worktree are removed. The worktree and the other repositories stay. This cannot be undone.",
+      "confirm": "Discard repository",
+      "failed": "Could not discard the repository",
+      "discarded": "Discarded the changes of {{name}} in this worktree"
+    },
+    "ahead_one": "{{base}} is {{count}} commit ahead",
+    "ahead_other": "{{base}} is {{count}} commits ahead",
+    "update": {
+      "ownerOnly": "Only the conversation that owns this worktree can update it",
+      "waitForRun": "Wait for the active conversation run to finish first",
+      "commitFirst": "Commit or discard changes first",
+      "from": "Update from {{base}}",
+      "defaultBase": "default"
+    },
+    "form": {
+      "firstCommitOn": "Create first commit on {{branch}}",
+      "commitConversation": "Commit conversation changes",
+      "commitWorkingTree": "Commit working-tree changes",
+      "hint": {
+        "mergeWithCommit": "Commit the uncommitted changes with this message, then merge the conversation branch.",
+        "merge": "Merge the committed conversation changes into the default branch.",
+        "worktreeStaged": "Commits staged changes on this conversation branch without merging them.",
+        "worktreeAll": "Commits all uncommitted changes on this conversation branch without merging them.",
+        "sharedStaged": "Commits staged changes in the shared repo checkout (not isolated to this chat).",
+        "sharedAll": "Commits all uncommitted changes in the shared repo checkout (not isolated to this chat).",
+        "repositoryStaged": "Commits the staged changes in {{name}}."
+      },
+      "messagePlaceholder": "Commit message",
+      "removeWorktree": "Remove worktree after merge",
+      "linkedRepositoriesNote": "Linked repositories are merged only with “Remove worktree after merge”. Without it, only the project's own branch is merged.",
+      "suggestFailed": "Could not generate a message — write one manually.",
+      "suggest": "Generate commit message with AI",
+      "merging": "Merging…",
+      "committing": "Committing…",
+      "mergeChanges": "Merge changes",
+      "commitRepository": "Commit changes in {{name}}"
+    },
+    "stageBeforeCommit": "Stage files to include them in a commit."
+  },
+  "browser": {
+    "viewerMissing": "The browser viewer is missing from this Board build. Rebuild or redeploy the Board (see docs/LIVE-BROWSER.md).",
+    "sessionLabel": "{{owner}} · {{place}}",
+    "owner": {
+      "defaultBranch": "Default branch",
+      "task": "Task {{id}}",
+      "thisConversation": "This conversation",
+      "conversation": "Conversation {{id}}"
+    },
+    "place": {
+      "agent": "Agent",
+      "worktree": "Worktree",
+      "mainWorkspace": "Main workspace"
+    },
+    "commandFailed": "Browser command failed",
+    "session": "Browser session",
+    "selectSession": "Select a browser session",
+    "sessionUnavailable": "Session unavailable",
+    "restart": {
+      "label": "Restart browser",
+      "tooltipIdle": "Restart browser (no browser is running)",
+      "tooltip": "Restart browser (interrupts the agent and clears cookies and tabs)"
+    },
+    "close": {
+      "label": "Close browser",
+      "tooltipIdle": "Close browser (no browser is running)",
+      "tooltip": "Close browser (ends the shared browser session for you and the agent)"
+    },
+    "reconnect": {
+      "label": "Reconnect browser",
+      "tooltip": "Reconnect browser (refreshes your view without interrupting the agent)"
+    },
+    "state": {
+      "connecting": "connecting",
+      "waiting": "waiting",
+      "connected": "connected",
+      "disconnected": "disconnected",
+      "ended": "ended"
+    },
+    "projectBrowser": "Project browser",
+    "sharedWithAgent": "Shared with agent",
+    "agentIdle": "Agent idle",
+    "touchMode": {
+      "label": "Browser touch mode",
+      "dragHint": "Drag to interact · Pinch to zoom in the app",
+      "scrollHint": "Swipe to scroll · Pinch to magnify the viewer",
+      "scroll": "Scroll",
+      "drag": "Drag"
+    },
+    "appUrl": "App URL",
+    "urlPlaceholderWorktree": "Auto: worktree preview URL (scheme optional)",
+    "urlPlaceholderProject": "Auto: project app URL (scheme optional)",
+    "starting": "Starting…",
+    "start": "Start browser",
+    "viewerTitle": "Agent browser",
+    "empty": {
+      "connecting": "Connecting to the agent browser…",
+      "ended": "This browser session is no longer available.",
+      "disconnected": "Browser disconnected. Use Reconnect to rejoin the session.",
+      "start": "Start a browser here, or let the agent open one. Its address bar lets you navigate the app.",
+      "waiting": "Waiting for the agent to open a browser…",
+      "none": "No browser sessions available."
+    },
+    "confirm": {
+      "restartTitle": "Restart browser?",
+      "closeTitle": "Close browser?",
+      "restartBody": "This will interrupt the agent’s browser work and clear the shared browser’s cookies and open tabs.",
+      "closeBody": "This will end the shared browser session for you and the agent, interrupting any browser work in progress.",
+      "hint": "If the preview is blank or stuck, cancel and use Reconnect browser to refresh your view without interrupting the agent."
+    }
+  },
+  "bash": {
+    "shellName": "Shell {{number}}",
+    "closeConfirm": {
+      "message": "Close {{name}}? This ends the shell and any running process.",
+      "title": "Close shell",
+      "confirm": "Close"
+    },
+    "conversationShells": "Conversation shells",
+    "saveName": "Save name",
+    "rename": "Rename {{name}}",
+    "close": "Close {{name}}",
+    "add": "Add a new shell",
+    "open": "Open a new shell",
+    "newShell": "New shell",
+    "starting": "Starting {{label}}…",
+    "startingHint": "The sandbox spins up; the terminal attaches as soon as tmux is ready.",
+    "dismiss": "Dismiss",
+    "empty": {
+      "title": "No shells open for this project yet.",
+      "titleSingle": "No shell open for this project yet.",
+      "hint": "Shells are independent from conversations and tasks — you can open as many as you like and they stay running until you close them.",
+      "hintWithAction": "Shells are independent from conversations and tasks — you can open as many as you like and they stay running until you close them. Use <strong>+ New shell</strong> above to start one."
+    },
+    "attaching": "Attaching tmux session…"
+  },
+  "preview": {
+    "binaryResponse": "Expected text content but received binary response",
+    "closeTab": "Close {{title}}",
+    "loadFailedStatus": "Failed to load file ({{status}})",
+    "loadFailed": "Could not load file: {{error}}",
+    "tooLarge": "File too large to preview ({{size}} > {{max}})",
+    "mediaUnavailable": "Preview unavailable: this media could not be loaded or decoded.",
+    "pdfLoadFailed": "Could not load PDF.",
+    "pdfLoadFailedReason": "Could not load PDF: {{reason}}.",
+    "pdfUnsupported": "This browser does not support inline PDF previews. Download the PDF to read it.",
+    "pdfTitle": "PDF preview",
+    "downloadFileFailed": "Could not download file.",
+    "editFile": "Edit file",
+    "none": "No preview available for this file.",
+    "selectTab": "Select a tab to preview its file.",
+    "printFailed": "Could not print {{title}}",
+    "htmlMode": {
+      "preview": "Preview",
+      "visual": "Visual",
+      "source": "Source"
+    },
+    "downloadWithDraft": "Download (includes unsaved changes)",
+    "print": "Print or save as PDF",
+    "printFrame": "Print",
+    "editor": {
+      "dictateRevealFirst": "Reveal the file to dictate",
+      "dictateUnavailable": "Dictation is not available in Preview mode",
+      "dictationStart": "Start dictation",
+      "dictationStop": "Stop dictation",
+      "discard": "Discard",
+      "discardChanges": "Discard unsaved file changes?",
+      "discardReload": "Discard this draft and reload the latest saved file?",
+      "discardReloadTitle": "Discard draft and reload?",
+      "agentWorking": "Agent is working",
+      "mode": {
+        "edit": "Edit mode",
+        "preview": "Preview mode",
+        "split": "Split mode"
+      },
+      "savingNoteArtifact": "Saving changes this project-local Artifact file directly and does not involve an agent.",
+      "savingNoteGroup": "Saving changes this project-local Group Folder file directly and does not involve an agent.",
+      "sensitive": "This file may contain credentials or other sensitive values.",
+      "reveal": "Reveal",
+      "editTitle": "Edit {{title}}",
+      "position": "Ln {{line}}, Col {{column}}",
+      "positionRange": "Ln {{fromLine}}, Col {{fromColumn}} – Ln {{toLine}}, Col {{toColumn}}",
+      "voice": {
+        "initializing": "initializing",
+        "ready": "ready",
+        "hearing": "hearing",
+        "transcribing": "transcribing",
+        "no-speech": "no-speech",
+        "empty": "empty",
+        "unavailable": "unavailable",
+        "reconnecting": "reconnecting",
+        "error": "error"
+      },
+      "unsaved": "Unsaved",
+      "merged": "Changes from disk were merged into your draft.",
+      "conflictDisk": "This file changed on disk. Your draft is unsaved.",
+      "conflictSave": "This file changed after you opened it. Your draft was not saved.",
+      "copyDraft": "Copy draft",
+      "reloadLatest": "Reload latest"
+    }
+  },
+  "sync": {
+    "fetch": {
+      "label": "Fetch",
+      "done": "Fetched",
+      "tooltip": "Fetch the default branch from the remote"
+    },
+    "pull": {
+      "label": "Pull",
+      "done": "Pulled"
+    },
+    "push": {
+      "label": "Push",
+      "done": "Pushed",
+      "tooltip": "Push the default branch to the remote"
+    },
+    "failed": "{{action}} failed: {{message}}",
+    "statusFailed": "Could not read default branch sync status: {{error}}",
+    "unknownError": "unknown error",
+    "notFetched": "not fetched",
+    "noRemote": "This repository has no remote",
+    "remoteChanged": "The repository's configured remote changed:",
+    "confirmNew": "Confirm new remote",
+    "confirmFailed": "Could not save the confirmed remote: {{message}}",
+    "confirmRemote": {
+      "title": "Confirm remote for {{name}}",
+      "description": "Use this reported URL as the remote of {{name}}? The board stores it once and then uses only this URL for its git operations.",
+      "confirm": "Confirm and use"
+    },
+    "result": {
+      "ok": "{{remote}}: ok",
+      "failed": "{{remote}}: failed: {{message}}",
+      "skipped": "{{remote}}: skipped (needs confirmation)"
+    },
+    "remoteNeedsConfirmation": "Needs confirmation: click to confirm the URL of remote {{name}}",
+    "promote": {
+      "label": "Promote",
+      "done": "Promoted",
+      "button": "Promote {{source}} → {{target}}",
+      "title": "Promote {{source}} → {{target}}",
+      "description": "Fast-forward {{target}} to {{source}} and push both branches to every confirmed remote. No merge commit is created.",
+      "commits": "Commits on {{source}} that {{target}} does not have ({{count}}):",
+      "noCommits": "No commits to promote.",
+      "more_one": "and {{count}} more",
+      "more_other": "and {{count}} more",
+      "remotesPush": "Will be pushed:",
+      "remotesSkipped": "Skipped (needs confirmation):",
+      "deployWarning": "Pushing {{target}} may start a deployment on the remote.",
+      "confirm": "Promote and push"
+    }
+  },
+  "json": {
+    "collapse": "Collapse",
+    "expand": "Expand",
+    "items_one": "{{count}} item",
+    "items_other": "{{count}} items",
+    "keys_one": "{{count}} key",
+    "keys_other": "{{count}} keys",
+    "showMore_one": "Show {{shown}} more ({{count}} left)",
+    "showMore_other": "Show {{shown}} more ({{count}} left)",
+    "raw": "Raw",
+    "tree": "Tree",
+    "records": "Records",
+    "expandAll": "Expand all",
+    "collapseAll": "Collapse all",
+    "collapseRecord": "Collapse record",
+    "expandRecord": "Expand record",
+    "invalidRecord": "invalid JSON",
+    "loaded": "Loaded {{loaded}} / {{total}}",
+    "invalid": "Not valid JSON: {{error}}",
+    "noRecords": "No records.",
+    "loadMore": "Load more"
+  }
+}

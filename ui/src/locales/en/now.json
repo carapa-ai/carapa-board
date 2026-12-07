@@ -1,0 +1,32 @@
+{
+  "empty": "All caught up",
+  "groups": {
+    "running": "Running",
+    "needs-you": "Needs you",
+    "unread": "Replies",
+    "completed": "Completed"
+  },
+  "item": {
+    "openNotification": "Open notification",
+    "openNotificationFor": "Open notification: {{title}}",
+    "dismiss": "Dismiss",
+    "dismissItem": "Dismiss {{title}}"
+  },
+  "group": {
+    "checkOffAllCount_one": "Check off all {{count}}",
+    "checkOffAllCount_other": "Check off all {{count}}",
+    "checkOffAllLabel": "Check off all {{group}}",
+    "checkAll": "Check all",
+    "showLess": "Show less",
+    "showLessOlderNotListed_one": "Show less · {{count}} older not listed",
+    "showLessOlderNotListed_other": "Show less · {{count}} older not listed",
+    "more_one": "+{{count}} more",
+    "more_other": "+{{count}} more"
+  },
+  "errors": {
+    "dismissFailed": "Failed to dismiss",
+    "checkOffFailed": "Failed to check off {{group}}",
+    "unknown": "unknown error",
+    "withReason": "{{message}}: {{reason}}"
+  }
+}

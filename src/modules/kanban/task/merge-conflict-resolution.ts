@@ -8,11 +8,16 @@ import {
 import type { Task, TaskMessage } from '../types.js';
 import { appendTaskMessage } from '../../transcripts/transcript-store.js';
 import { getActiveRunForTask } from '../../../db.js';
-import { broadcast } from '../../objectives/ws-events.js';
+import { broadcast } from '../../../ws-events.js';
 import { logger } from '../../../logger.js';
 import { acquireSharedCheckoutLease } from '../../../concurrency/shared-checkout-lease.js';
 
 import { isAbExperimentTask } from '../stages.js';
+import {
+  pushAndOpenMergeRequest,
+  publishesMergeRequest,
+  type MergeRequestDependencies,
+} from './merge-request.js';
 import {
   ensureBranchAtPinnedHead,
   evaluateMergeRisk,
@@ -28,6 +33,8 @@ export interface MergeDependencies {
   withProjectGitLock: typeof withProjectGitLock;
   /** Merge risk gate collaborators; the real git and proposals store by default. */
   riskGate?: MergeRiskDependencies;
+  /** PR/MR mode collaborators; the real git runner and CarapaBox by default. */
+  mergeRequest?: MergeRequestDependencies;
 }
 
 const defaultMergeDependencies: MergeDependencies = {
@@ -65,8 +72,33 @@ export async function mergeTaskBranchWithResolution(
     deferToOtherOwner?: boolean;
     /** Restart recovery: a failed task-state read is not a merge failure. */
     propagateStateErrors?: boolean;
+    /** Extra check composed into the pre-merge hook: it runs under the
+     * project git lock, after the lease wait and after the pinned-head
+     * re-check, as the last await immediately before the sandbox merge call,
+     * so a state change landing during that git round-trip is still seen.
+     * A returned result aborts the merge and is returned as is. */
+    beforeMergeCheck?: () => Promise<TaskBranchMergeResult | undefined>;
   } = {},
 ): Promise<MergeWithResolutionResult> {
+  // PR/MR mode: a person merges on the host, so there is no local merge and
+  // no merge risk gate. The outcome is returned as a failure that parks the
+  // card; it must never fall through to the local merge below.
+  if (await publishesMergeRequest(task, group, options)) {
+    const outcome = await pushAndOpenMergeRequest(
+      task,
+      group,
+      dependencies.mergeRequest,
+    );
+    logger.info(
+      { task_id: task.id, source, opened: outcome.ok },
+      '[merge] PR/MR mode: branch pushed instead of merged locally',
+    );
+    return {
+      mergeOk: false,
+      output: outcome.notice,
+      failureKind: 'merge_request',
+    };
+  }
   if (isAbExperimentTask(task) && !options.bypassAbExperimentGate) {
     logger.info(
       { task_id: task.id, source },
@@ -111,13 +143,20 @@ export async function mergeTaskBranchWithResolution(
         );
         if (verdict.blocked) return verdict.blocked;
         return dependencies.mergeTaskBranchToDefault(task, group, {
-          beforeMerge: () =>
-            ensureBranchAtPinnedHead(
+          beforeMerge: async () => {
+            // The pinned-head re-check may await a sandbox git call; run the
+            // caller's extra check after it, so it is the last await before
+            // the sandbox merge call and a move landing during that round-trip
+            // cannot slip past it.
+            const pinned = await ensureBranchAtPinnedHead(
               task,
               group,
               verdict.pinnedHead,
               riskDependencies,
-            ),
+            );
+            if (pinned) return pinned;
+            return options.beforeMergeCheck?.();
+          },
         });
       },
     );

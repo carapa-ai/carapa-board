@@ -28,10 +28,15 @@ import {
   updateProjectSettingsWithAdmissionLock,
   releaseTaskAdmission,
   recoverStaleTaskAdmissions,
+  cancelPendingStageEntryEvents,
+  prepareStageEntryEventIfOwned,
 } from '../../db.js';
 import { drizzleDbRef } from '../../db/drizzle-client.js';
 import { projects, stageEntryEvents, tasks } from '../../db/schema.js';
 import { runFixture, taskFixture, truncateTestDb } from '../../test-helpers.js';
+import { publishTaskEventAndNotify } from './task/objective-event-holds.js';
+import type { PublishEventResult } from '../objectives/brain-client.js';
+import type { RegisteredGroup } from '../../types.js';
 import type { StageDefinition, StageEntryEvent } from './types.js';
 
 const PROJECT = 'stage-entry-events-project';
@@ -850,5 +855,180 @@ describe('durable stage entry events', () => {
 
     expect(await resolveStaleStageEntryEvents(PROJECT)).toBe(1);
     expect((await allEvents())[0]?.state).toBe('resolved');
+  });
+});
+
+describe('recovery hook of an objective-tagged task', () => {
+  const FAILED: StageDefinition = {
+    id: 'failed',
+    title: 'Failed',
+    type: 'queue',
+    color: '#ef4444',
+    runOnEntry: true,
+  };
+  const WORK: StageDefinition = {
+    id: 'work',
+    title: 'Work',
+    type: 'active',
+    color: '#2563eb',
+  };
+  const group = {
+    name: 'Entry',
+    folder: PROJECT,
+    trigger: '@entry',
+    added_at: new Date().toISOString(),
+  } satisfies RegisteredGroup;
+
+  /** Park a tagged task in Failed and publish its task_failed with `result`. */
+  async function parkAndPublish(result: PublishEventResult) {
+    await seedProject([BACKLOG, FAILED, WORK, DONE]);
+    const task = await createTask(
+      taskFixture({
+        project_id: PROJECT,
+        status: WORK.id,
+        objective_id: 'obj-1',
+      }),
+    );
+    await updateTask(
+      task.id,
+      { status: FAILED.id },
+      { awaitObjectiveEvent: true },
+    );
+    const parked = (await getTask(task.id))!;
+    expect((await allEvents())[0]?.state).toBe('awaiting_objective');
+    expect(await claimNextStageEntryEvent(PROJECT, '0')).toBeUndefined();
+    const { released } = await publishTaskEventAndNotify(
+      parked,
+      group,
+      { type: 'task_failed', source: 'agent_update' },
+      {
+        group_folder: PROJECT,
+        task_id: task.id,
+        run_id: 'r',
+        event: 'failed',
+        title: 't',
+      },
+      { notify: async () => {}, publish: async () => result },
+    );
+    await released;
+  }
+
+  test('resolves the receipt without running the hook when the objective handles the event', async () => {
+    await parkAndPublish({
+      outcome: 'delivered',
+      delivery: { status: 'enqueued' },
+    });
+    expect((await allEvents())[0]?.state).toBe('resolved');
+    expect(await claimNextStageEntryEvent(PROJECT, '0')).toBeUndefined();
+  });
+
+  test('makes the receipt claimable when the objective will not handle the event', async () => {
+    await parkAndPublish({
+      outcome: 'delivered',
+      delivery: { status: 'dropped' },
+    });
+    expect((await allEvents())[0]?.state).toBe('pending');
+    expect((await claimNextStageEntryEvent(PROJECT, '0'))?.stageId).toBe(
+      FAILED.id,
+    );
+  });
+});
+
+describe('cancelPendingStageEntryEvents', () => {
+  const HOOKED: StageDefinition = { ...BACKLOG, runOnEntry: true };
+  const OTHER: StageDefinition = {
+    ...BACKLOG,
+    id: 'other',
+    title: 'Other',
+    runOnEntry: true,
+  };
+  const later = () => new Date(Date.now() + 60_000).toISOString();
+
+  test('settles only the parked stage visit of the parked card', async () => {
+    await seedProject([HOOKED, OTHER, DONE]);
+    const parked = await createTask(
+      taskFixture({ project_id: PROJECT, status: HOOKED.id }),
+    );
+    await createTask(taskFixture({ project_id: PROJECT, status: HOOKED.id }));
+    const startedAt = new Date().toISOString();
+
+    expect(
+      await cancelPendingStageEntryEvents(
+        parked.id,
+        PROJECT,
+        HOOKED.id,
+        startedAt,
+      ),
+    ).toBe(1);
+    expect(
+      await cancelPendingStageEntryEvents(
+        parked.id,
+        PROJECT,
+        HOOKED.id,
+        startedAt,
+      ),
+    ).toBe(0);
+    const states = new Map(
+      (await allEvents()).map((event) => [event.task_id, event.state]),
+    );
+    expect(states.get(parked.id)).toBe('resolved');
+    expect([...states.values()].sort()).toEqual(['pending', 'resolved']);
+  });
+
+  test('also drops a claimed receipt whose launch has not started, so the launch is refused', async () => {
+    await seedProject([HOOKED, OTHER, DONE]);
+    const task = await createTask(
+      taskFixture({ project_id: PROJECT, status: HOOKED.id }),
+    );
+    const claimed = await claimNextStageEntryEvent(PROJECT, '0');
+    expect(claimed?.taskId).toBe(task.id);
+
+    expect(
+      await cancelPendingStageEntryEvents(task.id, PROJECT, HOOKED.id, later()),
+    ).toBe(1);
+    expect(await prepareStageEntryEventIfOwned(claimed!.id)).toBe(false);
+    expect(await markStageEntryEventRunning(claimed!.id)).toBeUndefined();
+  });
+
+  test('leaves the receipt of a card that moved to another hooked stage meanwhile', async () => {
+    await seedProject([HOOKED, OTHER, DONE]);
+    const task = await createTask(
+      taskFixture({ project_id: PROJECT, status: HOOKED.id }),
+    );
+    const startedAt = new Date().toISOString();
+    await updateTask(task.id, { status: OTHER.id, lastTriggerSource: 'user' });
+
+    expect(
+      await cancelPendingStageEntryEvents(task.id, PROJECT, HOOKED.id, later()),
+    ).toBe(0);
+    const pending = (await allEvents()).filter(
+      (event) => event.state === 'pending',
+    );
+    expect(pending.map((event) => event.stage_id)).toEqual([OTHER.id]);
+    expect(startedAt).toBeTruthy();
+  });
+
+  test('leaves the receipt of a newer visit to the same stage', async () => {
+    await seedProject([HOOKED, OTHER, DONE]);
+    const task = await createTask(
+      taskFixture({ project_id: PROJECT, status: HOOKED.id }),
+    );
+    const startedAt = new Date().toISOString();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    // User moves open a fresh receipt for each visit.
+    await updateTask(task.id, { status: OTHER.id, lastTriggerSource: 'user' });
+    await updateTask(task.id, { status: HOOKED.id, lastTriggerSource: 'user' });
+
+    expect(
+      await cancelPendingStageEntryEvents(
+        task.id,
+        PROJECT,
+        HOOKED.id,
+        startedAt,
+      ),
+    ).toBe(0);
+    expect(
+      (await allEvents()).filter((event) => event.state === 'pending'),
+    ).toHaveLength(1);
   });
 });

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Dialog,
   DialogContent,
@@ -22,6 +23,7 @@ import { Loader2 } from 'lucide-react';
 import { confirmAction } from '@/components/confirm-dialog';
 
 export function LinkProjectToWhatsAppDialog() {
+  const { t } = useTranslation('misc');
   const open = useStore((s) => s.linkProjectToWhatsAppDialogOpen);
   const setOpen = useStore((s) => s.setLinkProjectToWhatsAppDialogOpen);
   const project_id = useStore((s) => s.linkProjectToWhatsAppProjectId);
@@ -86,10 +88,10 @@ export function LinkProjectToWhatsAppDialog() {
     e.stopPropagation();
     if (isPending) return;
     const confirmed = await confirmAction(
-      'The project will stop receiving messages from this group.',
+      t('whatsapp.disconnectConfirm.message'),
       {
-        title: 'Disconnect this group?',
-        confirmLabel: 'Disconnect',
+        title: t('whatsapp.disconnectConfirm.title'),
+        confirmLabel: t('whatsapp.disconnect'),
         destructive: true,
       },
     );
@@ -102,10 +104,9 @@ export function LinkProjectToWhatsAppDialog() {
     }
   };
 
-  const title = 'Link to WhatsApp';
-  const description = 'Select a WhatsApp group to link to this project.';
-  const emptyMessage =
-    'No WhatsApp groups found. Make sure the bot has joined a group.';
+  const title = t('whatsapp.linkTitle');
+  const description = t('whatsapp.linkDescription');
+  const emptyMessage = t('whatsapp.noGroups');
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
@@ -118,12 +119,13 @@ export function LinkProjectToWhatsAppDialog() {
         <div className="space-y-4 py-2">
           <ScrollArea className="h-48 rounded-md border border-border">
             {isLoading && (
-              <p className="p-3 text-sm text-muted-foreground">Loading…</p>
+              <p className="p-3 text-sm text-muted-foreground">
+                {t('common:loading')}
+              </p>
             )}
             {!isLoading && isError && (
               <p className="p-3 text-sm text-destructive">
-                WhatsApp service unavailable. Check that the messaging service
-                is running.
+                {t('whatsapp.unavailable')}
               </p>
             )}
             {!isLoading && !isError && (!items || items.length === 0) && (
@@ -146,7 +148,7 @@ export function LinkProjectToWhatsAppDialog() {
               >
                 <div className="flex flex-col overflow-hidden">
                   <span className="font-medium truncate">
-                    {group.name || '(Unknown)'}
+                    {group.name || t('whatsapp.unknownGroup')}
                   </span>
                   <span className="text-xs text-muted-foreground font-mono truncate">
                     {group.jid.split('@')[0]}
@@ -164,13 +166,13 @@ export function LinkProjectToWhatsAppDialog() {
                     {unlinkMutation.isPending ? (
                       <Loader2 className="h-3 w-3 animate-spin" />
                     ) : (
-                      'Disconnect'
+                      t('whatsapp.disconnect')
                     )}
                   </Button>
                 ) : (
                   selected?.jid === group.jid && (
                     <span className="ml-2 text-xs font-medium text-primary">
-                      Selected
+                      {t('whatsapp.selected')}
                     </span>
                   )
                 )}
@@ -182,11 +184,11 @@ export function LinkProjectToWhatsAppDialog() {
             <>
               <div className="space-y-2">
                 <label className="text-sm font-medium" htmlFor="wa-name">
-                  Project name
+                  {t('whatsapp.projectName')}
                 </label>
                 <Input
                   id="wa-name"
-                  placeholder="My Group"
+                  placeholder={t('whatsapp.projectNamePlaceholder')}
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && handleLink()}
@@ -196,7 +198,7 @@ export function LinkProjectToWhatsAppDialog() {
 
               <div className="space-y-2">
                 <label className="text-sm font-medium" htmlFor="wa-trigger">
-                  Trigger word
+                  {t('whatsapp.triggerWord')}
                 </label>
                 <Input
                   id="wa-trigger"
@@ -211,13 +213,13 @@ export function LinkProjectToWhatsAppDialog() {
 
         <DialogFooter className="gap-2">
           <Button variant="outline" onClick={() => handleOpenChange(false)}>
-            Cancel
+            {t('common:cancel')}
           </Button>
           <Button
             onClick={handleLink}
             disabled={!selected || !project_id || !name.trim() || isPending}
           >
-            Link
+            {t('whatsapp.link')}
           </Button>
         </DialogFooter>
       </DialogContent>

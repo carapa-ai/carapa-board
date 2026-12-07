@@ -1,3 +1,4 @@
+import { Trans, useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { TabsContent } from '@/components/ui/tabs';
 import { Trash2 } from 'lucide-react';
@@ -21,6 +22,7 @@ export function DangerTab({
   handleDelete,
   canDelete,
 }: DangerTabProps) {
+  const { t } = useTranslation('project-settings');
   return (
     <TabsContent
       value="danger"
@@ -29,19 +31,18 @@ export function DangerTab({
     >
       <div className="border border-destructive/30 rounded-lg p-4">
         <h3 className="text-sm font-semibold text-destructive mb-1">
-          Danger Zone
+          {t('danger.title')}
         </h3>
         {!confirmDelete ? (
           <div className="flex items-center justify-between gap-4">
             <p className="text-xs text-muted-foreground">
-              Permanently delete this project and all its tasks, chat history,
-              and settings. This action cannot be undone.
+              {t('danger.description')}
               {!canDelete && (
                 <span
                   data-ui="project-delete-restricted"
                   className="mt-1 block"
                 >
-                  Only the project owner or an admin can delete this project.
+                  {t('danger.restricted')}
                 </span>
               )}
             </p>
@@ -53,17 +54,21 @@ export function DangerTab({
               onClick={() => setConfirmDelete(true)}
             >
               <Trash2 className="size-3.5 mr-1.5" />
-              Delete Project
+              {t('danger.delete')}
             </Button>
           </div>
         ) : (
           <div className="rounded-md border border-destructive/40 bg-destructive/5 p-3 space-y-3">
             <p className="text-sm text-destructive font-medium">
-              Are you sure?
+              {t('danger.confirmTitle')}
             </p>
             <p className="text-xs text-muted-foreground">
-              This will permanently delete <strong>{projectName}</strong> and
-              all its data.
+              <Trans
+                i18nKey="danger.confirmBody"
+                ns="project-settings"
+                values={{ name: projectName }}
+                components={{ strong: <strong /> }}
+              />
             </p>
             <div className="flex gap-2">
               <Button
@@ -72,7 +77,7 @@ export function DangerTab({
                 onClick={() => setConfirmDelete(false)}
                 disabled={deleteMutation.isPending}
               >
-                Cancel
+                {t('common:cancel')}
               </Button>
               <Button
                 variant="destructive"
@@ -81,8 +86,8 @@ export function DangerTab({
                 disabled={deleteMutation.isPending}
               >
                 {deleteMutation.isPending
-                  ? 'Deleting...'
-                  : 'Yes, delete project'}
+                  ? t('danger.deleting')
+                  : t('danger.confirmDelete')}
               </Button>
             </div>
           </div>

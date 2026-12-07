@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { createFileRoute } from '@tanstack/react-router';
+import { Trans, useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   fetchProviderAccounts,
+  fetchRuntimeDefaults,
   fetchProviderUsage,
   type ProviderAccountUsage,
   type ProviderCredits,
@@ -24,7 +27,7 @@ import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Tooltip } from '@/components/ui/tooltip';
-import { cn } from '@/lib/utils';
+import { cn, copyToClipboard } from '@/lib/utils';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   DropdownMenu,
@@ -33,13 +36,16 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { RuntimeHarnessIcon } from '@/components/chat/runtime-harness-icon';
-import { ArrowDown, ArrowUp, Coins } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, Coins, Copy } from 'lucide-react';
 import { PageHeader } from '@/components/layout/page-header';
 import { toast } from 'sonner';
 import { pollUnlessError } from '@/lib/use-query-load-state';
+import { useStore } from '@/store';
 import { queryKeys } from '@/lib/query-keys';
 import { confirmAction } from '@/components/confirm-dialog';
+import { uiLocale } from '@/lib/i18n';
 
+// Brand names are data. The "(key)" / "(token)" suffix is translated in providerName.
 const names: Record<string, string> = {
   anthropic: 'Claude',
   codex: 'Codex / ChatGPT',
@@ -47,17 +53,17 @@ const names: Record<string, string> = {
   meta: 'Meta / Muse Code',
   xai: 'xAI / Grok Build',
   cursor: 'Cursor',
-  'mistral-vibe': 'Mistral Vibe (key)',
-  'mistral-eu': 'Mistral API (key)',
-  openrouter: 'OpenRouter (key)',
-  'anthropic-api': 'Anthropic API (key)',
-  'anthropic-admin': 'Anthropic Admin (key)',
-  openai: 'OpenAI API (key)',
-  google: 'Google Gemini API (key)',
-  nvidia: 'NVIDIA API (key)',
-  jev: 'Typesafe / Jev (key)',
-  gitlab: 'GitLab (token)',
-  github: 'GitHub (token)',
+  'mistral-vibe': 'Mistral Vibe',
+  'mistral-eu': 'Mistral API',
+  openrouter: 'OpenRouter',
+  'anthropic-api': 'Anthropic API',
+  'anthropic-admin': 'Anthropic Admin',
+  openai: 'OpenAI API',
+  google: 'Google Gemini API',
+  nvidia: 'NVIDIA API',
+  jev: 'Typesafe / Jev',
+  gitlab: 'GitLab',
+  github: 'GitHub',
 };
 // Providers connected by pasting an API key instead of signing in.
 const keyProviders = new Set([
@@ -73,31 +79,13 @@ const keyProviders = new Set([
   'gitlab',
   'github',
 ]);
-const keyHelp: Record<string, string> = {
-  'mistral-vibe':
-    'Mistral console → Code → Vibe CLI. Billed to the plan’s Vibe Code allowance.',
-  'mistral-eu': 'Mistral console → API keys. Billed to the API allowance.',
-  openrouter: 'openrouter.ai → Keys. Spends prepaid credits.',
-  'anthropic-api':
-    'Claude Console → API keys. Billed as API usage, not the subscription.',
-  'anthropic-admin':
-    'Claude Console → Admin keys. Used only to show the API spend; agents never receive it.',
-  openai: 'platform.openai.com → API keys. Billed as OpenAI API usage.',
-  google: 'Google AI Studio → API keys. Serves the relay’s /google route.',
-  nvidia: 'build.nvidia.com → API key (nvapi-…). Serves the /nvidia route.',
-  jev: 'Typesafe console → API key. Serves the relay’s /jev route.',
-  gitlab:
-    'GitLab → Preferences → Access tokens (read_api). Agents use it through the relay’s /gitlab route; CarapaBox also imports the project’s issues with it.',
-  github:
-    'GitHub → Settings → Developer settings → Personal access tokens (fine-grained: Issues and Contents read-only). Agents use it through the relay’s /github route; CarapaBox also imports the project’s issues with it.',
-};
 // Code hosting accounts get their own tab, apart from inference providers.
 type Section = 'inference' | 'code';
 const codeHostProviders = new Set(['gitlab', 'github']);
 // Code hosting accounts name their server; GitHub's usual one is filled in.
-const hostField: Record<string, { label: string; placeholder: string }> = {
-  gitlab: { label: 'GitLab URL', placeholder: 'https://gitlab.example.com' },
-  github: { label: 'GitHub URL', placeholder: 'https://github.com' },
+const hostField: Record<string, { name: string; placeholder: string }> = {
+  gitlab: { name: 'GitLab', placeholder: 'https://gitlab.example.com' },
+  github: { name: 'GitHub', placeholder: 'https://github.com' },
 };
 const sectionOf = (provider: string): Section =>
   codeHostProviders.has(provider) ? 'code' : 'inference';
@@ -124,15 +112,47 @@ const icons: Record<string, string> = {
   gitlab: '/harness-icons/key.svg',
   github: '/harness-icons/key.svg',
 };
-const states: Record<string, string> = {
-  connected: 'Connected',
-  refreshPending: 'Waiting for relay refresh',
-  loginRequired: 'Login required',
-  starting: 'Starting login…',
-  waiting: 'Waiting for your approval',
-  authorizing: 'Completing login…',
-  failed: 'Login failed — cancel and retry',
-  expired: 'Login expired — cancel and retry',
+const loginStates = new Set([
+  'connected',
+  'refreshPending',
+  'loginRequired',
+  'starting',
+  'waiting',
+  'authorizing',
+  'failed',
+  'expired',
+]);
+// Shown for the provider's own state; an unknown state renders nothing.
+const stateText = (t: TFunction<'admin-providers'>, state: string) =>
+  loginStates.has(state) ? t(`states.${state}`) : undefined;
+// An account whose key is missing shows "Key required" instead of "Login required".
+const accountStateText = (
+  t: TFunction<'admin-providers'>,
+  account: { provider: string; state: string },
+) =>
+  keyProviders.has(account.provider) && account.state === 'loginRequired'
+    ? t('states.keyRequired')
+    : stateText(t, account.state);
+const providerName = (t: TFunction<'admin-providers'>, provider: string) => {
+  const name = names[provider];
+  if (!name) return undefined;
+  const suffix = codeHostProviders.has(provider)
+    ? 'token'
+    : keyProviders.has(provider)
+      ? 'key'
+      : null;
+  return suffix ? `${name} (${t(`providerSuffix.${suffix}`)})` : name;
+};
+// The CLI Box reports as not installed in the sandbox harness volume for a
+// sign-in provider, or undefined when the provider can sign in (no field, no
+// entry, installed, or an API-key provider). "harness" is shown as text only.
+const missingLoginHarness = (
+  view: ProviderAccountsView | undefined,
+  provider: string,
+): string | undefined => {
+  if (keyProviders.has(provider)) return undefined;
+  const entry = view?.loginHarnesses?.[provider];
+  return entry && !entry.installed ? entry.harness : undefined;
 };
 const selectClass = 'w-full min-w-0';
 function Label({
@@ -150,9 +170,17 @@ function Label({
 }
 
 export function ProviderAccountsPage() {
+  const { t } = useTranslation('admin-providers');
   const isAdmin = useAuth((s) => s.user?.role === 'admin');
   const nowMs = useUtcDayTimestamp(isAdmin);
   const queryClient = useQueryClient();
+  const openAdminOverlay = useStore((s) => s.openAdminOverlay);
+  // Kept current by the runtime_catalog_changed event the board publishes.
+  const runtimeDefaults = useQuery({
+    queryKey: queryKeys.admin.runtimeDefaults,
+    queryFn: fetchRuntimeDefaults,
+    enabled: isAdmin,
+  });
   const [section, setSection] = useState<Section>('inference');
   const [provider, setProvider] = useState(firstProvider.inference);
   const [label, setLabel] = useState('');
@@ -254,13 +282,29 @@ export function ProviderAccountsPage() {
     queryClient.invalidateQueries({
       queryKey: queryKeys.admin.providerAccounts,
     });
+  // Box reports which sign-in CLIs the sandbox harness volume has; a missing
+  // one can never start a login, so Connect stays disabled until it is there.
+  const connectHarnessMissing = missingLoginHarness(query.data, provider);
+  // The same notice shown with an existing account whose CLI is missing.
+  // Project integrations have no sign-in button here, so no notice either.
+  const harnessNotice = (account: ProviderAccountsView['accounts'][number]) => {
+    if (account.scope === 'project') return null;
+    const harness = missingLoginHarness(query.data, account.provider);
+    return harness ? (
+      <HarnessMissingNotice
+        harness={harness}
+        refresh={refresh}
+        className="w-full"
+      />
+    ) : null;
+  };
   const start = useMutation({
     mutationFn: startProviderLogin,
     onSuccess: (result) => {
       if (result.installed) {
         setApiKey('');
         setExpiresAt('');
-        toast.success('Key checked and saved');
+        toast.success(t('connect.keySaved'));
       } else setFocusLoginId(result.id);
       return refresh();
     },
@@ -299,7 +343,7 @@ export function ProviderAccountsPage() {
           data-ui="provider-account-project-managed"
           className="text-xs text-muted-foreground"
         >
-          Managed in Project settings → Integrations
+          {t('accounts.projectManaged')}
         </span>
       );
     return (
@@ -312,12 +356,15 @@ export function ProviderAccountsPage() {
             setEditingId(editingId === account.id ? null : account.id)
           }
         >
-          Edit
+          {t('common:edit')}
         </Button>
         <Button
           size="sm"
           variant={account.state === 'loginRequired' ? 'default' : 'outline'}
-          disabled={start.isPending}
+          disabled={
+            start.isPending ||
+            missingLoginHarness(query.data, account.provider) !== undefined
+          }
           onClick={() =>
             keyProviders.has(account.provider)
               ? reconnectWithKey(account)
@@ -332,7 +379,7 @@ export function ProviderAccountsPage() {
                   })
           }
         >
-          {pendingLogin ? 'Continue login' : 'Reconnect'}
+          {pendingLogin ? t('accounts.continueLogin') : t('accounts.reconnect')}
         </Button>
       </>
     );
@@ -349,14 +396,12 @@ export function ProviderAccountsPage() {
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="min-w-0 break-words text-xs text-muted-foreground">
-            Usage key · {admin.label} · read-only admin key for API spend
+            {t('accounts.usageKey', { label: admin.label })}
           </p>
           <div className="flex flex-wrap items-center gap-3">
             <KeyStatusBadge account={admin} nowMs={nowMs} />
             <span className="text-xs text-muted-foreground">
-              {admin.state === 'loginRequired'
-                ? 'Key required'
-                : states[admin.state]}
+              {accountStateText(t, admin)}
             </span>
             {accountActions(admin)}
           </div>
@@ -371,26 +416,34 @@ export function ProviderAccountsPage() {
         {spendFor(admin) && <ApiSpendRow inline spend={spendFor(admin)!} />}
       </div>
     );
-  if (!isAdmin) return <div className="p-6">Admin access required.</div>;
+  if (!isAdmin) return <div className="p-6">{t('page.adminRequired')}</div>;
   return (
     <div
       className="flex min-w-0 flex-1 flex-col overflow-hidden"
       id="provider-accounts"
     >
-      <PageHeader
-        title="Provider accounts"
-        subtitle="Sign in once. Credentials stay outside agent sandboxes."
-      />
+      <PageHeader title={t('page.title')} subtitle={t('page.subtitle')} />
       <div className="flex-1 overflow-auto p-4 sm:p-6">
         <div className="mx-auto max-w-3xl space-y-4">
-          <p className="text-sm text-muted-foreground">
-            You approve sign-in on the provider’s website, or paste an API key
-            that CarapaBox checks with the provider. CarapaBox stores the
-            credentials and the relay refreshes them independently of Board.
-            Existing working credentials remain active until a new login
-            succeeds.
-          </p>
-          {query.isLoading && <p role="status">Loading provider accounts…</p>}
+          <p className="text-sm text-muted-foreground">{t('page.intro')}</p>
+          {!!runtimeDefaults.data?.automaticDefaults.length && (
+            <div
+              data-ui="provider-accounts-automatic-defaults"
+              role="status"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/30 p-3 text-sm"
+            >
+              <span>{t('page.automaticDefaults')}</span>
+              <Button
+                variant="outline"
+                size="sm"
+                data-ui="provider-accounts-review-defaults"
+                onClick={() => openAdminOverlay('runtime-defaults')}
+              >
+                {t('page.reviewDefaults')}
+              </Button>
+            </div>
+          )}
+          {query.isLoading && <p role="status">{t('page.loading')}</p>}
           {query.error && (
             <Card>
               <CardContent className="space-y-3 p-4">
@@ -398,7 +451,7 @@ export function ProviderAccountsPage() {
                   {query.error.message}
                 </p>
                 <Button variant="outline" onClick={() => query.refetch()}>
-                  Retry
+                  {t('common:retry')}
                 </Button>
               </CardContent>
             </Card>
@@ -415,25 +468,27 @@ export function ProviderAccountsPage() {
                   data-ui="provider-account-section"
                   data-section="inference"
                 >
-                  Inference providers
+                  {t('page.tabInference')}
                 </TabsTrigger>
                 <TabsTrigger
                   value="code"
                   data-ui="provider-account-section"
                   data-section="code"
                 >
-                  Code hosting
+                  {t('page.tabCode')}
                 </TabsTrigger>
               </TabsList>
               <TabsContent value={section} className="mt-4 space-y-4">
                 <Card data-ui="provider-account-connect">
                   <CardContent className="space-y-4 p-4">
                     <CardTitle className="text-base">
-                      Connect an account
+                      {t('connect.title')}
                     </CardTitle>
                     <div className="grid gap-4 sm:grid-cols-2">
                       <div className="space-y-2">
-                        <Label htmlFor="provider-name">Provider</Label>
+                        <Label htmlFor="provider-name">
+                          {t('connect.provider')}
+                        </Label>
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
                             <FieldTrigger
@@ -445,7 +500,7 @@ export function ProviderAccountsPage() {
                                 className="size-4 shrink-0"
                               />
                               <span className="min-w-0 flex-1 truncate">
-                                {names[provider]}
+                                {providerName(t, provider)}
                               </span>
                             </FieldTrigger>
                           </DropdownMenuTrigger>
@@ -455,7 +510,7 @@ export function ProviderAccountsPage() {
                           >
                             {Object.entries(names)
                               .filter(([key]) => sectionOf(key) === section)
-                              .map(([key, name]) => (
+                              .map(([key]) => (
                                 <DropdownMenuItem
                                   key={key}
                                   data-ui="provider-option"
@@ -470,55 +525,59 @@ export function ProviderAccountsPage() {
                                     icon={icons[key]}
                                     className="size-4 shrink-0"
                                   />
-                                  {name}
+                                  {providerName(t, key)}
                                 </DropdownMenuItem>
                               ))}
                           </DropdownMenuContent>
                         </DropdownMenu>
                       </div>
                       <div className="space-y-2">
-                        <Label htmlFor="provider-label">Account label</Label>
+                        <Label htmlFor="provider-label">
+                          {t('connect.accountLabel')}
+                        </Label>
                         <Input
                           id="provider-label"
                           value={label}
                           maxLength={80}
-                          placeholder="My subscription"
+                          placeholder={t('connect.accountLabelPlaceholder')}
                           onChange={(e) => setLabel(e.target.value)}
                         />
                       </div>
                     </div>
                     <div className="space-y-2">
-                      <Label htmlFor="provider-scope">Use for</Label>
+                      <Label htmlFor="provider-scope">
+                        {t('connect.useFor')}
+                      </Label>
                       <Select
                         id="provider-scope"
                         className={selectClass}
                         value={client}
                         onValueChange={(nextValue) => setClient(nextValue)}
                       >
-                        <SelectItem value="">Shared default</SelectItem>
+                        <SelectItem value="">
+                          {t('connect.scopeShared')}
+                        </SelectItem>
                         {query.data.clients.map((c) => (
                           <SelectItem key={c.name} value={c.name}>
                             {c.name} —{' '}
                             {c.isolation === 'strict'
-                              ? 'strict isolation'
-                              : 'client-specific credentials'}
+                              ? t('connect.isolationStrict')
+                              : t('connect.isolationClient')}
                           </SelectItem>
                         ))}
                       </Select>
                     </div>
                     <p className="text-xs text-muted-foreground">
-                      {usesKey
-                        ? 'Saving a key replaces this provider’s key for the selected scope.'
-                        : 'Connecting adds an account; use Reconnect on an account to sign it in again. Several accounts of one provider for the same scope share the work: a conversation stays on one account, new conversations use the account whose usage resets soonest, and a conversation moves to another account only when its own reaches 100%.'}{' '}
-                      Explicit client routes take precedence over shared
-                      defaults. Full isolation also requires a strict relay
-                      client and separate sandbox mounts.
+                      {usesKey ? t('connect.helpKey') : t('connect.helpLogin')}{' '}
+                      {t('connect.helpRoutes')}
                     </p>
                     {usesKey && (
                       <>
                         <div className="space-y-2">
                           <Label htmlFor="provider-api-key">
-                            {section === 'code' ? 'Access token' : 'API key'}
+                            {section === 'code'
+                              ? t('connect.accessToken')
+                              : t('connect.apiKey')}
                           </Label>
                           <Input
                             id="provider-api-key"
@@ -529,12 +588,12 @@ export function ProviderAccountsPage() {
                             onChange={(e) => setApiKey(e.target.value)}
                           />
                           <p className="text-xs text-muted-foreground">
-                            {keyHelp[provider]}
+                            {t(`keyHelp.${provider}`)}
                           </p>
                         </div>
                         <div className="space-y-2">
                           <Label htmlFor="provider-expires-at">
-                            Key expires on (optional)
+                            {t('connect.keyExpiresOn')}
                           </Label>
                           <Input
                             id="provider-expires-at"
@@ -548,7 +607,9 @@ export function ProviderAccountsPage() {
                     {codeHostProviders.has(provider) && (
                       <div className="space-y-2">
                         <Label htmlFor="provider-host">
-                          {hostField[provider].label}
+                          {t('connect.hostLabel', {
+                            name: hostField[provider].name,
+                          })}
                         </Label>
                         <Input
                           id="provider-host"
@@ -562,7 +623,7 @@ export function ProviderAccountsPage() {
                     {provider === 'anthropic-api' && (
                       <div className="space-y-2">
                         <Label htmlFor="provider-workspace">
-                          Workspace ID (if the key is not scoped to one)
+                          {t('connect.workspaceId')}
                         </Label>
                         <Input
                           id="provider-workspace"
@@ -575,17 +636,21 @@ export function ProviderAccountsPage() {
                     )}
                     {provider === 'antigravity' && (
                       <p className="text-xs text-muted-foreground">
-                        Antigravity agents must use the relay’s /antigravity
-                        endpoint with a dummy API key. Google sign-in may
-                        redirect to an unavailable localhost page; paste that
-                        final URL below to complete login.
+                        {t('connect.antigravityHint')}
                       </p>
+                    )}
+                    {connectHarnessMissing && (
+                      <HarnessMissingNotice
+                        harness={connectHarnessMissing}
+                        refresh={refresh}
+                      />
                     )}
                     <Button
                       disabled={
                         !label.trim() ||
                         (usesKey && !apiKey.trim()) ||
                         (codeHostProviders.has(provider) && !host.trim()) ||
+                        connectHarnessMissing !== undefined ||
                         start.isPending
                       }
                       onClick={() => {
@@ -607,11 +672,11 @@ export function ProviderAccountsPage() {
                     >
                       {start.isPending
                         ? usesKey
-                          ? 'Checking key…'
-                          : 'Starting…'
+                          ? t('connect.checkingKey')
+                          : t('connect.starting')
                         : usesKey
-                          ? 'Save key'
-                          : 'Connect'}
+                          ? t('connect.saveKey')
+                          : t('connect.connect')}
                     </Button>
                   </CardContent>
                 </Card>
@@ -628,12 +693,11 @@ export function ProviderAccountsPage() {
                 <Card>
                   <CardContent className="space-y-4 p-4">
                     <CardTitle className="text-base">
-                      Managed accounts
+                      {t('accounts.title')}
                     </CardTitle>
                     {!sectionAccounts.length && (
                       <p className="text-sm text-muted-foreground">
-                        No managed accounts yet. Existing manually configured
-                        relay credentials are unchanged.
+                        {t('accounts.empty')}
                       </p>
                     )}
                     {sectionAccounts.map((account, index) => (
@@ -658,7 +722,9 @@ export function ProviderAccountsPage() {
                                     {[
                                       account.tier,
                                       account.capacity !== undefined &&
-                                        `capacity ${account.capacity}`,
+                                        t('accounts.capacity', {
+                                          value: account.capacity,
+                                        }),
                                     ]
                                       .filter(Boolean)
                                       .join(' · ')}
@@ -668,12 +734,13 @@ export function ProviderAccountsPage() {
                               <KeyStatusBadge account={account} nowMs={nowMs} />
                             </div>
                             <p className="break-words text-xs text-muted-foreground">
-                              {names[account.provider] ?? 'Service integration'}{' '}
+                              {providerName(t, account.provider) ??
+                                t('accounts.serviceIntegration')}{' '}
                               ·{' '}
                               {account.scope === 'shared'
-                                ? 'Shared default'
+                                ? t('connect.scopeShared')
                                 : account.scope === 'project'
-                                  ? `Project ${account.project?.stack}/${account.project?.instance}${account.route ? ` · /${account.route}` : ''}`
+                                  ? `${t('accounts.projectScope', { stack: account.project?.stack, instance: account.project?.instance })}${account.route ? ` · /${account.route}` : ''}`
                                   : account.client}
                             </p>
                           </div>
@@ -684,7 +751,9 @@ export function ProviderAccountsPage() {
                               size="icon-sm"
                               variant="ghost"
                               data-ui="provider-account-move-up"
-                              aria-label={`Move ${account.label} up`}
+                              aria-label={t('accounts.moveUp', {
+                                label: account.label,
+                              })}
                               disabled={index === 0 || reorder.isPending}
                               onClick={() => moveAccount(index, -1)}
                             >
@@ -694,7 +763,9 @@ export function ProviderAccountsPage() {
                               size="icon-sm"
                               variant="ghost"
                               data-ui="provider-account-move-down"
-                              aria-label={`Move ${account.label} down`}
+                              aria-label={t('accounts.moveDown', {
+                                label: account.label,
+                              })}
                               disabled={
                                 index === sectionAccounts.length - 1 ||
                                 reorder.isPending
@@ -705,13 +776,11 @@ export function ProviderAccountsPage() {
                             </Button>
                           </div>
                           <span className="text-xs text-muted-foreground">
-                            {keyProviders.has(account.provider) &&
-                            account.state === 'loginRequired'
-                              ? 'Key required'
-                              : states[account.state]}
+                            {accountStateText(t, account)}
                           </span>
                           {accountActions(account)}
                         </div>
+                        {harnessNotice(account)}
                         {editingId === account.id && (
                           <AccountEditForm
                             account={account}
@@ -772,13 +841,87 @@ export function ProviderAccountsPage() {
   );
 }
 
-function resetsIn(at?: number) {
+// Tells the admin that the provider's sign-in CLI is missing in the sandbox and
+// how to install it. Follows the listing: a refetch reporting it installed
+// removes the notice, no reload needed.
+function HarnessMissingNotice({
+  harness,
+  refresh,
+  className,
+}: {
+  harness: string;
+  refresh: () => Promise<unknown>;
+  className?: string;
+}) {
+  const { t } = useTranslation('admin-providers');
+  const [copied, setCopied] = useState(false);
+  const command = t('harnessMissing.command', { harness });
+  return (
+    <div
+      data-ui="provider-harness-missing"
+      data-harness={harness}
+      className={cn(
+        'space-y-2 rounded-md border border-destructive/50 bg-destructive/10 p-3',
+        className,
+      )}
+    >
+      <p className="text-sm">{t('harnessMissing.title', { harness })}</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <code
+          data-ui="provider-harness-command"
+          className="min-w-0 flex-1 break-all rounded bg-muted px-2 py-1 font-mono text-xs"
+        >
+          {command}
+        </code>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          data-ui="provider-harness-copy"
+          onClick={async () => {
+            if (await copyToClipboard(command)) setCopied(true);
+            else toast.error(t('harnessMissing.copyFailed'));
+          }}
+        >
+          {copied ? (
+            <Check className="mr-1 size-3.5" />
+          ) : (
+            <Copy className="mr-1 size-3.5" />
+          )}
+          {copied ? t('harnessMissing.copied') : t('harnessMissing.copy')}
+        </Button>
+      </div>
+      <p className="text-xs text-muted-foreground">
+        <Trans
+          t={t}
+          i18nKey="harnessMissing.otherSetup"
+          values={{ harness }}
+          components={{ code: <code className="font-mono" /> }}
+        />
+      </p>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        data-ui="provider-harness-check-again"
+        onClick={() => void refresh()}
+      >
+        {t('harnessMissing.checkAgain')}
+      </Button>
+    </div>
+  );
+}
+
+function resetsIn(t: TFunction<'admin-providers'>, at?: number) {
   if (!at) return '';
   const minutes = Math.max(0, Math.round((at - Date.now()) / 60_000));
-  if (minutes < 60) return `resets in ${minutes}m`;
+  if (minutes < 60) return t('usage.resetsInMinutes', { minutes });
   if (minutes < 2880)
-    return `resets in ${Math.floor(minutes / 60)}h ${minutes % 60}m`;
-  return `resets in ${Math.round(minutes / 1440)}d`;
+    return t('usage.resetsInHours', {
+      hours: Math.floor(minutes / 60),
+      minutes: minutes % 60,
+    });
+  return t('usage.resetsInDays', { days: Math.round(minutes / 1440) });
 }
 
 // A Mistral account bills one allowance only: the Vibe key the Vibe Code
@@ -858,6 +1001,7 @@ function KeyStatusBadge({
   account: ProviderAccountsView['accounts'][number];
   nowMs: number;
 }) {
+  const { t } = useTranslation('admin-providers');
   if (!keyProviders.has(account.provider)) return null;
   const parsed = parseUtcDate(account.expiresAt);
   const rejected = account.keyCheck === 'rejected';
@@ -875,46 +1019,49 @@ function KeyStatusBadge({
   let tone: 'neutral' | 'warning' | 'destructive';
   let status: 'rejected' | 'expired' | 'expiring' | 'valid';
   if (rejected) {
-    text = 'Key rejected';
+    text = t('badge.keyRejected');
     tone = 'destructive';
     status = 'rejected';
   } else if (isExpired) {
-    text = 'Expired';
+    text = t('badge.expired');
     tone = 'destructive';
     status = 'expired';
   } else if (daysLeft === 0) {
-    text = 'Expires today';
+    text = t('badge.expiresToday');
     tone = 'destructive';
     status = 'expiring';
   } else {
-    text = daysLeft === 1 ? 'Expires in 1 day' : `Expires in ${daysLeft} days`;
+    text = t('badge.expiresIn', { count: daysLeft });
     tone =
       daysLeft <= 3 ? 'destructive' : daysLeft <= 14 ? 'warning' : 'neutral';
     status = daysLeft <= 14 ? 'expiring' : 'valid';
   }
 
   const tooltipParts: string[] = [];
-  if (rejected) tooltipParts.push('Key rejected');
+  if (rejected) tooltipParts.push(t('badge.keyRejected'));
   if (parsed) {
     const sourceText =
       account.expirySource === 'provider'
-        ? 'reported by the provider'
+        ? t('badge.sourceProvider')
         : account.expirySource === 'manual'
-          ? 'set manually'
+          ? t('badge.sourceManual')
           : null;
-    const prefix = isExpired ? 'Expired' : 'Expires';
-    tooltipParts.push(
-      sourceText
-        ? `${prefix} ${parsed.dateStr} UTC (${sourceText})`
-        : `${prefix} ${parsed.dateStr} UTC`,
+    const dateText = t(
+      isExpired ? 'badge.tooltipExpired' : 'badge.tooltipExpires',
+      {
+        date: parsed.dateStr,
+      },
     );
+    tooltipParts.push(sourceText ? `${dateText} (${sourceText})` : dateText);
   }
   if (
     typeof account.keyCheckedAt === 'number' &&
     Number.isFinite(account.keyCheckedAt)
   ) {
     tooltipParts.push(
-      `Last checked ${new Date(account.keyCheckedAt).toLocaleString()}`,
+      t('badge.lastChecked', {
+        when: new Date(account.keyCheckedAt).toLocaleString(uiLocale()),
+      }),
     );
   }
   const tooltip = tooltipParts.join(' · ');
@@ -955,6 +1102,7 @@ function AccountEditForm({
   refresh: () => Promise<unknown>;
   onDone: () => void;
 }) {
+  const { t } = useTranslation('admin-providers');
   // Tier and capacity compare inference accounts; code hosting has neither.
   const estimates = sectionOf(account.provider) === 'inference';
   const isKey = keyProviders.has(account.provider);
@@ -979,7 +1127,7 @@ function AccountEditForm({
   const remove = useMutation({
     mutationFn: () => removeProviderAccount(account.id),
     onSuccess: () => {
-      toast.success('Account removed');
+      toast.success(t('edit.removed'));
       void refresh();
       onDone();
     },
@@ -1026,7 +1174,9 @@ function AccountEditForm({
         )}
       >
         <div className="space-y-2">
-          <Label htmlFor={'account-label-' + account.id}>Label</Label>
+          <Label htmlFor={'account-label-' + account.id}>
+            {t('edit.label')}
+          </Label>
           <Input
             id={'account-label-' + account.id}
             value={label}
@@ -1037,17 +1187,21 @@ function AccountEditForm({
         {estimates && (
           <>
             <div className="space-y-2">
-              <Label htmlFor={'account-tier-' + account.id}>Tier</Label>
+              <Label htmlFor={'account-tier-' + account.id}>
+                {t('edit.tier')}
+              </Label>
               <Input
                 id={'account-tier-' + account.id}
                 value={tier}
                 maxLength={40}
-                placeholder="e.g. Max 20x"
+                placeholder={t('edit.tierPlaceholder')}
                 onChange={(e) => setTier(e.target.value)}
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor={'account-capacity-' + account.id}>Capacity</Label>
+              <Label htmlFor={'account-capacity-' + account.id}>
+                {t('edit.capacity')}
+              </Label>
               <Input
                 id={'account-capacity-' + account.id}
                 type="number"
@@ -1055,7 +1209,7 @@ function AccountEditForm({
                 max={1000}
                 step={1}
                 value={capacity}
-                placeholder="Unknown"
+                placeholder={t('edit.capacityPlaceholder')}
                 onChange={(e) => setCapacity(e.target.value)}
               />
             </div>
@@ -1064,7 +1218,7 @@ function AccountEditForm({
         {isKey && (
           <div className="space-y-2">
             <Label htmlFor={'account-expires-at-' + account.id}>
-              Key expires on (optional)
+              {t('connect.keyExpiresOn')}
             </Label>
             <Input
               id={'account-expires-at-' + account.id}
@@ -1083,7 +1237,7 @@ function AccountEditForm({
                 id={'account-expires-hint-' + account.id}
                 className="text-xs text-muted-foreground"
               >
-                Reported by the provider
+                {t('edit.reportedByProvider')}
               </p>
             )}
           </div>
@@ -1091,8 +1245,7 @@ function AccountEditForm({
       </div>
       {estimates && (
         <p className="text-xs text-muted-foreground">
-          Capacity is a relative estimate, not a quota: Claude Max 20x ≈ 1000,
-          Claude Pro ≈ 100, free tier ≈ 1. Clear a field to remove its value.
+          {t('edit.capacityHint')}
         </p>
       )}
       {update.error && (
@@ -1112,23 +1265,25 @@ function AccountEditForm({
           disabled={remove.isPending || update.isPending}
           onClick={async () => {
             const confirmed = await confirmAction(
-              'Its saved sign-in or key is deleted from this installation. Agents stop using it; another account of the same provider takes over if there is one. The account itself is not closed at the provider.',
+              t('edit.removeConfirm.message'),
               {
-                title: `Remove account “${account.label}”?`,
-                confirmLabel: 'Remove account',
+                title: t('edit.removeConfirm.title', { label: account.label }),
+                confirmLabel: t('edit.removeAccount'),
+                cancelLabel: t('common:cancel'),
+                closeLabel: t('common:close'),
                 destructive: true,
               },
             );
             if (confirmed) remove.mutate();
           }}
         >
-          {remove.isPending ? 'Removing…' : 'Remove account'}
+          {remove.isPending ? t('edit.removing') : t('edit.removeAccount')}
         </Button>
         <Button type="button" variant="ghost" onClick={onDone}>
-          Cancel
+          {t('common:cancel')}
         </Button>
         <Button type="submit" disabled={!valid || update.isPending}>
-          {update.isPending ? 'Saving…' : 'Save'}
+          {update.isPending ? t('edit.saving') : t('common:save')}
         </Button>
       </div>
     </form>
@@ -1152,6 +1307,7 @@ function CreditsRow({
   /** Shown inside the OpenRouter account's own row, which already names it. */
   inline?: boolean;
 }) {
+  const { t } = useTranslation('admin-providers');
   const usedPercent =
     credits.totalCredits > 0
       ? Math.min(
@@ -1169,32 +1325,36 @@ function CreditsRow({
       }
     >
       {inline ? (
-        <span className="text-xs text-muted-foreground">Prepaid credits</span>
+        <span className="text-xs text-muted-foreground">
+          {t('credits.prepaid')}
+        </span>
       ) : (
         <div className="flex min-w-0 items-center gap-3">
           <Coins aria-hidden="true" className="size-6 shrink-0" />
           <div className="min-w-0">
             <p className="break-words text-sm font-medium">OpenRouter</p>
             <p className="break-words text-xs text-muted-foreground">
-              Prepaid credits · key from the relay’s secret file
+              {t('credits.prepaidFile')}
             </p>
           </div>
         </div>
       )}
       <span className="text-sm font-medium">
-        {dollars(credits.remaining)} left
+        {t('credits.left', { amount: dollars(credits.remaining) })}
       </span>
       <div className="w-full space-y-1">
         <div className="flex justify-between text-xs text-muted-foreground">
           <span>
-            {dollars(credits.totalUsage)} used of{' '}
-            {dollars(credits.totalCredits)}
+            {t('credits.usedOf', {
+              used: dollars(credits.totalUsage),
+              total: dollars(credits.totalCredits),
+            })}
           </span>
-          <span>no reset</span>
+          <span>{t('credits.noReset')}</span>
         </div>
         <div
           role="progressbar"
-          aria-label="OpenRouter credits used"
+          aria-label={t('credits.barLabel')}
           aria-valuenow={Math.round(usedPercent)}
           aria-valuemin={0}
           aria-valuemax={100}
@@ -1216,7 +1376,7 @@ function CreditsRow({
       {!!models?.length && (
         <details data-ui="provider-model-prices" className="w-full text-xs">
           <summary className="cursor-pointer text-muted-foreground">
-            Model prices ({models.length}) · per million tokens
+            {t('credits.modelPrices', { number: models.length })}
           </summary>
           <ul className="mt-2 space-y-1">
             {models.map((m) => (
@@ -1228,8 +1388,11 @@ function CreditsRow({
                 <span className="min-w-0 break-words">{m.name}</span>
                 <span className="text-muted-foreground">
                   {m.inputPerMillion === 0 && m.outputPerMillion === 0
-                    ? 'free'
-                    : `${tokenPrice(m.inputPerMillion)} in · ${tokenPrice(m.outputPerMillion)} out`}
+                    ? t('credits.free')
+                    : t('credits.price', {
+                        input: tokenPrice(m.inputPerMillion),
+                        output: tokenPrice(m.outputPerMillion),
+                      })}
                 </span>
               </li>
             ))}
@@ -1249,8 +1412,9 @@ function ApiSpendRow({
   /** Shown inside the Anthropic Admin account's row: its key reads the spend. */
   inline?: boolean;
 }) {
+  const { t } = useTranslation('admin-providers');
   const models = Object.entries(spend.models).sort(([, a], [, b]) => b - a);
-  const since = new Date(spend.periodStart).toLocaleDateString(undefined, {
+  const since = new Date(spend.periodStart).toLocaleDateString(uiLocale(), {
     month: 'short',
     day: 'numeric',
     timeZone: 'UTC',
@@ -1266,7 +1430,7 @@ function ApiSpendRow({
     >
       {inline ? (
         <span className="text-xs text-muted-foreground">
-          Anthropic API spend
+          {t('spend.inline')}
         </span>
       ) : (
         <div className="flex min-w-0 items-center gap-3">
@@ -1274,22 +1438,21 @@ function ApiSpendRow({
           <div className="min-w-0">
             <p className="break-words text-sm font-medium">Anthropic API</p>
             <p className="break-words text-xs text-muted-foreground">
-              API credits · admin key from the relay’s secret file
+              {t('spend.credits')}
             </p>
           </div>
         </div>
       )}
       <span className="text-sm font-medium">
-        {dollars(spend.spent)} spent this month
+        {t('spend.spent', { amount: dollars(spend.spent) })}
       </span>
       <p className="w-full text-xs text-muted-foreground">
-        Since {since} (UTC), whole organization · remaining balance is shown
-        only in the Anthropic Console
+        {t('spend.since', { date: since })}
       </p>
       {!!models.length && (
         <details data-ui="provider-api-spend-models" className="w-full text-xs">
           <summary className="cursor-pointer text-muted-foreground">
-            By model ({models.length})
+            {t('spend.byModel', { number: models.length })}
           </summary>
           <ul className="mt-2 space-y-1">
             {models.map(([model, amount]) => (
@@ -1311,6 +1474,7 @@ function ApiSpendRow({
 
 // Mistral's API and Vibe Code allowances, read by Box from Mistral billing.
 function MistralBudgetRow({ budget }: { budget: ProviderAccountUsage }) {
+  const { t } = useTranslation('admin-providers');
   return (
     <div
       data-ui="provider-mistral-budget"
@@ -1322,9 +1486,11 @@ function MistralBudgetRow({ budget }: { budget: ProviderAccountUsage }) {
           className="size-6 shrink-0"
         />
         <div className="min-w-0">
-          <p className="break-words text-sm font-medium">Mistral plan</p>
+          <p className="break-words text-sm font-medium">
+            {t('mistral.title')}
+          </p>
           <p className="break-words text-xs text-muted-foreground">
-            Monthly included usage · read from Mistral billing
+            {t('mistral.subtitle')}
           </p>
         </div>
       </div>
@@ -1344,14 +1510,17 @@ function UsageBars({
   capacity?: number;
   windowFilter?: (label: string) => boolean;
 }) {
+  const { t } = useTranslation('admin-providers');
   if (!usage)
     return loading ? (
-      <p className="w-full text-xs text-muted-foreground">Loading usage…</p>
+      <p className="w-full text-xs text-muted-foreground">
+        {t('usage.loading')}
+      </p>
     ) : null;
   if ('error' in usage)
     return (
       <p className="w-full text-xs text-muted-foreground">
-        Usage unavailable: {usage.error}
+        {t('usage.unavailable', { error: usage.error })}
       </p>
     );
   return (
@@ -1361,10 +1530,14 @@ function UsageBars({
           className="text-xs text-muted-foreground"
           data-ui="provider-usage-resets"
         >
-          {usage.resets.available} limit{' '}
-          {usage.resets.available === 1 ? 'reset' : 'resets'} available
+          {t('usage.limitResets', { count: usage.resets.available })}
           {usage.resets.expiresAt
-            ? ` · ${usage.resets.available === 1 ? 'expires' : 'first expires'} ${new Date(usage.resets.expiresAt).toLocaleDateString()}`
+            ? ` · ${t('usage.resetExpires', {
+                count: usage.resets.available,
+                date: new Date(usage.resets.expiresAt).toLocaleDateString(
+                  uiLocale(),
+                ),
+              })}`
             : ''}
         </p>
       )}
@@ -1372,22 +1545,29 @@ function UsageBars({
         ? usage.windows.filter((w) => windowFilter(w.label))
         : usage.windows
       ).map((w) => (
-        <div key={w.label} className="space-y-1" title={w.models?.join(', ')}>
+        <div key={w.label} className="space-y-1">
           <div className="flex justify-between text-xs text-muted-foreground">
             <span>
-              {w.label} · {Math.round(w.usedPercent)}% used
+              {t('usage.used', {
+                label: w.label,
+                percent: Math.round(w.usedPercent),
+              })}
               {capacity !== undefined && (
                 <>
                   {' '}
-                  · ≈ {remainingOf(capacity, w.usedPercent)} of {capacity} left
+                  ·{' '}
+                  {t('usage.capacityLeft', {
+                    remaining: remainingOf(capacity, w.usedPercent),
+                    capacity,
+                  })}
                 </>
               )}
             </span>
-            <span>{resetsIn(w.resetsAt)}</span>
+            <span>{resetsIn(t, w.resetsAt)}</span>
           </div>
           <div
             role="progressbar"
-            aria-label={`${w.label} usage`}
+            aria-label={t('usage.barLabel', { label: w.label })}
             aria-valuenow={Math.round(w.usedPercent)}
             aria-valuemin={0}
             aria-valuemax={100}
@@ -1420,13 +1600,14 @@ function LoginCard({
   refresh: () => Promise<unknown>;
   focused: boolean;
 }) {
+  const { t } = useTranslation('admin-providers');
   const [value, setValue] = useState('');
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (focused)
       ref.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }, [focused]);
-  const expires = new Date(login.expiresAt).toLocaleTimeString([], {
+  const expires = new Date(login.expiresAt).toLocaleTimeString(uiLocale(), {
     hour: '2-digit',
     minute: '2-digit',
   });
@@ -1438,15 +1619,13 @@ function LoginCard({
     },
     onError: () => {
       setValue('');
-      toast.error(
-        'Login response was not accepted. Check the code or callback URL.',
-      );
+      toast.error(t('login.rejected'));
     },
   });
   const cancel = useMutation({
     mutationFn: () => cancelProviderLogin(login.id),
     onSuccess: refresh,
-    onError: () => toast.error('Unable to cancel login'),
+    onError: () => toast.error(t('login.cancelFailed')),
   });
   return (
     <Card
@@ -1457,10 +1636,13 @@ function LoginCard({
     >
       <CardContent className="space-y-3 p-4">
         <CardTitle className="break-words text-base">
-          Sign in to {names[login.provider] || login.provider}: {login.label}
+          {t('login.title', {
+            provider: providerName(t, login.provider) || login.provider,
+            label: login.label,
+          })}
         </CardTitle>
         <p role="status" className="text-sm text-muted-foreground">
-          {states[login.state] || login.state}
+          {stateText(t, login.state) || login.state}
         </p>
         {login.state === 'waiting' && (
           <>
@@ -1470,35 +1652,40 @@ function LoginCard({
             >
               {login.authorizationUrl && (
                 <li>
-                  Click <strong>Open provider sign-in</strong>. The sign-in page
-                  opens in a new tab.
+                  <Trans
+                    t={t}
+                    i18nKey="login.stepOpen"
+                    components={{ strong: <strong /> }}
+                  />
                 </li>
               )}
-              <li>Sign in there and approve access.</li>
-              {login.userCode && (
-                <li>When the page asks for a code, enter the code below.</li>
-              )}
+              <li>{t('login.stepApprove')}</li>
+              {login.userCode && <li>{t('login.stepUserCode')}</li>}
               {login.input === 'code' && (
                 <li>
-                  The page then shows an authorization code. Copy it, paste it
-                  into the field below, and click{' '}
-                  <strong>Complete login</strong>.
+                  <Trans
+                    t={t}
+                    i18nKey="login.stepCode"
+                    components={{ strong: <strong /> }}
+                  />
                 </li>
               )}
               {login.input === 'callback' && (
                 <li>
-                  The last page does not load and its address starts with{' '}
-                  <code className="font-mono">http://localhost</code>. Copy the
-                  whole address from the address bar, paste it into the field
-                  below, and click <strong>Complete login</strong>.
+                  <Trans
+                    t={t}
+                    i18nKey="login.stepCallback"
+                    components={{
+                      strong: <strong />,
+                      code: <code className="font-mono" />,
+                    }}
+                  />
                 </li>
               )}
-              {login.input === 'none' && (
-                <li>This box updates by itself once you have approved.</li>
-              )}
+              {login.input === 'none' && <li>{t('login.stepNone')}</li>}
             </ol>
             <p className="text-xs text-muted-foreground">
-              This login expires at {expires}.
+              {t('login.expiresAt', { time: expires })}
             </p>
             {login.authorizationUrl && (
               <Button asChild variant="outline">
@@ -1507,13 +1694,13 @@ function LoginCard({
                   target="_blank"
                   rel="noopener noreferrer"
                 >
-                  Open provider sign-in
+                  {t('login.openSignIn')}
                 </a>
               </Button>
             )}
             {login.userCode && (
               <p className="text-sm">
-                Verification code:{' '}
+                {t('login.verificationCode')}{' '}
                 <code className="font-mono">{login.userCode}</code>
               </p>
             )}
@@ -1521,8 +1708,8 @@ function LoginCard({
               <div className="space-y-2">
                 <Label htmlFor={'response-' + login.id}>
                   {login.input === 'callback'
-                    ? 'Final localhost callback URL'
-                    : 'Authorization code from provider'}
+                    ? t('login.callbackLabel')
+                    : t('login.codeLabel')}
                 </Label>
                 <Input
                   id={'response-' + login.id}
@@ -1536,7 +1723,7 @@ function LoginCard({
                   disabled={!value.trim() || complete.isPending}
                   onClick={() => complete.mutate()}
                 >
-                  Complete login
+                  {t('login.complete')}
                 </Button>
               </div>
             )}
@@ -1547,7 +1734,7 @@ function LoginCard({
           disabled={cancel.isPending}
           onClick={() => cancel.mutate()}
         >
-          Cancel login
+          {t('login.cancel')}
         </Button>
       </CardContent>
     </Card>

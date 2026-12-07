@@ -1,8 +1,11 @@
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ChevronDown, ChevronRight, Plus, Trash2 } from 'lucide-react';
 import { Select, SelectItem } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Tooltip } from '@/components/ui/tooltip';
 import { Textarea } from '@/components/ui/textarea';
 import { RuntimePicker } from '@/components/chat/runtime-picker';
 import type { RuntimeCatalog } from '@/lib/api';
@@ -22,6 +25,8 @@ interface StageAlternativesProps {
   /** The complete stage list, alternatives included. */
   stages: StageDefinition[];
   onChange: (stages: StageDefinition[]) => void;
+  defaults?: Record<string, string> | null;
+  onDefaultsChange?: (defaults: Record<string, string>) => void;
   runtimeCatalog?: RuntimeCatalog;
   availableAiUsers?: { id: string; name: string }[];
   /** Reports whether any suffix draft is invalid (unsaved-able) for this base. */
@@ -50,11 +55,19 @@ export function StageAlternatives({
   base,
   stages,
   onChange,
+  defaults,
+  onDefaultsChange,
   runtimeCatalog,
   availableAiUsers,
   onInvalidChange,
 }: StageAlternativesProps) {
+  const { t } = useTranslation('misc');
   const alternatives = stageAlternatives(stages, base.id);
+  // A is the default unless an existing alternative is (unset, 'a' or a stale
+  // suffix all mean the base stage).
+  const baseIsDefault = !alternatives.some(
+    (alternative) => alternativeSuffix(alternative.id) === defaults?.[base.id],
+  );
   const [expandedId, setExpandedId] = useState<string | null>(null);
   // Suffix text being typed. It only becomes the alternative's id once valid.
   const [suffixDrafts, setSuffixDrafts] = useState<Record<string, string>>({});
@@ -91,6 +104,11 @@ export function StageAlternatives({
   };
 
   const removeAlternative = (id: string) => {
+    if (defaults?.[base.id] === alternativeSuffix(id)) {
+      const next = { ...defaults };
+      delete next[base.id];
+      onDefaultsChange?.(next);
+    }
     onChange(stages.filter((stage) => stage.id !== id));
     discardDraft(id);
     if (expandedId === id) setExpandedId(null);
@@ -119,6 +137,9 @@ export function StageAlternatives({
     ) {
       return;
     }
+    if (defaults?.[base.id] === alternativeSuffix(alternative.id)) {
+      onDefaultsChange?.({ ...defaults, [base.id]: draft });
+    }
     onChange(
       stages.map((stage) =>
         stage.id === alternative.id
@@ -139,6 +160,44 @@ export function StageAlternatives({
       data-stage-id={base.id}
       className="ml-5 space-y-2 border-l border-border pl-3"
     >
+      {alternatives.length > 0 && (
+        <div
+          data-ui="stage-alternative-base"
+          data-stage-id={base.id}
+          className="flex items-center gap-2 rounded-md border border-border bg-muted/10 px-2 py-1.5"
+        >
+          <span
+            data-ui="stage-alternative-variant"
+            className="rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-semibold text-primary"
+          >
+            {variantLabel('a')}
+          </span>
+          <Tooltip content={t('stageAlternatives.baseHint')} redundant={false}>
+            <span className="min-w-[4.5rem] flex-1 truncate font-mono text-xs text-muted-foreground">
+              {base.id}
+            </span>
+          </Tooltip>
+          <StageRuntimeLabel
+            selection={base.runtimeSelection}
+            catalog={runtimeCatalog}
+          />
+          <label className="flex items-center gap-1 text-xs">
+            <Checkbox
+              data-ui="stage-alternative-default-toggle"
+              data-stage-id={base.id}
+              checked={baseIsDefault}
+              onCheckedChange={(checked) => {
+                // A stage always has a default: only checking A does anything.
+                if (checked !== true) return;
+                const next = { ...defaults };
+                delete next[base.id];
+                onDefaultsChange?.(next);
+              }}
+            />
+            {t('stageAlternatives.default')}
+          </label>
+        </div>
+      )}
       {alternatives.map((alternative, index) => {
         const suffix = alternativeSuffix(alternative.id);
         const draft = suffixDrafts[alternative.id] ?? suffix;
@@ -191,10 +250,24 @@ export function StageAlternatives({
                     data-ui="stage-alternative-header-invalid"
                     className="shrink-0 text-[11px] text-destructive"
                   >
-                    Invalid suffix
+                    {t('stageAlternatives.invalidSuffix')}
                   </span>
                 )}
               </button>
+              <label className="flex items-center gap-1 text-xs">
+                <Checkbox
+                  data-ui="stage-alternative-default-toggle"
+                  data-stage-id={alternative.id}
+                  checked={defaults?.[base.id] === suffix}
+                  onCheckedChange={(checked) => {
+                    const next = { ...defaults };
+                    if (checked === true) next[base.id] = suffix;
+                    else delete next[base.id];
+                    onDefaultsChange?.(next);
+                  }}
+                />
+                {t('stageAlternatives.default')}
+              </label>
               <Button
                 data-ui="stage-alternative-remove"
                 data-stage-id={alternative.id}
@@ -202,8 +275,10 @@ export function StageAlternatives({
                 variant="ghost"
                 size="sm"
                 className="h-6 w-6 p-0 text-destructive hover:text-destructive"
-                title="Remove alternative"
-                aria-label={`Remove alternative ${alternative.id}`}
+                title={t('stageAlternatives.remove')}
+                aria-label={t('stageAlternatives.removeNamed', {
+                  id: alternative.id,
+                })}
                 onClick={() => removeAlternative(alternative.id)}
               >
                 <Trash2 className="size-3" />
@@ -213,15 +288,16 @@ export function StageAlternatives({
             {expanded && (
               <div className="space-y-3 border-t border-border px-3 py-3">
                 <p className="text-[11px] text-muted-foreground">
-                  Overrides run settings only; anything left empty inherits from{' '}
-                  {base.title || base.id}.
+                  {t('stageAlternatives.overrides', {
+                    name: base.title || base.id,
+                  })}
                 </p>
                 <div className="space-y-1">
                   <label
                     className="text-xs text-muted-foreground"
                     htmlFor={`${fieldId}-suffix`}
                   >
-                    Variant suffix
+                    {t('stageAlternatives.variantSuffix')}
                   </label>
                   <Input
                     id={`${fieldId}-suffix`}
@@ -247,7 +323,10 @@ export function StageAlternatives({
                       data-ui="stage-alternative-suffix-error"
                       className="text-[11px] text-destructive"
                     >
-                      {suffixError} Fix it, or leave the field to revert.
+                      {t(`stageAlternatives.suffixError.${suffixError}`, {
+                        variant: variantLabel(draft),
+                      })}{' '}
+                      {t('stageAlternatives.suffixFix')}
                     </p>
                   )}
                 </div>
@@ -270,7 +349,7 @@ export function StageAlternatives({
                     className="text-xs text-muted-foreground"
                     htmlFor={`${fieldId}-persona`}
                   >
-                    Main persona
+                    {t('stageEditor.mainPersona')}
                   </label>
                   <Select
                     compact
@@ -285,7 +364,9 @@ export function StageAlternatives({
                     }
                     className="w-full"
                   >
-                    <SelectItem value="">Inherit from base stage</SelectItem>
+                    <SelectItem value="">
+                      {t('stageAlternatives.inheritFromBase')}
+                    </SelectItem>
                     {availableAiUsers?.map((aiUser) => (
                       <SelectItem key={aiUser.id} value={aiUser.id}>
                         {aiUser.name}
@@ -298,7 +379,7 @@ export function StageAlternatives({
                     className="text-xs text-muted-foreground"
                     htmlFor={`${fieldId}-sandbox`}
                   >
-                    Sandbox
+                    {t('stageAlternatives.sandbox')}
                   </label>
                   <Input
                     id={`${fieldId}-sandbox`}
@@ -310,7 +391,7 @@ export function StageAlternatives({
                         workerSandbox: event.target.value || undefined,
                       })
                     }
-                    placeholder="Inherit from base stage"
+                    placeholder={t('stageAlternatives.inheritFromBase')}
                   />
                 </div>
                 <div className="grid grid-cols-2 gap-3">
@@ -319,7 +400,7 @@ export function StageAlternatives({
                       className="text-xs text-muted-foreground"
                       htmlFor={`${fieldId}-stall-timeout`}
                     >
-                      Stall timeout (seconds)
+                      {t('stageAlternatives.stallTimeout')}
                     </label>
                     <Input
                       id={`${fieldId}-stall-timeout`}
@@ -336,7 +417,7 @@ export function StageAlternatives({
                           ),
                         })
                       }
-                      placeholder="Inherit"
+                      placeholder={t('stageAlternatives.inherit')}
                     />
                   </div>
                   <div className="space-y-1">
@@ -344,7 +425,7 @@ export function StageAlternatives({
                       className="text-xs text-muted-foreground"
                       htmlFor={`${fieldId}-stall-grace`}
                     >
-                      Stall grace (seconds)
+                      {t('stageAlternatives.stallGrace')}
                     </label>
                     <Input
                       id={`${fieldId}-stall-grace`}
@@ -358,7 +439,7 @@ export function StageAlternatives({
                           stallGraceMs: secondsToMs(event.target.value, true),
                         })
                       }
-                      placeholder="Inherit"
+                      placeholder={t('stageAlternatives.inherit')}
                     />
                   </div>
                 </div>
@@ -367,7 +448,7 @@ export function StageAlternatives({
                     className="text-xs text-muted-foreground"
                     htmlFor={`${fieldId}-record`}
                   >
-                    Record session
+                    {t('stageEditor.recordSession.label')}
                   </label>
                   <Select
                     compact
@@ -392,10 +473,14 @@ export function StageAlternatives({
                     className="w-full"
                   >
                     <SelectItem value="inherit">
-                      Inherit from base stage
+                      {t('stageAlternatives.inheritFromBase')}
                     </SelectItem>
-                    <SelectItem value="on">Record</SelectItem>
-                    <SelectItem value="off">Do not record</SelectItem>
+                    <SelectItem value="on">
+                      {t('stageAlternatives.record')}
+                    </SelectItem>
+                    <SelectItem value="off">
+                      {t('stageAlternatives.doNotRecord')}
+                    </SelectItem>
                   </Select>
                 </div>
                 <div className="space-y-1">
@@ -403,7 +488,7 @@ export function StageAlternatives({
                     className="text-xs text-muted-foreground"
                     htmlFor={`${fieldId}-prompt`}
                   >
-                    Stage prompt
+                    {t('stageAlternatives.stagePrompt')}
                   </label>
                   <Textarea
                     id={`${fieldId}-prompt`}
@@ -415,7 +500,10 @@ export function StageAlternatives({
                         workerPrompt: event.target.value || undefined,
                       })
                     }
-                    placeholder={`Saved as stage-${alternative.id}.md; empty uses the ${base.title || base.id} prompt`}
+                    placeholder={t('stageAlternatives.promptPlaceholder', {
+                      id: alternative.id,
+                      name: base.title || base.id,
+                    })}
                     rows={base.type === 'review' ? 5 : 3}
                   />
                 </div>
@@ -434,7 +522,7 @@ export function StageAlternatives({
         onClick={addAlternative}
       >
         <Plus className="size-3" />
-        Add alternative
+        {t('stageAlternatives.add')}
       </Button>
     </div>
   );

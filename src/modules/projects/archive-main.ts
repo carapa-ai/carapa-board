@@ -9,6 +9,11 @@
  * included. Its schedules, cronjobs and objectives are paused. There is no
  * restore path.
  *
+ * `convertPersonalMainToProject` runs the same relocation for a main that an
+ * admin hands to another user: the project becomes the regular project
+ * `former-main-<username>` of the new owner (`is_main=0`), keeps its data and
+ * is not blocked from execution; its automation is paused all the same.
+ *
  * Accepted risk: a crash between the directory rename and the database commit
  * leaves the directory under the new name; the error log names both paths.
  */
@@ -94,8 +99,17 @@ export interface ArchiveMainDeps {
   /** Revoke tokens of other projects whose permissions name `folder`. */
   revokeTokensGrantingFolder(folder: string): Promise<number>;
   revokeGroupTokens(folder: string): Promise<number>;
-  /** Rename the project directory to `newName`; null when it does not exist. */
-  renameDir(folder: string, newName: string): Promise<RenamedDir | null>;
+  /**
+   * Rename the project directory to `newName`; null when it does not exist.
+   * With `childStorage`, rename the top-level directory `groups/<folder>` that
+   * holds the folder's children (`groups/<folder>/<child>`) instead: for a
+   * project below a parent that is a different directory from its own.
+   */
+  renameDir(
+    folder: string,
+    newName: string,
+    options?: { childStorage?: boolean },
+  ): Promise<RenamedDir | null>;
   renameProjectFolder(
     oldFolder: string,
     newFolder: string,
@@ -108,6 +122,20 @@ export interface ArchiveMainDeps {
     newFolder: string,
   ): Promise<void>;
   updateGroup(jid: string, updates: Partial<RegisteredGroup>): Promise<void>;
+  /**
+   * Whether `folder` cannot name a new project: a registered project or a
+   * sandbox name already uses it, or its directory exists.
+   */
+  folderTaken(folder: string): Promise<boolean>;
+  /**
+   * Write `values` into the settings of the converted project (and drop a
+   * sandbox name claim equal to `originalFolder`); resolves to an undo.
+   */
+  patchSettings(
+    folder: string,
+    originalFolder: string,
+    values: Record<string, unknown>,
+  ): Promise<() => Promise<void>>;
   /**
    * Persist an execution barrier on the archived project (status `stopped`,
    * no sandbox auto-start): startup, queue draining and stage-entry recovery
@@ -186,7 +214,7 @@ async function defaultDeps(): Promise<ArchiveMainDeps> {
     import('../../sandbox/ipc-replica.js'),
     import('./integration-keys.js'),
   ]);
-  return {
+  const deps: ArchiveMainDeps = {
     now: () => Date.now(),
     usesFolderSandbox: (group) => {
       const effective = effectiveSettings.resolveEffectiveSandbox(group);
@@ -381,10 +409,14 @@ async function defaultDeps(): Promise<ArchiveMainDeps> {
     },
     revokeTokensGrantingFolder: authTokens.revokeTokensGrantingFolder,
     revokeGroupTokens: authTokens.revokeGroupTokens,
-    renameDir: async (folder, newName) => {
+    renameDir: async (folder, newName, options) => {
       // The group folders are agent-writable: rename through the pinned parent
       // so no path is resolved again after it is opened.
-      const parent = await groupFs.openParentDir(groupDir.getGroupDir(folder));
+      const parent = await groupFs.openParentDir(
+        options?.childStorage
+          ? groupDir.groupDirFor(folder)
+          : groupDir.getGroupDir(folder),
+      );
       if (!parent) return null;
       try {
         if (!(await groupFs.lstatAt(parent.dir, parent.name))) {
@@ -426,16 +458,20 @@ async function defaultDeps(): Promise<ArchiveMainDeps> {
         }
       };
     },
-    blockExecution: async (folder, originalFolder) => {
-      const apply = async (values: Record<string, unknown>) => {
-        const previous = await db.patchProjectSettings(folder, values);
+    folderTaken: async (folder) =>
+      !!stateManager.findSandboxNameConflict(folder, undefined, {
+        includeFolders: true,
+      }) || (await deps.oldDirectoryExists(folder)),
+    patchSettings: async (folder, originalFolder, values) => {
+      const apply = async (patch: Record<string, unknown>) => {
+        const previous = await db.patchProjectSettings(folder, patch);
         const entry = stateManager.getGroupEntryByFolder(folder);
         if (entry) {
           const settings: Record<string, unknown> = {
             ...entry.group.settings,
-            ...values,
+            ...patch,
           };
-          for (const [key, value] of Object.entries(values))
+          for (const [key, value] of Object.entries(patch))
             if (value === undefined) delete settings[key];
           stateManager.applyGroupUpdateInMemory(entry.jid, {
             settings: settings as RegisteredGroup['settings'],
@@ -443,21 +479,25 @@ async function defaultDeps(): Promise<ArchiveMainDeps> {
         }
         return previous;
       };
-      // An archived main must not keep claiming its old folder name as its
+      // A renamed main must not keep claiming its old folder name as its
       // sandbox name: that would block creating the username again.
       const claimed = stateManager
         .getGroupEntryByFolder(folder)
         ?.group.settings?.defaultSandboxInstance?.trim()
         .toLowerCase();
       const previous = await apply({
-        status: 'stopped',
-        autoStartStack: false,
+        ...values,
         ...(claimed && claimed === originalFolder.trim().toLowerCase()
           ? { defaultSandboxInstance: undefined }
           : {}),
       });
       return async () => void (await apply(previous));
     },
+    blockExecution: (folder, originalFolder) =>
+      deps.patchSettings(folder, originalFolder, {
+        status: 'stopped',
+        autoStartStack: false,
+      }),
     pauseProjectAutomation: db.pauseProjectAutomation,
     restoreProjectAutomation: db.restoreProjectAutomation,
     retireFolderIdentity: (folder) =>
@@ -471,7 +511,13 @@ async function defaultDeps(): Promise<ArchiveMainDeps> {
       .getVectorStoreHooks()
       ?.renameGroupMemoryGraph?.bind(vectorHooks.getVectorStoreHooks()),
   };
+  return deps;
 }
+
+/** What happens to the relocated main: archived, or handed over as a regular project. */
+type MainRelocation =
+  | { kind: 'archive' }
+  | { kind: 'convert'; ownerId: string };
 
 /**
  * Archive the main project at `folder`. Resolves to the archive id, or null
@@ -479,9 +525,55 @@ async function defaultDeps(): Promise<ArchiveMainDeps> {
  * project is not a main or has running tasks; any other failure rolls every
  * completed step back before it is rethrown.
  */
-export async function archivePersonalMain(
+export function archivePersonalMain(
   folder: string,
   overrides: Partial<ArchiveMainDeps> = {},
+): Promise<string | null> {
+  return relocateMain(folder, overrides, { kind: 'archive' });
+}
+
+/**
+ * Turn the main project at `folder` into the regular project
+ * `former-main-<username>` (`-2`, `-3`, ... when taken) owned by `ownerId`.
+ * Resolves to the new folder, or null when no such project is registered.
+ * Refusals and rollback are those of `archivePersonalMain`.
+ */
+export function convertPersonalMainToProject(
+  folder: string,
+  ownerId: string,
+  overrides: Partial<ArchiveMainDeps> = {},
+): Promise<string | null> {
+  return relocateMain(folder, overrides, { kind: 'convert', ownerId });
+}
+
+/**
+ * Throw the refusal `archivePersonalMain` / `convertPersonalMainToProject`
+ * would raise for the main at `folder` (not a main, custom sandbox, running
+ * tasks in it or below it), without changing anything, so a caller can refuse
+ * before it hands over other projects. The relocation checks again under its locks.
+ */
+export async function assertMainRelocatable(
+  folder: string,
+  overrides: Partial<ArchiveMainDeps> = {},
+): Promise<void> {
+  const deps: ArchiveMainDeps = { ...(await defaultDeps()), ...overrides };
+  const entry = deps.getEntry(folder);
+  if (!entry) return;
+  if (!entry.group.is_main)
+    throw new MainArchiveRefusedError('not_main', folder);
+  if (!deps.usesFolderSandbox(entry.group)) {
+    throw new MainArchiveRefusedError('custom_sandbox', folder);
+  }
+  if (await deps.hasRunningTasks(folder)) {
+    throw new MainArchiveRefusedError('tasks_running', folder);
+  }
+  await deps.withDescendantsIdle(folder, async () => {});
+}
+
+async function relocateMain(
+  folder: string,
+  overrides: Partial<ArchiveMainDeps>,
+  relocation: MainRelocation,
 ): Promise<string | null> {
   const deps: ArchiveMainDeps = { ...(await defaultDeps()), ...overrides };
   // One archive of a main at a time: a second request must see the first one's
@@ -504,7 +596,7 @@ export async function archivePersonalMain(
       const releaseRuns = await deps.fenceRuns(group);
       try {
         return await deps.withDescendantsIdle(folder, () =>
-          archiveFenced(deps, folder, oldJid, group),
+          archiveFenced(deps, folder, oldJid, group, relocation),
         );
       } finally {
         releaseRuns();
@@ -548,14 +640,26 @@ async function archiveFenced(
   folder: string,
   oldJid: string,
   group: RegisteredGroup,
+  relocation: MainRelocation,
 ): Promise<string> {
   if (await deps.hasRunningTasks(folder)) {
     throw new MainArchiveRefusedError('tasks_running', folder);
   }
 
   const username = folder.replace(/^main-/, '');
-  const id = `archived-main-${username}-${deps.now()}`;
+  let id = `archived-main-${username}-${deps.now()}`;
+  if (relocation.kind === 'convert') {
+    id = `former-main-${username}`;
+    for (let n = 2; await deps.folderTaken(id); n++) {
+      id = `former-main-${username}-${n}`;
+    }
+  }
   const ownerId = group.user_id;
+  const originalName = group.name;
+  // A main has no code unless it says so; a regular project has code unless it
+  // says not. Read before the group stops being a main, then write the
+  // effective value so the setting does not flip.
+  const codeEnabled = group.settings?.codeEnabled ?? !group.is_main;
   // Undo steps run last to first. The reference, owner and publication steps
   // are `unshift`ed so they run after the row, jid and directory moves are
   // undone: they address the project by its original folder and jid.
@@ -594,6 +698,11 @@ async function archiveFenced(
     for (const archive of [
       () => deps.archiveIpcStorage(group, id),
       () => deps.renameDir(folder, id),
+      // A main below a parent keeps its own files at groups/<parent>/<folder>
+      // and its children's at groups/<folder>: both follow the new name.
+      ...(group.parentId
+        ? [() => deps.renameDir(folder, id, { childStorage: true })]
+        : []),
     ]) {
       const move = await archive();
       if (!move) continue;
@@ -613,10 +722,26 @@ async function archiveFenced(
     await deps.rewriteRenamedProjectReferences(folder, id);
     undo.unshift(() => deps.rewriteRenamedProjectReferences(id, folder));
 
-    await deps.updateGroup(id, { user_id: undefined });
-    undo.unshift(() => deps.updateGroup(oldJid, { user_id: ownerId }));
-
-    undo.push(await deps.blockExecution(id, folder));
+    if (relocation.kind === 'convert') {
+      // The display name follows the folder: the sidebar shows the new name.
+      await deps.updateGroup(id, {
+        user_id: relocation.ownerId,
+        is_main: false,
+        name: id,
+      });
+      undo.unshift(() =>
+        deps.updateGroup(oldJid, {
+          user_id: ownerId,
+          is_main: true,
+          name: originalName,
+        }),
+      );
+      undo.push(await deps.patchSettings(id, folder, { codeEnabled }));
+    } else {
+      await deps.updateGroup(id, { user_id: undefined });
+      undo.unshift(() => deps.updateGroup(oldJid, { user_id: ownerId }));
+      undo.push(await deps.blockExecution(id, folder));
+    }
 
     const paused = await deps.pauseProjectAutomation(id);
     undo.push(() => deps.restoreProjectAutomation(paused));
@@ -636,7 +761,7 @@ async function archiveFenced(
   } catch (err) {
     logger.error(
       { folder, archiveId: id, err },
-      'Archiving personal main failed; rolling back',
+      'Relocating personal main failed; rolling back',
     );
     for (const step of undo.reverse()) {
       try {
@@ -652,7 +777,10 @@ async function archiveFenced(
   } finally {
     await Promise.all(moved.map((move) => move.close()));
   }
-  logger.info({ folder, archiveId: id }, 'Archived personal main project');
+  logger.info(
+    { folder, archiveId: id, kind: relocation.kind },
+    'Relocated personal main project',
+  );
   return id;
 }
 

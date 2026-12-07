@@ -24,6 +24,24 @@ import {
   resetToolsets,
 } from './registry.js';
 import { resolveAgentQueryRuntime } from './core-tools.js';
+import { registerModule } from '../loader.js';
+
+// Fixture module declaring a gated `mail` toolset for the toolset tests below.
+let mailFixtureEnabled = true;
+registerModule({
+  name: 'mail-tools-test-fixture',
+  isEnabled: () => mailFixtureEnabled,
+  toolsets: [
+    {
+      name: 'mail',
+      activeFor: (group) =>
+        Boolean(
+          (group?.settings as { carapaMailEnabled?: boolean } | undefined)
+            ?.carapaMailEnabled,
+        ) || Boolean(group?.is_main),
+    },
+  ],
+});
 
 // ripgrep and peek_files now dispatch to the per-group sandbox via MCP
 // (`fs-tool.sh ripgrep|read-file ...` over `sandboxExec`). These tests run
@@ -83,14 +101,19 @@ let mockKanbanRuntime = {
   },
 };
 
+const realGetGroupByFolder = (await import('../../state-manager.js'))
+  .getGroupByFolder;
+
 mock.module('../../state-manager.js', () => ({
+  // Other folders use the real lookup, so a test file that shares this process
+  // (mail/client.test.ts) still sees its own registered project.
   // `defaultSandboxInstance` makes `fixedInstance` true so
   // `ensureSandboxRunning` returns early and never tries to start a container.
-  // Strict registry: only 'test-group' is registered in this suite. A
-  // catch-all (any folder -> fabricated group) would leak through Bun's
-  // process-global mock.module() into later test files and mask 404s.
+  // Only 'test-group' is fabricated in this suite. A catch-all (any folder ->
+  // fabricated group) would leak through Bun's process-global mock.module()
+  // into later test files and mask 404s.
   getGroupByFolder: (folder: string) => {
-    if (folder !== 'test-group') return undefined;
+    if (folder !== 'test-group') return realGetGroupByFolder(folder);
     return {
       folder,
       settings: {
@@ -188,6 +211,7 @@ describe('Board Tools Feature Tests without mocking', () => {
   });
 
   afterAll(() => {
+    mailFixtureEnabled = false;
     try {
       fs.rmSync(path.join(tmpDirBase, 'test-group'), {
         recursive: true,

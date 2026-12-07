@@ -135,7 +135,7 @@ The box-level skills and rules, and the group and objective templates under
 
 ## Transcript memory (not rules)
 
-Automatic transcript memory is the **Board memory reflector** (`src/modules/memory/tool-reflector.ts`), enabled with `ENABLE_MEMORY_REFLECTOR=true`. It writes structured memories, never files under `.agent/rules/`:
+Automatic transcript memory is the **Board memory reflector** (`src/modules/memory/tool-reflector.ts`), on by default (`ENABLE_MEMORY_REFLECTOR=false` turns it off; without `defaults.reflector`, or while the provider of `defaults.reflector` or `defaults.observer` is not connected (`reflector_provider_not_connected`), the automatic run is skipped with one warning per start). It writes structured memories, never files under `.agent/rules/`:
 
 - **Inputs and outputs**: after chats and tasks it reads the run's bounded transcript range and reconciles durable facts with structured group memory through `recall`, `memorize`, and `forget`. Conversation evidence remains primary. The manual `/reflect` command runs the same reflector on the current conversation.
 - **Cross-group access**: child memories are not copied to parent or main projects; they read them through `recall` (parent: direct children; main: all projects).
@@ -193,6 +193,6 @@ A lesson may live in both places: a rule loads only in its own scope, while the 
 
 ## AGENTS.md
 
-Each group has an `AGENTS.md` file (`groups/<group_folder>/AGENTS.md`) that serves as a persistent memory file for the group. This is loaded alongside rules but is typically edited by agents to track project state, decisions, and context that evolves over time. `CLAUDE.md` and `GEMINI.md` are symlinks to `AGENTS.md` for agent compatibility. The board maintains these links (and the `.claude/rules` and `.gemini/rules` links to `.agent/rules`) only inside the project folder: it never follows a link out of it, and it refuses a `.agent`, `.claude` or `.gemini` entry that is a symlink.
+Each group has an `AGENTS.md` file (`groups/<group_folder>/AGENTS.md`) that serves as a persistent memory file for the group. This is loaded alongside rules but is typically edited by agents to track project state, decisions, and context that evolves over time. `CLAUDE.md` is a symlink to `AGENTS.md` for agent compatibility. `GEMINI.md` is not linked: Antigravity reads `AGENTS.md` itself, and the agent runtime writes the shared rules into `GEMINI.md`. The board removes a `GEMINI.md` link to `AGENTS.md` or `CLAUDE.md` left by earlier versions and keeps a real file. It maintains the `CLAUDE.md` link (and the `.claude/rules` and `.gemini/rules` links to `.agent/rules`) only inside the project folder: it never follows a link out of it, and it refuses a `.agent`, `.claude` or `.gemini` entry that is a symlink.
 
 The global `AGENTS.md` at the repository root provides project-wide context (tech stack, setup commands, architecture overview) and is visible to project task agents.

@@ -1,3 +1,5 @@
+import { spyOn, afterEach } from 'bun:test';
+import { getSandboxClient } from '../../../lib/mcp-client.js';
 /**
  * Tests for the deploy-stage task_updated broadcast in
  * src/modules/kanban/task/deploy.ts (triggerDeploy).
@@ -21,7 +23,7 @@ import type { RegisteredGroup } from '../../../types.js';
 
 const broadcastEvents: Array<{ type: string; payload: any }> = [];
 
-mock.module('../../objectives/ws-events.js', () => ({
+mock.module('../../../ws-events.js', () => ({
   broadcast: mock((event: { type: string; payload: any }) => {
     broadcastEvents.push(event);
   }),
@@ -68,6 +70,10 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
+  spyOn(getSandboxClient(), 'sandboxGit').mockResolvedValue({
+    isError: true,
+    stdout: '',
+  } as any);
   if (!initialized) throw new Error('test database was not initialized');
   await truncateTestDb();
   broadcastEvents.length = 0;
@@ -160,4 +166,8 @@ describe('formatDeployLog', () => {
     expect(failed).toContain('**Deploy svc:** FAILED');
     expect(failed.length).toBeGreaterThan(100_000);
   });
+});
+
+afterEach(() => {
+  (getSandboxClient().sandboxGit as any).mockRestore?.();
 });

@@ -1,6 +1,6 @@
-import { and, asc, eq, inArray, isNotNull, ne } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, ne, or, sql } from 'drizzle-orm';
 import { drizzleDbRef } from '../../db/drizzle-client.js';
-import { proposals } from '../../db/schema.js';
+import { proposals, users } from '../../db/schema.js';
 
 export type ProposalRow = typeof proposals.$inferSelect;
 export type NewProposalRow = typeof proposals.$inferInsert;
@@ -147,4 +147,39 @@ export async function setPendingApproveAction(
     .update(proposals)
     .set({ approve_action: action })
     .where(and(eq(proposals.id, id), eq(proposals.status, 'pending')));
+}
+
+/** Id of the user a `decided_by` value names: a username (any case), else an id. */
+export async function findUserIdByDecider(
+  decidedBy: string,
+): Promise<string | null> {
+  const rows = await drizzleDbRef.current
+    .select({ id: users.id })
+    .from(users)
+    .where(
+      or(
+        sql`lower(${users.username}) = lower(${decidedBy})`,
+        eq(users.id, decidedBy),
+      ),
+    )
+    .orderBy(sql`(lower(${users.username}) = lower(${decidedBy})) desc`)
+    .limit(1);
+  return rows[0]?.id ?? null;
+}
+
+/** Approved `merge` proposals of a task that a signed-in user decided. */
+export async function listDecidedMergeApprovals(
+  taskId: string,
+): Promise<ProposalRow[]> {
+  return drizzleDbRef.current
+    .select()
+    .from(proposals)
+    .where(
+      and(
+        eq(proposals.kind, 'merge'),
+        eq(proposals.name, taskId),
+        eq(proposals.status, 'applied'),
+        isNotNull(proposals.decided_by),
+      ),
+    );
 }

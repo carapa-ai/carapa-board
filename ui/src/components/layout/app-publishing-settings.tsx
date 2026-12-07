@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ExternalLink } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { setPublishedApp } from '@/lib/api';
 import { usePublishedApp } from '@/hooks/use-sandbox';
 import { queryKeys } from '@/lib/query-keys';
 import type { Project } from '@/types';
+import { AppliesImmediately } from './project-settings/shared';
 
 export function AppPublishingSettings({
   project,
@@ -15,6 +17,7 @@ export function AppPublishingSettings({
   project?: Project;
   disabled?: boolean;
 }) {
+  const { t } = useTranslation('project-infra');
   const queryClient = useQueryClient();
   const [port, setPort] = useState('3000');
   const [hostname, setHostname] = useState('');
@@ -65,16 +68,18 @@ export function AppPublishingSettings({
       className="space-y-3 rounded-md border p-3"
     >
       <div className="space-y-1">
-        <h3 className="text-sm font-medium">External app access</h3>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <h3 className="text-sm font-medium">{t('publishing.title')}</h3>
+          <AppliesImmediately />
+        </div>
         <p className="text-xs text-muted-foreground">
-          Open this app in another browser through CarapaBox. Start the app on
-          the port below before publishing.
+          {t('publishing.description')}
         </p>
       </div>
       <div className="grid gap-3 sm:grid-cols-[8rem_1fr]">
         <div className="space-y-1">
           <label htmlFor="settings-app-port" className="text-sm">
-            App port
+            {t('publishing.port')}
           </label>
           <Input
             id="settings-app-port"
@@ -88,11 +93,11 @@ export function AppPublishingSettings({
         </div>
         <div className="space-y-1 min-w-0">
           <label htmlFor="settings-app-hostname" className="text-sm">
-            Hostname (optional)
+            {t('publishing.hostname')}
           </label>
           <Input
             id="settings-app-hostname"
-            placeholder="Automatic when configured"
+            placeholder={t('publishing.hostnamePlaceholder')}
             value={hostname}
             onChange={(event) => setHostname(event.target.value)}
             disabled={busy}
@@ -113,10 +118,10 @@ export function AppPublishingSettings({
           onClick={() => mutation.mutate(true)}
         >
           {mutation.isPending
-            ? 'Applying…'
+            ? t('publishing.applying')
             : current?.enabled
-              ? 'Update publication'
-              : 'Publish app'}
+              ? t('publishing.update')
+              : t('publishing.publish')}
         </Button>
         <Button
           type="button"
@@ -132,7 +137,7 @@ export function AppPublishingSettings({
           }
           onClick={() => mutation.mutate(false)}
         >
-          Disable access
+          {t('publishing.disable')}
         </Button>
         <Button
           type="button"
@@ -144,19 +149,19 @@ export function AppPublishingSettings({
             void status.refetch();
           }}
         >
-          Refresh
+          {t('publishing.refresh')}
         </Button>
       </div>
       <p className="text-xs text-muted-foreground" role="status">
         {mutation.error?.message ||
           status.error?.message ||
           (status.isPending
-            ? 'Checking publication…'
+            ? t('publishing.status.checking')
             : current?.enabled
               ? current.ready
-                ? 'Ingress route is ready. Open the app to verify it.'
-                : 'Publication is configured; the route is not ready.'
-              : 'External access is disabled.')}
+                ? t('publishing.status.ready')
+                : t('publishing.status.notReady')
+              : t('publishing.status.disabled'))}
       </p>
       {current?.enabled && current.url && (
         <a
@@ -170,14 +175,10 @@ export function AppPublishingSettings({
           {current.url}
         </a>
       )}
-      <p className="text-xs text-muted-foreground">
-        Changes apply immediately, independently of Save. Access follows the
-        configured network restrictions. Custom hostnames need DNS and
-        certificate coverage. Publishing does not start or keep the app running.
-      </p>
+      <p className="text-xs text-muted-foreground">{t('publishing.hint')}</p>
       {disabled && (
         <p className="text-xs text-muted-foreground">
-          Save sandbox changes before publishing.
+          {t('publishing.saveFirst')}
         </p>
       )}
     </section>

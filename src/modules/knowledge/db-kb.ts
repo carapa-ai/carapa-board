@@ -18,6 +18,7 @@ import { eq, and, desc, asc, ilike, inArray, isNull, sql } from 'drizzle-orm';
 import crypto from 'crypto';
 import { KnowledgeBase, KnowledgeDocumentMetadata } from './types.js';
 import { logger } from '../../logger.js';
+import type { QuietHours } from '../push/quiet-hours.js';
 import { PERSONAL_MAIN_PREFIX } from '../projects/reserved-folders.js';
 
 /** Persisted shape of document metadata; dates are stored as timestamptz. */
@@ -266,6 +267,24 @@ export async function getKnowledgeBaseShares(kb_id: string): Promise<string[]> {
   return rows.map((r: any) => String(r.group_folder));
 }
 
+/** Project-share counts per KB id, in one grouped query. */
+export async function getKnowledgeBaseShareCounts(
+  kbIds: string[],
+): Promise<Map<string, number>> {
+  if (kbIds.length === 0) return new Map();
+  const rows = await drizzleDbRef.current
+    .select({
+      kb_id: knowledgeBaseShares.knowledge_base_id,
+      count: sql<number>`count(*)`,
+    })
+    .from(knowledgeBaseShares)
+    .where(inArray(knowledgeBaseShares.knowledge_base_id, kbIds))
+    .groupBy(knowledgeBaseShares.knowledge_base_id);
+  return new Map(
+    rows.map((r: any) => [String(r.kb_id), Number(r.count)] as const),
+  );
+}
+
 export type UserRole = 'admin' | 'user';
 export type ProjectAccessLevel = 'owner' | 'editor' | 'viewer';
 export interface AuthUser {
@@ -276,6 +295,8 @@ export interface AuthUser {
   avatarPath: string | null;
   created_at: string;
   disabled?: boolean;
+  /** ISO time of the pending request to delete this account, if any. */
+  deletionRequestedAt?: string | null;
   /** Session JWTs issued under an older value are refused. */
   tokenVersion?: number;
 }
@@ -467,6 +488,7 @@ export async function getUserByUsername(
       displayName: users.displayName,
       avatarPath: users.avatarPath,
       disabled: users.disabled,
+      deletionRequestedAt: users.deletionRequestedAt,
       token_version: users.token_version,
     })
     .from(users);
@@ -492,6 +514,7 @@ export async function getUserByUsername(
     avatarPath: matched.avatarPath,
     created_at: matched.created_at,
     disabled: !!matched.disabled,
+    deletionRequestedAt: matched.deletionRequestedAt,
     tokenVersion: matched.token_version,
     password_hash: matched.password_hash,
   };
@@ -507,6 +530,7 @@ export async function getUserById(id: string): Promise<AuthUser | undefined> {
       displayName: users.displayName,
       avatarPath: users.avatarPath,
       disabled: users.disabled,
+      deletionRequestedAt: users.deletionRequestedAt,
       token_version: users.token_version,
     })
     .from(users)
@@ -536,6 +560,7 @@ export async function getUserById(id: string): Promise<AuthUser | undefined> {
     avatarPath: rows[0].avatarPath,
     created_at: rows[0].created_at,
     disabled: !!rows[0].disabled,
+    deletionRequestedAt: rows[0].deletionRequestedAt,
     tokenVersion: rows[0].token_version,
   };
 }
@@ -583,6 +608,7 @@ export async function listUsers(): Promise<AuthUser[]> {
       avatarPath: users.avatarPath,
       created_at: users.created_at,
       disabled: users.disabled,
+      deletionRequestedAt: users.deletionRequestedAt,
     })
     .from(users)
     .orderBy(asc(users.created_at));
@@ -603,6 +629,7 @@ export async function listUsers(): Promise<AuthUser[]> {
     role: r.role as UserRole,
     created_at: r.created_at,
     disabled: !!r.disabled,
+    deletionRequestedAt: r.deletionRequestedAt,
   }));
 }
 
@@ -747,6 +774,31 @@ export async function setUserDictationLanguage(
   await drizzleDbRef.current
     .update(users)
     .set({ dictationLanguage })
+    .where(eq(users.id, user_id));
+}
+
+export async function getUserQuietHours(
+  user_id: string,
+): Promise<QuietHours | null> {
+  const rows = await drizzleDbRef.current
+    .select({ quietHours: users.quietHours })
+    .from(users)
+    .where(eq(users.id, user_id))
+    .limit(1);
+  const stored = rows[0]?.quietHours;
+  // Windows saved before the urgent option existed let urgent pushes through.
+  return stored
+    ? { ...stored, allowUrgent: stored.allowUrgent !== false }
+    : null;
+}
+
+export async function setUserQuietHours(
+  user_id: string,
+  quietHours: QuietHours | null,
+): Promise<void> {
+  await drizzleDbRef.current
+    .update(users)
+    .set({ quietHours })
     .where(eq(users.id, user_id));
 }
 
@@ -1038,6 +1090,35 @@ export async function getKbAccessLevel(
   return rows[0] ? (rows[0].access_level as ProjectAccessLevel) : null;
 }
 
+/** Membership levels of one user across the given KB ids, in one query. */
+export async function getKbAccessLevelsForUser(
+  user_id: string,
+  kbIds: string[],
+): Promise<Map<string, ProjectAccessLevel>> {
+  if (kbIds.length === 0) return new Map();
+  const rows = await drizzleDbRef.current
+    .select({ kb_id: kbMembers.kb_id, access_level: kbMembers.access_level })
+    .from(kbMembers)
+    .where(
+      and(eq(kbMembers.user_id, user_id), inArray(kbMembers.kb_id, kbIds)),
+    );
+  return new Map(
+    rows.map(
+      (r: any) =>
+        [String(r.kb_id), r.access_level as ProjectAccessLevel] as const,
+    ),
+  );
+}
+
+/** Ids of KBs that have at least one owner member (the admin-bypass scope). */
+export async function getOwnedKbIds(): Promise<Set<string>> {
+  const rows = await drizzleDbRef.current
+    .select({ kb_id: kbMembers.kb_id })
+    .from(kbMembers)
+    .where(eq(kbMembers.access_level, 'owner'));
+  return new Set(rows.map((r: any) => String(r.kb_id)));
+}
+
 /** True when some user holds the owner level on the KB. */
 export async function kbHasOwner(kb_id: string): Promise<boolean> {
   const rows = await drizzleDbRef.current
@@ -1069,14 +1150,7 @@ export async function getReachableKbIds(
   kbIds: string[],
 ): Promise<Set<string>> {
   const member = new Set(await getKBsForUser(user.id));
-  let owned: Set<string> | null = null;
-  if (user.role === 'admin') {
-    const rows = await drizzleDbRef.current
-      .select({ kb_id: kbMembers.kb_id })
-      .from(kbMembers)
-      .where(eq(kbMembers.access_level, 'owner'));
-    owned = new Set(rows.map((r: any) => String(r.kb_id)));
-  }
+  const owned = user.role === 'admin' ? await getOwnedKbIds() : null;
   return new Set(
     kbIds.filter((id) => member.has(id) || (owned !== null && !owned.has(id))),
   );
@@ -1633,6 +1707,57 @@ export async function countActiveAdmins(): Promise<number> {
     .from(users)
     .where(and(eq(users.role, 'admin'), eq(users.disabled, 0)));
   return rows.length;
+}
+
+/** Ids of the admins that are not disabled. */
+export async function listActiveAdminIds(): Promise<string[]> {
+  const rows = await drizzleDbRef.current
+    .select({ id: users.id })
+    .from(users)
+    .where(and(eq(users.role, 'admin'), eq(users.disabled, 0)));
+  return rows.map((row) => row.id);
+}
+
+/**
+ * Records a request to delete the account. Resolves to false when one is
+ * already pending (the stored time is kept). Throws `LastAdminError` for the
+ * only active admin, who cannot be deleted; the check and the update run
+ * under the admin-set lock.
+ */
+export async function requestAccountDeletion(
+  id: string,
+  at: string,
+): Promise<boolean> {
+  const updated = await drizzleDbRef.current.transaction(async (tx) => {
+    await lockAdminSet(tx);
+    await assertNotLastActiveAdmin(tx, id);
+    return tx
+      .update(users)
+      .set({ deletionRequestedAt: at })
+      .where(and(eq(users.id, id), isNull(users.deletionRequestedAt)))
+      .returning();
+  });
+  if (updated.length > 0) projectChanges.emit('changed');
+  return updated.length > 0;
+}
+
+/** Withdraws a pending deletion request. Resolves to the cleared request time, or undefined when none was pending. */
+export async function clearAccountDeletionRequest(
+  id: string,
+): Promise<string | undefined> {
+  const [before] = await drizzleDbRef.current
+    .select({ at: users.deletionRequestedAt })
+    .from(users)
+    .where(eq(users.id, id));
+  if (!before?.at) return undefined;
+  const cleared = await drizzleDbRef.current
+    .update(users)
+    .set({ deletionRequestedAt: null })
+    .where(and(eq(users.id, id), eq(users.deletionRequestedAt, before.at)))
+    .returning();
+  if (cleared.length === 0) return undefined;
+  projectChanges.emit('changed');
+  return before.at;
 }
 
 /** Grants `revokeProjectAccess` removed, so a rollback can restore them. */

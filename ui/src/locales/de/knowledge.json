@@ -1,0 +1,255 @@
+{
+  "saving": "Speichern…",
+  "unknownError": "Unbekannter Fehler",
+  "hub": {
+    "title": "Wissens-Hub",
+    "subtitle": "Verwalte dein gemeinsames Wissen und deine RAG-Quellen.",
+    "kbSubtitleFallback": "Quelldateien und Einstellungen verwalten",
+    "properties": "Eigenschaften",
+    "newKb": "Neue Wissensbasis",
+    "newKbShort": "Neu",
+    "search": {
+      "label": "Wissensbasen durchsuchen",
+      "placeholder": "Wissensbasen durchsuchen..."
+    },
+    "loading": "Wissens-Hub wird geladen...",
+    "loadError": {
+      "title": "Wissensbasen konnten nicht geladen werden",
+      "description": "Beim Laden deiner Bibliothek ist etwas schiefgelaufen.",
+      "refreshFailed": "Wissensbasen konnten nicht aktualisiert werden: {{message}}"
+    },
+    "empty": {
+      "title": "Noch keine Wissensbasen",
+      "description": "Erstelle eine, um deine KI-Bibliothek aufzubauen.",
+      "action": "Erste Wissensbasis erstellen"
+    },
+    "noSearchResults": {
+      "title": "Keine passenden Wissensbasen",
+      "description": "Keine Wissensbasis passt zu „{{query}}“.",
+      "clear": "Suche leeren"
+    },
+    "card": {
+      "open": "{{name}} öffnen",
+      "indexed": "Indexiert",
+      "draft": "Entwurf",
+      "noDescription": "Keine Beschreibung angegeben.",
+      "documentCount_one": "{{count}} Dokument",
+      "documentCount_other": "{{count}} Dokumente",
+      "shareCount_one": "{{count}} Projekt",
+      "shareCount_other": "{{count}} Projekte",
+      "actions": "Aktionen für {{name}}",
+      "menu": {
+        "edit": "Bearbeiten",
+        "share": "Mit Benutzern teilen",
+        "index": "Indexierung starten",
+        "reindex": "Neu indexieren"
+      }
+    },
+    "vector": {
+      "checking": "Semantischer Index wird geprüft",
+      "statusUnavailable": "Status des semantischen Index nicht verfügbar",
+      "disabled": "Stichwort-Fallback · Vektorsuche deaktiviert",
+      "unavailable": "Stichwort-Fallback · semantischer Index nicht verfügbar",
+      "connected": "Semantische Suche verbunden",
+      "shortChecking": "Prüfung",
+      "shortFallback": "Fallback",
+      "shortConnected": "Verbunden"
+    },
+    "propertiesDialogTitle": "Eigenschaften der Wissensbasis",
+    "propertiesResize": "Eigenschaftenbereich in der Größe ändern",
+    "notFound": {
+      "title": "Wissensbasis nicht gefunden",
+      "description": "Die ausgewählte Wissensbasis wurde möglicherweise gelöscht oder der Link ist veraltet.",
+      "action": "Zurück zum Knowledge Hub"
+    }
+  },
+  "form": {
+    "name": "Name",
+    "namePlaceholder": "z. B. Projektdokumentation",
+    "description": "Beschreibung",
+    "descriptionPlaceholder": "Welche Art von Informationen enthält diese Wissensbasis?"
+  },
+  "create": {
+    "title": "Wissensbasis erstellen",
+    "submit": "Erstellen",
+    "success": "Wissensbasis erstellt!",
+    "failed": "Wissensbasis konnte nicht erstellt werden: {{message}}"
+  },
+  "edit": {
+    "title": "Wissensbasis bearbeiten",
+    "submit": "Änderungen speichern",
+    "success": "Wissensbasis aktualisiert!",
+    "failed": "Wissensbasis konnte nicht aktualisiert werden: {{message}}"
+  },
+  "details": {
+    "title": "Eigenschaften",
+    "editMetadata": "Metadaten bearbeiten",
+    "share": "Mit Benutzern teilen",
+    "closeProperties": "Eigenschaften schließen",
+    "readOnly": "Schreibgeschützt",
+    "indexing": {
+      "heading": "Indexierungsstatus",
+      "description": "Starte die Indexierung, um die Dokumente dieser Wissensbasis zu verarbeiten. Dabei wird der Text in Abschnitte geteilt, es werden Embeddings erzeugt und der Vektorspeicher wird aktualisiert.",
+      "start": "Erste Indexierung starten",
+      "reindex": "Dokumente neu indexieren",
+      "synced": "SYNCHRON",
+      "lastIndexed": "Zuletzt indexiert: {{date}}",
+      "filesFailed": "Dokumente konnten nicht geladen werden",
+      "noFiles": "Lade mindestens ein Dokument hoch, bevor du indexierst.",
+      "started": "Indexierung im Hintergrund gestartet",
+      "failed": "Indexierung konnte nicht gestartet werden: {{message}}",
+      "completed": "Indexierung abgeschlossen",
+      "backgroundFailed": "Indexierung fehlgeschlagen"
+    },
+    "sharing": {
+      "heading": "Projektfreigabe",
+      "description": "Wähle die Projekte aus, die diese Wissensbasis als RAG-Quelle nutzen dürfen.",
+      "granted": "Zugriff für Projekt erteilt",
+      "removed": "Zugriff für Projekt entzogen",
+      "failed": "Freigabe konnte nicht aktualisiert werden: {{message}}"
+    },
+    "advanced": {
+      "heading": "Erweitert",
+      "kbId": "Wissensbasis-ID",
+      "copyId": "Wissensbasis-ID kopieren",
+      "hostPath": "Host-Pfad",
+      "destroy": "Wissensbasis löschen"
+    },
+    "delete": {
+      "title": "Diese Wissensbasis löschen?",
+      "message": "Alle Vektoren und Metadaten werden entfernt.",
+      "success": "Wissensbasis gelöscht",
+      "failed": "Wissensbasis konnte nicht gelöscht werden: {{message}}"
+    }
+  },
+  "documents": {
+    "title": "Dokumente",
+    "results_one": "{{count}} Ergebnis",
+    "results_other": "{{count}} Ergebnisse",
+    "upload": "Hochladen",
+    "uploading": "Wird hochgeladen…",
+    "uploadProgress": "Hochladen {{done}}/{{total}}",
+    "thumbnailHint": "Für eine Vorschau lade ein Bild mit demselben Basisnamen wie das Dokument hoch, z. B. article.md und article.jpg.",
+    "thumbnailTooltip": "Hinweis zu Dokument-Miniaturen",
+    "view": {
+      "label": "Dokumentenansicht",
+      "grid": "Rasteransicht",
+      "list": "Listenansicht"
+    },
+    "sort": {
+      "label": "Dokumente sortieren",
+      "name": "Name A–Z",
+      "added": "Zuletzt hinzugefügt",
+      "published": "Zuletzt veröffentlicht",
+      "size": "Größte zuerst"
+    },
+    "search": {
+      "label": "Diese Wissensbasis durchsuchen",
+      "placeholder": "Diese Wissensbasis durchsuchen…",
+      "submit": "Suchen",
+      "clear": "Leeren"
+    },
+    "verify": {
+      "label": "Präzisionsprüfung per LLM nutzen",
+      "slower": "(langsamer)"
+    },
+    "tagsLoadFailed": "Tag-Vorschläge konnten nicht geladen werden.",
+    "loading": "Dokumente werden geladen...",
+    "viewerLoading": "Dokumentansicht wird geladen…",
+    "docNotFound": "Dokument \"{{name}}\" wurde in dieser Wissensbasis nicht gefunden.",
+    "loadError": {
+      "title": "Dokumente konnten nicht geladen werden",
+      "fallback": "Beim Laden der Dokumente ist etwas schiefgelaufen."
+    },
+    "refreshFailed": "Dokumente konnten nicht aktualisiert werden: {{message}}",
+    "empty": {
+      "title": "Noch keine Dokumente",
+      "description": "Lade Dateien hoch oder ziehe sie hierher."
+    },
+    "noTagMatch": "Kein Dokument passt zu allen ausgewählten Tags.",
+    "noNameMatch": "Kein Dokument passt zu „{{query}}“. Drücke die Eingabetaste, um indexierte Inhalte zu durchsuchen.",
+    "tag": {
+      "toggle": "Nach Tag {{tag}} filtern"
+    },
+    "preview": "Vorschau von {{name}}",
+    "read": "{{name}} lesen",
+    "editTags": "Tags bearbeiten",
+    "editTagsFor": "Tags von {{name}} bearbeiten",
+    "deleteFile": "{{name}} löschen",
+    "noTags": "Keine Tags",
+    "published": "Veröffentlicht",
+    "publishedOn": "Veröffentlicht {{date}}",
+    "addedTitle": "Zur Wissensbasis hinzugefügt",
+    "addedOn": "Hinzugefügt {{date}}",
+    "delete": {
+      "title": "{{name}} löschen?",
+      "message": "Die Datei und ihre Vorschau werden aus dieser Wissensbasis entfernt.",
+      "success": "Datei gelöscht",
+      "failed": "Datei konnte nicht gelöscht werden: {{message}}"
+    },
+    "uploadResult": {
+      "success_one": "{{count}} Datei hochgeladen",
+      "success_other": "{{count}} Dateien hochgeladen",
+      "dropped_one": "{{count}} Datei hochgeladen",
+      "dropped_other": "{{count}} Dateien hochgeladen",
+      "failedOne": "{{name}} konnte nicht hochgeladen werden: {{reason}}",
+      "failedMany_one": "{{count}} Datei konnte nicht hochgeladen werden",
+      "failedMany_other": "{{count}} Dateien konnten nicht hochgeladen werden",
+      "andMore_one": "und {{count}} weitere",
+      "andMore_other": "und {{count}} weitere",
+      "readFailed": "{{name}} konnte nicht gelesen werden"
+    },
+    "searchResults": {
+      "searching": "Indexierte Inhalte werden durchsucht…",
+      "failed": "Suche fehlgeschlagen. Prüfe den Wissensbasis-Dienst und versuche es erneut.",
+      "none": "Keine Ergebnisse für „{{query}}“.",
+      "unknownSource": "Unbekannte Quelle",
+      "openSource": "{{name}} öffnen",
+      "score": "Relevanz {{score}} %"
+    }
+  },
+  "tags": {
+    "filter": {
+      "button": "Nach Tags filtern",
+      "description": "Dokumente müssen zu allen ausgewählten Tags passen.",
+      "findLabel": "Tags suchen",
+      "findPlaceholder": "Tags suchen…",
+      "empty": "Noch keine Tags. Füge einem Dokument Tags hinzu, um loszulegen.",
+      "remove": "Filter {{tag}} entfernen",
+      "clear": "Filter zurücksetzen"
+    },
+    "editor": {
+      "title": "Dokument-Tags bearbeiten",
+      "none": "Keine Tags zugewiesen.",
+      "addLabel": "Tag hinzufügen",
+      "placeholder": "Tag auswählen oder eingeben…",
+      "add": "Hinzufügen",
+      "remove": "Tag {{tag}} entfernen",
+      "save": "Tags speichern",
+      "updated": "Dokument-Tags aktualisiert",
+      "failed": "Tags konnten nicht aktualisiert werden"
+    }
+  },
+  "saveDialog": {
+    "title": "In Wissensbasis speichern",
+    "select": "Wissensbasis auswählen",
+    "none": "Keine Wissensbasis mit diesem Projekt geteilt.",
+    "hint": "Die Nachricht wird mit einem automatisch erzeugten Dateinamen gespeichert, zusammen mit dem vollständigen Seiteninhalt aller Weblinks, die zuvor im Chat geöffnet wurden (sofern noch im Cache).",
+    "save": "Information speichern",
+    "loadFailed": "Wissensbasen konnten nicht geladen werden"
+  },
+  "sourceLink": {
+    "label": "Quelle: {{host}}"
+  },
+  "messageActions": {
+    "title": "Nachrichtenaktionen",
+    "copy": "Text kopieren",
+    "fork": "Chat forken",
+    "saveHeading": "In Wissensbasis speichern",
+    "none": "Keine geteilten Wissensbasen",
+    "hint": "Wähle eine Aktion für diese Nachricht",
+    "copied": "In die Zwischenablage kopiert",
+    "copyFailed": "Kopieren in die Zwischenablage nicht möglich",
+    "forkSoon": "Forken kommt bald auch auf dem Handy!"
+  }
+}

@@ -11,11 +11,13 @@
  */
 
 import { AlertTriangle } from 'lucide-react';
+import { Trans, useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { useStore } from '@/store';
 import { useAppConfig } from '@/hooks/use-app-config';
 
 export function NoModesAvailable({ projectId }: { projectId?: string }) {
+  const { t } = useTranslation('misc');
   const { data: config } = useAppConfig();
   const setSettingsProjectId = useStore((s) => s.setSettingsProjectId);
   const serverOffersMode =
@@ -29,38 +31,30 @@ export function NoModesAvailable({ projectId }: { projectId?: string }) {
       <div className="max-w-md text-center space-y-3">
         <AlertTriangle className="size-10 mx-auto opacity-60" />
         <h2 className="text-lg font-semibold text-foreground">
-          No modes are enabled
+          {t('noModes.title')}
         </h2>
         {serverOffersMode && projectId ? (
           <>
-            <p className="text-sm">
-              This project has no mode enabled. Enable Kanban, Chat, or
-              Objectives in the project settings.
-            </p>
+            <p className="text-sm">{t('noModes.projectDisabled')}</p>
             <Button
               variant="outline"
               size="sm"
               onClick={() => setSettingsProjectId(projectId)}
             >
-              Open project settings
+              {t('noModes.openSettings')}
             </Button>
           </>
         ) : (
           <p className="text-sm">
-            Kanban, Chat, and Objectives are all disabled at the server. Ask the
-            administrator to enable at least one of{' '}
-            <code className="font-mono text-xs bg-muted px-1 rounded">
-              ENABLE_KANBAN
-            </code>
-            ,{' '}
-            <code className="font-mono text-xs bg-muted px-1 rounded">
-              ENABLE_CHAT
-            </code>
-            , or{' '}
-            <code className="font-mono text-xs bg-muted px-1 rounded">
-              ENABLE_OBJECTIVES
-            </code>
-            .
+            <Trans
+              i18nKey="noModes.serverDisabled"
+              ns="misc"
+              components={{
+                code: (
+                  <code className="font-mono text-xs bg-muted px-1 rounded" />
+                ),
+              }}
+            />
           </p>
         )}
       </div>

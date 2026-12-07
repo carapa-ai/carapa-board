@@ -4,7 +4,14 @@ FROM dhi.io/bun:1.4.4-alpine3.23-dev@sha256:2ddf7ec8434deb282e13d94fe4cc1f153abb
 # ── Development dependencies ──────────────────────────────────────
 FROM bun-dev AS development-deps
 
-RUN apk add --no-cache bash coreutils findutils libstdc++ libgcc util-linux
+# Every builder-stage apk add retries (5 attempts, growing sleep): a mirror fetch
+# can fail transiently, and apk add is idempotent. The runtime stage does the same.
+RUN for attempt in 1 2 3 4 5; do \
+    apk add --no-cache bash coreutils findutils libstdc++ libgcc util-linux && exit 0; \
+    [ $attempt -lt 5 ] || break; \
+    echo apk add failed on attempt $attempt, retrying; \
+    sleep $((attempt * 5)); \
+    done; exit 1
 
 WORKDIR /app
 
@@ -16,7 +23,12 @@ RUN bun install --frozen-lockfile
 # invalidate UI validation or production builds.
 FROM bun-dev AS frontend-deps
 
-RUN apk add --no-cache bash libstdc++ libgcc
+RUN for attempt in 1 2 3 4 5; do \
+    apk add --no-cache bash libstdc++ libgcc && exit 0; \
+    [ $attempt -lt 5 ] || break; \
+    echo apk add failed on attempt $attempt, retrying; \
+    sleep $((attempt * 5)); \
+    done; exit 1
 
 WORKDIR /app/ui
 COPY ui/package.json ui/bun.lock ./
@@ -32,12 +44,17 @@ FROM frontend-deps AS frontend-build
 COPY ui/index.html ui/vite.config.ts ui/.env* ./
 COPY ui/public/ public/
 COPY ui/src/ src/
-RUN bun run build && touch /ui-build-passed
+COPY plugins/ /app/plugins/
+RUN bun run build \
+  && test -f dist/browser-viewer/bridge.js \
+  && test -f dist/browser-viewer/upstream/index.html \
+  && touch /ui-build-passed
 
 # ── Independent deploy gates ──────────────────────────────────────
 FROM development-deps AS backend-typecheck
 
 COPY src/ src/
+COPY plugins/ plugins/
 COPY tsconfig.json tsconfig.production.json ./
 RUN bun run typecheck:production && touch /backend-typecheck-passed
 
@@ -45,7 +62,12 @@ FROM development-deps AS backend-test-inputs
 
 # Backend tests receive backend-owned inputs only. Cross-domain repository,
 # UI, and Android contracts run in their own independent stage below.
-RUN apk add --no-cache git
+RUN for attempt in 1 2 3 4 5; do \
+    apk add --no-cache git && exit 0; \
+    [ $attempt -lt 5 ] || break; \
+    echo apk add failed on attempt $attempt, retrying; \
+    sleep $((attempt * 5)); \
+    done; exit 1
 COPY tsconfig.json bunfig.toml .env.test .mcp.json ./
 COPY src/ src/
 COPY bin/ bin/
@@ -53,15 +75,17 @@ COPY scripts/ scripts/
 COPY prompts/ prompts/
 COPY drizzle/ drizzle/
 
-FROM backend-test-inputs AS backend-tests
-
-RUN bun run test:ci:backend && touch /backend-tests-passed
-
 FROM development-deps AS contract-test-inputs
 
-RUN apk add --no-cache git
+RUN for attempt in 1 2 3 4 5; do \
+    apk add --no-cache git && exit 0; \
+    [ $attempt -lt 5 ] || break; \
+    echo apk add failed on attempt $attempt, retrying; \
+    sleep $((attempt * 5)); \
+    done; exit 1
 COPY tsconfig.json bunfig.toml Dockerfile docker-compose.yml ./
 COPY src/ src/
+COPY plugins/ plugins/
 COPY ui/ ui/
 COPY bin/ bin/
 COPY scripts/ scripts/
@@ -78,18 +102,19 @@ RUN bash scripts/test-ci.sh contracts && touch /contract-tests-passed
 
 FROM frontend-deps AS ui-tests
 COPY ui/ /app/ui/
+COPY plugins/ /app/plugins/
 COPY scripts/test-ci.sh scripts/test-file-groups.sh scripts/load-test-env.sh /app/scripts/
 WORKDIR /app
 RUN bash scripts/test-ci.sh ui && touch /ui-tests-passed
 
 FROM frontend-deps AS ui-typecheck
-COPY ui/tsconfig.json ./
+COPY ui/tsconfig.json ui/tsconfig.plugin-tests.json ./
 COPY ui/scripts/check-fields.mjs ui/scripts/check-native-title.mjs ui/scripts/native-title-allowlist.json scripts/
 COPY ui/src/ src/
+COPY plugins/ /app/plugins/
 RUN bun run typecheck && touch /ui-typecheck-passed
 
-FROM scratch AS deploy-gates
-COPY --from=backend-tests /backend-tests-passed /
+FROM scratch AS pre-backend-gates
 COPY --from=backend-typecheck /backend-typecheck-passed /
 COPY --from=contract-tests /contract-tests-passed /
 COPY --from=contract-typecheck /contract-typecheck-passed /
@@ -97,11 +122,25 @@ COPY --from=ui-tests /ui-tests-passed /
 COPY --from=ui-typecheck /ui-typecheck-passed /
 COPY --from=frontend-build /ui-build-passed /
 
+# The backend shards start multiple PGlite instances and subprocesses. Wait
+# for the other build gates so their peak resource use cannot starve the tests.
+FROM backend-test-inputs AS backend-tests
+RUN --mount=from=pre-backend-gates,target=/pre-backend-gates \
+    bun run test:ci:backend && touch /backend-tests-passed
+
+FROM pre-backend-gates AS deploy-gates
+COPY --from=backend-tests /backend-tests-passed /
+
 # Production dependencies stay separate so development tools do not enter the
 # final image.
 FROM bun-dev AS production-deps
 
-RUN apk add --no-cache bash libstdc++ libgcc
+RUN for attempt in 1 2 3 4 5; do \
+    apk add --no-cache bash libstdc++ libgcc && exit 0; \
+    [ $attempt -lt 5 ] || break; \
+    echo apk add failed on attempt $attempt, retrying; \
+    sleep $((attempt * 5)); \
+    done; exit 1
 
 WORKDIR /app
 
@@ -117,7 +156,7 @@ ARG GIT_COMMIT=unknown
 
 LABEL org.opencontainers.image.title="carapa-board" \
       org.opencontainers.image.description="Kanban board + chat UI for CarapaBot" \
-      org.opencontainers.image.version="0.1.0"
+      org.opencontainers.image.version="0.2.0"
 
 # Temporarily mount the matching builder's apk and libraries. Install runtime
 # tools into this image's existing package database so scanners see the complete
@@ -146,6 +185,7 @@ WORKDIR /app
 COPY --from=production-deps /app/node_modules node_modules/
 COPY package.json bun.lock tsconfig.json ./
 COPY src/ src/
+COPY plugins/ plugins/
 COPY prompts/ prompts/
 # Drizzle migrations (and the meta/_journal.json that migrate() needs)
 COPY drizzle/ drizzle/
@@ -160,7 +200,7 @@ COPY ui/android/native-shell-version.json ui/android/native-shell-version.json
 # unchanged artifact rather than changing on every no-op Docker invocation.
 RUN build_version="$GIT_COMMIT"; \
     if [ -z "$build_version" ] || [ "$build_version" = "unknown" ]; then \
-      build_version="$(find package.json bun.lock src prompts drizzle ui/dist ui/android/native-shell-version.json -type f -exec sha256sum {} + | sort | sha256sum | cut -c1-12)"; \
+      build_version="$(find package.json bun.lock src plugins prompts drizzle ui/dist ui/android/native-shell-version.json -type f -exec sha256sum {} + | sort | sha256sum | cut -c1-12)"; \
     fi; \
     printf '%s\n' "$build_version" > /app/VERSION; \
     date -u '+%Y-%m-%dT%H:%M:%SZ' > /app/BUILD_TIME

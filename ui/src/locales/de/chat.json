@@ -1,0 +1,283 @@
+{
+  "conversationList": {
+    "new": "Neu",
+    "newConversation": "Neue Unterhaltung",
+    "hide": "Unterhaltungen ausblenden",
+    "show": "Unterhaltungen anzeigen",
+    "close": "Unterhaltungsliste schließen",
+    "drawerLabel": "Unterhaltungsliste",
+    "markAllViewed": "Alle abgeschlossenen Unterhaltungen als gesehen markieren",
+    "search": {
+      "placeholder": "Unterhaltungen durchsuchen...",
+      "clear": "Suche in Unterhaltungen leeren",
+      "searching": "Suche läuft...",
+      "noMatches": "Keine passenden Unterhaltungen."
+    },
+    "filters": {
+      "owner": "Besitzer",
+      "triggeredBy": "Ausgelöst von",
+      "allOwners": "Alle Besitzer",
+      "allTriggerers": "Alle Auslöser",
+      "button": "Unterhaltungen filtern",
+      "title": "Filter",
+      "clear": "Filter zurücksetzen",
+      "removeOwner": "Besitzerfilter entfernen: {{name}}",
+      "removeTriggeredBy": "Auslöserfilter entfernen: {{name}}"
+    },
+    "pinned": "Angeheftet",
+    "public": "Öffentlich",
+    "loadMore": {
+      "loading": "Weitere Unterhaltungen werden geladen",
+      "failed": "Weitere Unterhaltungen konnten nicht geladen werden",
+      "idle": "Weitere Unterhaltungen laden",
+      "retry": "Laden fehlgeschlagen. Erneut versuchen"
+    },
+    "resizeHandle": "Zum Ändern der Größe ziehen",
+    "project": {
+      "pickerLabel": "Projekt für neue Unterhaltung",
+      "title": "Projekt: {{name}}",
+      "newConversationTitle": "Neue Unterhaltung startet in {{name}}"
+    },
+    "objectiveHint": "Läuft im Ordner des Ziels mit dessen Regeln; die Kosten zählen zum Ziel."
+  },
+  "composer": {
+    "runtimeUnavailable": {
+      "text": "Das Modell dieser Unterhaltung kann nicht mehr laufen, weil das Anbieterkonto nicht verbunden ist. Wechsle zu einer verfügbaren Laufzeitumgebung, um weiterzuchatten.",
+      "switch": "Zu {{runtime}} wechseln"
+    },
+    "placeholder": "Nachricht…",
+    "forkPlaceholder": "Beschreibe, wie der Fork weitergehen soll…",
+    "fork": {
+      "heading": "Fork ab hier",
+      "headingWithReply": "Fork ab hier (inkl. Antwort des Assistenten)",
+      "cancel": "Fork abbrechen"
+    },
+    "clearInput": "Eingabe leeren",
+    "dictationLanguage": "Diktiersprache",
+    "dictation": {
+      "stopVoice": "Stoppen und Sprachnachricht anhängen",
+      "stop": "Diktat beenden",
+      "recordVoice": "Sprachnachricht aufnehmen",
+      "start": "Diktat starten"
+    },
+    "status": {
+      "recordingVoice": "Sprachnachricht wird aufgenommen",
+      "transcribing": "Diktat wird transkribiert",
+      "hearing": "Diktat erkennt Sprache",
+      "listening": "Diktat hört zu",
+      "stopped": "Diktat beendet"
+    },
+    "stop": {
+      "label": "Laufenden Agenten stoppen"
+    },
+    "send": {
+      "label": "Nachricht senden",
+      "title": "Senden (↵)",
+      "forkLabel": "Forken und senden",
+      "forkTitle": "Forken & senden (↵)",
+      "steerLabel": "Aktuellen Durchlauf steuern",
+      "steerTitle": "Aktuellen Durchlauf steuern (↵)",
+      "queueLabel": "Als nächsten Durchlauf einreihen",
+      "queueTitle": "Als nächsten Durchlauf einreihen (↵)"
+    },
+    "add": {
+      "label": "Hinzufügen",
+      "takePhoto": "Foto aufnehmen",
+      "attachFiles": "Dateien anhängen",
+      "addKnowledge": "Wissensdokument hinzufügen",
+      "liveModePersona": "Live-Modus · Persona",
+      "liveModePersonaHint": "Wähle eine Haupt-Persona, um den Persona-Live-Modus zu nutzen",
+      "liveModeWork": "Live-Modus · Arbeit",
+      "newConversationSameSettings": "Neue Unterhaltung mit gleichen Einstellungen",
+      "continueInProject": "In Projekt fortsetzen…",
+      "continueInProjectHeading": "Neue Sitzung starten in",
+      "noOtherProjects": "Keine anderen Projekte verfügbar",
+      "mode": "Modus",
+      "recordMeeting": "Meeting aufnehmen"
+    },
+    "clearMode": "Modus entfernen",
+    "runtime": "Laufzeitumgebung",
+    "memory": {
+      "label": "Gedächtniskontext",
+      "labelWithLevel": "Gedächtniskontext: {{level}}",
+      "sliderTitle": "Gedächtniskontext für diesen Durchlauf wählen",
+      "sliderTitleDeep": "Aktuelle und autorisierte Gedächtnisse verwandter Projekte einbeziehen",
+      "levels": {
+        "off": "Aus",
+        "minimal": "Minimal",
+        "standard": "Standard · Unterprojekte",
+        "deep": "Tief · übergeordnete & verwandte Projekte"
+      }
+    },
+    "participants": {
+      "label": "Teilnehmer",
+      "labelWithSummary": "Teilnehmer: {{summary}}",
+      "noPersona": "Keine Persona"
+    },
+    "hint": "↵ zum Senden · ⇧↵ für Zeilenumbruch"
+  },
+  "dateGroups": {
+    "today": "Heute",
+    "yesterday": "Gestern",
+    "previous-7-days": "Letzte 7 Tage",
+    "previous-30-days": "Letzte 30 Tage",
+    "older": "Älter"
+  },
+  "modes": {
+    "ask": "Fragen",
+    "plan": "Planen",
+    "code": "Code",
+    "debug": "Debug"
+  },
+  "titleBar": {
+    "objectiveChat": "Ziel-Chat",
+    "newObjectiveChat": "Neuer Ziel-Chat",
+    "conversationNamePlaceholder": "Name der Unterhaltung",
+    "conversationFallback": "Unterhaltung",
+    "newConversation": "Neue Unterhaltung",
+    "ownerLabel": "Besitzer:",
+    "ownerTitle": "Besitzer: {{name}}",
+    "ownerUnavailable": "Besitzer nicht verfügbar",
+    "unknown": "Unbekannt",
+    "triggeredByTitle": "Ausgelöst von: {{name}}",
+    "automation": "Automatisierung",
+    "sessionPrefix": "Sitzung:",
+    "sessionIdTitle": "Sitzungs-ID: {{id}}",
+    "conversationIdTitle": "Unterhaltungs-ID: {{id}}",
+    "copySessionId": "Vollständige Sitzungs-ID kopieren",
+    "copyConversationId": "Unterhaltungs-ID kopieren",
+    "worktreeUnavailableTitle": "Worktree „{{branch}}“ ist nicht verfügbar und wird beim Fortsetzen neu erstellt",
+    "worktreeWithPathTitle": "Worktree: {{branch}} ({{path}})",
+    "worktreeTitle": "Worktree: {{branch}}",
+    "unavailable": "(nicht verfügbar)",
+    "copyWorktreeBranch": "Worktree-Branch kopieren",
+    "estimatedTokensTitle": "Geschätzte Tokens in der aktuellen Unterhaltung",
+    "tokens": "Tokens",
+    "estimatedCostTitle": "Geschätzte Kosten der Unterhaltung; bei einigen früheren Durchläufen wurden nur Ausgabe-Tokens erfasst",
+    "measuredCostTitle": "Gemessene Gesamtkosten für diese Unterhaltung",
+    "cacheWarm": "Cache warm {{time}}",
+    "cacheCold": "Cache kalt",
+    "cacheWarmTitle": "Antworten vor Ablauf nutzen die zwischengespeicherte Unterhaltung weiter – das ist schneller und günstiger.",
+    "cacheColdTitle": "Die zwischengespeicherte Unterhaltung ist abgelaufen; die nächste Antwort baut den Cache neu auf."
+  },
+  "actions": {
+    "label": "Unterhaltungsaktionen",
+    "pin": "Unterhaltung anheften",
+    "unpin": "Unterhaltung lösen",
+    "rename": "Unterhaltung umbenennen",
+    "askAgentToRename": "Agent umbenennen lassen",
+    "naming": "Unterhaltung wird benannt…",
+    "share": "Unterhaltung teilen",
+    "exportHtml": "Als HTML exportieren",
+    "exporting": "Exportiert…",
+    "fork": "Unterhaltung forken",
+    "copyId": "Unterhaltungs-ID kopieren",
+    "delete": "Unterhaltung löschen",
+    "untitledConversation": "Unbenannte Unterhaltung"
+  },
+  "conversationItem": {
+    "publicBadge": "Öffentlich",
+    "publicTitle": "Öffentlich geteilte Unterhaltung",
+    "worktreeAriaLabel": "Worktree-Unterhaltung",
+    "worktreeBadge": "WT",
+    "worktreeUnavailableTitle": "Worktree nicht verfügbar: {{branch}} (wird beim Fortsetzen neu erstellt)",
+    "pinnedAriaLabel": "Angeheftete Unterhaltung",
+    "saveName": "Name speichern",
+    "forkTitle": "Diese Unterhaltung ist ein Fork",
+    "forkAriaLabel": "Geforkte Unterhaltung",
+    "titleAriaLabel": "Titel der Unterhaltung",
+    "moreParticipants_one": "+{{count}} weitere",
+    "moreParticipants_other": "+{{count}} weitere"
+  },
+  "status": {
+    "working": "Unterhaltung läuft",
+    "finished": "Unterhaltung abgeschlossen",
+    "failed": "Unterhaltung fehlgeschlagen",
+    "failedBadge": "Hoppla!",
+    "pending": "Unterhaltung ausstehend",
+    "pendingBadge": "ausstehend"
+  },
+  "messages": {
+    "dropFilesToAttach": "Dateien zum Anhängen ablegen",
+    "logAriaLabel": "Unterhaltung",
+    "loadingEarlier": "Frühere Nachrichten werden geladen",
+    "emptyTitle": "Noch keine Nachrichten.",
+    "emptySubtitle": "Sende eine Nachricht, um den Chat zu starten.",
+    "worktreeHeading": "Diesen Chat in einem Worktree ausführen",
+    "noWorktree": "Kein Worktree",
+    "newWorktree": "Neuer Worktree",
+    "existingWorktrees": "Vorhandene Worktrees",
+    "worktreeCreatedHint": "Der Worktree wird mit der ersten Nachricht erstellt.",
+    "showEarlierResponses": "Frühere Antworten anzeigen ({{count}})",
+    "steering": {
+      "applying": "Wird auf den aktuellen Durchlauf angewendet…",
+      "applied": "Auf den aktuellen Durchlauf angewendet",
+      "queued": "Für den nächsten Durchlauf eingereiht",
+      "unconfirmed": "Zustellung nicht bestätigt"
+    },
+    "stall": {
+      "heading": "Agent ist still geworden",
+      "countdown": "Seit einer Weile keine Ausgabe. Stoppt in {{seconds}} s.",
+      "keepWaiting": "Weiter warten"
+    },
+    "failureRecovery": {
+      "timedOut": "Der vorherige Durchlauf hat das Zeitlimit überschritten. Dort weitermachen, wo er gestoppt hat?",
+      "partialResponse": "Der vorherige Durchlauf wurde nach einer Teilantwort gestoppt. Dort weitermachen, wo er gestoppt hat?",
+      "failed": "Die letzte Antwort ist fehlgeschlagen. Letzte Eingabe erneut versuchen?",
+      "continue": "Weiter",
+      "retryLastPrompt": "Letzte Eingabe erneut versuchen"
+    },
+    "memoryCapsule": {
+      "used": "Gedächtniskapsel ({{level}}) verwendet",
+      "notProduced": "{{level}} angefordert · keine Kapsel erzeugt",
+      "ephemeral": "flüchtig · nicht im Verlauf"
+    },
+    "announcement": {
+      "responding": "Assistent antwortet",
+      "complete": "Antwort abgeschlossen"
+    },
+    "milestoneUnknownTask": "unbekannt",
+    "senderYou": "Du",
+    "senderAgent": "Agent",
+    "conversationShortFallback": "Unterhaltung {{id}}"
+  },
+  "toasts": {
+    "updatePromptCacheFailed": "Prompt-Cache konnte nicht aktualisiert werden",
+    "updateContinuousLoopFailed": "Endlosschleife konnte nicht aktualisiert werden",
+    "startPersonaRoundFailed": "Persona-Runde konnte nicht gestartet werden",
+    "markViewedFailed": "Unterhaltung „{{conversation}}“ im Projekt „{{project}}“ konnte nicht als gesehen markiert werden: {{error}}",
+    "markAllViewedFailed": "Unterhaltungen konnten nicht als gesehen markiert werden: {{error}}",
+    "addedAnnotatedScreenshots_one": "{{count}} kommentierter Screenshot zum Eingabefeld hinzugefügt",
+    "addedAnnotatedScreenshots_other": "{{count}} kommentierte Screenshots zum Eingabefeld hinzugefügt",
+    "addedAnnotatedScreenshotsWithFeedback_one": "{{count}} kommentierter Screenshot und Feedback zum Eingabefeld hinzugefügt",
+    "addedAnnotatedScreenshotsWithFeedback_other": "{{count}} kommentierte Screenshots und Feedback zum Eingabefeld hinzugefügt",
+    "createConversationFailed": "Unterhaltung konnte nicht erstellt werden.",
+    "uploadAttachmentFailed_one": "Anhang konnte nicht hochgeladen werden: {{error}}",
+    "uploadAttachmentFailed_other": "Anhänge konnten nicht hochgeladen werden: {{error}}",
+    "forkFailed": "Forken fehlgeschlagen: {{error}}",
+    "codexImported": "Codex-Unterhaltung importiert",
+    "codexAlreadyImported": "Zuvor importierte Codex-Unterhaltung geöffnet",
+    "codexImportFailed": "Codex-Thread {{threadId}} konnte nicht importiert werden",
+    "steeringNotReady": "Der aktuelle Durchlauf ist noch nicht bereit für Steuerung.",
+    "conversationGoneRestored": "Diese Unterhaltung existiert nicht mehr – deine Nachricht wurde wiederhergestellt; sende sie erneut, um eine neue Unterhaltung zu starten.",
+    "emptySavedPlan": "Der gespeicherte Plan ist leer",
+    "addedToKanban": "„{{title}}“ zum Kanban hinzugefügt",
+    "createTaskFailed": "Aufgabe konnte nicht erstellt werden",
+    "queuedAlreadySent": "Diese Nachricht wurde bereits gesendet.",
+    "queuedNoLongerPending": "Diese eingereihte Eingabe ist nicht mehr ausstehend.",
+    "updateQueuedPromptFailed": "Die eingereihte Eingabe konnte nicht aktualisiert werden.",
+    "pinFailed": "Unterhaltung konnte nicht angeheftet werden: {{error}}",
+    "renameFailed": "Unterhaltung konnte nicht umbenannt werden: {{error}}",
+    "renamed": "Unterhaltung umbenannt in „{{title}}“",
+    "nameFailed": "Unterhaltung konnte nicht benannt werden: {{error}}",
+    "forkConversationFailed": "Unterhaltung konnte nicht geforkt werden: {{error}}",
+    "sessionIdCopied": "Sitzungs-ID kopiert",
+    "conversationIdCopied": "Unterhaltungs-ID kopiert",
+    "copyConversationIdFailed": "Unterhaltungs-ID konnte nicht kopiert werden",
+    "worktreeBranchCopied": "Worktree-Branch kopiert",
+    "continuedInProject": "Fortgesetzt in {{project}}",
+    "handoffFailed": "Übergabe konnte nicht erstellt werden: {{error}}",
+    "exportHtmlUnsupported": "HTML-Export wird auf diesem Gerät nicht unterstützt",
+    "exportFailed": "Unterhaltung konnte nicht exportiert werden"
+  }
+}

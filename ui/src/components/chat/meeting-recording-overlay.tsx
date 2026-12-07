@@ -8,6 +8,7 @@ import {
   ListChecks,
   Mic,
 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { buildMeetingPrompt } from '@/lib/meeting-prompts';
 import {
@@ -63,6 +64,7 @@ const MeetingRecordingOverlay = memo(function MeetingRecordingOverlay({
   hearsAudio,
   onOpenFile,
 }: MeetingRecordingOverlayProps) {
+  const { t } = useTranslation('chat-parts');
   const transcriptRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -111,7 +113,9 @@ const MeetingRecordingOverlay = memo(function MeetingRecordingOverlay({
             </div>
             <div className="flex min-w-0 flex-col">
               <span className="truncate text-sm font-medium tabular-nums">
-                Recording… {formatDuration(state.duration)}
+                {t('meetingRecording.recording', {
+                  duration: formatDuration(state.duration),
+                })}
               </span>
               {state.language && (
                 <span className="truncate text-[10px] text-muted-foreground">
@@ -133,7 +137,7 @@ const MeetingRecordingOverlay = memo(function MeetingRecordingOverlay({
             ) : (
               <>
                 <Square className="mr-1 size-3 fill-current" />
-                Stop
+                {t('meetingRecording.stop')}
               </>
             )}
           </Button>
@@ -159,7 +163,7 @@ const MeetingRecordingOverlay = memo(function MeetingRecordingOverlay({
             {state.partialTranscript}
             {state.isRecording && (
               <span className="ml-1.5 text-xs italic opacity-60">
-                transcribing…
+                {t('meetingRecording.transcribing')}
               </span>
             )}
           </p>
@@ -167,12 +171,12 @@ const MeetingRecordingOverlay = memo(function MeetingRecordingOverlay({
           <div className="flex items-center gap-2 py-1">
             <Loader2 className="size-3.5 animate-spin text-muted-foreground" />
             <span className="text-sm italic text-muted-foreground">
-              Awaiting transcript…
+              {t('meetingRecording.awaiting')}
             </span>
           </div>
         ) : (
           <p className="py-1 text-sm text-muted-foreground">
-            No transcript captured.
+            {t('meetingRecording.noTranscript')}
           </p>
         )}
       </div>
@@ -181,7 +185,7 @@ const MeetingRecordingOverlay = memo(function MeetingRecordingOverlay({
         <div className="shrink-0 space-y-2 border-t border-black/5 px-3 py-2 dark:border-white/5">
           {state.language && (
             <p className="text-[10px] text-muted-foreground">
-              Language: {languageLabel}
+              {t('meetingRecording.language', { language: languageLabel })}
             </p>
           )}
           <div className="flex items-center gap-1.5">
@@ -199,7 +203,7 @@ const MeetingRecordingOverlay = memo(function MeetingRecordingOverlay({
                 ) : (
                   <Mic className="size-3" />
                 )}
-                Resume
+                {t('meetingRecording.resume')}
               </Button>
               {canPrompt && (
                 <>
@@ -211,7 +215,7 @@ const MeetingRecordingOverlay = memo(function MeetingRecordingOverlay({
                     onClick={() => handlePrompt('summarize')}
                   >
                     <Sparkles className="size-3" />
-                    Summarize
+                    {t('meetingRecording.summarize')}
                   </Button>
                   <Button
                     type="button"
@@ -221,7 +225,7 @@ const MeetingRecordingOverlay = memo(function MeetingRecordingOverlay({
                     onClick={() => handlePrompt('action_items')}
                   >
                     <ListChecks className="size-3" />
-                    Action items
+                    {t('meetingRecording.actionItems')}
                   </Button>
                   <Button
                     type="button"
@@ -230,7 +234,7 @@ const MeetingRecordingOverlay = memo(function MeetingRecordingOverlay({
                     className="h-7 px-2 text-xs"
                     onClick={() => handlePrompt('custom')}
                   >
-                    Ask agent…
+                    {t('meetingRecording.askAgent')}
                   </Button>
                 </>
               )}
@@ -239,7 +243,7 @@ const MeetingRecordingOverlay = memo(function MeetingRecordingOverlay({
               size="icon"
               variant="ghost"
               onClick={onDismiss}
-              title="Dismiss"
+              title={t('meetingRecording.dismiss')}
               className="ml-auto size-7 shrink-0 text-muted-foreground hover:text-foreground"
             >
               <X className="size-4" />
@@ -253,7 +257,7 @@ const MeetingRecordingOverlay = memo(function MeetingRecordingOverlay({
               className="inline-flex items-center gap-1.5 text-xs text-primary hover:underline"
             >
               <FileText className="size-3 shrink-0" />
-              <span>Open transcript file</span>
+              <span>{t('meetingRecording.openTranscript')}</span>
             </button>
           )}
           {state.audioRecordings.map((recording, index) => (
@@ -269,8 +273,8 @@ const MeetingRecordingOverlay = memo(function MeetingRecordingOverlay({
               <Mic className="size-3 shrink-0" />
               <span>
                 {state.audioRecordings.length > 1
-                  ? `Open recording ${index + 1}`
-                  : 'Open recording'}
+                  ? t('meetingRecording.openRecordingN', { number: index + 1 })
+                  : t('meetingRecording.openRecording')}
               </span>
             </button>
           ))}

@@ -6,6 +6,7 @@
  * as `rawView`, so the existing line-selection / open-file-context behaviour
  * of `<pre data-file-lines>` is untouched in Raw mode.
  */
+import { useTranslation } from 'react-i18next';
 import {
   useCallback,
   useEffect,
@@ -108,6 +109,7 @@ function JsonNode({
   defaultDepth: number;
   signal?: ExpandSignal;
 }) {
+  const { t } = useTranslation('workspace-tabs');
   const isContainer = value !== null && typeof value === 'object';
   const entries = useMemo<Array<[string | number, unknown]>>(() => {
     if (!isContainer) return [];
@@ -154,7 +156,7 @@ function JsonNode({
           type="button"
           data-ui="json-node-toggle"
           aria-expanded={expanded}
-          aria-label={expanded ? 'Collapse' : 'Expand'}
+          aria-label={expanded ? t('json.collapse') : t('json.expand')}
           onClick={() => setExpanded((e) => !e)}
           className="mt-[3px] shrink-0 rounded text-muted-foreground hover:bg-muted hover:text-foreground"
         >
@@ -172,14 +174,8 @@ function JsonNode({
               onClick={() => setExpanded(true)}
               className="text-left text-muted-foreground hover:text-foreground"
             >
-              {isArray ? '[…]' : '{…}'} {count}{' '}
-              {isArray
-                ? count === 1
-                  ? 'item'
-                  : 'items'
-                : count === 1
-                  ? 'key'
-                  : 'keys'}
+              {isArray ? '[…]' : '{…}'}{' '}
+              {isArray ? t('json.items', { count }) : t('json.keys', { count })}
             </button>
           )}
         </div>
@@ -204,7 +200,10 @@ function JsonNode({
               onClick={() => setLimit((l) => l + CHILD_PAGE)}
               className="py-0.5 pl-[18px] text-left text-[11px] text-muted-foreground hover:text-foreground"
             >
-              Show {Math.min(CHILD_PAGE, rest)} more ({rest} left)
+              {t('json.showMore', {
+                shown: Math.min(CHILD_PAGE, rest),
+                count: rest,
+              })}
             </button>
           )}
         </div>
@@ -246,6 +245,7 @@ function ViewModeToggle({
   treeLabel: string;
   disabled?: boolean;
 }) {
+  const { t } = useTranslation('workspace-tabs');
   return (
     <div
       className="flex shrink-0 rounded-md border p-0.5"
@@ -263,7 +263,7 @@ function ViewModeToggle({
           data-ui="json-view-mode"
           data-mode={m}
         >
-          {m === 'tree' ? treeLabel : 'Raw'}
+          {m === 'tree' ? treeLabel : t('json.raw')}
         </Button>
       ))}
     </div>
@@ -275,6 +275,7 @@ function ExpandButtons({
 }: {
   onSignal: (mode: 'all' | 'none') => void;
 }) {
+  const { t } = useTranslation('workspace-tabs');
   return (
     <div className="flex shrink-0 gap-1">
       <Button
@@ -284,7 +285,7 @@ function ExpandButtons({
         data-ui="json-expand-all"
         onClick={() => onSignal('all')}
       >
-        Expand all
+        {t('json.expandAll')}
       </Button>
       <Button
         type="button"
@@ -293,7 +294,7 @@ function ExpandButtons({
         data-ui="json-collapse-all"
         onClick={() => onSignal('none')}
       >
-        Collapse all
+        {t('json.collapseAll')}
       </Button>
     </div>
   );
@@ -322,6 +323,7 @@ export function JsonDocumentView({
   sizeLabel: string;
   rawView: ReactNode;
 }) {
+  const { t } = useTranslation('workspace-tabs');
   const [storedMode, setMode] = useStoredMode(JSON_MODE_KEY);
   const parsed = useMemo(() => parseJsonc(text), [text]);
   const [signal, fire] = useExpandSignal();
@@ -343,7 +345,7 @@ export function JsonDocumentView({
             <ViewModeToggle
               mode={mode}
               onChange={setMode}
-              treeLabel="Tree"
+              treeLabel={t('json.tree')}
               disabled={!parsed.ok}
             />
           </>
@@ -354,7 +356,7 @@ export function JsonDocumentView({
           data-ui="json-parse-error"
           className="border-b border-border/50 px-3 py-1 text-[11px] text-destructive"
         >
-          Not valid JSON: {parsed.error}
+          {t('json.invalid', { error: parsed.error })}
         </div>
       )}
       {mode === 'tree' && parsed.ok ? (
@@ -379,6 +381,7 @@ function JsonlRecordRow({
   record: JsonlRecord;
   signal: ExpandSignal;
 }) {
+  const { t } = useTranslation('workspace-tabs');
   const [expanded, setExpanded] = useExpanded(false, signal);
   const invalid = record.error !== undefined;
   return (
@@ -392,7 +395,9 @@ function JsonlRecordRow({
           type="button"
           data-ui="jsonl-record-toggle"
           aria-expanded={expanded}
-          aria-label={expanded ? 'Collapse record' : 'Expand record'}
+          aria-label={
+            expanded ? t('json.collapseRecord') : t('json.expandRecord')
+          }
           onClick={() => setExpanded((e) => !e)}
           className="mt-[3px] shrink-0 rounded text-muted-foreground hover:bg-muted hover:text-foreground"
         >
@@ -407,7 +412,7 @@ function JsonlRecordRow({
         </span>
         {invalid && (
           <span className="shrink-0 text-[11px] text-muted-foreground">
-            invalid JSON
+            {t('json.invalidRecord')}
           </span>
         )}
         {!expanded && (
@@ -540,6 +545,7 @@ export function JsonLinesView({
   formatBytes: (n: number) => string;
   rawView: ReactNode;
 }) {
+  const { t } = useTranslation('workspace-tabs');
   const [mode, setMode] = useStoredMode(JSONL_MODE_KEY);
   const [signal, fire] = useExpandSignal();
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -563,7 +569,10 @@ export function JsonLinesView({
 
   const progress =
     loader && loader.total != null
-      ? `Loaded ${formatBytes(loader.loadedBytes)} / ${formatBytes(loader.total)}`
+      ? t('json.loaded', {
+          loaded: formatBytes(loader.loadedBytes),
+          total: formatBytes(loader.total),
+        })
       : null;
 
   return (
@@ -587,7 +596,7 @@ export function JsonLinesView({
             <ViewModeToggle
               mode={mode}
               onChange={setMode}
-              treeLabel="Records"
+              treeLabel={t('json.records')}
             />
           </>
         }
@@ -602,11 +611,13 @@ export function JsonLinesView({
             <JsonlRecordRow key={r.line} record={r} signal={signal} />
           ))}
           {records.length === 0 && !hasMore && !busy && !loadError && (
-            <div className="p-4 text-xs text-muted-foreground">No records.</div>
+            <div className="p-4 text-xs text-muted-foreground">
+              {t('json.noRecords')}
+            </div>
           )}
           {loadError && (
             <div className="p-3 text-xs text-destructive">
-              Could not load file: {loadError}
+              {t('preview.loadFailed', { error: loadError })}
             </div>
           )}
           {(hasMore || busy) && (
@@ -621,7 +632,7 @@ export function JsonLinesView({
                   data-ui="jsonl-load-more"
                   onClick={() => void loadMore?.()}
                 >
-                  {loadError ? 'Retry' : 'Load more'}
+                  {loadError ? t('common:retry') : t('json.loadMore')}
                 </Button>
               )}
               {progress && (

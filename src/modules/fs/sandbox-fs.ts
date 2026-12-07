@@ -99,7 +99,7 @@ export async function ensureSandboxRunning(
     },
     'fs tool: sandbox not running, starting...',
   );
-  const env = buildSandboxEnv(resolved.group, resolved.stack);
+  const env = await buildSandboxEnv(resolved.group, resolved.stack);
   const startResult = await client.sandboxStart(
     resolved.stack,
     env,

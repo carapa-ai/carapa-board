@@ -9,15 +9,13 @@
  * Images are read only from the conversation's own uploads/artifacts through
  * the contained readers; anything unreadable becomes a text placeholder.
  */
-import fsp from 'node:fs/promises';
-import path from 'node:path';
 import { readFileSync } from 'node:fs';
 import { strToU8, zipSync, type Zippable } from 'fflate';
 import { parseHTML } from 'linkedom';
 
 import { DATA_DIR } from '../../config.js';
 import { detectMimetype } from '../../lib/file-content.js';
-import { readContainedFile } from '../../lib/read-contained-file.js';
+import { readUploadFile } from './attachment-paths.js';
 import { effectiveProjectUploadDir } from '../../sandbox/effective-settings.js';
 import type { RegisteredGroup } from '../../types.js';
 import { readArtifactFile } from './artifacts.js';
@@ -162,11 +160,12 @@ class ImageBundle {
         MAX_EXPORT_IMAGE_BYTES,
       );
     }
-    // The upload dir is agent-writable: refuse symlinks, read contained.
-    const uploadRoot = effectiveProjectUploadDir(this.group, DATA_DIR);
-    const filePath = path.join(uploadRoot, target.segments[0]);
-    if ((await fsp.lstat(filePath)).isSymbolicLink()) return null;
-    return readContainedFile(uploadRoot, filePath, MAX_EXPORT_IMAGE_BYTES);
+    // The upload dir is agent-writable: read through a pinned directory.
+    return readUploadFile(
+      effectiveProjectUploadDir(this.group, DATA_DIR),
+      target.segments[0],
+      MAX_EXPORT_IMAGE_BYTES,
+    );
   }
 }
 

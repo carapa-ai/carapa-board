@@ -1,4 +1,5 @@
-import { describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
+import fs from 'node:fs';
 import type { RegisteredGroup } from '../types.js';
 import {
   computeEffectiveWorkspaceRoot,
@@ -27,8 +28,17 @@ import {
 } from './process.js';
 import { resolveSandboxPath } from '../modules/fs/sandbox-fs.js';
 import { buildSandboxEnv } from './sandbox-env.js';
-import { getHostGroupDir } from '../group-dir.js';
+import { getGroupDir, getHostGroupDir } from '../group-dir.js';
+import * as privacyPolicy from '../lib/privacy-policy.js';
 import { verifyToken } from '../mcp/auth-tokens.js';
+import { initDatabase } from '../db.js';
+import { drizzleDbRef } from '../db/drizzle-client.js';
+import { projectMembers, projects, users } from '../db/schema.js';
+import {
+  applyGroupUpdateInMemory,
+  registeredGroups,
+  unregisterGroup,
+} from '../state-manager.js';
 
 const parent: RegisteredGroup = {
   name: 'Workspace owner',
@@ -106,7 +116,7 @@ describe('shared sandbox effective settings', () => {
     );
   });
 
-  test('keeps legacy nested shared-owner coordinates and workspace mounts on the same owner', () => {
+  test('keeps legacy nested shared-owner coordinates and workspace mounts on the same owner', async () => {
     const grandparent: RegisteredGroup = {
       ...parent,
       folder: 'legacy-grandparent',
@@ -155,13 +165,13 @@ describe('shared sandbox effective settings', () => {
       containerWorkspaceRoot: '/workspace/nested',
       workspaceRoot: '/workspace/nested/repo',
     });
-    expect(buildSandboxEnv(nestedOwner)).toMatchObject({
+    expect(await buildSandboxEnv(nestedOwner)).toMatchObject({
       LOCAL_REPO: '/host/nested',
       WORKSPACE_PATH: '/workspace/nested',
     });
   });
 
-  test('a main mounts only its own group folder', () => {
+  test('a main mounts only its own group folder', async () => {
     const userMain: RegisteredGroup = {
       trigger: '@Capa',
       added_at: new Date().toISOString(),
@@ -170,15 +180,17 @@ describe('shared sandbox effective settings', () => {
       is_main: true,
       user_id: 'alice',
     };
-    expect(buildSandboxEnv(userMain).GROUP_DIR).toBe(
+    expect((await buildSandboxEnv(userMain)).GROUP_DIR).toBe(
       getHostGroupDir(userMain.folder),
     );
     // A project on a remote box is always addressed by its own logical folder.
     const remote = { ...userMain, settings: { boxId: 'remote-box' } };
-    expect(buildSandboxEnv(remote).GROUP_DIR).toBe(`@group/${userMain.folder}`);
+    expect((await buildSandboxEnv(remote)).GROUP_DIR).toBe(
+      `@group/${userMain.folder}`,
+    );
   });
 
-  test('passes the owner extra mounts to the sandbox as EXTRA_MOUNT_N', () => {
+  test('passes the owner extra mounts to the sandbox as EXTRA_MOUNT_N', async () => {
     const standalone: RegisteredGroup = {
       name: 'Standalone',
       folder: 'extra-mounts-test',
@@ -189,11 +201,11 @@ describe('shared sandbox effective settings', () => {
         extraMounts: ['/srv/a', '/srv/b'],
       },
     };
-    expect(buildSandboxEnv(standalone)).toMatchObject({
+    expect(await buildSandboxEnv(standalone)).toMatchObject({
       EXTRA_MOUNT_1: '/srv/a',
       EXTRA_MOUNT_2: '/srv/b',
     });
-    expect(buildSandboxEnv(standalone)).toMatchObject({
+    expect(await buildSandboxEnv(standalone)).toMatchObject({
       EXTRA_MOUNT_1_NAME: 'a',
       EXTRA_MOUNT_2_NAME: 'b',
     });
@@ -203,17 +215,17 @@ describe('shared sandbox effective settings', () => {
       `/srv/${standalone.folder}`,
       '/data/docs',
     ];
-    expect(buildSandboxEnv(standalone)).toMatchObject({
+    expect(await buildSandboxEnv(standalone)).toMatchObject({
       EXTRA_MOUNT_1_NAME: `${standalone.folder}-1`,
       EXTRA_MOUNT_2_NAME: 'docs',
     });
     standalone.settings!.extraMounts = ['/a/docs', '/b/docs'];
-    expect(buildSandboxEnv(standalone)).toMatchObject({
+    expect(await buildSandboxEnv(standalone)).toMatchObject({
       EXTRA_MOUNT_1_NAME: 'docs',
       EXTRA_MOUNT_2_NAME: 'docs-2',
     });
     delete standalone.settings!.extraMounts;
-    expect(buildSandboxEnv(standalone).EXTRA_MOUNT_1).toBeUndefined();
+    expect((await buildSandboxEnv(standalone)).EXTRA_MOUNT_1).toBeUndefined();
   });
 
   test('uses the owner custom instance for shared IPC files and lifecycle sweeps', () => {
@@ -415,7 +427,7 @@ describe('shared sandbox effective settings', () => {
     );
   });
 
-  test('rejects owner-controlled child API fields but permits repository fields', () => {
+  test('rejects owner-controlled child API fields but permits repository fields', async () => {
     expect(
       validateInheritedSandboxUpdate(parent, { defaultSandbox: 'other' }),
     ).toContain('owned by parent project');
@@ -437,7 +449,9 @@ describe('shared sandbox effective settings', () => {
     expect(
       validateInheritedSandboxUpdate(parent, { workspacePath: '../../etc' }),
     ).toContain('parent container workspace root');
-    expect(buildSandboxEnv(parent).WEB_ROOT_PATH).toBe('child-repo/public');
+    expect((await buildSandboxEnv(parent)).WEB_ROOT_PATH).toBe(
+      'child-repo/public',
+    );
   });
 
   test('permits a child workspace below a parent root with a trailing slash', () => {
@@ -610,5 +624,168 @@ describe('shared sandbox effective settings', () => {
     });
     expect(retry.recDir).not.toBe(first.recDir);
     expect(retry.daemonDir).not.toBe(first.daemonDir);
+  });
+});
+
+describe('per-user main project mounts', () => {
+  const RUN = Math.random().toString(36).slice(2, 8);
+  const id = (name: string) => `${name}-${RUN}`;
+  const alice = id('pm-alice');
+  const bob = id('pm-bob');
+  const folders = {
+    aliceMain: id('pm-main-alice'),
+    bobMain: id('pm-main-bob'),
+    owned: id('pm-owned'),
+    editor: id('pm-editor'),
+    viewer: id('pm-viewer'),
+    none: id('pm-none'),
+    private: id('pm-private'),
+    parent: id('pm-parent'),
+  };
+  const owners: Record<string, string> = {
+    [folders.aliceMain]: alice,
+    [folders.bobMain]: bob,
+    [folders.owned]: alice,
+    [folders.editor]: bob,
+    [folders.viewer]: bob,
+    [folders.none]: bob,
+    [folders.private]: alice,
+    [folders.parent]: alice,
+  };
+  const registered = (folder: string): RegisteredGroup => ({
+    name: folder,
+    folder,
+    trigger: '@Capa',
+    added_at: new Date().toISOString(),
+    ...(folder === folders.aliceMain || folder === folders.bobMain
+      ? { is_main: true, user_id: owners[folder] }
+      : {}),
+    settings: folder === folders.parent ? { isParent: true } : {},
+  });
+  const mountsOf = async (group: RegisteredGroup) => {
+    const raw = (await buildSandboxEnv(group)).PROJECT_MOUNTS;
+    return raw
+      ? (JSON.parse(raw) as Array<{ name: string; path: string }>)
+      : [];
+  };
+
+  beforeAll(async () => {
+    await initDatabase(':memory:');
+    const db = drizzleDbRef.current;
+    const now = new Date().toISOString();
+    for (const [name, userId] of [
+      ['alice', alice],
+      ['bob', bob],
+    ]) {
+      await db.insert(users).values({
+        id: userId,
+        username: `${name}-${RUN}`,
+        password_hash: 'x',
+        role: 'user',
+        created_at: now,
+      } as any);
+    }
+    for (const [folder, owner] of Object.entries(owners)) {
+      const group = registered(folder);
+      await db.insert(projects).values({
+        id: folder,
+        jid: folder,
+        name: folder,
+        folder,
+        trigger: '!',
+        added_at: now,
+        is_main: group.is_main ? 1 : 0,
+        user_id: owner,
+      });
+      registeredGroups[folder] = group;
+    }
+    applyGroupUpdateInMemory(folders.aliceMain, {});
+    for (const [user, project, level] of [
+      [alice, folders.editor, 'editor'],
+      [alice, folders.viewer, 'viewer'],
+      [alice, folders.bobMain, 'editor'], // stray row on another user's main
+    ]) {
+      await db.insert(projectMembers).values({
+        user_id: user,
+        project_id: project,
+        access_level: level,
+        created_at: now,
+      });
+    }
+  }, 30_000);
+
+  afterAll(async () => {
+    for (const folder of Object.keys(owners)) await unregisterGroup(folder);
+  });
+
+  test('lists owned, editor and viewer projects but no other main or unrelated project', async () => {
+    const mounts = await mountsOf(registeredGroups[folders.aliceMain]);
+    expect(mounts).toEqual(
+      [
+        folders.editor,
+        folders.owned,
+        folders.parent,
+        folders.private,
+        folders.viewer,
+      ]
+        .sort()
+        .map((name) => ({ name, path: getHostGroupDir(name) })),
+    );
+  });
+
+  test('leaves out a project folder that is a symlink or not a directory', async () => {
+    const dirs = {
+      real: getGroupDir(folders.owned),
+      link: getGroupDir(folders.editor),
+      file: getGroupDir(folders.viewer),
+    };
+    const target = `${dirs.real}-target`;
+    try {
+      fs.mkdirSync(dirs.real, { recursive: true });
+      fs.mkdirSync(target, { recursive: true });
+      fs.symlinkSync(target, dirs.link);
+      fs.writeFileSync(dirs.file, '');
+      const names = (await mountsOf(registeredGroups[folders.aliceMain])).map(
+        (mount) => mount.name,
+      );
+      expect(names).toContain(folders.owned);
+      expect(names).not.toContain(folders.editor);
+      expect(names).not.toContain(folders.viewer);
+      // A missing folder stays listed.
+      expect(names).toContain(folders.private);
+    } finally {
+      for (const p of [dirs.link, dirs.file, dirs.real, target]) {
+        fs.rmSync(p, { recursive: true, force: true });
+      }
+    }
+  });
+
+  test('leaves out a project the privacy policy refuses to this main', async () => {
+    const refuse = spyOn(
+      privacyPolicy,
+      'crossProjectReadAllowed',
+    ).mockImplementation((source) => source !== folders.private);
+    try {
+      const names = (await mountsOf(registeredGroups[folders.aliceMain])).map(
+        (mount) => mount.name,
+      );
+      expect(refuse).toHaveBeenCalledWith(
+        folders.private,
+        folders.aliceMain,
+        'agent',
+      );
+      expect(names).toContain(folders.owned);
+      expect(names).not.toContain(folders.private);
+    } finally {
+      refuse.mockRestore();
+    }
+  });
+
+  test('ordinary and parent projects get no PROJECT_MOUNTS', async () => {
+    for (const folder of [folders.owned, folders.parent]) {
+      expect(
+        await buildSandboxEnv(registeredGroups[folder]),
+      ).not.toHaveProperty('PROJECT_MOUNTS');
+    }
   });
 });

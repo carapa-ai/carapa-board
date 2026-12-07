@@ -4,9 +4,6 @@
  * without initialising the database or the full server.
  */
 
-import fs from 'fs';
-import path from 'path';
-
 export interface RecoveredScheduledRunOutcome {
   status: 'success' | 'error';
   error: string | null;
@@ -63,21 +60,22 @@ export function getRecoveredScheduledRunOutcome(
 const SAFE_RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 /**
- * Read the launch identity needed to route orphaned output to its transcript.
+ * Read the launch identity needed to route orphaned output to its transcript
+ * from the text of the run's `args.json` (null when missing or refused; the
+ * caller reads it through a pinned descriptor).
  * run dirs are writable by the agent, so args.json is untrusted: its identity
  * is used only when its groupFolder is in `allowedGroupFolders`, and each id
  * must be a safe path token (an unsafe field is treated as absent).
  */
 export function resolveOrphanedRunMetadata(
-  runPath: string,
+  argsText: string | null,
   ipcDirName: string,
   allowedGroupFolders: Iterable<string> = [],
 ): OrphanedRunMetadata {
   const allowed = new Set(allowedGroupFolders);
   try {
-    const args = JSON.parse(
-      fs.readFileSync(path.join(runPath, 'args.json'), 'utf-8'),
-    ) as Record<string, unknown>;
+    if (argsText === null) throw new Error('args.json missing');
+    const args = JSON.parse(argsText) as Record<string, unknown>;
     const groupFolder = args.groupFolder;
     if (typeof groupFolder === 'string' && allowed.has(groupFolder)) {
       const idField = (field: string) => {

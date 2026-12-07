@@ -12,6 +12,7 @@ import { deviceKeys, devicePairings, projects, users } from '../db/schema.js';
 import { integrationAccess } from '../lib/device-auth/access.js';
 import { requiredDeviceScopes } from '../lib/device-auth/policy.js';
 import { getDevicePairingRouter } from './device-pairing.js';
+import { registerModule } from '../modules/loader.js';
 import { getKnowledgeRouter } from '../modules/knowledge/routes.js';
 import {
   CarapaDeviceClient,
@@ -357,43 +358,69 @@ test('pending enrollment requires an approved admin and denial or expiry cannot 
 });
 
 test('explicit scope catalog separates data and actions across supported domains', () => {
-  for (const [url, scope] of [
-    ['/projects', 'projects:read'],
-    ['/projects/p/tasks', 'tasks:read'],
-    ['/projects/p/objectives', 'objectives:read'],
-    ['/projects/p/conversations', 'conversations:read'],
-    ['/projects/p/files/group/content', 'files:read'],
-    ['/groups/p/memories', 'memories:read'],
-    ['/projects/p/cronjobs', 'schedules:read'],
-    ['/projects/p/dataset-tasks', 'datasets:read'],
-    ['/projects/p/mail/messages', 'mail:read'],
-    ['/reports/run-costs', 'reports:read'],
-    ['/notifications/unread', 'notifications:read'],
-    ['/sandbox/status', 'sandboxes:read'],
-  ])
-    expect(requiredDeviceScopes('GET', '/api' + url, {})).toContain(scope);
-  for (const [url, scope] of [
-    ['/projects/p/tasks/t/execute', 'tasks:execute'],
-    ['/projects/p/mail/send', 'mail:send'],
-    ['/sandbox/s/start', 'sandboxes:control'],
-    ['/projects/p/meetings/record', 'meetings:execute'],
-    ['/projects/p/git/push', 'git:push'],
-  ])
-    expect(requiredDeviceScopes('POST', '/api' + url, {})).toContain(scope);
-  expect(
-    requiredDeviceScopes('PATCH', '/api/projects/p/tasks/t', { title: 'Edit' }),
-  ).toEqual(['tasks:write']);
-  expect(
-    requiredDeviceScopes('PATCH', '/api/projects/p/tasks/t', {
-      status: 'running',
-    }),
-  ).toContain('tasks:execute');
-  expect(
-    requiredDeviceScopes('PATCH', '/api/projects/p', {
-      settings: { members: [] },
-    }),
-  ).toBeNull();
-  expect(requiredDeviceScopes('POST', '/api/knowledge/k/share', {})).toBeNull();
+  // Module-owned device routes (such as the mail plugin's) are resolved from registered modules.
+  let fixtureEnabled = true;
+  registerModule({
+    name: 'mail-device-routes-test-fixture',
+    isEnabled: () => fixtureEnabled,
+    deviceRoutes: [
+      {
+        method: 'GET',
+        route: '/projects/:pid/mail/messages',
+        scopes: ['mail:read'],
+      },
+      {
+        method: 'POST',
+        route: '/projects/:pid/mail/send',
+        scopes: ['mail:send'],
+      },
+    ],
+  });
+  try {
+    for (const [url, scope] of [
+      ['/projects', 'projects:read'],
+      ['/projects/p/tasks', 'tasks:read'],
+      ['/projects/p/objectives', 'objectives:read'],
+      ['/projects/p/conversations', 'conversations:read'],
+      ['/projects/p/files/group/content', 'files:read'],
+      ['/groups/p/memories', 'memories:read'],
+      ['/projects/p/cronjobs', 'schedules:read'],
+      ['/projects/p/dataset-tasks', 'datasets:read'],
+      ['/projects/p/mail/messages', 'mail:read'],
+      ['/reports/run-costs', 'reports:read'],
+      ['/notifications/unread', 'notifications:read'],
+      ['/sandbox/status', 'sandboxes:read'],
+    ])
+      expect(requiredDeviceScopes('GET', '/api' + url, {})).toContain(scope);
+    for (const [url, scope] of [
+      ['/projects/p/tasks/t/execute', 'tasks:execute'],
+      ['/projects/p/mail/send', 'mail:send'],
+      ['/sandbox/s/start', 'sandboxes:control'],
+      ['/projects/p/meetings/record', 'meetings:execute'],
+      ['/projects/p/git/push', 'git:push'],
+    ])
+      expect(requiredDeviceScopes('POST', '/api' + url, {})).toContain(scope);
+    expect(
+      requiredDeviceScopes('PATCH', '/api/projects/p/tasks/t', {
+        title: 'Edit',
+      }),
+    ).toEqual(['tasks:write']);
+    expect(
+      requiredDeviceScopes('PATCH', '/api/projects/p/tasks/t', {
+        status: 'running',
+      }),
+    ).toContain('tasks:execute');
+    expect(
+      requiredDeviceScopes('PATCH', '/api/projects/p', {
+        settings: { members: [] },
+      }),
+    ).toBeNull();
+    expect(
+      requiredDeviceScopes('POST', '/api/knowledge/k/share', {}),
+    ).toBeNull();
+  } finally {
+    fixtureEnabled = false;
+  }
 });
 
 test('objective chats require the objective scopes in addition to the conversation scopes', async () => {

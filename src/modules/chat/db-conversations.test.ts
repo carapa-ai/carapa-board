@@ -699,6 +699,10 @@ describe('deleteConversation', () => {
     );
     const keeperBytes = fs.readFileSync(path.join(tDir, keeperName));
     const old = new Date(Date.now() - 400 * 86400_000);
+    await drizzleDbRef.current
+      .update(conversationRows)
+      .set({ created_at: old.toISOString() })
+      .where(eq(conversationRows.id, doomed.id));
     for (const name of [doomedName, keeperName]) {
       fs.utimesSync(path.join(tDir, name), old, old);
     }
@@ -739,7 +743,7 @@ describe('deleteConversation', () => {
     fs.mkdirSync(aDir, { recursive: true });
     const outside = path.join(aDir, '..', 'outside.tar.gz');
     execFileSync('tar', ['-czf', outside, '-C', aDir, '.']);
-    const link = path.join(aDir, '2000-01-01.tar.gz');
+    const link = path.join(aDir, 'legacy-link.tar.gz');
     fs.symlinkSync(outside, link);
     try {
       await expect(deleteConversation(GROUP, conv.id)).rejects.toThrow();
@@ -750,7 +754,7 @@ describe('deleteConversation', () => {
     }
   });
 
-  test('fails closed when a bundle holds a non-regular member', async () => {
+  test('skips older and unrelated unsafe bundles without changing them', async () => {
     const conv = await createConversation(GROUP);
     const aDir = path.join(
       path.dirname(chatTranscriptPath(GROUP, undefined, conv.id)),
@@ -758,10 +762,57 @@ describe('deleteConversation', () => {
     );
     const staging = fs.mkdtempSync(path.join(os.tmpdir(), 'erase-staging-'));
     fs.mkdirSync(aDir, { recursive: true });
-    const bundle = path.join(aDir, '2000-01-02.tar.gz');
+    const bundles = ['2000-01-02.tar.gz', 'legacy-unrelated.tar.gz'].map(
+      (name) => path.join(aDir, name),
+    );
     try {
       fs.symlinkSync('/etc/hostname', path.join(staging, 'evil.jsonl'));
-      execFileSync('tar', ['-czf', bundle, '-C', staging, 'evil.jsonl']);
+      fs.writeFileSync(path.join(staging, 'unrelated.jsonl'), 'other');
+      for (const bundle of bundles) {
+        execFileSync('tar', [
+          '-czf',
+          bundle,
+          '-C',
+          staging,
+          'evil.jsonl',
+          'unrelated.jsonl',
+        ]);
+      }
+      const original = bundles.map((bundle) => fs.readFileSync(bundle));
+      await deleteConversation(GROUP, conv.id);
+      expect(await getConversation(conv.id)).toBeUndefined();
+      bundles.forEach((bundle, i) =>
+        expect(fs.readFileSync(bundle).equals(original[i])).toBe(true),
+      );
+    } finally {
+      bundles.forEach((bundle) => fs.rmSync(bundle, { force: true }));
+      fs.rmSync(staging, { recursive: true, force: true });
+    }
+  });
+
+  test('fails closed when a matching bundle holds a non-regular member', async () => {
+    const conv = await createConversation(GROUP);
+    const aDir = path.join(
+      path.dirname(chatTranscriptPath(GROUP, undefined, conv.id)),
+      'archive',
+    );
+    const staging = fs.mkdtempSync(path.join(os.tmpdir(), 'erase-staging-'));
+    fs.mkdirSync(aDir, { recursive: true });
+    const bundle = path.join(aDir, 'legacy-matching.tar.gz');
+    try {
+      fs.symlinkSync('/etc/hostname', path.join(staging, 'evil.jsonl'));
+      const target = path.basename(
+        chatTranscriptPath(GROUP, undefined, conv.id),
+      );
+      fs.writeFileSync(path.join(staging, target), 'secret');
+      execFileSync('tar', [
+        '-czf',
+        bundle,
+        '-C',
+        staging,
+        'evil.jsonl',
+        target,
+      ]);
       await expect(deleteConversation(GROUP, conv.id)).rejects.toThrow();
       expect(await getConversation(conv.id)).toBeDefined();
     } finally {

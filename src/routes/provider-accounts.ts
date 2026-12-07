@@ -11,6 +11,7 @@ import { getGroupEntryByFolder, registeredGroups } from '../state-manager.js';
 import { isOwnedByOtherUser } from '../lib/project-ownership.js';
 import { resolveEffectiveSandbox } from '../sandbox/effective-settings.js';
 import { LOCAL_BOX_ID } from '../modules/boxes/registry.js';
+import { forgetTokenOwners } from '../modules/kanban/merge-request-token-owners.js';
 import { canAccessProject } from './_helpers.js';
 
 const lacksHumanDevice = (req: any): boolean =>
@@ -244,6 +245,16 @@ export function createProviderAccountsRouter(
         });
       }
       const data: any = await upstream.json();
+      if (req.method !== 'GET') {
+        forgetTokenOwners();
+        // A sign-in, saved key or deleted account changes which runtimes the
+        // chat offers: record the new listing now rather than at the next poll.
+        // A failed re-list must not turn an accepted write into an error.
+        await send('GET', '')
+          .then((relisted) => (relisted.ok ? relisted.json() : null))
+          .then((relisted) => relisted && onListing(relisted))
+          .catch(() => undefined);
+      }
       if (!suffix && req.method === 'GET') onListing(data);
       if (req.method === 'PATCH' || accountPath) onEdited();
       if (!suffix && req.method === 'GET') {
@@ -319,10 +330,12 @@ function restrictedHost(value: unknown): boolean {
   );
 }
 
-function validAllowInput(allow: unknown): boolean {
+const MAX_MCP_PATH_LENGTH = 200;
+
+function validAllowInput(allow: unknown, allowEmpty = false): boolean {
   return (
     Array.isArray(allow) &&
-    allow.length >= 1 &&
+    allow.length >= (allowEmpty ? 0 : 1) &&
     allow.length <= 32 &&
     allow.every(
       (rule) =>
@@ -423,14 +436,17 @@ export function createProjectIntegrationsRouter(
           .json({ error: 'CarapaBox provider accounts are unavailable' });
       }
     };
-  const reply = async (res: any, upstream: Response, then: () => any) =>
-    upstream.ok
+  const reply = async (res: any, upstream: Response, then: () => any) => {
+    // Every caller writes (add, edit or remove a key): the account may differ now.
+    if (upstream.ok) forgetTokenOwners();
+    return upstream.ok
       ? res.json(await then())
       : res.status(upstream.status).json({
           error:
             (await boxError(upstream)) ??
             'Project key operation failed. Check the CarapaBox configuration.',
         });
+  };
 
   router.get(
     '/projects/:pid/integrations',
@@ -441,7 +457,7 @@ export function createProjectIntegrationsRouter(
   router.post(
     '/projects/:pid/integrations',
     handle(async (req, res, sandbox) => {
-      const { provider, host, route, baseUrl, auth, apiKey, allow } =
+      const { provider, host, route, baseUrl, auth, apiKey, allow, mcpPath } =
         req.body ?? {};
       if (
         !INTEGRATION_PROVIDERS.includes(provider) ||
@@ -450,7 +466,20 @@ export function createProjectIntegrationsRouter(
         return res
           .status(400)
           .json({ error: 'Choose the service and paste the token' });
-      if (!validAllowInput(allow))
+      if (
+        provider === 'custom' &&
+        mcpPath !== undefined &&
+        (typeof mcpPath !== 'string' || mcpPath.length > MAX_MCP_PATH_LENGTH)
+      )
+        return res.status(400).json({
+          error: 'MCP server path must be a string of at most 200 characters',
+        });
+      const hasMcpPath =
+        provider === 'custom' &&
+        typeof mcpPath === 'string' &&
+        mcpPath.length > 0;
+      const allowInput = allow === undefined && hasMcpPath ? [] : allow;
+      if (!validAllowInput(allowInput, hasMcpPath))
         return res.status(400).json({ error: 'Add at least one allowed call' });
       if (
         req.authUser.role !== 'admin' &&
@@ -469,8 +498,15 @@ export function createProjectIntegrationsRouter(
         scope: 'project',
         project: sandbox,
         apiKey,
-        allow,
-        ...(provider === 'custom' ? { route, baseUrl, auth } : { host }),
+        allow: allowInput,
+        ...(provider === 'custom'
+          ? {
+              route,
+              baseUrl,
+              auth,
+              ...(mcpPath !== undefined ? { mcpPath } : {}),
+            }
+          : { host }),
       });
       return reply(res, upstream, async () => ({
         sandbox,
@@ -481,18 +517,24 @@ export function createProjectIntegrationsRouter(
   /** Edits or removes a key only after checking it belongs to this project. */
   const owned = (
     method: 'PATCH' | 'DELETE',
-    body: (req: any) => unknown | null,
+    body: (req: any, existing: any) => unknown | null,
+    precheck?: (req: any) => boolean,
   ) =>
     handle(async (req, res, sandbox) => {
       const id = String(req.params.id);
       if (!ACCOUNT_ID.test(id)) return res.sendStatus(404);
-      const payload = body(req);
-      if (payload === null)
+      if (precheck && !precheck(req))
         return res.status(400).json({ error: 'Add at least one allowed call' });
-      if (!(await projectKeys(sandbox)).some((a: any) => a.id === id))
+      const existing = (await projectKeys(sandbox)).find(
+        (a: any) => a.id === id,
+      );
+      if (!existing)
         return res
           .status(404)
           .json({ error: 'This key does not belong to the project' });
+      const payload = body(req, existing);
+      if (payload === null)
+        return res.status(400).json({ error: 'Add at least one allowed call' });
       const upstream = await box(method, '/' + id, payload);
       return reply(res, upstream, async () => ({
         sandbox,
@@ -501,8 +543,13 @@ export function createProjectIntegrationsRouter(
     });
   router.patch(
     '/projects/:pid/integrations/:id',
-    owned('PATCH', (req) =>
-      validAllowInput(req.body?.allow) ? { allow: req.body.allow } : null,
+    owned(
+      'PATCH',
+      (req, existing) =>
+        validAllowInput(req.body?.allow, Boolean(existing.mcpPath))
+          ? { allow: req.body.allow }
+          : null,
+      (req) => validAllowInput(req.body?.allow, true),
     ),
   );
   router.delete(

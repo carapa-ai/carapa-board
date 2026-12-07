@@ -6,7 +6,7 @@ Start a fresh, isolated CarapaBoard instance for UI inspection:
 npm run ui:sandbox
 ```
 
-The launcher seeds five named projects, starts the backend and Vite on free
+The launcher seeds named projects, starts the backend and Vite on free
 loopback ports, signs a real admin browser session in through the normal login
 flow, and opens it with `playwright-cli`. Press Ctrl+C to stop every child
 process and delete the temporary database and group files.
@@ -68,6 +68,35 @@ UI_SANDBOX_TASK_DETAIL_EVAL=1 npm run ui:sandbox  # opt-in task details fixtures
 UI_SANDBOX_NOTIFICATIONS_EVAL=1 npm run ui:sandbox  # opt-in notification fixtures (below)
 ```
 
+`UI_SANDBOX_FIRST_RUN=1 npm run ui:sandbox` starts as a fresh install does: the
+Box stub holds no provider account (the default start has four connected key
+accounts) and `board_agents.jsonc` is the quick-install seed: connection
+`codex-relay` on `http://api-relay:8080/codex` (plus `anthropic-api`, `openai`
+and `mistral-eu`), harnesses `direct` and `codex`, `gpt-6.2-sol` on both and
+`gpt-6-luna` on `direct`, plus a `claude` harness with `claude-sonnet-4.6` (it
+needs an `anthropic` account). `direct` has one `discover` block per
+connection, and the Box stub lists models on `/models` for the accounts it
+holds (`codex`, `anthropic-api`, `mistral-eu`), so saving an Anthropic API key
+adds `claude-sonnet-5-5` and `claude-haiku-5-5` to Direct LLM. The chat then shows
+the welcome panel (`[data-ui="chat-welcome"]`) instead of the composer, and
+`GET /api/runtime-catalog` marks every binding `needsProviderAccount: "codex"`
+(`"anthropic"` for the Claude one). With only Claude connected, the default
+models fall back to the Claude runtime (see Default models).
+Connecting "ChatGPT (Codex)" in Provider accounts (the stub accepts any code)
+removes the panel without a reload; deleting that account brings it back. There
+is no relay in the sandbox, so sending a message is not part of this fixture.
+
+The first-run start also seeds the conversation "Codex conversation" in the
+`ui-chat` project (`ui-conversation-codex`, one exchange), saved on
+`codex`/`gpt-6.2-sol`. With the Codex account deleted, opening it shows the
+notice `[data-ui="chat-runtime-unavailable"]`, the mark
+`[data-ui="runtime-provider-missing"]` on the picker trigger and a disabled Send;
+`[data-ui="chat-runtime-switch"]` moves it to the first available runtime. No
+send is needed. The stub port is `UI_SANDBOX_BOX_PORT`: a `DELETE
+/api/admin/provider-accounts/<id>` with `Authorization: Bearer
+ui-sandbox-box-token` removes an account behind the board's back, and the notice
+follows with the next 60 s account poll.
+
 Two-user mode seeds both identities before domain fixtures are created. Device
 approval mutations require a fresh device signature, so the launcher needs a
 browser (`playwright-cli`; `--no-browser` is rejected). The sandbox backend
@@ -115,6 +144,8 @@ in `tracked-dir/fixture.txt`. Merging uses the real route, Git shell command,
 receipt handling, and durable next-run message. The default checkout retains
 its intentional dirt. Restart the launcher for fresh histories.
 
+`ui-ab-inherit` inherits the `ui-ab` stage list for default-alternative settings walks.
+
 `ui-ab` (paused, worktree checkout mode) has the stage alternatives `coding.b`
 and `review.x`, a backlog task `ui-ab-backlog` for the Run variants selector,
 and the experiment parent `ui-ab-parent` with two done variant cards
@@ -136,7 +167,7 @@ checkout fixture, not from a missing CarapaBox.
 
 `/memory-review` lists a seeded `ui-sandbox` history-review batch for `ui-running` (create, supersede and forget proposals plus one skipped candidate) next to six seeded `memories` rows, including the ones the proposals target. Apply is not expected to work in the sandbox.
 
-`ui-chat` has a pending conversation with two proposals (rule + skill); Approve writes under the sandbox data root only.
+`ui-chat` has a pending conversation with two proposals (rule + skill); Approve writes under the sandbox data root only. A second pending conversation, "UI sandbox large proposals", holds 4 skill proposals with 3 files of about 300 generated lines each, for checking scrolling inside a bubble with several large cards.
 
 `/knowledge` lists one seeded, unindexed "UI Sandbox KB" (`welcome.md`, which carries a description and an https `sourceUrl`, plus a nested `docs/guide.md`, fake content) shared with `ui-chat` and `ui-running`, so Knowledge Hub browsing and chat message actions > Save to Knowledge Base are walkable there.
 
@@ -189,6 +220,16 @@ Pick the mode by what you are checking:
 Where to chat:
 
 - Project chat: `/chat/ui-chat`.
+- Whiteboard: `/chat/ui-running`. The `whiteboardEnabled` setting is seeded on
+  `ui-running`, so the workspace tab appears whenever `plugins/whiteboard` is
+  installed — which every task worktree is — and no settings change is needed.
+  (Checkouts without the plugin, e.g. CI, have no tab, as the setting stays
+  inert.) Open the workspace pane with
+  `[data-ui="header-workspace-toggle"]` if it is closed and select the tab named
+  "Whiteboard" (its content is
+  `[data-ui="plugin-tab-whiteboard-whiteboard"]`). Then **New board**, type a
+  name into `[data-ui="whiteboard-new-name"]`, and **Create**; the board is
+  `[data-ui="whiteboard-canvas"]`. No boards are seeded.
 - Objective chat: `/objective/ui-objectives/ui-objective-active`.
 - Persona round: project `ui-chat` > conversation `ui-conversation-pinned`
   (Mara is pre-invited) > **Participants** > **Start next round**, then release
@@ -218,6 +259,11 @@ copy.
   code line, many tool calls including a 160-line Bash output and a failed call
   (turn 9), a system note, an image and a document attachment, and a Mara
   persona turn. `ui-chat-eval-fork` is a fork of it with the fork divider.
+- Project chat prompt navigator rail: `ui-chat-prompt-nav` in `ui-chat` — 45
+  short turns ("Prompt 01…" / "Reply 01…" … "Prompt 45…" / "Reply 45…") plus
+  two Mara persona messages (turns 3 and 40), i.e. 47 rail ticks (open it
+  with `/chat/ui-chat?conversationId=ui-chat-prompt-nav`). Prompt 42 has three
+  lines and turn 44's reply has a tool call before "Final answer 44…".
 - Task details: `ui-task-chat-eval` in `ui-running`, completed, with coding,
   testing and review runs (Chat and Run History tabs).
 - Objective Runs: run `run-chat-eval-1` of `ui-objective-active` (Runs tab, open

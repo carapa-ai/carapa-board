@@ -4,6 +4,7 @@ import {
   beforeAll,
   describe,
   expect,
+  setDefaultTimeout,
   test,
 } from 'bun:test';
 import { chmod, mkdtemp, open, readdir, rm, writeFile } from 'node:fs/promises';
@@ -26,6 +27,12 @@ import {
   writeFileSync,
   writeSync,
 } from 'node:fs';
+
+// Each case runs the real verifier shell script synchronously. A busy builder
+// (parallel Docker gate stages) can stretch a sub-second run past the runner's
+// 30 s limit, which kills the blocked spawn and surfaces as a null exit code.
+const verifyTestTimeoutMs = 120_000;
+setDefaultTimeout(verifyTestTimeoutMs);
 
 let fakeBinDir: string;
 
@@ -208,6 +215,7 @@ function runVerify(
     nonAncestorBase?: boolean;
     semanticNoop?: boolean;
     advancedWorktreeBase?: boolean;
+    cwd?: string;
   } = {},
 ) {
   const npmLog = path.join(fakeBinDir, 'npm.log');
@@ -221,13 +229,15 @@ function runVerify(
       ? 'scripts/verify-changed.sh'
       : 'scripts/verify.sh';
   const result = Bun.spawnSync(['/bin/bash', script], {
-    cwd: process.cwd(),
+    cwd: options.cwd ?? process.cwd(),
     env: {
       ...process.env,
       PATH: `${fakeBinDir}:${process.env.PATH ?? ''}`,
       VERIFY_FAKE_FAILURE: failure,
       VERIFY_FAKE_FAILURES: failure,
       CARAPA_VERIFY_LOCK_HELD: '1',
+      // A sandbox worktree may hold a real plugin manifest; these cases do not use it.
+      CARAPA_PLUGIN_MANIFEST: path.join(fakeBinDir, 'no-plugin-manifest.json'),
       VERIFY_FAKE_GIT_DIFF: options.changedDiff ?? '',
       VERIFY_FAKE_GIT_UNTRACKED: options.untracked ?? '',
       VERIFY_FAKE_NPM_LOG: npmLog,
@@ -371,6 +381,7 @@ describe('agent verification output', () => {
         'bun run test:ci',
         'bun run typecheck',
         'bun scripts/check-group-fs.ts',
+        'bun scripts/check-module-boundary.ts',
         'bash ui/android/check-native-version.sh',
         'run build',
         'run typecheck',
@@ -1080,7 +1091,7 @@ describe('agent verification output', () => {
   test(
     'runs both domains conservatively for shared and ambiguous inputs',
     {
-      timeout: 30000,
+      timeout: verifyTestTimeoutMs,
     },
     () => {
       for (const changedDiff of [
@@ -1213,6 +1224,144 @@ describe('agent verification output', () => {
   });
 });
 
+describe('backend importer selection limits', () => {
+  const trees: string[] = [];
+
+  afterAll(() => {
+    for (const tree of trees) rmSync(tree, { recursive: true, force: true });
+  });
+
+  // Builds a temp tree whose production files (key, under src/lib/) are each
+  // imported by the listed test files, so importer counts do not depend on the
+  // live repo. A test listed under several production files imports them all.
+  function createTree(importers: Record<string, string[]>) {
+    const tree = mkdtempSync(path.join(os.tmpdir(), 'carapa-verify-hubs-'));
+    trees.push(tree);
+    cpSync(path.join(process.cwd(), 'scripts'), path.join(tree, 'scripts'), {
+      recursive: true,
+    });
+    mkdirSync(path.join(tree, 'src/lib'), { recursive: true });
+    writeFileSync(
+      path.join(tree, 'src/lib/privacy-coverage.test.ts'),
+      "const EGRESS_ALLOWLIST = {\n  'src/lib/listed.ts': 'exempt',\n};\n",
+    );
+    const imports = new Map<string, string[]>();
+    for (const [source, tests] of Object.entries(importers)) {
+      writeFileSync(path.join(tree, `src/lib/${source}.ts`), '');
+      for (const name of tests) {
+        imports.set(name, [...(imports.get(name) ?? []), source]);
+      }
+    }
+    for (const [name, sources] of imports) {
+      writeFileSync(
+        path.join(tree, `src/lib/${name}.test.ts`),
+        sources.map((source) => `import './${source}';\n`).join(''),
+      );
+    }
+    return tree;
+  }
+
+  const names = (prefix: string, count: number) =>
+    Array.from({ length: count }, (_, index) => `${prefix}${index + 1}`);
+
+  test('selects the importers of an unowned file with up to 30 of them', () => {
+    const tree = createTree({ hub: names('hub-imp-', 13) });
+    const result = runVerify('', {
+      cwd: tree,
+      changedDiff: 'M\tsrc/lib/hub.ts',
+    });
+
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(result.stdout).toContain(
+      'Backend tests: 13 files selected (direct importers; 13 importer-selected)',
+    );
+    expect(result.npm).toContain('src/lib/hub-imp-13.test.ts');
+
+    const overHub = createTree({ hub: names('hub-imp-', 31) });
+    const left = runVerify('', {
+      cwd: overHub,
+      changedDiff: 'M\tsrc/lib/hub.ts',
+    });
+    expect(left.stdout).toContain(
+      'Backend tests: 0 files selected (no owned tests; exhaustive coverage remains in CI; 1 hub file(s) left to CI)',
+    );
+  });
+
+  test('leaves a file to CI once its new importers exceed the 60-file budget', () => {
+    // b shares 10 importers with a, so only its 20 new ones count (50 total);
+    // c's 10 new importers reach exactly 60; d's one more would exceed it.
+    const tree = createTree({
+      a: names('a-', 30),
+      b: [...names('a-', 10), ...names('b-', 20)],
+      c: names('c-', 10),
+      d: ['d-1'],
+    });
+    const result = runVerify('', {
+      cwd: tree,
+      changedDiff: [
+        'M\tsrc/lib/a.ts',
+        'M\tsrc/lib/b.ts',
+        'M\tsrc/lib/c.ts',
+        'M\tsrc/lib/d.ts',
+      ].join('\n'),
+    });
+
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(result.stdout).toContain(
+      'Backend tests: 60 files selected (direct importers; 60 importer-selected; 1 hub file(s) left to CI)',
+    );
+    expect(result.npm).toContain('src/lib/c-10.test.ts');
+    expect(result.npm).not.toContain('src/lib/d-1.test.ts');
+  });
+
+  test('source files that can change egress coverage select the source-scanning test', () => {
+    const tree = createTree({ added: [], edited: [], listed: [], egress: [] });
+    writeFileSync(
+      path.join(tree, 'src/lib/egress.ts'),
+      "await fetch('https://example.test');\n",
+    );
+    const added = runVerify('', {
+      cwd: tree,
+      changedDiff: 'A\tsrc/lib/added.ts',
+    });
+    expect(added.exitCode, added.stderr).toBe(0);
+    expect(added.stdout).toContain('1 files selected');
+    expect(added.stdout).toContain('; source-scan');
+    expect(added.npm).toContain('src/lib/privacy-coverage.test.ts');
+
+    const untracked = runVerify('', {
+      cwd: tree,
+      changedDiff: 'M\tsrc/lib/edited.ts',
+      untracked: 'src/lib/added.ts',
+    });
+    expect(untracked.stdout).toContain('; source-scan');
+
+    const edited = runVerify('', {
+      cwd: tree,
+      changedDiff: 'M\tsrc/lib/edited.ts',
+    });
+    expect(edited.stdout).not.toContain('source-scan');
+    expect(edited.npm).not.toContain('privacy-coverage');
+
+    for (const modified of ['egress', 'listed']) {
+      const scanned = runVerify('', {
+        cwd: tree,
+        changedDiff: `M\tsrc/lib/${modified}.ts`,
+      });
+      expect(scanned.stdout, modified).toContain('; source-scan');
+      expect(scanned.npm).toContain('src/lib/privacy-coverage.test.ts');
+    }
+
+    writeFileSync(path.join(tree, 'src/lib/changed.test.ts'), '');
+    const testOnly = runVerify('', {
+      cwd: tree,
+      changedDiff: 'A\tsrc/lib/changed.test.ts',
+    });
+    expect(testOnly.stdout).not.toContain('source-scan');
+    expect(testOnly.npm).not.toContain('privacy-coverage');
+  });
+});
+
 describe('reuse of an earlier verify:changed pass', () => {
   const repos: string[] = [];
   let commandDir: string;
@@ -1290,6 +1439,8 @@ describe('reuse of an earlier verify:changed pass', () => {
         CARAPA_VERIFY_LOCK_HELD: '1',
         CARAPA_VERIFY_BASE_SHA: base,
         CARAPA_VERIFY_REUSE: undefined,
+        // These temporary repositories have no plugins; ignore the caller's manifest.
+        CARAPA_PLUGIN_MANIFEST: undefined,
         DEFAULT_BRANCH: 'develop',
         VERIFY_FAKE_NPM_LOG: npmLog,
         VERIFY_FAKE_SEMANTIC_NOOP: '0',
@@ -1379,6 +1530,91 @@ describe('reuse of an earlier verify:changed pass', () => {
       stamp.replace(/^verify_sh=.*$/m, 'verify_sh=stale'),
     );
     expectNormalRun(verifyChanged(repo, otherBase));
+  });
+
+  // A board repository without changes of its own and a plugin clone listed in
+  // the manifest, as scripts/worktree-plugins.ts leaves a task worktree.
+  function createPluginRepo() {
+    const repo = mkdtempSync(path.join(os.tmpdir(), 'carapa-verify-plugin-'));
+    repos.push(repo);
+    cpSync(path.join(process.cwd(), 'scripts'), path.join(repo, 'scripts'), {
+      recursive: true,
+    });
+    writeFileSync(path.join(repo, '.gitignore'), '/plugins/*\n');
+    git(repo, 'init', '-q');
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '-q', '-m', 'base');
+    const base = git(repo, 'rev-parse', 'HEAD');
+
+    const clone = path.join(repo, 'plugins/demo');
+    mkdirSync(path.join(clone, 'server'), { recursive: true });
+    writeFileSync(path.join(clone, 'server/demo.test.ts'), 'export {};\n');
+    git(clone, 'init', '-q');
+    git(clone, 'add', '-A');
+    git(clone, 'commit', '-q', '-m', 'plugin base');
+    writeFileSync(
+      path.join(repo, 'plugins/.carapa-worktree-repositories.json'),
+      JSON.stringify({
+        version: 1,
+        branch: 'task',
+        repositories: [
+          {
+            name: 'demo',
+            path: 'plugins/demo',
+            source: '/nonexistent',
+            branch: 'task',
+            base: 'main',
+            base_sha: git(clone, 'rev-parse', 'HEAD'),
+          },
+        ],
+      }),
+    );
+    return { repo, base, testFile: path.join(clone, 'server/demo.test.ts') };
+  }
+
+  test('a changed plugin clone is not skipped and runs its tests', () => {
+    const { repo, base, testFile } = createPluginRepo();
+    expect(verifyChanged(repo, base).stdout).toContain(
+      'Verification passed: no changed files',
+    );
+
+    appendFileSync(testFile, '// edit\n');
+    const result = verifyChanged(repo, base);
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(result.stdout).toContain('Verification passed: all gates green');
+    expect(result.commands).toContain('bun run typecheck');
+    expect(result.commands).toContain(
+      'bun test --only-failures plugins/demo/server/demo.test.ts',
+    );
+    expect(result.commands).not.toContain('\nrun typecheck\n');
+    expect(result.commands).not.toContain('\nrun build\n');
+
+    mkdirSync(path.join(repo, 'ui'));
+    mkdirSync(path.join(repo, 'plugins/demo/ui'), { recursive: true });
+    writeFileSync(
+      path.join(repo, 'plugins/demo/ui/index.tsx'),
+      'export default {};\n',
+    );
+    const withUi = verifyChanged(repo, base);
+    expect(withUi.exitCode, withUi.stderr).toBe(0);
+    expect(withUi.commands).toContain('\nrun typecheck\n');
+    expect(withUi.commands).toContain('\nrun build\n');
+  });
+
+  test('editing only a plugin clone file after a pass does not reuse the pass', () => {
+    const { repo, base, testFile } = createPluginRepo();
+    mkdirSync(path.join(repo, 'src/lib'), { recursive: true });
+    writeFileSync(path.join(repo, 'src/lib/new.ts'), 'export const a = 1;\n');
+    expectNormalRun(verifyChanged(repo, base));
+    const reused = verifyChanged(repo, base);
+    expect(reused.stdout).toContain('reused earlier pass');
+    expect(reused.commands).not.toContain('typecheck');
+
+    appendFileSync(testFile, '// edit\n');
+    const result = verifyChanged(repo, base);
+    expect(result.stdout).not.toContain('reused');
+    expect(result.commands).toContain('bun run typecheck');
+    expect(result.commands).toContain('plugins/demo/server/demo.test.ts');
   });
 
   test('a failed run leaves no stamp and the next run after the fix is normal', () => {

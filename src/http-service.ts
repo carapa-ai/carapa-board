@@ -3,10 +3,11 @@ import { integrationAccess } from './lib/device-auth/access.js';
 import { getDevicePairingRouter } from './routes/device-pairing.js';
 import { getDeviceRecord } from './db.js';
 import { startRuntimeNotifications } from './runtime-notifications.js';
-import { hasWebSocketClients } from './modules/objectives/ws-events.js';
+import { hasWebSocketClients } from './ws-events.js';
 import express from 'express';
 import { verifyToken } from './mcp/auth-tokens.js';
 import boxesRouter, { relayForwarderPolicy } from './routes/boxes.js';
+import relayElicitationsRouter from './routes/relay-elicitations.js';
 import mcpConnectionsRouter from './routes/mcp-connections.js';
 import providerAccountsRouter, {
   projectIntegrationsRouter,
@@ -20,10 +21,10 @@ import {
   buildSessionCookie,
 } from './lib/auth-jwt.js';
 import { adminBypassesProject } from './lib/project-ownership.js';
+import { isSafeGroupFolderSegment } from './group-dir.js';
 import cors from 'cors';
 import fs from 'fs';
 import type { Stats } from 'fs';
-import fsp from 'fs/promises';
 import type { FileHandle } from 'fs/promises';
 import path from 'path';
 
@@ -32,7 +33,7 @@ import {
   getGroupByFolder,
   registeredGroups,
 } from './state-manager.js';
-import { broadcast } from './modules/objectives/ws-events.js';
+import { broadcast } from './ws-events.js';
 import {
   registerDeviceKey,
   getDevicePublicKey,
@@ -71,7 +72,7 @@ import {
   createSigningPayload,
   isFreshTimestamp,
 } from './crypto-verify.js';
-import { started_at } from './modules/objectives/ws-events.js';
+import { started_at } from './ws-events.js';
 import {
   DATA_DIR,
   MCP_WHATSAPP_BASE_URL,
@@ -102,7 +103,7 @@ import {
   attachWebSocket,
   setSessionVerifier,
   createWsTicket,
-} from './modules/objectives/ws-events.js';
+} from './ws-events.js';
 import { createRestartWaiter } from './lib/restart-wait.js';
 import { logger } from './logger.js';
 import { buildCorsOptions, isWildcardCorsOrigin } from './lib/cors.js';
@@ -131,7 +132,7 @@ import {
   MAX_UPLOAD_SERVE_BYTES,
   mimetypeForPath,
 } from './lib/file-content.js';
-import { readContainedFile } from './lib/read-contained-file.js';
+import { readUploadFile } from './modules/chat/attachment-paths.js';
 import {
   hasDashboardPathTokenAccess,
   verifyDashboardTicket,
@@ -155,6 +156,7 @@ import projectsRouter, {
 } from './routes/projects.js';
 import publicConversationsRouter from './routes/public-conversations.js';
 import { ANDROID_OTA_DIR } from './lib/android-ota.js';
+import { ANDROID_APP_DIR, readPublishedAndroidApp } from './lib/android-app.js';
 import sandboxRouter from './routes/sandbox.js';
 import tmuxRouter from './routes/tmux.js';
 import browserRouter from './routes/browser.js';
@@ -165,10 +167,12 @@ import preferencesRouter from './routes/preferences.js';
 import securityRouter from './routes/security.js';
 import accountRouter from './routes/account.js';
 import { aiUsersAdminRouter } from './routes/ai-users.js';
+import { runtimeDefaultsRouter } from './routes/runtime-defaults.js';
 import activeRunsRouter from './routes/active-runs.js';
 import meetingsRouter from './routes/meetings.js';
 import reportsRouter from './routes/reports.js';
 import historyReviewRouter from './routes/history-review.js';
+import localesRouter from './routes/locales.js';
 import memoryAuditsRouter from './routes/memory-audits.js';
 import pushRouter, {
   handleUnreadNotifications,
@@ -176,6 +180,7 @@ import pushRouter, {
   handlePayloadByIdSession,
   handleAckPayloadSession,
 } from './routes/push.js';
+import { recordUserWrite } from './modules/push/user-activity.js';
 import { mountMcpRoutes } from './mcp/mcp-server.js';
 import { sharedDeps } from './mcp/mcp-deps.js';
 
@@ -269,6 +274,7 @@ app.get('/health', (_req, res) => {
 // Central api-relay → Board: forwarder policy lookup. Authenticated with the
 // shared CARAPA_RELAY_HUB_SECRET, not user sessions.
 app.get('/api/relay/forwarders/:boxId', relayForwarderPolicy);
+app.use('/api/relay/mcp-elicitations', relayElicitationsRouter);
 app.get('/api/network-config', (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.json({ localHostnames: BROWSER_LOCAL_HOSTNAMES });
@@ -297,6 +303,41 @@ app.get('/android-updates/bundles/:file', (req, res) => {
   }
   res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
   return res.sendFile(bundlePath);
+});
+
+// The self-hosted release APK is public like the web bundles above: it holds
+// no board address or credential. Missing or invalid files answer 404 without
+// logging, because anyone can reach these routes.
+app.get('/android-app/latest.json', (_req, res) => {
+  const release = readPublishedAndroidApp();
+  if (!release) {
+    return res.status(404).json({ error: 'No Android app is published' });
+  }
+  res.setHeader('Cache-Control', 'no-store');
+  return res.json(release);
+});
+
+app.get('/android-app/download', (_req, res) => {
+  const release = readPublishedAndroidApp();
+  if (!release) {
+    return res.status(404).json({ error: 'No Android app is published' });
+  }
+  res.setHeader('Cache-Control', 'no-store');
+  return res.redirect(302, `/android-app/files/${release.file}`);
+});
+
+app.get('/android-app/files/:file', (req, res) => {
+  const release = readPublishedAndroidApp();
+  if (!release || req.params.file !== release.file) {
+    return res.status(404).json({ error: 'Android app file not found' });
+  }
+  res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+  res.setHeader(
+    'Content-Disposition',
+    'attachment; filename="carapa-board.apk"',
+  );
+  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  return res.sendFile(path.join(ANDROID_APP_DIR, release.file));
 });
 
 async function requireFreshSignature(
@@ -517,6 +558,16 @@ app.use(async (req: any, res: any, next: any) => {
     }
   }
 
+  // Quiet hours treat a user who just acted as active. Only a write by a user
+  // credential counts: polling reads and agent or OAuth tokens do not.
+  if (
+    req.authUser?.id &&
+    req.authCredentialKind === 'user' &&
+    !['GET', 'HEAD', 'OPTIONS'].includes(req.method)
+  ) {
+    recordUserWrite(req.authUser.id);
+  }
+
   // Express routing is case-insensitive, so every gate comparison must be too.
   const lowerPath = req.path.toLowerCase();
   if (authExemptPaths.includes(lowerPath)) return next();
@@ -611,8 +662,29 @@ const pendingDeviceExemptPaths = new Set<string>([
   '/health',
   ...oauthPublicPaths,
 ]);
+// The UI shell (static files and the MCP sign-in callback document) carries no
+// data, so an unapproved device can load it. The callback page then shows its
+// manual fallback when the signed completion API refuses the request.
+const pendingDeviceUiShellPrefixes = [
+  '/assets/',
+  '/icons/',
+  '/mcp-oauth/callback/',
+];
+const pendingDeviceUiShellPaths = new Set([
+  '/manifest.webmanifest',
+  '/sw.js',
+  // The App tab bridge is loaded by framed third-party apps, not by the board
+  // page, so it is public like sw.js.
+  '/app-bridge.js',
+]);
 app.use((req: any, res: any, next: any) => {
   if (pendingDeviceExemptPaths.has(req.path)) return next();
+  if (
+    (req.method === 'GET' || req.method === 'HEAD') &&
+    (pendingDeviceUiShellPaths.has(req.path) ||
+      pendingDeviceUiShellPrefixes.some((p) => req.path.startsWith(p)))
+  )
+    return next();
   // Only gate when we have a device-bound user session. Agent tokens
   // (req.tokenScope) and password-only sessions without a device id are
   // unaffected — the goal is to block newly-enrolled-but-unapproved devices,
@@ -664,6 +736,12 @@ app.get(
   '/uploads/:folder/:filename',
   async (req: express.Request, res: express.Response) => {
     const { folder, filename } = req.params;
+    // The folder param must name a registered group as a single safe path
+    // segment (Express decodes %2F, so `x/../proj` arrives as one param).
+    // Refuse the raw value before basename normalization or any access check.
+    if (!isSafeGroupFolderSegment(folder) || !getGroupByFolder(folder)) {
+      return res.status(404).json({ error: 'Not found' });
+    }
     // Sanitise to prevent path traversal
     const safeFolder = path.basename(folder as string);
     const safeFilename = path.basename(filename as string);
@@ -684,24 +762,21 @@ app.get(
     }
     const effective = resolveEffectiveSandbox(group);
     const stack = effective.stack;
-    const uploadRoot = effectiveProjectUploadDir(group, DATA_DIR);
-    const filePath = path.join(uploadRoot, safeFilename);
     logger.debug({ safeFolder, safeFilename, stack }, 'Serving upload');
-    // The upload dir is writable by the agent sandbox, so never follow a
-    // symlink (even one pointing inside the dir) and never block on a FIFO.
-    let data: Buffer;
+    // The upload dir is writable by the agent sandbox: open it through pinned
+    // IPC segments (a linked dir is refused), never follow a leaf link and
+    // never block on a FIFO.
+    let data: Buffer | null;
     try {
-      if ((await fsp.lstat(filePath)).isSymbolicLink()) {
-        return res.status(404).json({ error: 'Not found' });
-      }
-      data = await readContainedFile(
-        uploadRoot,
-        filePath,
+      data = await readUploadFile(
+        effectiveProjectUploadDir(group, DATA_DIR),
+        safeFilename,
         MAX_UPLOAD_SERVE_BYTES,
       );
     } catch {
       return res.status(404).json({ error: 'Not found' });
     }
+    if (!data) return res.status(404).json({ error: 'Not found' });
     // Upload names come from outside (mail attachments, WhatsApp media, agents):
     // never let active content run with the board session.
     const mimetype = mimetypeForPath(safeFilename);
@@ -782,7 +857,14 @@ async function sendArtifactThumbnail(
 app.get(
   '/artifacts/:folder/*path',
   async (req: express.Request, res: express.Response) => {
-    const folder = path.basename(req.params.folder as string);
+    const rawFolder = req.params.folder as string;
+    // The folder param must name a registered group as a single safe path
+    // segment (Express decodes %2F, so `x/../proj` arrives as one param).
+    // Refuse the raw value before basename normalization or any access check.
+    if (!isSafeGroupFolderSegment(rawFolder) || !getGroupByFolder(rawFolder)) {
+      return res.status(404).json({ error: 'Not found' });
+    }
+    const folder = path.basename(rawFolder);
     // Express wildcard param is an array; join to reconstruct the sub-path.
     const parts = (req.params as Record<string, string | string[]>)['path'];
     const rest = Array.isArray(parts)
@@ -960,6 +1042,7 @@ async function presentAuthUser(user: AuthUser) {
     displayName: identity.displayName,
     avatarUrl: identity.avatarUrl,
     role: user.role,
+    deletionRequestedAt: user.deletionRequestedAt ?? null,
   };
 }
 
@@ -1505,6 +1588,7 @@ app.use('/api', boxesRouter);
 app.use(
   [
     '/api/admin/ai-users',
+    '/api/admin/runtime-defaults',
     '/api/admin/ai-user-teams',
     '/api/history-reflection',
     '/api/memory-review',
@@ -1512,11 +1596,13 @@ app.use(
   requireFreshSignatureForWrites,
 );
 app.use('/api', aiUsersAdminRouter);
+app.use('/api', runtimeDefaultsRouter);
 app.use('/api', activeRunsRouter);
 app.use('/api', meetingsRouter);
 app.use('/api', reportsRouter);
 app.use('/api', historyReviewRouter);
 app.use('/api', memoryAuditsRouter);
+app.use('/api', localesRouter);
 // In-app endpoints: session auth, NOT signed-request. Mounted before the
 // pushRouter so they don't fall under requireFreshSignature. The handlers
 // fall through (next()) when no session is present, so the native
@@ -1627,6 +1713,13 @@ const uiDistPath = path.join(
   'dist',
 );
 if (fs.existsSync(uiDistPath)) {
+  const viewerBridgePath = path.join(uiDistPath, 'browser-viewer', 'bridge.js');
+  if (!fs.statSync(viewerBridgePath, { throwIfNoEntry: false })?.isFile()) {
+    logger.error(
+      { path: viewerBridgePath },
+      'Browser viewer files are missing, so the Browser tab cannot connect. Rebuild the Board image or fix the BROWSER_VIEWER_DIR mount (see docs/LIVE-BROWSER.md).',
+    );
+  }
   app.use(express.static(uiDistPath));
 
   // SPA fallback — serve index.html for non-API routes
@@ -1634,7 +1727,12 @@ if (fs.existsSync(uiDistPath)) {
     if (req.path.startsWith('/api/')) {
       return res.status(404).json({ error: 'Not found' });
     }
-    if (req.path.startsWith('/share/')) {
+    // Never answer a missing viewer asset with the SPA shell: the iframe would
+    // load the Board UI instead of the viewer.
+    if (req.path.startsWith('/browser-viewer/')) {
+      return res.status(404).type('text/plain').send('Not found');
+    }
+    if (req.path.startsWith('/share/') || req.path.startsWith('/mcp-oauth/')) {
       res.setHeader('Cache-Control', 'no-store');
       res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
       res.setHeader('Referrer-Policy', 'no-referrer');

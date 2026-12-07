@@ -147,7 +147,7 @@ browser('File explorer browser behavior', () => {
         await page.getByRole('button',{name:'Edit file'}).click();
         const second=await page.getByRole('textbox',{name:'Edit two.md'}).inputValue();
         await page.evaluate(() => window.fileEditorHarness.setPath('.env')); await page.waitForFunction(() => window.fileEditorHarness.state().path === '.env'); await page.getByRole('button',{name:'Edit file'}).click();
-        const reveal=page.getByRole('button',{name:'Reveal'}); await reveal.waitFor();
+        const reveal=page.getByRole('button',{name:'Reveal',exact:true}); await reveal.waitFor();
         const concealed=await reveal.isVisible(); const noTextarea=await page.getByRole('textbox',{name:'Edit .env'}).count();
         const concealedContext=await page.evaluate(() => window.fileEditorHarness.context());
         const concealedDictationDisabled=await page.locator('[data-ui=file-editor-dictation]').isDisabled();

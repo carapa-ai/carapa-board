@@ -10,6 +10,7 @@
  */
 import { CARAPA_BOX_API_TOKEN, CARAPA_BOX_URL } from '../config.js';
 import { logger } from '../logger.js';
+import { recordProviderAccounts } from './runtime-availability.js';
 
 const CACHE_TTL_MS = 60_000;
 const FETCH_TIMEOUT_MS = 10_000;
@@ -64,6 +65,7 @@ export function ingestProviderListing(listing: any): void {
     : Array.isArray(listing?.accounts)
       ? listing.accounts
       : [];
+  recordProviderAccounts(accounts);
   const listed = new Set<string>();
   const connected = new Set<string>();
   for (const account of accounts) {

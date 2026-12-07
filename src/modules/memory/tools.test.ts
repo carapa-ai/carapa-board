@@ -1162,7 +1162,7 @@ describe('memory tool handlers', () => {
         deps,
         context,
       );
-      expect(invalidDate).toContain('Invalid ISO datetime');
+      expect(invalidDate).toContain('validFrom must be a valid ISO timestamp');
       expect(invalidDate).toContain('validFrom');
       expect(invalidDate).toContain('retry the same operation_key');
       await dispatchToolCall(
@@ -2040,6 +2040,47 @@ describe('memory tool handlers', () => {
           ).toBeNull();
         },
       );
+
+      test('logs requested, evidence and resolved scope without ids', async () => {
+        const objective = await scopedObjective();
+        const infoSpy = spyOn(logger, 'info');
+        try {
+          const nullCtx = reflectorContext('preview');
+          nullCtx.evidence.get('message-1')!.objectiveId = objective.id;
+          await createNull(nullCtx, 'preference', 'scope-log-null');
+          const omittedCtx = reflectorContext('preview');
+          omittedCtx.evidence.get('message-1')!.objectiveId = objective.id;
+          await memorizeTool.handler(
+            {
+              operation: 'create',
+              content: 'The user prefers Python scripts',
+              memory_type: 'preference',
+              validFrom: '2025-02-01T10:00:00.000Z',
+              operation_key: 'scope-log-omitted',
+              evidence: [
+                { message_id: 'message-1', excerpt: 'Madrid to Berlin' },
+              ],
+            },
+            deps,
+            makeContext({ memoryExecution: omittedCtx }),
+          );
+          const lines = infoSpy.mock.calls
+            .filter(([, msg]) => msg === 'Reflector memorize scope resolved')
+            .map(([fields]) => fields as Record<string, unknown>);
+          const base = {
+            operation: 'create',
+            memoryType: 'preference',
+            mode: 'preview',
+            evidenceScope: 'objective',
+          };
+          expect(lines).toEqual([
+            { ...base, requestedScope: 'null', resolvedScope: 'project-wide' },
+            { ...base, requestedScope: 'omitted', resolvedScope: 'objective' },
+          ]);
+        } finally {
+          infoSpy.mockRestore();
+        }
+      });
 
       test('rejects other memory types and stages nothing', async () => {
         const objective = await scopedObjective();

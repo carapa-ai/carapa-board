@@ -46,7 +46,7 @@ import {
   registeredGroups,
   saveState,
 } from '../../state-manager.js';
-import { broadcast } from '../objectives/ws-events.js';
+import { broadcast } from '../../ws-events.js';
 import {
   broadcastConversationEvent,
   chatEventScope,
@@ -83,6 +83,7 @@ import { sendMessage } from '../messaging/send-message.js';
 import { runPublicPersonaTurns } from './public-persona-runner.js';
 import { updatePublicPromptRequest } from './db-public-shares.js';
 import { publishPublicConversationEvent } from './public-conversation-events.js';
+import { admitQueuedAgentAsk } from '../agent-asks/db-agent-asks.js';
 
 const scheduledRuns = new Set<string>();
 
@@ -200,6 +201,9 @@ function parseMetadata(
       ? { triggeredByUserId: value.triggeredByUserId }
       : {}),
     ...(triggerSource ? { triggerSource } : {}),
+    ...(typeof value.agentAskId === 'string'
+      ? { agentAskId: value.agentAskId }
+      : {}),
     ...(delivery ? { delivery } : {}),
   };
 }
@@ -255,6 +259,7 @@ export async function enqueuePersistedDirectFollowup(input: {
         : {}),
       triggeredByUserId: metadata.triggeredByUserId ?? null,
       triggerSource: metadata.triggerSource ?? 'system',
+      ...(metadata.agentAskId ? { agentAskId: metadata.agentAskId } : {}),
       ...(metadata.delivery ? { delivery: metadata.delivery } : {}),
       created_at: message.created_at,
     },
@@ -414,6 +419,9 @@ function activeRunForClaim(claim: DirectChatFollowupClaim): ActiveRun {
     stage: 'direct-followup:claimed',
     triggeredByUserId: claim.metadata.triggeredByUserId ?? null,
     triggerSource: claim.metadata.triggerSource ?? 'system',
+    // The ask this follow-up executes, so the running claim is recognized as
+    // the ask's own turn (isAskTurnRunning / steerChatAgentAskProcess).
+    agent_ask_id: claim.metadata.agentAskId ?? null,
   };
 }
 
@@ -544,21 +552,33 @@ export function scheduleClaimedDirectFollowup(runId: string): void {
   });
 }
 
-/** Terminalize a claim that can no longer be dispatched: completed when its
- * message was already answered, otherwise error + the visible "not processed"
- * message. Another turn may still own the conversation, so this publishes
- * neither `chat_completed` nor a lifecycle push and hands nothing off: that
- * turn's own end does. The row is finished
+/** Terminalize a claim that can no longer be dispatched — including a
+ * dispatched row whose turn and failure handler both threw and whose abort
+ * controller is gone: completed when its message was already answered,
+ * otherwise error + the visible "not processed"
+ * message. A stuck claim publishes neither `chat_completed` nor a lifecycle
+ * push and hands nothing off, because another turn may still own the
+ * conversation: that turn's own end does. A dead dispatch has no live owner,
+ * so it also hands the queue to the next follow-up. The row is finished
  * atomically before any side effect, so a concurrent dispatch cannot start it. */
 async function closeStuckClaim(runId: string, reason: string): Promise<void> {
   const run = await getActiveRunById(runId);
-  if (
-    !run ||
-    run.status !== 'running' ||
-    run.stage !== 'direct-followup:claimed' ||
-    !run.conversation_id
-  )
-    return;
+  if (!run || run.status !== 'running' || !run.conversation_id) return;
+  // A dispatch whose turn and failure handler both threw leaves its row in
+  // the dispatched stage. Once no live controller owns the conversation's
+  // abort boundary, that in-process dispatch is dead: finish the row here as
+  // error so the next queued follow-up can be claimed instead of waiting out
+  // the claim timeout.
+  const dispatchDead =
+    run.stage === 'direct-followup:dispatched' &&
+    !chatRunAbortControllers.has(
+      chatAbortKey(
+        run.group_folder,
+        run.conversation_id,
+        `${run.group_folder}@web`,
+      ),
+    );
+  if (run.stage !== 'direct-followup:claimed' && !dispatchDead) return;
   const reconstructed = reconstructClaim(
     run.group_folder,
     run.conversation_id,
@@ -567,6 +587,30 @@ async function closeStuckClaim(runId: string, reason: string): Promise<void> {
   );
   const answered =
     !!reconstructed && (reconstructed.finished || reconstructed.steered);
+  if (dispatchDead) {
+    await completeActiveRun(runId, 'error');
+    // No live turn owns the conversation anymore, so this closure must hand
+    // the queue on itself — even when publishing the failure message fails.
+    // A sibling claimed while this row was dispatched has no retry timer of
+    // its own and would otherwise sit unscheduled until an external trigger.
+    try {
+      if (reconstructed && !answered) {
+        await terminalizeStoppedDirectFollowup(
+          reconstructed.claim,
+          reconstructed.consumed,
+          `⚠️ The queued message could not be processed: ${reason}`,
+        );
+      }
+    } finally {
+      const handoff = await releaseAndClaimDirectFollowups(
+        run.group_folder,
+        run.conversation_id,
+      );
+      for (const next of handoff.claimed)
+        scheduleClaimedDirectFollowup(next.runId);
+    }
+    return;
+  }
   if (
     !(await closeClaimedDirectFollowupRun(
       runId,
@@ -684,6 +728,17 @@ async function runDirectConversationTurn(
   ) {
     throw new Error('Direct follow-up objective is unavailable');
   }
+  if (claim.metadata.agentAskId) {
+    // A follow-up ask runs as this next turn: admit it to `pending` now that
+    // the conversation's pending slot is free, so its end settles it and the
+    // one-pending-ask-per-conversation invariant holds.
+    await admitQueuedAgentAsk(claim.metadata.agentAskId).catch((err) =>
+      logger.warn(
+        { err, runId: claim.runId },
+        'Could not admit the queued follow-up ask',
+      ),
+    );
+  }
   if (claim.metadata.delivery?.kind === 'public-persona') {
     const delivery = claim.metadata.delivery;
     try {
@@ -710,6 +765,7 @@ async function runDirectConversationTurn(
         group_folder: claim.groupFolder,
         conversation_id: claim.conversationId,
         run_id: claim.runId,
+        agent_ask_id: claim.metadata.agentAskId,
         event: 'completed',
         title: 'Conversation completed',
         recipient_user_ids: claim.metadata.lifecycleRecipientUserIds,
@@ -735,6 +791,7 @@ async function runDirectConversationTurn(
         group_folder: claim.groupFolder,
         conversation_id: claim.conversationId,
         run_id: claim.runId,
+        agent_ask_id: claim.metadata.agentAskId,
         event: 'failed',
         title: 'Conversation failed',
         recipient_user_ids: claim.metadata.lifecycleRecipientUserIds,
@@ -802,7 +859,15 @@ async function runDirectConversationTurn(
     });
     if (!response)
       throw new Error('Queued human persona turn produced no response');
-    await finishClaim(claim, 'completed', response.id, telemetry);
+    const personaFailed = response.failed === true;
+    const personaAwaiting =
+      !personaFailed && response.awaitingUserAnswer === true;
+    await finishClaim(
+      claim,
+      personaFailed ? 'failed' : 'completed',
+      response.id,
+      telemetry,
+    );
     const handoff = await releaseAndClaimDirectFollowups(
       claim.groupFolder,
       claim.conversationId,
@@ -814,6 +879,8 @@ async function runDirectConversationTurn(
         conversation_id: claim.conversationId,
         streamKey,
         telemetry,
+        ...(personaFailed ? { failed: true } : {}),
+        ...(personaAwaiting ? { pending: true } : {}),
         releasedQueuedMessageIds: handoff.releasedMessageIds,
         consumedQueuedMessageIds: getQueuedChatMessageStates(
           claim.groupFolder,
@@ -825,8 +892,22 @@ async function runDirectConversationTurn(
       group_folder: claim.groupFolder,
       conversation_id: claim.conversationId,
       run_id: claim.runId,
-      event: 'completed',
-      title: 'Conversation completed',
+      agent_ask_id: claim.metadata.agentAskId,
+      // The queued follow-up's own answer, like the ordinary turn branch:
+      // without it settlement would deliver '(no answer text)'.
+      ...(claim.metadata.agentAskId
+        ? { agent_ask_answer: stripLiveMarkers(response.content).content }
+        : {}),
+      event: personaFailed
+        ? 'failed'
+        : personaAwaiting
+          ? 'needs_input'
+          : 'completed',
+      title: personaFailed
+        ? 'Conversation failed'
+        : personaAwaiting
+          ? 'Conversation needs input'
+          : 'Conversation completed',
       recipient_user_ids: claim.metadata.lifecycleRecipientUserIds,
     });
     for (const next of handoff.claimed)
@@ -848,6 +929,7 @@ async function runDirectConversationTurn(
 
   let telemetry: Record<string, unknown> | undefined;
   let failed = false;
+  let awaitingAnswer = false;
   let response = '';
   try {
     try {
@@ -882,6 +964,7 @@ async function runDirectConversationTurn(
             : { agent_cmd: claim.metadata.agentCmd }),
           attachments: claim.message.attachments ?? undefined,
           skipInitialLog: true,
+          agentAskId: claim.metadata.agentAskId,
           senderUserId: claimSenderUserId(claim),
           triggeredByUserId: claim.metadata.triggeredByUserId ?? null,
           triggerSource: claim.metadata.triggerSource ?? 'system',
@@ -913,6 +996,7 @@ async function runDirectConversationTurn(
       );
       telemetry = result.telemetry;
       failed = result.failed === true || !result.result;
+      awaitingAnswer = !failed && result.awaitingUserAnswer === true;
       response = result.result || '⚠️ The agent failed to respond.';
     } catch (err) {
       failed = true;
@@ -936,6 +1020,7 @@ async function runDirectConversationTurn(
     objective_id: objective?.id ?? null,
     telemetry,
     failed,
+    pending: awaitingAnswer,
     skipTranscript: streamedAssistant !== undefined,
   });
   broadcastConversationEvent(
@@ -976,6 +1061,7 @@ async function runDirectConversationTurn(
       streamKey,
       telemetry,
       failed,
+      pending: awaitingAnswer,
       releasedQueuedMessageIds: handoff.releasedMessageIds,
       consumedQueuedMessageIds: getQueuedChatMessageStates(
         claim.groupFolder,
@@ -987,8 +1073,14 @@ async function runDirectConversationTurn(
     group_folder: claim.groupFolder,
     conversation_id: claim.conversationId,
     run_id: claim.runId,
-    event: failed ? 'failed' : 'completed',
-    title: failed ? 'Conversation failed' : 'Conversation completed',
+    agent_ask_id: claim.metadata.agentAskId,
+    ...(claim.metadata.agentAskId ? { agent_ask_answer: response } : {}),
+    event: failed ? 'failed' : awaitingAnswer ? 'needs_input' : 'completed',
+    title: failed
+      ? 'Conversation failed'
+      : awaitingAnswer
+        ? 'Conversation needs input'
+        : 'Conversation completed',
     recipient_user_ids: claim.metadata.lifecycleRecipientUserIds,
   });
   for (const next of handoff.claimed) scheduleClaimedDirectFollowup(next.runId);
@@ -1062,6 +1154,34 @@ function recoveredAssistant(
   return undefined;
 }
 
+/**
+ * Settle the ask a follow-up executes when its turn ends without an answer
+ * (stopped, or it could not be processed). Runs on every terminal path of the
+ * claim — independently of queue scheduling and push notification — so the
+ * ask is never left pending (or promoted to pending) once its turn is gone.
+ */
+async function settleFailedFollowupAsk(
+  groupFolder: string,
+  conversationId: string,
+  askId: string,
+  failureContent: string,
+): Promise<void> {
+  const { settleAgentAsksAfterTurn } =
+    await import('../agent-asks/delivery.js');
+  await settleAgentAsksAfterTurn({
+    group_folder: groupFolder,
+    conversation_id: conversationId,
+    event: 'failed',
+    ask_id: askId,
+    answer: failureContent,
+  }).catch((err) =>
+    logger.warn(
+      { err, conversationId, askId },
+      'Could not settle the ask of a failed direct follow-up',
+    ),
+  );
+}
+
 async function terminalizeDirectFollowupFailure(
   claim: DirectChatFollowupClaim,
   failureContent: string,
@@ -1078,10 +1198,18 @@ async function terminalizeDirectFollowupFailure(
       'failed',
       `${claim.metadata.delivery.interactionId}:public-personas`,
     );
+    if (claim.metadata.agentAskId)
+      await settleFailedFollowupAsk(
+        claim.groupFolder,
+        claim.conversationId,
+        claim.metadata.agentAskId,
+        failureContent,
+      );
     await notifyEntityLifecycle({
       group_folder: claim.groupFolder,
       conversation_id: claim.conversationId,
       run_id: claim.runId,
+      agent_ask_id: claim.metadata.agentAskId,
       event: 'failed',
       title: 'Conversation failed',
       recipient_user_ids: claim.metadata.lifecycleRecipientUserIds,
@@ -1136,6 +1264,15 @@ async function terminalizeDirectFollowupFailure(
       objective?.id,
     );
   await finishClaim(claim, 'failed', assistant.id);
+  // Settled here, before the scheduleNext early return, so a stopped or
+  // failed follow-up never leaves its ask pending.
+  if (claim.metadata.agentAskId)
+    await settleFailedFollowupAsk(
+      claim.groupFolder,
+      claim.conversationId,
+      claim.metadata.agentAskId,
+      failureContent,
+    );
   if (!scheduleNext) return;
   const handoff = await releaseAndClaimDirectFollowups(
     claim.groupFolder,
@@ -1159,6 +1296,7 @@ async function terminalizeDirectFollowupFailure(
     group_folder: claim.groupFolder,
     conversation_id: claim.conversationId,
     run_id: claim.runId,
+    agent_ask_id: claim.metadata.agentAskId,
     event: 'failed',
     title: 'Conversation failed',
     recipient_user_ids: claim.metadata.lifecycleRecipientUserIds,
@@ -1186,29 +1324,56 @@ async function terminalizeStoppedDirectFollowup(
   await terminalizeDirectFollowupFailure(claim, failureContent, false);
 }
 
-/** Stop only claims that have not crossed the provider-dispatch boundary. */
+// Stopping rows stay matchable by Stop so a crash mid-termination can be
+// finished by a retry. Within one process, the first caller owns a row's
+// terminal event; concurrent callers wait for it instead of publishing again.
+const stoppingFollowupRuns = new Map<string, Promise<boolean>>();
+
+/**
+ * Stop only claims that have not crossed the provider-dispatch boundary.
+ * Resolves true when this call owned the terminal event of at least one
+ * follow-up.
+ */
 export async function stopClaimedDirectFollowups(
   groupFolder: string,
   conversationId: string,
+  /** Only these runs (the ones that existed when Stop arrived). */
+  runIds?: ReadonlySet<string>,
 ): Promise<boolean> {
   const stoppedRuns = await stopClaimedDirectFollowupRuns(
     groupFolder,
     conversationId,
+    runIds,
   );
+  let owned = false;
   for (const run of stoppedRuns) {
-    const reconstructed = reconstructClaim(
-      groupFolder,
-      conversationId,
-      undefined,
-      run.id,
-    );
-    if (!reconstructed || reconstructed.finished) continue;
-    await terminalizeStoppedDirectFollowup(
-      reconstructed.claim,
-      reconstructed.consumed,
-    );
+    const inFlight = stoppingFollowupRuns.get(run.id);
+    if (inFlight) {
+      await inFlight;
+      continue;
+    }
+    const termination = (async () => {
+      const reconstructed = reconstructClaim(
+        groupFolder,
+        conversationId,
+        undefined,
+        run.id,
+      );
+      if (!reconstructed || reconstructed.finished) return false;
+      await terminalizeStoppedDirectFollowup(
+        reconstructed.claim,
+        reconstructed.consumed,
+      );
+      return true;
+    })();
+    stoppingFollowupRuns.set(run.id, termination);
+    try {
+      if (await termination) owned = true;
+    } finally {
+      stoppingFollowupRuns.delete(run.id);
+    }
   }
-  return stoppedRuns.length > 0;
+  return owned;
 }
 
 export async function dispatchClaimedDirectFollowup(
@@ -1268,6 +1433,16 @@ export async function dispatchClaimedDirectFollowup(
     // it running would pin the conversation in the Now list forever. A steered
     // message was already answered by the live turn that took it.
     await completeActiveRun(runId, !reconstructed ? 'error' : 'completed');
+    // This run's turn will never execute: settle the ask it carries, unless
+    // the turn already ran and settled it.
+    if (run.agent_ask_id && !reconstructed?.finished) {
+      await settleFailedFollowupAsk(
+        run.group_folder,
+        run.conversation_id,
+        run.agent_ask_id,
+        '⚠️ The queued follow-up was not processed by its own turn.',
+      );
+    }
     stopLeaseHeartbeat();
     await releaseConversationExecutionLease(run.conversation_id, runId);
     return false;

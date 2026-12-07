@@ -19,6 +19,7 @@ import path from 'path';
 import { getGroupDir } from '../../group-dir.js';
 import {
   detectMimetypeForHandle,
+  fileValidator,
   setRawFileHeaders,
 } from '../../lib/file-content.js';
 import {
@@ -169,7 +170,7 @@ export async function readArtifactFile(
  */
 export async function sendArtifactFile(
   res: Response,
-  opened: { handle: fs.promises.FileHandle; name: string },
+  opened: { handle: fs.promises.FileHandle; name: string; stat?: fs.Stats },
   mimetype?: string,
 ): Promise<void> {
   let handedOff = false;
@@ -177,6 +178,7 @@ export async function sendArtifactFile(
     const detected =
       mimetype ?? (await detectMimetypeForHandle(opened.handle, opened.name));
     setRawFileHeaders(res, detected, opened.name);
+    if (opened.stat) res.setHeader('ETag', fileValidator(opened.stat));
     handedOff = true;
     sendPinnedFile(res, opened);
   } finally {

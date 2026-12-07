@@ -1,10 +1,15 @@
 import { afterAll, afterEach, vi } from 'vitest';
 import { cleanup, configure } from '@testing-library/react';
+import { initI18n } from '@/lib/i18n';
 
 // findBy*/waitFor return as soon as their condition is observed; this limit is
 // only a hang safeguard. The 1s default is too tight when CI runs Vitest
 // alongside other builds, so it must not decide whether a test passes.
 configure({ asyncUtilTimeout: 5000 });
+
+// Pin English so suites asserting on UI text are independent of the jsdom
+// browser language and of any language a test stores.
+initI18n('en');
 
 function storage(): Storage {
   const values = new Map<string, string>();

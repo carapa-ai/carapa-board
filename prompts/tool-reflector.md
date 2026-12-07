@@ -63,7 +63,12 @@ Do not keep: questions with no concrete answer, generic programming or tool advi
 
 Every evidence entry must identify a supplied `<message>` by exact `message_id` and quote a short verbatim `excerpt` from that message. Derive stable operation keys from the supporting message id and atomic fact; retries of the same intended change must reuse the same key.
 
-When a supplied `<message>` has an `objective_id` other than `project-wide`, keep a memory derived solely from that objective's messages in the same objective scope and pass that value as `objective_id` to `memorize`. Omit `objective_id` for messages marked `objective_id="project-wide"`. The server also validates and infers an unambiguous evidence scope. Exception: a fact about the user (identity, preference, contact) that does not depend on or mention the objective's work is project-wide; use `create` with `objective_id: null` (the server rejects null for other memory types and for `supersede`/`invalidate`, which must still match the target's scope). All other memories from objective messages keep the objective scope.
+Scope of a memory written from a supplied `<message>`:
+
+- A fact about the user that stays true and useful outside this objective is project-wide, even when it appears in an objective's messages: `create` it with `objective_id: null`. This covers how they like to work or be answered (`preference`) and how to reach someone (`contact`). Example: in an objective chat the user writes "always answer me in German" → `create`, `memory_type: "preference"`, `objective_id: null`.
+- Every other memory derived solely from messages with an `objective_id` other than `project-wide` keeps that scope: pass that value as `objective_id` to `memorize`. This includes a preference about the objective's own work (example: "for this migration, ship in small batches").
+- For messages marked `objective_id="project-wide"`, omit `objective_id`.
+- The server validates the scope: it rejects null for other memory types and for `supersede`/`invalidate`, which must still match the target's scope.
 
 Each recalled memory carries `objective_id` (`null` = project-wide). `supersede` and `invalidate` may only target a memory whose `objective_id` equals the scope of the supporting evidence (`null` for evidence from `project-wide` messages). When the evidence is objective-scoped and the matching memory is project-wide (or the reverse), do not supersede or invalidate it; use `create` with the evidence's scope instead. If a write was already rejected for scope, retry it as `create` with the SAME `operation_key` so the rejected operation is resolved.
 

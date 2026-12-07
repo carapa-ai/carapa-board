@@ -36,12 +36,15 @@ describe('open-file queued prompt persistence and flush', () => {
         sendChatMessage: sendChatMessage as never,
       },
     );
-    expect(sendChatMessage.mock.calls[0]?.at(-1)).toEqual({
+    // sendChatMessage's trailing args: …, objective_id, openFileContext,
+    // workspaceViewContext — the captured open-file snapshot is at(-2).
+    expect(sendChatMessage.mock.calls[0]?.at(-2)).toEqual({
       source: 'artifact',
       path: 'plans/original.md',
       line: 12,
       column: 3,
     });
+    expect(sendChatMessage.mock.calls[0]?.at(-1)).toBeUndefined();
     expect(useStore.getState().queuedPromptsByConv['conversation-1']).toEqual([
       expect.objectContaining({
         id: 'queued-context',

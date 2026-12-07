@@ -1,0 +1,388 @@
+{
+  "repository": {
+    "sections": {
+      "source": "Sursă",
+      "worktreesCheckout": "Worktree-uri și checkout",
+      "codeIntelligence": "Code intelligence și issue-uri"
+    },
+    "ownerOnly": "Doar proprietarul proiectului poate schimba conexiunea la repository.",
+    "url": {
+      "label": "URL repository"
+    },
+    "location": {
+      "label": "Locația repository-ului",
+      "hint": "Calea absolută către repository-ul git de pe mașina gazdă"
+    },
+    "defaultBranch": {
+      "label": "Branch implicit",
+      "hint": "Branch-ul de bază la care se revine după fiecare sarcină (implicit: develop)"
+    },
+    "checkout": {
+      "label": "Checkout pentru sarcini",
+      "shared": "Checkout comun",
+      "branch": "Branch dedicat",
+      "worktree": "Worktree dedicat",
+      "hint": "Sarcinile cu checkout comun sau branch dedicat rulează pe rând cu conversațiile fără worktree; pot aștepta după checkout-ul comun."
+    },
+    "maxParallel": {
+      "label": "Worktree-uri paralele (max.)",
+      "hint": "Câte sarcini pot rula în paralel prin worktree-uri (implicit: 1)"
+    },
+    "worktreeFiles": {
+      "label": "Fișiere legate prin symlink în worktree-uri",
+      "hint": "Fișiere ignorate de git, legate prin symlink din repository-ul principal în fiecare worktree de sarcină (separate prin virgulă)"
+    },
+    "autoPush": "Push automat după merge",
+    "mergeMode": {
+      "label": "Carduri terminate",
+      "local": "Merge local",
+      "pullRequest": "Deschide un pull / merge request",
+      "hint": "Pull / merge request trimite branch-ul sarcinii și deschide o cerere pe care o persoană o face merge pe gazdă. Necesită un checkout cu branch sau worktree dedicat, un URL de repository, fără serviciu de deploy și fără etapă de deploy, și un token cu GitLab <code>api</code> / GitHub „Pull requests: read & write”."
+    },
+    "push": {
+      "button": "Push pe remote",
+      "success": "Push făcut pe remote",
+      "failed": "Push eșuat: {{error}}",
+      "saveFirst": "Salvează setările repository-ului înainte de push",
+      "target": "Push {{branch}} în repository-ul salvat"
+    },
+    "issues": {
+      "import": "Importă issue-uri",
+      "importHint": "Adaugă automat în Backlog issue-urile GitLab sau GitHub deschise și nevăzute încă. Repository-ul este dedus din URL-ul de mai sus. Tokenul este contul pentru acel server pe care îl folosește sandbox-ul acestui proiect (sau cel comun), din Conturi de furnizori → Găzduire cod, în meniul contului.",
+      "writeBack": {
+        "label": "Scrie înapoi în issue-uri",
+        "off": "Oprit",
+        "comment": "Comentariu la merge",
+        "commentAndClose": "Comentariu și închidere la merge",
+        "hint": "Când un card importat este terminat și îmbinat local, postează în issue commit-ul de merge și branch-ul (și un link către card, dacă sunt configurate originile publice). Necesită un token cu drept de scriere: GitLab <code>api</code>, GitHub „Issues: read & write”."
+      }
+    },
+    "validation": {
+      "branch": "Nu este un nume valid de branch git.",
+      "url": "Nu poate conține spații sau caractere de control și nu poate începe cu „-”.",
+      "releaseBranchSameAsDefault": "Branch-ul de release trebuie să difere de branch-ul implicit."
+    },
+    "releaseBranch": {
+      "label": "Branch de release",
+      "hint": "Branch opțional (ex. main) pe care Promote îl aduce fast-forward la branch-ul implicit și îl trimite; trebuie să difere de branch-ul implicit"
+    }
+  },
+  "integrations": {
+    "configuredPlaceholder": "••••••••  (configurat — introdu pentru a înlocui)",
+    "whatsapp": {
+      "description": "Leagă acest proiect de un grup WhatsApp pentru a primi și a răspunde la mesaje.",
+      "disconnectTitle": "Deconectezi acest grup WhatsApp?",
+      "disconnectBody": "Proiectul nu va mai primi mesaje din acest grup.",
+      "disconnect": "Deconectează",
+      "link": "Leagă de un grup WhatsApp"
+    },
+    "brain": {
+      "container": {
+        "label": "Container Brain",
+        "hint": "Numele containerului CarapaBrain pentru API-ul de obiective"
+      },
+      "token": {
+        "label": "Token de autentificare Brain",
+        "placeholder": "Token Bearer pentru API-ul CarapaBrain",
+        "hint": "Token API CarapaBrain (criptat la stocare)"
+      },
+      "testing": "Se testează conexiunea…",
+      "authRejected": "Brain-ul a respins acest token (HTTP {{status}}, {{when}}). CARAPA_BRAIN_AUTH_TOKEN al lui nu se potrivește: introdu aici tokenul brain-ului sau actualizează env-ul containerului brain.",
+      "test": {
+        "accepted": "Brain-ul a acceptat acest token. Salvează pentru a-l păstra.",
+        "rejected": "Brain-ul a respins acest token (HTTP {{status}}).",
+        "error": "Brain-ul a răspuns cu HTTP {{status}}.",
+        "noContainer": "Introdu numele unui container brain pentru a testa tokenul.",
+        "noToken": "Introdu un token brain pentru a testa conexiunea.",
+        "notFoundNamed": "Nu a fost găsit în CarapaBox niciun container în rulare cu numele „{{name}}”. Verifică numele sau pornește stack-ul brain-ului.",
+        "notFound": "Nu a fost găsit în CarapaBox niciun container în rulare cu numele configurat. Verifică numele sau pornește stack-ul brain-ului.",
+        "noEndpoint": "Containerul rulează, dar nu are un endpoint brain accesibil: stack-ul lui nu publică niciun port și nu are ingress HTTP pentru el. Publică portul brain-ului (de exemplu 3100) sau adaugă un ingress.",
+        "discoveryFailed": "Nu s-au putut lista containerele în rulare din CarapaBox. Verifică dacă CarapaBox este accesibil.",
+        "unreachableCode": "Containerul brain a fost găsit, dar conexiunea a eșuat ({{code}}). Verifică dacă brain-ul ascultă pe portul publicat sau pe adresa de ingress.",
+        "unreachable": "Containerul brain a fost găsit, dar conexiunea a eșuat. Verifică dacă brain-ul ascultă pe portul publicat sau pe adresa de ingress.",
+        "requestFailed": "Cererea de testare a conexiunii către panou a eșuat."
+      }
+    },
+    "codeAccess": {
+      "title": "Integrări de servicii",
+      "description": "Tokenuri pe care containerele sandbox ale acestui proiect le pot folosi pentru alte servicii, doar pentru apelurile API pe care le listezi (de exemplu, crearea de issue-uri din aplicație). CarapaBox păstrează fiecare token, iar api-relay îl adaugă acestor apeluri; el nu ajunge niciodată în sandbox. Aplicația apelează <code>{{relayUrl}}</code>, de exemplu <code>{{example}}</code>.",
+      "unavailable": "Integrări indisponibile",
+      "sandboxInstance": "Instanță sandbox: {{stack}}/{{instance}}",
+      "placements": {
+        "bearer": "Authorization: Bearer",
+        "header": "Un header propriu",
+        "basic": "Basic (nume utilizator + token)",
+        "query": "Parametru de interogare"
+      },
+      "placementText": {
+        "bearer": "Authorization: Bearer",
+        "header": "Header {{name}}",
+        "basic": "Basic, utilizator {{username}}",
+        "query": "Parametru de interogare {{name}}"
+      },
+      "rules": {
+        "label": "Apeluri permise",
+        "invalidLine": "Linia {{line}}: scrie o metodă și o cale, de exemplu POST /api/v4/projects/99/issues",
+        "none": "Adaugă cel puțin un apel permis",
+        "issuesTargetGitlab": "ID proiect, ex. 99",
+        "addCreateIssues": "Adaugă: creare issue-uri",
+        "hint": "Un apel pe linie: o metodă și o cale după URL-ul de bază. <code>*</code> înseamnă un segment de cale. {{other}}",
+        "otherKept": "Orice alt apel păstrează cheia obișnuită a sandbox-ului.",
+        "otherRefused": "Orice alt apel este refuzat."
+      },
+      "row": {
+        "rejected": "Serverul a respins acest token: salvează unul nou",
+        "tokenSaved": "Token salvat",
+        "expires": "expiră {{date}}",
+        "tokenMissing": "Tokenul lipsește: salvează-l din nou",
+        "editCalls": "Editează apelurile",
+        "removePresetBody": "Sandbox-ul revine la cheia sa obișnuită pentru aceste apeluri. Tokenul rămâne valid pe server până îl revoci acolo.",
+        "removeBody": "Sandbox-ul nu mai poate apela /{{route}}. Tokenul rămâne valid la serviciu până îl revoci acolo.",
+        "removeTitle": "Elimini integrarea /{{route}}?",
+        "remove": "Elimină",
+        "saveCalls": "Salvează apelurile",
+        "containers": "Containere: {{list}}",
+        "mcpEndpoint": "MCP: <code>{{path}}</code>"
+      },
+      "form": {
+        "replace": "Înlocuiește tokenul /{{route}}",
+        "add": "Adaugă o integrare",
+        "service": "Serviciu",
+        "otherService": "Alt serviciu",
+        "name": "Nume",
+        "server": "Server",
+        "baseUrl": "URL de bază",
+        "baseUrlHint": "Aplicația apelează <code>{{relayUrl}}</code>, iar relay-ul îl trimite la această adresă. Doar HTTPS.",
+        "mcpPath": "Cale server MCP",
+        "mcpPathPlaceholder": "/mcp",
+        "mcpPathHint": "Opțional. Agentul primește acest endpoint ca server MCP, iar calea este permisă automat, deci nu este necesară nicio regulă de apel permis pentru ea.",
+        "tokenSentAs": "Token trimis ca",
+        "headerName": "Nume header",
+        "userName": "Nume utilizator",
+        "paramName": "Nume parametru",
+        "accessToken": "Token de acces",
+        "tokenPlaceholderGitlab": "Token de acces al proiectului (Reporter, scope api)",
+        "tokenPlaceholderGithub": "Token fine-grained pentru acest repository (Issues: write)",
+        "tokenPlaceholderCustom": "Tokenul API al serviciului",
+        "save": "Salvează integrarea"
+      }
+    }
+  },
+  "sandbox": {
+    "inherited": "Setările de ciclu de viață al sandbox-ului și de montare a workspace-ului sunt moștenite de la <owner>{{owner}}</owner>. Setările specifice repository-ului rămân editabile.",
+    "adminOnlyChange": "Doar un administrator al panoului poate schimba asta.",
+    "sections": {
+      "selection": "Selecția sandbox-ului",
+      "pathsMounts": "Căi și montări",
+      "webAccess": "Acces web",
+      "childProjects": "Proiecte copil"
+    },
+    "selection": {
+      "defaultSandbox": "Sandbox implicit",
+      "defaultSandboxHint": "Numele stack-ului sandbox (înlocuiește valoarea globală implicită)",
+      "service": "Serviciu sandbox",
+      "serviceHint": "Serviciul din stack în care rulează agenții (implicit: agent)",
+      "instance": "Instanță sandbox",
+      "instanceHintShared": "Instanță gestionată, partajată de acest proiect părinte și de copiii lui.",
+      "instanceHintFixed": "Instanță fixă opțională. Instanțele fixe independente rămân gestionate extern.",
+      "adminOnly": "Doar un administrator al panoului poate schimba stack-ul, serviciul, instanța și proprietatea comună a sandbox-ului.",
+      "autoStart": "Pornește automat stack-ul sandbox",
+      "autoStartHint": "Pornește stack-ul sandbox la lansarea aplicației (dezactivează pentru proiectele doar la cerere)"
+    },
+    "paths": {
+      "hostWorkspace": "Locația workspace-ului pe gazdă",
+      "hostWorkspaceHint": "Directorul de pe gazdă care conține repository-urile copiilor.",
+      "hostWorkspaceHintInherited": "Directorul moștenit de pe gazdă care conține repository-urile comune ale copiilor.",
+      "containerRoot": "Rădăcina workspace-ului în container",
+      "containerRootHint": "Calea din container unde este montat workspace-ul gazdei.",
+      "containerRootHintInherited": "Rădăcina moștenită din container pentru montarea workspace-ului comun.",
+      "workspacePath": "Calea workspace-ului",
+      "workspacePathHint": "Calea repository-ului principal în containerul sandbox. Căile absolute (ex. <code>/srv/my-repo</code>) se folosesc ca atare; un slug simplu (ex. <code>my-repo</code>) este montat sub <code>/workspace/</code>. Implicit este slug-ul folderului proiectului.",
+      "extraRoots": "Rădăcini suplimentare de workspace",
+      "extraRootsHint": "Căi absolute suplimentare pe care uneltele fs le pot citi (separate prin virgulă). Trebuie să corespundă cu ce este montat în sandbox; rădăcina principală a workspace-ului este întotdeauna permisă implicit.",
+      "extraMounts": "Montări suplimentare doar în citire",
+      "extraMountsHint": "Până la două foldere de pe gazdă (separate prin virgulă), disponibile doar în citire în sandbox la <code>{{folderPath}}</code> (se adaugă sufixul <code>-1</code>/<code>-2</code> dacă numele este deja folosit). CarapaBox permite doar folderele din lista sa de montări permise; repornește sandbox-ul pentru a aplica modificările."
+    },
+    "web": {
+      "rootPath": "Calea rădăcinii web",
+      "rootPathHint": "Relativă la workspace-ul sandbox-ului. Pentru un workspace PHP comun, folosește o cale precum child-repo/public. Modificarea ei necesită repornirea sandbox-ului.",
+      "aliases": "Alias-uri de hostname pentru proxy",
+      "aliasesHint": "Hostname-uri publice opționale, separate prin virgulă, acceptate de ruta nginx generată. Maparea DNS și Cloudflare Tunnel rămâne gestionată manual. Modificările se aplică imediat cât timp sandbox-ul rulează, altfel la următoarea pornire."
+    },
+    "advanced": {
+      "title": "Suprascrieri avansate",
+      "defaultsSummary": "Se folosesc valorile implicite"
+    },
+    "children": {
+      "ownShared": "Deține un sandbox comun pentru proiectele copil",
+      "ownSharedHint": "Copiii moștenesc acest stack, instanța, serviciul, politica de ciclu de viață și montarea workspace-ului.",
+      "discoveryTitle": "Descoperirea repository-urilor copil",
+      "discoveryHint": "Scanează workspace-ul comun configurat și adaugă repository-urile care nu sunt înregistrate ca proiecte copil. Descoperirea nu elimină și nu detașează niciodată proiecte și nu urmează symlink-uri.",
+      "maxDepth": "Adâncime max.",
+      "excluded": "Nume de directoare excluse",
+      "discover": "Descoperă acum",
+      "categories": {
+        "created": "create",
+        "existing": "existente",
+        "ignored": "ignorate",
+        "ambiguous": "ambigue",
+        "missing": "lipsă"
+      }
+    },
+    "discovery": {
+      "summary": {
+        "created_one": "create: {{count}}",
+        "created_few": "create: {{count}}",
+        "created_other": "create: {{count}}",
+        "existing_one": "existente: {{count}}",
+        "existing_few": "existente: {{count}}",
+        "existing_other": "existente: {{count}}",
+        "ignored_one": "ignorate: {{count}}",
+        "ignored_few": "ignorate: {{count}}",
+        "ignored_other": "ignorate: {{count}}",
+        "ambiguous_one": "ambigue: {{count}}",
+        "ambiguous_few": "ambigue: {{count}}",
+        "ambiguous_other": "ambigue: {{count}}",
+        "missing_one": "lipsă: {{count}}",
+        "missing_few": "lipsă: {{count}}",
+        "missing_other": "lipsă: {{count}}"
+      },
+      "saveOwnership": "Salvează modificările de proiect părinte și de proprietate a sandbox-ului înainte de a rula descoperirea.",
+      "saveParent": "Salvează acest proiect ca părinte cu sandbox comun înainte de a descoperi repository-uri.",
+      "saveLocations": "Salvează ambele locații ale workspace-ului comun înainte de a descoperi repository-uri.",
+      "saveLocationChanges": "Salvează modificările locațiilor workspace-ului înainte de a rula descoperirea."
+    }
+  },
+  "ssh": {
+    "link": {
+      "titleIngress": "Copiază comanda SSH: {{command}}. Conectează-te de pe un dispozitiv permis din rețeaua ta.",
+      "titleDirect": "Copiază comanda pentru gazda Docker: {{command}}. Accesul de la distanță necesită gazda Docker ca jump host SSH.",
+      "ariaLabel": "Copiază comanda de conectare SSH pentru {{address}}",
+      "copiedIngress": "Comanda SSH a fost copiată. Rulează-o de pe un dispozitiv permis din rețeaua ta.",
+      "copiedDirect": "Comanda SSH a fost copiată. Rulează-o pe gazda Docker sau folosește acea gazdă ca jump host SSH.",
+      "copyFailed": "Comanda SSH nu a putut fi copiată"
+    },
+    "enable": "Activează SSH pentru sandbox",
+    "status": {
+      "applying": "Se aplică preferința SSH...",
+      "checking": "Se verifică suportul SSH...",
+      "notOwner": "Gestionează SSH din proiectul care deține acest sandbox.",
+      "unsupported": "Acest stack are nevoie de suport SSH gestionat înainte de a-l putea activa.",
+      "running": "SSH rulează. Dezactivarea lui deconectează sesiunile SSH existente.",
+      "enabledStopped": "SSH este activat, dar listener-ul este oprit. Un sandbox oprit aplică această preferință la următoarea pornire.",
+      "disabled": "SSH este dezactivat."
+    },
+    "retryStart": "Reîncearcă pornirea SSH",
+    "hint": "Modificările se aplică imediat, independent de Salvează. Autentificare doar cu cheie, ca ubuntu, sub runsc. Adaugă cheia ta publică în AGENT_HOME/.ssh/authorized_keys pe gazdă. {{connect}} Bara laterală arată gazda și portul SSH curente.",
+    "hintIngress": "Conectează-te de pe un dispozitiv permis din rețeaua ta, folosind gazda și portul afișate mai sus.",
+    "hintDirect": "Conectează-te direct la IP-ul sandbox-ului de pe gazda Docker sau folosește gazda Docker ca jump host SSH pentru acces de la distanță.",
+    "saveFirst": "Salvează modificările configurației sandbox-ului înainte de a gestiona SSH."
+  },
+  "endpoints": {
+    "clickToCopy": "Click pentru a copia: {{text}}",
+    "ingressTitle": "Ingress HTTP către {{target}}. Doar clienți aprobați; folosește linkul site-ului pentru a deschide aplicația.",
+    "proxy": "Proxy · doar clienți aprobați",
+    "open": "Deschide {{url}}",
+    "worktreeTitle": "Worktree: {{slug}}. Deschide din interiorul acestui sandbox.",
+    "sandboxOnly": "Doar sandbox"
+  },
+  "publishing": {
+    "title": "Acces extern la aplicație",
+    "description": "Deschide această aplicație în alt browser prin CarapaBox. Pornește aplicația pe portul de mai jos înainte de publicare.",
+    "port": "Port aplicație",
+    "hostname": "Hostname (opțional)",
+    "hostnamePlaceholder": "Automat, când este configurat",
+    "applying": "Se aplică…",
+    "update": "Actualizează publicarea",
+    "publish": "Publică aplicația",
+    "disable": "Dezactivează accesul",
+    "refresh": "Reîmprospătează",
+    "status": {
+      "checking": "Se verifică publicarea…",
+      "ready": "Ruta de ingress este gata. Deschide aplicația pentru a o verifica.",
+      "notReady": "Publicarea este configurată; ruta nu este încă gata.",
+      "disabled": "Accesul extern este dezactivat."
+    },
+    "hint": "Modificările se aplică imediat, independent de Salvează. Accesul respectă restricțiile de rețea configurate. Hostname-urile personalizate necesită acoperire DNS și de certificat. Publicarea nu pornește aplicația și nu o ține în funcțiune.",
+    "saveFirst": "Salvează modificările sandbox-ului înainte de publicare."
+  },
+  "sandboxInfo": {
+    "title": "Sandbox",
+    "statusLabel": "Stare:",
+    "projectLabel": "Proiect:",
+    "state": {
+      "running": "rulează",
+      "degraded": "degradat",
+      "stopped": "oprit",
+      "error": "eroare",
+      "unknown": "necunoscut"
+    },
+    "versions": {
+      "upToDate": "Toate imaginile sunt actualizate",
+      "outdated": "Sunt disponibile imagini mai noi",
+      "unknown": "Versiunea imaginii este necunoscută"
+    },
+    "urls": {
+      "title": "URL-uri sandbox",
+      "open": "Deschide {{url}}",
+      "primary": "Principal:",
+      "additional": "Suplimentar:"
+    },
+    "services": {
+      "title": "Servicii",
+      "none": "Niciun serviciu raportat.",
+      "notRunning": "Sandbox-ul nu rulează. Pornește-l pentru a vedea serviciile.",
+      "service": "Serviciu",
+      "hostname": "Hostname",
+      "status": "Stare",
+      "uptime": "Timp de funcționare",
+      "image": "Imagine",
+      "ports": "Porturi",
+      "upToDateTitleId": "Actualizat · {{id}}",
+      "upToDateTitle": "Actualizat",
+      "upToDate": "actualizat",
+      "outdatedTitleId": "Imagine mai nouă disponibilă · rulează {{id}}",
+      "outdatedTitle": "Imagine mai nouă disponibilă",
+      "outdated": "învechit",
+      "notVersionable": "Nu are versiune"
+    },
+    "worktrees": {
+      "title": "Worktree-uri",
+      "loading": "Se încarcă worktree-urile…",
+      "unmergedBadgeTitle": "Acest branch nu este îmbinat în branch-ul de bază — ștergerea lui elimină commit-urile sale",
+      "unmerged": "neîmbinat",
+      "noPreview": "fără previzualizare",
+      "removeLabel": "Elimină worktree-ul {{branch}}",
+      "resumeNote": "Conversațiile care îl folosesc vor începe o sesiune nouă și vor recrea worktree-ul la reluare.",
+      "unmergedTitle": "Ștergi „{{branch}}” oricum?",
+      "unmergedBody": "⚠️ „{{branch}}” NU este îmbinat în branch-ul de bază. Eliminarea lui va șterge definitiv commit-urile neîmbinate. {{resumeNote}} Acțiunea nu poate fi anulată.",
+      "unmergedConfirm": "Șterge oricum",
+      "unknownTitle": "Elimini acest worktree?",
+      "unknownBody": "Nu s-a putut verifica dacă „{{branch}}” este îmbinat. Dacă are commit-uri neîmbinate, ele se vor pierde definitiv. {{resumeNote}}",
+      "mergedTitle": "Elimini worktree-ul „{{branch}}”?",
+      "mergedBody": "Este îmbinat în branch-ul de bază, deci nu se pierd commit-uri, iar previzualizarea lui (dacă există) este eliminată și ea. {{resumeNote}}",
+      "remove": "Elimină"
+    },
+    "config": {
+      "title": "Configurația sandbox a proiectului",
+      "host": "Gazdă",
+      "remote": "(CarapaBox la distanță)",
+      "local": "Acest server (CarapaBox local)",
+      "stack": "Stack",
+      "instance": "Instanță",
+      "service": "Serviciu",
+      "workspacePath": "Calea workspace-ului",
+      "owner": "Proprietar",
+      "autoStart": "Pornire automată",
+      "on": "activată",
+      "off": "dezactivată",
+      "editHint": "Editează-le în Setările proiectului → Sandbox; gazda, în gazdele CarapaBox."
+    },
+    "shutdown": {
+      "button": "Oprește stack-ul",
+      "pending": "Se oprește...",
+      "title": "Oprești stack-ul?",
+      "confirm": "Oprești stack-ul <stack>{{stack}}</stack> pentru proiectul <project>{{project}}</project>? Orice lucru care rulează acum în acest sandbox va fi întrerupt."
+    }
+  }
+}

@@ -1,0 +1,283 @@
+{
+  "actions": {
+    "resume": "Fortsetzen",
+    "pause": "Pausieren",
+    "run": "Ausführen",
+    "runNow": "Jetzt ausführen",
+    "restartFromStart": "Von vorn neu starten",
+    "more": "Weitere Automatisierungsaktionen"
+  },
+  "badges": {
+    "paused": "Pausiert"
+  },
+  "status": {
+    "active": "aktiv",
+    "paused": "pausiert",
+    "completed": "abgeschlossen"
+  },
+  "confirm": {
+    "cannotUndo": "Das kann nicht rückgängig gemacht werden."
+  },
+  "runtimeKeptHint": "Die aktuelle Laufzeitumgebung bleibt erhalten und wird unverändert gespeichert, kann aber erst angezeigt werden, wenn die Laufzeitumgebungen geladen sind.",
+  "cron": {
+    "fiveFields": "Muss 5 Felder haben: Minute Stunde Tag Monat Wochentag",
+    "invalid": "Ungültiger Cron-Ausdruck",
+    "invalidReason": "Ungültiger Cron-Ausdruck: {{reason}}"
+  },
+  "cronjob": {
+    "add": {
+      "title": "Cronjob hinzufügen",
+      "description": "Erstelle einen wiederkehrenden Job, der nach Zeitplan Aufgabenkarten anlegt."
+    },
+    "edit": {
+      "title": "Cronjob bearbeiten",
+      "description": "Ändere die Einstellungen des wiederkehrenden Jobs.",
+      "updated": "Cronjob aktualisiert"
+    },
+    "form": {
+      "title": "Titel",
+      "titlePlaceholder": "Cronjob-Titel",
+      "description": "Beschreibung",
+      "descriptionPlaceholder": "Beschreibe, was der Agent bei jedem Lauf tun soll...",
+      "expression": "Cron-Ausdruck",
+      "expressionPlaceholder": "z. B. 0 9 * * *  (täglich um 9 Uhr)",
+      "queueMode": "Warteschlangen-Modus",
+      "queueAlways": "Immer",
+      "queueIfEmpty": "Wenn Warteschlange leer",
+      "queueAlwaysHint": "Bei jedem geplanten Auslöser eine neue Aufgabe einreihen.",
+      "queueIfEmptyHint": "Nur einreihen, wenn in den Warteschlangen-Spalten keine Aufgaben ausstehen."
+    },
+    "card": {
+      "deleteTitle": "„{{title}}“ löschen?",
+      "modeAlways": "immer",
+      "modeIfEmpty": "wenn leer",
+      "badgeAlways": "Immer",
+      "badgeIfEmpty": "Wenn leer",
+      "queueToggleAria": "Warteschlangen-Modus: {{mode}}. Zu „{{next}}“ wechseln",
+      "queueToggleTitle": "Warteschlangen-Modus: {{mode}}. Klicken, um zu „{{next}}“ zu wechseln",
+      "next": "nächster Lauf {{time}}"
+    }
+  },
+  "dataset": {
+    "add": {
+      "title": "Datensatz-Aufgabe hinzufügen",
+      "description": "Führe dieselbe Aufgabe für jede Zeile eines Datensatzes aus. Verwende {{placeholder}}-Platzhalter in der Beschreibung."
+    },
+    "edit": {
+      "title": "Datensatz-Aufgabe bearbeiten",
+      "description": "Ändere die Konfiguration der Datensatz-Aufgabe."
+    },
+    "form": {
+      "title": "Titel",
+      "titlePlaceholder": "Aufgabentitel (unterstützt {{token}})",
+      "description": "Beschreibung / Prompt",
+      "descriptionPlaceholder": "Beschreibe die Aufgabe... nutze {{columnName}} für Platzhalter\nz. B. „Recherchiere {{company}} in {{city}}“",
+      "placeholders": "Platzhalter:",
+      "noColumn": "Keine Datensatz-Spalte namens {{name}}",
+      "partialColumn": "Die Spalte {{name}} fehlt in einigen Zeilen; diese Zeilen behalten ein wörtliches {{token}}",
+      "datasetJson": "Datensatz (JSON-Array)",
+      "dataset": "Datensatz",
+      "uploadJsonCsv": ".json / .csv hochladen",
+      "upload": "Hochladen",
+      "rows_one": "{{count}} Zeile",
+      "rows_other": "{{count}} Zeilen",
+      "columns": "Spalten: {{columns}}"
+    },
+    "errors": {
+      "notArray": "Der Datensatz muss ein nicht leeres JSON-Array sein",
+      "notObject": "Jede Zeile muss ein JSON-Objekt sein",
+      "invalidJson": "Ungültiges JSON",
+      "invalidCell": "Zeile {{row}}, „{{key}}“: Werte müssen ein String oder eine Zahl sein",
+      "csvNoData": "Die CSV muss eine Kopfzeile und mindestens eine Datenzeile enthalten",
+      "csvNeedsData": "Die CSV braucht Kopfzeile + Daten",
+      "csvUnterminated": "Die CSV enthält ein nicht abgeschlossenes Feld in Anführungszeichen",
+      "csvEmptyHeader": "Die CSV-Kopfzeile enthält einen leeren Spaltennamen",
+      "csvDuplicateHeader": "Die CSV-Kopfzeile enthält den Spaltennamen „{{name}}“ doppelt",
+      "csvFieldCount_one": "Zeile {{row}} hat {{count}} Feld, erwartet: {{expected}}",
+      "csvFieldCount_other": "Zeile {{row}} hat {{count}} Felder, erwartet: {{expected}}"
+    },
+    "card": {
+      "deleteTitle": "„{{title}}“ löschen?",
+      "rows_one": "{{completed}} / {{count}} Zeile",
+      "rows_other": "{{completed}} / {{count}} Zeilen",
+      "restartTitle": "„{{title}}“ von vorn neu starten?",
+      "restartLabel": "Neu starten",
+      "restartMessage_one": "Die Fortschrittszähler ({{completed}} / {{count}} Zeile) werden zurückgesetzt und die Zeile wird erneut ausgeführt.",
+      "restartMessage_other": "Die Fortschrittszähler ({{completed}} / {{count}} Zeilen) werden zurückgesetzt und alle {{count}} Zeilen werden erneut ausgeführt."
+    }
+  },
+  "scheduled": {
+    "card": {
+      "open": "Geplante Aufgabe öffnen: {{prompt}}",
+      "deleteTitle": "Diese geplante Aufgabe löschen?",
+      "runningSince": "Läuft seit {{since}}",
+      "running": "Läuft {{duration}}",
+      "starting": "Startet",
+      "freshContext": "frischer Kontext",
+      "freshContextDescription": "Jeder Lauf startet, ohne den Unterhaltungsverlauf der Unterhaltung zu übernehmen, die ihn erstellt hat.",
+      "lastRunTitle": "Letzter Lauf: {{time}}",
+      "nextRunTitle": "Nächster Lauf: {{time}}",
+      "next": "nächster Lauf {{time}}",
+      "lastResult": "Letztes Ergebnis"
+    },
+    "pause": {
+      "title": "Diese geplante Aufgabe pausieren?",
+      "description": "Diese Aufgabe läuft gerade. Wähle, was mit dem aktuellen Lauf geschehen soll; beide Optionen pausieren alle künftigen Läufe.",
+      "letFinish": "Fertig laufen lassen",
+      "stopNow": "Jetzt stoppen und pausieren"
+    },
+    "cadence": {
+      "every": "alle {{interval}}",
+      "once": "einmal {{value}}",
+      "cron": "Cron {{value}}",
+      "day_one": "{{count}} Tag",
+      "day_other": "{{count}} Tage",
+      "hour_one": "{{count}} Stunde",
+      "hour_other": "{{count}} Stunden",
+      "minute_one": "{{count}} Minute",
+      "minute_other": "{{count}} Minuten",
+      "second_one": "{{count}} Sekunde",
+      "second_other": "{{count}} Sekunden",
+      "millisecond_one": "{{count}} Millisekunde",
+      "millisecond_other": "{{count}} Millisekunden"
+    },
+    "details": {
+      "title": "Details der geplanten Aufgabe",
+      "tabDetails": "Details",
+      "tabRuns": "Läufe",
+      "runningLock": "Diese Aufgabe läuft gerade. Bearbeiten und Löschen sind nach Abschluss wieder möglich.",
+      "prompt": "Prompt",
+      "scheduleType": "Zeitplan-Typ",
+      "typeCron": "Cron",
+      "typeInterval": "Intervall",
+      "typeOnce": "Einmalig",
+      "scheduleValue": "Zeitplan-Wert",
+      "scheduleHint": "Cron: 0 9 * * 1 · Intervall: Millisekunden · Einmalig: ISO-Zeitstempel in der Zukunft",
+      "contextMode": "Kontext-Modus",
+      "contextFresh": "Frischer Kontext",
+      "contextGroup": "Gruppenkontext",
+      "created": "Erstellt {{time}}",
+      "lastRun": "Letzter Lauf {{time}}",
+      "nextRun": "Nächster Lauf {{time}}",
+      "confirmDelete": "Löschen bestätigen",
+      "saving": "Wird gespeichert…",
+      "errors": {
+        "promptRequired": "Ein Prompt ist erforderlich.",
+        "cron": "Verwende einen gültigen Cron-Ausdruck.",
+        "interval": "Verwende eine positive ganze Zahl in Millisekunden.",
+        "once": "Verwende einen ISO-Zeitstempel in der Zukunft."
+      },
+      "runs": {
+        "loading": "Läufe werden geladen…",
+        "loadError": "Läufe konnten nicht geladen werden.",
+        "empty": "Noch keine Läufe.",
+        "running": "Läuft…",
+        "finalizing": "Wird abgeschlossen…",
+        "transcriptUnavailable": "Transkript nicht verfügbar",
+        "transcriptLoading": "Transkript wird geladen…"
+      }
+    }
+  },
+  "ab": {
+    "panel": {
+      "title": "Varianten-Vergleich",
+      "progress_one": "{{done}}/{{count}} fertig",
+      "progress_other": "{{done}}/{{count}} fertig",
+      "winner": "Gewinner: {{variant}}",
+      "mergingVariant": "Variante wird gemergt…",
+      "openingVariantRequest": "Merge-Request wird geöffnet…",
+      "noVariants": "Variantenkarten erscheinen, sobald sich das Experiment aufspaltet."
+    },
+    "row": {
+      "dismissed": "Verworfen",
+      "winnerBadge": "Gewinner",
+      "open": "Öffnen",
+      "merging": "Wird gemergt…",
+      "mergeVariant": "Diese Variante mergen",
+      "dismiss": "Verwerfen",
+      "agentFallback": "Agent",
+      "rounds_one": "{{count}} Runde",
+      "rounds_other": "{{count}} Runden",
+      "files_one": "{{count}} Datei",
+      "files_other": "{{count}} Dateien",
+      "testingFailed_one": "{{count}} fehlgeschlagen",
+      "testingFailed_other": "{{count}} fehlgeschlagen"
+    },
+    "metrics": {
+      "coder": "Coder",
+      "reviewer": "Reviewer",
+      "review": "Review",
+      "testing": "Testing",
+      "cost": "Kosten",
+      "duration": "Dauer",
+      "diff": "Diff",
+      "forkCommit": "Fork-Commit"
+    },
+    "outcome": {
+      "notRun": "nicht ausgeführt",
+      "pending": "ausstehend",
+      "running": "läuft",
+      "errored": "mit Fehler",
+      "stopped": "gestoppt",
+      "failed": "fehlgeschlagen",
+      "passed": "bestanden"
+    },
+    "mergeDialog": {
+      "title": "Variante {{variant}} mergen?",
+      "description": "Nur der Branch dieser Variante wird in den Standard-Branch gemergt und das Experiment wird abgeschlossen. Die anderen Varianten bleiben ungemergt. Das kann von hier aus nicht rückgängig gemacht werden.",
+      "descriptionPullRequest": "Nur der Branch dieser Variante wird gepusht und dafür ein Merge-Request geöffnet, den eine Person auf dem Host mergt. Das Experiment wird abgeschlossen, sobald dieser Request gemergt ist. Die anderen Varianten bleiben unveröffentlicht. Das kann von hier aus nicht rückgängig gemacht werden."
+    },
+    "dismissDialog": {
+      "title": "Variante {{variant}} verwerfen?",
+      "description": "Ihre Karte wird archiviert und ihr Worktree entfernt. Eine verworfene Variante kann nicht mehr gemergt werden.",
+      "confirm": "Variante verwerfen"
+    },
+    "select": {
+      "runVariants": "Varianten ausführen",
+      "runVariantAria": "Variante {{variant}} ausführen",
+      "needsWorktree": "A/B-Experimente (zwei oder mehr Varianten) brauchen den Checkout-Modus „worktree“ des Projekts, damit jede Variante einen eigenen Branch erhält. Ohne ihn kannst du die Karte mit einer Variante ausführen.",
+      "singleVariant": "Diese Karte läuft mit den Phasen-Alternativen von Variante {{variant}}.",
+      "tickAnother": "Wähle eine weitere Variante, um ein A/B-Experiment zu starten.",
+      "runtimeWarning": "Eine Laufzeitumgebung auf Aufgabenebene überschreibt die Phasen-Alternativen. Entferne sie, damit die gewählten Varianten in der Laufzeitumgebung ihrer eigenen Phase laufen.",
+      "defaultsHint": "Ohne Auswahl: Projektstandards ({{defaults}}). Wähle A für die Basisphasen."
+    },
+    "badges": {
+      "variantTitle": "Variante {{label}} eines A/B-Experiments",
+      "openParent": "{{title}} öffnen",
+      "openParentFallback": "A/B-Eltern-Aufgabe öffnen",
+      "runsOn": "Läuft mit den Phasen-Alternativen von Variante {{label}}",
+      "progressTitle": "Variantenkarten, die „fertig“ erreicht haben",
+      "progress_one": "A/B {{done}}/{{count}} fertig",
+      "progress_other": "A/B {{done}}/{{count}} fertig"
+    }
+  },
+  "coStage": {
+    "alsoRun": "Auch ausführen",
+    "alsoRunAria": "{{id}} auch ausführen",
+    "locked": "Zusätzliche Phasen können nicht geändert werden, solange die Aufgabe läuft oder in der Warteschlange steht.",
+    "alsoRuns": "Führt auch {{id}} aus"
+  },
+  "replay": {
+    "title": "Board-Wiedergabe",
+    "preset1h": "1 h",
+    "preset6h": "6 h",
+    "preset24h": "24 h",
+    "preset7d": "7 T",
+    "start": "Beginn der Wiedergabe",
+    "to": "bis",
+    "end": "Ende der Wiedergabe",
+    "exit": "Beenden",
+    "pause": "Wiedergabe pausieren",
+    "play": "Wiedergabe starten",
+    "reset": "Wiedergabe zurücksetzen",
+    "speed": "Wiedergabegeschwindigkeit",
+    "loading": "Wiedergabe wird geladen…",
+    "loadError": "Wiedergabe konnte nicht geladen werden: {{message}}",
+    "exactLimited": "Exakte Board-Änderungen sind erst ab der Grenze des aufgezeichneten Verlaufs verfügbar.",
+    "runsLimited": "Der aufgezeichnete Laufverlauf dieses Projekts beginnt innerhalb des gewählten Zeitraums.",
+    "empty": "Keine aufgezeichnete Aktivität in diesem Zeitraum."
+  },
+  "recording": {
+    "loading": "Aufnahme wird geladen…"
+  }
+}

@@ -12,7 +12,8 @@ import {
 } from '../db-kanban.js';
 export { TESTING_FAILURE_COUNT_KEY };
 import { appendTaskMessage } from '../../transcripts/transcript-store.js';
-import { broadcast } from '../../objectives/ws-events.js';
+import { broadcast } from '../../../ws-events.js';
+import { writeBackImportedIssue } from '../issue-write-back.js';
 import {
   publishEvent,
   resolveBrainContainer,
@@ -77,15 +78,42 @@ export interface TestingContext {
    * dispatcher (written via `transitionValues`) instead of awaiting the build.
    */
   deferDeploy?: boolean;
+  /** Commit and tree this tester inspected; testers are compared on these. */
   testingHeadSha?: string;
   testingTreeSha?: string;
+  /**
+   * Commit and tree recorded as the validated evidence (and handed to the next
+   * tester) when they differ from the inspected ones: a kept pass after only
+   * the default branch moved. Defaults to the inspected identity.
+   */
+  validatedHeadSha?: string;
+  validatedTreeSha?: string;
   stageEntryEventRef?: StageEntryEventRef;
   /** True when the original tester response was persisted before format repair. */
   assistantResponsePersisted?: boolean;
   beforeTransition?: (
     changes?: Parameters<typeof updateTask>[1],
+    options?: Parameters<typeof updateTask>[2],
   ) => Promise<boolean>;
   runTransition?: (operation: () => Promise<void>) => Promise<boolean>;
+}
+
+/**
+ * Whether a blocked Testing outcome parked in `toStage` publishes a
+ * `task_question`: in the Question stage, or, in a project without one, when
+ * the card moved into the needs-input fallback stage.
+ */
+function isTestingQuestionStage(
+  stages: StageDefinition[],
+  fromStatus: string,
+  toStage: string,
+): boolean {
+  return (
+    isQuestionStage(stages, toStage) ||
+    (!getQuestionStage(stages) &&
+      fromStatus !== toStage &&
+      getTestingBlockedStage(stages)?.id === toStage)
+  );
 }
 
 export const MAX_CONSECUTIVE_TESTING_FAILURES = 3;
@@ -188,6 +216,37 @@ export async function retryTestingAfterGitStateChange(
   });
   const updated = await getTask(task.id);
   if (updated) broadcast({ type: 'task_updated', payload: updated });
+}
+
+/**
+ * Tell the reviewer that a passing verdict was kept although the default
+ * branch moved after Testing, and which of its files were not retested.
+ */
+export function appendTestingPassKeptNotice(
+  task: Task,
+  advancePaths: string[],
+): void {
+  const listed = advancePaths.slice(0, 10).map((path) => `- \`${path}\``);
+  if (advancePaths.length > listed.length) {
+    listed.push(`- … and ${advancePaths.length - listed.length} more`);
+  }
+  const notice = appendTaskMessage(task.project_id, {
+    task_id: task.id,
+    role: 'system',
+    entry_type: 'system_notice',
+    content: `**Testing pass kept — only the default branch moved (${advancePaths.length} ${advancePaths.length === 1 ? 'file' : 'files'}, none of them changed by this task).**\n\nThese default-branch changes were not retested:\n${listed.join('\n')}`,
+    created_at: new Date().toISOString(),
+  });
+  if (notice) {
+    broadcast({
+      type: 'task_message',
+      payload: {
+        task_id: task.id,
+        project_id: task.project_id,
+        message: notice,
+      },
+    });
+  }
 }
 
 /** Testing stage whose evidence is required before the selected review stage. */
@@ -662,8 +721,8 @@ export async function handleTestingDecision(
     await continueTestingChain(ctx, {
       customValues: currentCustomValues,
       chain: {
-        head: ctx.testingHeadSha ?? '',
-        tree: ctx.testingTreeSha ?? '',
+        head: ctx.validatedHeadSha ?? ctx.testingHeadSha ?? '',
+        tree: ctx.validatedTreeSha ?? ctx.testingTreeSha ?? '',
         started_at:
           storedChain?.started_at ??
           latestTask?.started_at ??
@@ -703,8 +762,10 @@ export async function handleTestingDecision(
     ctx.testingHeadSha &&
     ctx.testingTreeSha
   ) {
-    nextCustomValues[TESTING_HEAD_SHA_KEY] = ctx.testingHeadSha;
-    nextCustomValues[TESTING_TREE_SHA_KEY] = ctx.testingTreeSha;
+    nextCustomValues[TESTING_HEAD_SHA_KEY] =
+      ctx.validatedHeadSha ?? ctx.testingHeadSha;
+    nextCustomValues[TESTING_TREE_SHA_KEY] =
+      ctx.validatedTreeSha ?? ctx.testingTreeSha;
   } else {
     delete nextCustomValues[TESTING_HEAD_SHA_KEY];
     delete nextCustomValues[TESTING_TREE_SHA_KEY];
@@ -798,13 +859,23 @@ export async function handleTestingDecision(
           last_agent_name: task.last_agent_name || '',
         }),
   };
+  const needsInput = decision.decision === 'blocked' || failureLimitReached;
+  // A blocked outcome that parks the task where `publishTaskEventAndNotify`
+  // publishes `task_question` below; the objective then settles the receipt.
+  const publishesQuestion =
+    needsInput && isTestingQuestionStage(stages, task.status, transitionStatus);
+  const transitionOptions = {
+    ...(ctx.recoveryRunId ? { recoveryRunId: ctx.recoveryRunId } : {}),
+    ...(publishesQuestion ? { awaitObjectiveEvent: true } : {}),
+  };
   if (ctx.beforeTransition) {
-    if (!(await ctx.beforeTransition(transitionChanges))) return;
+    if (!(await ctx.beforeTransition(transitionChanges, transitionOptions)))
+      return;
   } else {
     const stageEntryEvent = await updateTask(
       task.id,
       transitionChanges,
-      ctx.recoveryRunId ? { recoveryRunId: ctx.recoveryRunId } : undefined,
+      transitionOptions,
     );
     if (ctx.stageEntryEventRef) {
       ctx.stageEntryEventRef.id = stageEntryEvent?.id;
@@ -812,7 +883,6 @@ export async function handleTestingDecision(
   }
   const updated = await getTask(task.id);
   if (updated) broadcast({ type: 'task_updated', payload: updated });
-  const needsInput = decision.decision === 'blocked' || failureLimitReached;
   if (updated && needsInput) {
     const notification = {
       group_folder: updated.project_id,
@@ -825,12 +895,7 @@ export async function handleTestingDecision(
     };
     // Only an event actually published to an objective can be held. Without a
     // Question stage the blocked card parks in the fallback stage instead.
-    if (
-      isQuestionStage(stages, updated.status) ||
-      (!getQuestionStage(stages) &&
-        task.status !== updated.status &&
-        getTestingBlockedStage(stages)?.id === updated.status)
-    ) {
+    if (isTestingQuestionStage(stages, task.status, updated.status)) {
       const reason = failureLimitReached
         ? `Testing failed ${testingFailureCount} consecutive times and requires user input.`
         : decision.issues.join('; ');
@@ -863,6 +928,7 @@ export async function handleTestingDecision(
       type: 'task_completed',
       payload: { task_id: task.id, project_id: task.project_id },
     });
+    void writeBackImportedIssue(task.id);
     publishEvent(
       resolveBrainUrl(resolveBrainContainer(ctx.group)),
       {

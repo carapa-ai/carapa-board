@@ -347,7 +347,7 @@ describe('bulk execute and stop toasts', () => {
     act(() => hook.result.current.mutate(['a', 'b']));
     await waitFor(() => expect(toast.warning).toHaveBeenCalledTimes(1));
     expect(toast.warning).toHaveBeenCalledWith(
-      expect.stringContaining('Started 0 of 2 task(s); 2 skipped'),
+      expect.stringContaining('Started 0 of 2 tasks; 2 skipped'),
     );
     expect(toast.success).not.toHaveBeenCalled();
   });
@@ -358,7 +358,7 @@ describe('bulk execute and stop toasts', () => {
     act(() => hook.result.current.mutate(['a', 'b']));
     await waitFor(() =>
       expect(toast.success).toHaveBeenCalledWith(
-        'Started execution for 2 task(s)',
+        'Started execution for 2 tasks',
       ),
     );
     expect(toast.warning).not.toHaveBeenCalled();
@@ -370,7 +370,7 @@ describe('bulk execute and stop toasts', () => {
     act(() => hook.result.current.mutate(['a', 'b', 'c']));
     await waitFor(() =>
       expect(toast.warning).toHaveBeenCalledWith(
-        'Stopped 1 of 3 task(s); 2 were not running',
+        'Stopped 1 of 3 tasks; 2 were not running',
       ),
     );
     expect(toast.success).not.toHaveBeenCalled();

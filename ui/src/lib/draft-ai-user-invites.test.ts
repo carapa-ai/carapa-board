@@ -2,7 +2,6 @@
 // does not depend on Bun's type declarations.
 // @ts-nocheck
 import { describe, expect, test } from 'bun:test';
-import { personaControlLabel } from '@/components/chat/ai-users-menu';
 import {
   effectiveDraftInvitedIds,
   seedDraftInvites,
@@ -71,11 +70,5 @@ describe('seedDraftInvites', () => {
       add: ['d'],
     });
     expect(result.invitedAiUserIds).toEqual(['c', 'd']);
-  });
-});
-
-describe('personaControlLabel', () => {
-  test('names the persona', () => {
-    expect(personaControlLabel('Pause', 'Ada')).toBe('Pause Ada');
   });
 });

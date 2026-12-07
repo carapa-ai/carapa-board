@@ -27,7 +27,9 @@ import type { PinnedDir } from './group-fs.js';
  * group folder; `objective` entries sit inside `objectives/<id>/`. A protected
  * entry is protected with everything below it, except the containers
  * `artifacts`, `objectives` and `objectives/<id>`, which are protected only as
- * themselves (`artifacts` may still receive moves; its contents stay editable).
+ * themselves (`artifacts` may still receive moves; its contents stay editable),
+ * and `recordings`, whose contents may be deleted but not renamed or moved
+ * (the board finds a task's recordings by their `task-<id>` folder name).
  */
 export const PROTECTED_GROUP_PATHS = {
   root: [
@@ -123,13 +125,17 @@ function parseRelPath(raw: unknown, what: string): string[] {
   }
 }
 
+type PathRole = 'source' | 'destination' | 'delete';
+
 function isProtected(
   segments: string[],
-  role: 'source' | 'destination',
+  role: PathRole,
   extraRoot: readonly string[],
 ): boolean {
   const [top, , third] = segments;
-  if (top === 'artifacts') return segments.length === 1 && role === 'source';
+  if (top === 'artifacts')
+    return segments.length === 1 && role !== 'destination';
+  if (top === 'recordings' && role === 'delete') return segments.length === 1;
   if (top === 'objectives') {
     return (
       segments.length <= 2 ||
@@ -144,7 +150,7 @@ function isProtected(
 
 function assertUnprotected(
   segments: string[],
-  role: 'source' | 'destination',
+  role: PathRole,
   opts: GroupFileOpOptions,
 ): void {
   if (
@@ -365,7 +371,7 @@ export async function deleteGroupPath(
   opts: GroupFileOpOptions = {},
 ): Promise<GroupFileOpResult> {
   const source = parseRelPath(rawPath, 'path');
-  assertUnprotected(source, 'source', opts);
+  assertUnprotected(source, 'delete', opts);
   const rel = source.join('/');
   const count = { n: 0 };
   const removed: string[] = [];

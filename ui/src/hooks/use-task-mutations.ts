@@ -1,3 +1,4 @@
+import i18next from 'i18next';
 import { useSyncExternalStore } from 'react';
 import {
   hashKey,
@@ -488,9 +489,12 @@ export function useCreateTask(project_id: string) {
     }) => api.createTask(project_id, data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: queryKeys.tasks.all(project_id) });
-      toast.success('Task created');
+      toast.success(i18next.t('notices:tasks.created'));
     },
-    onError: (err) => toast.error(`Failed to create: ${err.message}`),
+    onError: (err) =>
+      toast.error(
+        i18next.t('notices:tasks.createFailed', { error: err.message }),
+      ),
   });
 }
 
@@ -551,8 +555,8 @@ export function useUpdateTask(project_id: string) {
       }
       toast.error(
         err instanceof Error && err.message
-          ? `Failed to update task: ${err.message}`
-          : 'Failed to update task',
+          ? i18next.t('notices:tasks.updateFailed', { error: err.message })
+          : i18next.t('notices:tasks.updateFailedNoReason'),
       );
     },
     onSuccess: (_result, _vars, context) => {
@@ -581,7 +585,7 @@ export function usePickAbWinner(project_id: string) {
       parent_task_id: string;
       winner_task_id: string;
     }) => api.pickAbWinner(project_id, parent_task_id, winner_task_id),
-    onSuccess: () => toast.success('Variant merged'),
+    onSuccess: () => toast.success(i18next.t('notices:tasks.variantMerged')),
     onError: (err, vars) => {
       const approval = approvalOfError(err);
       if (!approval) return;
@@ -655,21 +659,21 @@ export function useDeleteTask(project_id: string) {
       restoreRemovedTasks(qc, context?.removed ?? []);
       toast.error(
         err instanceof Error && err.message
-          ? `Failed to delete task: ${err.message}`
-          : 'Failed to delete task',
+          ? i18next.t('notices:tasks.deleteFailed', { error: err.message })
+          : i18next.t('notices:tasks.deleteFailedNoReason'),
       );
     },
     onSettled: () => {
       qc.invalidateQueries({ queryKey: queryKeys.tasks.all(project_id) });
     },
-    onSuccess: () => toast.success('Task deleted'),
+    onSuccess: () => toast.success(i18next.t('notices:tasks.deleted')),
   });
 }
 
 function deleteFailureReason(reason: unknown) {
   return reason instanceof Error && reason.message
     ? reason.message
-    : 'Unknown error';
+    : i18next.t('knowledge:unknownError');
 }
 
 /**
@@ -701,16 +705,28 @@ export function useBulkDeleteTasks(project_id: string) {
       );
       const total = outcomes.length;
       if (failed.length === 0) {
-        toast.success(total === 1 ? 'Task deleted' : `Deleted ${total} tasks`);
+        toast.success(
+          total === 1
+            ? i18next.t('notices:tasks.deleted')
+            : i18next.t('notices:tasks.deletedMany', { count: total }),
+        );
         return;
       }
       const [first, ...others] = [...new Set(failed.map((f) => f.reason))];
       const more =
         others.length > 0
-          ? ` (+${others.length} more reason${others.length === 1 ? '' : 's'})`
+          ? ` (${i18next.t('notices:tasks.moreReasons', { count: others.length })})`
           : '';
       toast.error(
-        `Deleted ${total - failed.length} of ${total} tasks; ${failed.length} failed: ${first}${more}`,
+        i18next.t('notices:tasks.deleteSomeFailed', {
+          count: total,
+          done: total - failed.length,
+          failed: i18next.t('notices:tasks.startOver.failed', {
+            count: failed.length,
+          }),
+          reason: first,
+          more,
+        }),
       );
     },
     onSettled: () => {
@@ -737,9 +753,12 @@ export function useForkTask(
     onSuccess: (newTask) => {
       qc.invalidateQueries({ queryKey: queryKeys.tasks.all(project_id) });
       onForkSuccess(newTask);
-      toast.success('Task forked');
+      toast.success(i18next.t('notices:tasks.forked'));
     },
-    onError: (err) => toast.error(`Fork failed: ${err.message}`),
+    onError: (err) =>
+      toast.error(
+        i18next.t('notices:tasks.forkFailed', { error: err.message }),
+      ),
   });
 }
 
@@ -774,16 +793,19 @@ export function useExecuteTask(project_id: string) {
       if (typeof input !== 'string' && input.reset) {
         toast.success(
           data.unmet_dependency_ids?.length
-            ? 'Reset; waiting for dependencies'
-            : 'Reset; queued',
+            ? i18next.t('notices:tasks.resetWaiting')
+            : i18next.t('notices:tasks.resetQueued'),
         );
       } else if (data.unmet_dependency_ids?.length) {
-        toast.success('Queued; waiting for dependencies');
+        toast.success(i18next.t('notices:tasks.queuedWaiting'));
       } else {
-        toast.success('Execution started');
+        toast.success(i18next.t('notices:tasks.started'));
       }
     },
-    onError: (err) => toast.error(`Execute failed: ${err.message}`),
+    onError: (err) =>
+      toast.error(
+        i18next.t('notices:tasks.executeFailed', { error: err.message }),
+      ),
   });
 }
 
@@ -793,9 +815,12 @@ export function useStopTask(project_id: string) {
     mutationFn: (task_id: string) => api.stopTask(project_id, task_id),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: queryKeys.tasks.all(project_id) });
-      toast.success('Execution stopped');
+      toast.success(i18next.t('notices:tasks.stopped'));
     },
-    onError: (err) => toast.error(`Stop failed: ${err.message}`),
+    onError: (err) =>
+      toast.error(
+        i18next.t('notices:tasks.stopFailed', { error: err.message }),
+      ),
   });
 }
 
@@ -845,9 +870,8 @@ function labelTaskGroups(
     budget -= shown.length;
     const more = task_ids.length - shown.length;
     if (more === 0) return shown.join(', ');
-    return shown.length > 0
-      ? `${shown.join(', ')}, +${more} more`
-      : `+${more} more`;
+    const moreLabel = i18next.t('notices:tasks.more', { count: more });
+    return shown.length > 0 ? `${shown.join(', ')}, ${moreLabel}` : moreLabel;
   });
 }
 
@@ -938,7 +962,9 @@ export function useBulkUpdateTasks(project_id: string) {
         rollbackOptimisticTaskListOperation(qc, project_id, context.operation);
       }
       if (context?.token) clearMergingEntries(qc, project_id, context.token);
-      toast.error(`Failed to update tasks: ${err.message}`);
+      toast.error(
+        i18next.t('notices:tasks.bulkUpdateFailed', { error: err.message }),
+      );
     },
     onSuccess: (result, vars, context) => {
       for (const failure of result.mergeFailures ?? []) {
@@ -967,7 +993,9 @@ export function useBulkUpdateTasks(project_id: string) {
       const runningDenials = failures.filter(
         (failure) => failure.error === ARCHIVE_RUNNING_ERROR,
       );
-      if (runningDenials.length > 0) toast.error(ARCHIVE_RUNNING_ERROR);
+      if (runningDenials.length > 0) {
+        toast.error(i18next.t('notices:tasks.archiveRunning'));
+      }
       const stillRunning = failures.filter(
         (failure) => failure.error === MOVE_RUNNING_ERROR,
       );
@@ -1001,12 +1029,15 @@ export function useBulkUpdateTasks(project_id: string) {
       if (mergeFailures.length > 0) {
         const reason = truncateReason(mergeFailures[0].error?.trim() ?? '');
         parts.push(
-          `${mergeFailures.length} task branch${mergeFailures.length === 1 ? '' : 'es'} could not be merged (${mergeLabel})${reason ? `: ${reason}` : ''}`,
+          `${i18next.t('notices:tasks.mergeFailed', { count: mergeFailures.length, titles: mergeLabel })}${reason ? `: ${reason}` : ''}`,
         );
       }
       if (stillRunning.length > 0) {
         parts.push(
-          `${stillRunning.length} task${stillRunning.length === 1 ? ' is' : 's are'} still running (${runningLabel}); stop ${stillRunning.length === 1 ? 'it' : 'them'} before completing`,
+          i18next.t('notices:tasks.stillRunning', {
+            count: stillRunning.length,
+            titles: runningLabel,
+          }),
         );
       }
       if (parts.length > 0) toast.error(parts.join('. '));
@@ -1032,14 +1063,23 @@ export function useBulkExecuteTasks(project_id: string) {
     onSuccess: (res, ids) => {
       qc.invalidateQueries({ queryKey: queryKeys.tasks.all(project_id) });
       if (res.startedCount >= ids.length) {
-        toast.success(`Started execution for ${res.startedCount} task(s)`);
+        toast.success(
+          i18next.t('notices:tasks.bulkStarted', { count: res.startedCount }),
+        );
       } else {
         toast.warning(
-          `Started ${res.startedCount} of ${ids.length} task(s); ${ids.length - res.startedCount} skipped (already running, done, blocked by dependencies or at capacity)`,
+          i18next.t('notices:tasks.bulkStartedPartial', {
+            count: ids.length,
+            started: res.startedCount,
+            skipped: ids.length - res.startedCount,
+          }),
         );
       }
     },
-    onError: (err) => toast.error(`Bulk execute failed: ${err.message}`),
+    onError: (err) =>
+      toast.error(
+        i18next.t('notices:tasks.bulkExecuteFailed', { error: err.message }),
+      ),
   });
 }
 
@@ -1050,14 +1090,23 @@ export function useBulkStopTasks(project_id: string) {
     onSuccess: (res, ids) => {
       qc.invalidateQueries({ queryKey: queryKeys.tasks.all(project_id) });
       if (res.stoppedCount >= ids.length) {
-        toast.success(`Stopped ${res.stoppedCount} task(s)`);
+        toast.success(
+          i18next.t('notices:tasks.bulkStopped', { count: res.stoppedCount }),
+        );
       } else {
         toast.warning(
-          `Stopped ${res.stoppedCount} of ${ids.length} task(s); ${ids.length - res.stoppedCount} were not running`,
+          i18next.t('notices:tasks.bulkStoppedPartial', {
+            count: ids.length,
+            stopped: res.stoppedCount,
+            notRunning: ids.length - res.stoppedCount,
+          }),
         );
       }
     },
-    onError: (err) => toast.error(`Bulk stop failed: ${err.message}`),
+    onError: (err) =>
+      toast.error(
+        i18next.t('notices:tasks.bulkStopFailed', { error: err.message }),
+      ),
   });
 }
 
@@ -1069,16 +1118,32 @@ export function useBulkStartOverTasks(project_id: string) {
     onSettled: () =>
       qc.invalidateQueries({ queryKey: queryKeys.tasks.all(project_id) }),
     onSuccess: (res, { titles }) => {
-      const parts = [`${res.reset.length} reset`];
-      if (res.skipped.length > 0) parts.push(`${res.skipped.length} skipped`);
-      if (res.failed.length > 0) parts.push(`${res.failed.length} failed`);
-      let message = `Start over: ${parts.join(', ')}`;
+      const parts = [
+        i18next.t('notices:tasks.startOver.reset', { count: res.reset.length }),
+      ];
+      if (res.skipped.length > 0) {
+        parts.push(
+          i18next.t('notices:tasks.startOver.skipped', {
+            count: res.skipped.length,
+          }),
+        );
+      }
+      if (res.failed.length > 0) {
+        parts.push(
+          i18next.t('notices:tasks.startOver.failed', {
+            count: res.failed.length,
+          }),
+        );
+      }
+      let message = i18next.t('notices:tasks.startOver.summary', {
+        parts: parts.join(', '),
+      });
       if (res.failed.length > 0) {
         const shown = res.failed
           .slice(0, 3)
           .map((f) => `${titles[f.task_id] ?? f.task_id}: ${f.error}`);
         const more = res.failed.length - shown.length;
-        message += `. ${shown.join('; ')}${more > 0 ? ` and ${more} more` : ''}`;
+        message += `. ${shown.join('; ')}${more > 0 ? ` ${i18next.t('knowledge:documents.uploadResult.andMore', { count: more })}` : ''}`;
       }
       if (res.skipped.length > 0 || res.failed.length > 0) {
         toast.warning(message);
@@ -1086,7 +1151,10 @@ export function useBulkStartOverTasks(project_id: string) {
         toast.success(message);
       }
     },
-    onError: (err) => toast.error(`Bulk start over failed: ${err.message}`),
+    onError: (err) =>
+      toast.error(
+        i18next.t('notices:tasks.bulkStartOverFailed', { error: err.message }),
+      ),
   });
 }
 
@@ -1135,9 +1203,12 @@ export function useMoveTaskToProject(
     onSuccess: (moved) => {
       qc.invalidateQueries({ queryKey: queryKeys.tasks.all(project_id) });
       qc.invalidateQueries({ queryKey: queryKeys.tasks.all(moved.project_id) });
-      toast.success('Task moved');
+      toast.success(i18next.t('notices:tasks.moved'));
       onSuccess?.(moved);
     },
-    onError: (err) => toast.error(`Move failed: ${err.message}`),
+    onError: (err) =>
+      toast.error(
+        i18next.t('notices:tasks.moveFailed', { error: err.message }),
+      ),
   });
 }

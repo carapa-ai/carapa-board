@@ -5,8 +5,16 @@ import {
   useCallback,
   useMemo,
   useSyncExternalStore,
+  type ReactNode,
 } from 'react';
-import { Link, useParams, useRouterState } from '@tanstack/react-router';
+import { useTranslation } from 'react-i18next';
+import { uiLocale } from '@/lib/i18n';
+import {
+  Link,
+  useNavigate,
+  useParams,
+  useRouterState,
+} from '@tanstack/react-router';
 import {
   Layers,
   Plus,
@@ -27,11 +35,9 @@ import {
   Check,
   AlertCircle,
   HelpCircle,
-  Database,
   Users,
   UserCircle,
   Plug,
-  ShieldCheck,
   ChartNoAxesCombined,
   BrainCircuit,
   Bot,
@@ -42,6 +48,12 @@ import {
   Clock,
   Ellipsis,
   ArrowUpDown,
+  SlidersHorizontal,
+  KeyRound,
+  MonitorSmartphone,
+  Hammer,
+  Info,
+  Database,
 } from 'lucide-react';
 import {
   DropdownMenu,
@@ -55,7 +67,6 @@ import {
 import carapaBotIcon from '@/assets/carapa-bot.png';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  PROJECTS_NOT_REORDERED_MESSAGE,
   useProjects,
   useUpdateProjectsOrder,
   useProjectsStatusSummary,
@@ -93,6 +104,7 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { Tooltip, isTextClipped } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { useTheme } from '@/lib/theme';
+import { shortcutHint } from '@/lib/platform';
 import { useQueryLoadState } from '@/lib/use-query-load-state';
 import { showBuildLog } from '@/lib/build-log';
 import {
@@ -102,6 +114,8 @@ import {
   sandboxDownProjectIds,
 } from '@/lib/sandbox-instance';
 import { useStore } from '@/store';
+import { ResizeHandle } from '@/components/ui/resize-handle';
+import { useGlobalSidebarResize } from '@/hooks/use-global-sidebar-resize';
 import { canUseProjectShell } from '@/lib/project-code';
 import { useAuth } from '@/lib/auth';
 import {
@@ -111,13 +125,14 @@ import {
 import { confirmAction } from '@/components/confirm-dialog';
 import {
   ANDROID_OTA_PROMPT_EVENT,
-  androidOtaStatusLabel,
   armAndroidOtaAutoApply,
   clearAndroidOtaAutoApply,
   getAndroidOtaStatus,
   isAndroidNative,
   subscribeAndroidOtaStatus,
+  type AndroidOtaStatus,
 } from '@/lib/android-ota';
+import { useDeletionRequestCount } from './account-deletion';
 import { AddProjectDialog } from './add-project-dialog';
 import { QueryErrorState } from './query-error-state';
 import {
@@ -129,10 +144,10 @@ import {
 import { ProjectTitleMenu } from './project-title-menu';
 import { rovingKeyDown, rovingRowOf } from './roving-list';
 import {
-  MODE_STATE_LABEL,
   PROJECT_MODE_STATUS_DEFINITIONS,
   ProjectActionsMenu,
   resolveEnabledModes,
+  resolveProjectTarget,
   useProjectTarget,
 } from './project-actions-menu';
 import { SandboxSshLink } from './sandbox-ssh';
@@ -163,6 +178,8 @@ import { useAppConfig } from '@/hooks/use-app-config';
 
 const COLLAPSED_PARENTS_KEY = 'sidebar_collapsed_parents';
 const PROJECT_LAST_ACTIVE_KEY = 'sidebar_project_last_active';
+const accountSectionLabelClass =
+  'px-2 pt-1.5 pb-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground';
 /** How long a project stays in the collapsed projects list after activity. */
 const RECENT_ACTIVITY_WINDOW_MS = 4 * 60 * 60 * 1000;
 const RECENT_ACTIVITY_TICK_MS = 60_000;
@@ -170,6 +187,10 @@ const RECENT_ACTIVITY_TICK_MS = 60_000;
 const MOBILE_MAX_WIDTH = 768;
 const FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
+/** Editable controls keep their own Ctrl/Cmd+B behavior (bold, cursor moves). */
+const EDITABLE_TARGET_SELECTOR =
+  'input, textarea, select, [contenteditable], [role="textbox"]';
+const PROJECT_SEARCH_INPUT_SELECTOR = 'input[data-ui="sidebar-project-search"]';
 
 function subscribeViewportWidth(onChange: () => void) {
   window.addEventListener('resize', onChange);
@@ -179,10 +200,14 @@ const getIsMobileViewport = () => window.innerWidth < MOBILE_MAX_WIDTH;
 
 // Tabbable descendants that are actually rendered (skips display:none, e.g.
 // the desktop-only collapse button, and visibility:hidden subtrees).
-function getTabbableWithin(root: HTMLElement): HTMLElement[] {
+// Shared with the mobile conversation drawer in chat-page.tsx.
+export function getTabbableWithin(root: HTMLElement): HTMLElement[] {
   return Array.from(
     root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
   ).filter((el) => {
+    // The selector still matches controls with tabindex="-1" (e.g. a button),
+    // but a negative tabIndex removes them from the sequential tab order.
+    if (el.tabIndex < 0) return false;
     for (let node: HTMLElement | null = el; node && node !== root; ) {
       if (getComputedStyle(node).display === 'none') return false;
       node = node.parentElement;
@@ -193,6 +218,30 @@ function getTabbableWithin(root: HTMLElement): HTMLElement[] {
 
 const MENU_TRIGGER_SELECTOR = '[data-ui="open-menu-trigger"]';
 const MENU_TRIGGER_WAIT_MS = 2000;
+
+// Last user input modality. Browsers keep matching :focus-visible on
+// script-focused elements after any keyboard use, so a dropdown that Radix
+// closes by restoring focus to its trigger needs this to tell a pointer close
+// apart from real keyboard focus.
+const inputModality: { current: 'pointer' | 'keyboard' } = {
+  current: 'pointer',
+};
+if (typeof window !== 'undefined') {
+  window.addEventListener(
+    'pointerdown',
+    () => {
+      inputModality.current = 'pointer';
+    },
+    true,
+  );
+  window.addEventListener(
+    'keydown',
+    () => {
+      inputModality.current = 'keyboard';
+    },
+    true,
+  );
+}
 
 // Focus the opener, or the destination page's "Open menu" trigger when
 // navigation replaced it. The route may unmount the page that just received
@@ -222,6 +271,7 @@ function restoreFocusToMenuTrigger(opener: HTMLElement | null) {
 }
 
 export function Sidebar() {
+  const { t } = useTranslation('layout');
   const queryClient = useQueryClient();
   const { data: config } = useAppConfig();
   const projectsQuery = useProjects();
@@ -241,6 +291,7 @@ export function Sidebar() {
   const sandboxesExpanded = useStore((s) => s.sidebarSandboxesExpanded);
   const setSandboxesExpanded = useStore((s) => s.setSidebarSandboxesExpanded);
   const { data: runningSandboxes, isSuccess: sandboxPsLoaded } = useSandboxPs();
+  const selectedSandbox = useSelectedSandbox();
   const updateOrderMutation = useUpdateProjectsOrder();
   const authUser = useAuth((s) => s.user);
   const { projectId } = useParams({ strict: false }) as {
@@ -257,9 +308,36 @@ export function Sidebar() {
   const isAdmin = useAuth((s) => s.user?.role === 'admin');
   const username = useAuth((s) => s.user?.username);
   const accountNameRef = useRef<HTMLSpanElement>(null);
+  const deletionRequestCount = useDeletionRequestCount();
   const adminOverlay = useStore((s) => s.adminOverlay);
   const openAdminOverlay = useStore((s) => s.openAdminOverlay);
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+
+  const startServerWebBuild = async () => {
+    const confirmed = await confirmAction(
+      t('sidebar.account.buildConfirmMessage'),
+      {
+        title: t('sidebar.account.buildConfirmTitle'),
+        confirmLabel: t('sidebar.account.buildConfirmLabel'),
+        cancelLabel: t('common:cancel'),
+        closeLabel: t('common:close'),
+      },
+    );
+    if (!confirmed) return;
+    try {
+      await rebuildBoard();
+      queryClient.setQueryData(queryKeys.serverWebBuild, {
+        status: 'building',
+      });
+      toast.success(t('sidebar.account.buildStarted'));
+    } catch (error) {
+      toast.error(
+        t('sidebar.account.buildStartFailed', {
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      );
+    }
+  };
 
   useEffect(() => {
     if (window.innerWidth < 768) {
@@ -272,18 +350,33 @@ export function Sidebar() {
     getIsMobileViewport,
   );
   const isMobileDrawerOpen = sidebarOpen && isMobileViewport;
+  const sidebarResize = useGlobalSidebarResize();
   // The drawer keeps its own preference, collapsed by default, so the project
   // list gets the height; the section header still shows the item count.
   const nowExpanded = isMobileViewport ? nowExpandedMobile : nowExpandedDesktop;
+  // Collapsed desktop Now with nothing urgent: unread replies and finished
+  // items would otherwise be invisible. Mobile already shows the total.
+  const quietNowCount =
+    !isMobileViewport && !nowExpanded && nowBadgeCount === 0
+      ? countNowItems(nowGroups)
+      : 0;
   const setNowExpanded = isMobileViewport
     ? setNowExpandedMobile
     : setNowExpandedDesktop;
 
   const wasCollapsedRef = useRef(desktopSidebarCollapsed);
+  // Set when Ctrl/Cmd+K expands the collapsed desktop sidebar: the project
+  // search takes the focus handoff, so the effect below must not steal it back
+  // to the collapse button.
+  const focusSearchOnExpandRef = useRef(false);
   useEffect(() => {
     const wasCollapsed = wasCollapsedRef.current;
     wasCollapsedRef.current = desktopSidebarCollapsed;
     if (!wasCollapsed || desktopSidebarCollapsed) return;
+    if (focusSearchOnExpandRef.current) {
+      focusSearchOnExpandRef.current = false;
+      return;
+    }
     // The header's expand button unmounts on expand, which would drop focus to
     // <body>. The sidebar is still `visibility: hidden` for the first frames
     // of its transition, so retry until the collapse button accepts focus.
@@ -302,6 +395,81 @@ export function Sidebar() {
     frame = requestAnimationFrame(focusCollapse);
     return () => cancelAnimationFrame(frame);
   }, [desktopSidebarCollapsed]);
+
+  // Global sidebar shortcuts. The sidebar stays mounted while collapsed, so
+  // this listener always sees both Ctrl/Cmd+B (toggle the desktop sidebar) and
+  // Ctrl/Cmd+K (reveal the sidebar and focus the project search).
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        !(event.ctrlKey || event.metaKey) ||
+        event.altKey ||
+        event.shiftKey
+      ) {
+        return;
+      }
+      const key = event.key.toLowerCase();
+      if (key !== 'b' && key !== 'k') return;
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      // Never hijack an embedded terminal, an open modal dialog (the mobile
+      // drawer itself excepted) or an open admin overlay.
+      if (useStore.getState().adminOverlay !== null) return;
+      if (target.closest('.xterm')) return;
+      const dialog = target.closest('[role="dialog"][aria-modal="true"]');
+      if (dialog && dialog.id !== 'global-sidebar') return;
+      if (key === 'b') {
+        // Desktop only; editable controls keep Ctrl/Cmd+B for themselves.
+        if (window.innerWidth < MOBILE_MAX_WIDTH) return;
+        if (target.closest(EDITABLE_TARGET_SELECTOR)) return;
+        event.preventDefault();
+        const wasCollapsed = useStore.getState().desktopSidebarCollapsed;
+        useStore.getState().toggleDesktopSidebarCollapsed();
+        if (!wasCollapsed) {
+          // Same handoff as the collapse button's click: once the header's
+          // expand button mounts, it takes focus. Expanding keeps the effect
+          // above handing focus to the collapse button.
+          requestAnimationFrame(() => {
+            document
+              .querySelector<HTMLElement>('[data-ui="global-sidebar-expand"]')
+              ?.focus();
+          });
+        }
+        return;
+      }
+      event.preventDefault();
+      const store = useStore.getState();
+      if (window.innerWidth >= MOBILE_MAX_WIDTH) {
+        if (store.desktopSidebarCollapsed) {
+          focusSearchOnExpandRef.current = true;
+          store.setDesktopSidebarCollapsed(false);
+        }
+      } else if (!store.sidebarOpen) {
+        store.setSidebarOpen(true);
+      }
+      store.setSidebarProjectsExpanded(true);
+      // The search input mounts once Projects expands, and the desktop sidebar
+      // is still `visibility: hidden` for the first frames of its expand
+      // transition, so retry until it accepts focus.
+      let attempts = 0;
+      const focusSearch = () => {
+        const input = document.querySelector<HTMLInputElement>(
+          PROJECT_SEARCH_INPUT_SELECTOR,
+        );
+        if (input) {
+          input.focus();
+          input.select();
+          if (document.activeElement === input) return;
+        }
+        if (attempts++ < 20) requestAnimationFrame(focusSearch);
+      };
+      requestAnimationFrame(focusSearch);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   // Below md the drawer is modal-like: move focus in on open, keep Tab inside
   // it, close on Escape, and hand focus back to the "Open menu" trigger on close.
@@ -374,17 +542,37 @@ export function Sidebar() {
     }
   });
 
-  const toggleParent = (parentId: string) => {
+  const toggleParent = (parentId: string, collapse?: boolean) => {
     setCollapsedParents((prev) => {
+      const shouldCollapse = collapse ?? !prev.has(parentId);
+      if (shouldCollapse === prev.has(parentId)) return prev;
       const next = new Set(prev);
-      if (next.has(parentId)) next.delete(parentId);
-      else next.add(parentId);
+      if (shouldCollapse) next.add(parentId);
+      else next.delete(parentId);
       try {
         localStorage.setItem(COLLAPSED_PARENTS_KEY, JSON.stringify([...next]));
       } catch {}
       return next;
     });
   };
+
+  // Opening a child (from Now, a link or a URL) expands its collapsed parent.
+  // Once per project, so collapsing the parent again by hand stays collapsed.
+  const expandedForProjectRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    // Leaving the project routes ends the stay, so coming back expands again.
+    if (!projectId) {
+      expandedForProjectRef.current = undefined;
+      return;
+    }
+    if (expandedForProjectRef.current === projectId) return;
+    // Cached lists can predate the project; wait until it is in the list.
+    const project = projectsData?.find((p) => p.id === projectId);
+    if (!project) return;
+    expandedForProjectRef.current = projectId;
+    if (project.parentId) toggleParent(project.parentId, false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId, projectsData]);
 
   useEffect(() => {
     if (projectsData) {
@@ -409,15 +597,29 @@ export function Sidebar() {
   const draggingRef = useRef(false);
   const searchLower = search.toLowerCase();
 
-  // When searching, flatten everything
-  const filteredItems = isSearching
-    ? items.filter((item) => item.name.toLowerCase().includes(searchLower))
-    : items;
-
   // Build parent → children map for tree view
   const parentIds = new Set(
     items.filter((p) => p.settings?.isParent).map((p) => p.id),
   );
+  const itemsById = new Map(items.map((item) => [item.id, item]));
+  const nameMatches = (item: Project) =>
+    item.name.toLowerCase().includes(searchLower);
+  // When searching, flatten everything; a matching parent brings its children.
+  const filteredItems = isSearching
+    ? items.filter((item) => {
+        if (nameMatches(item)) return true;
+        const parent =
+          item.parentId && parentIds.has(item.parentId)
+            ? itemsById.get(item.parentId)
+            : undefined;
+        return !!parent && nameMatches(parent);
+      })
+    : items;
+  // Search rows show the parent's name, so same-named children stay apart.
+  const parentNameOf = (item: Project) =>
+    item.parentId && parentIds.has(item.parentId)
+      ? itemsById.get(item.parentId)?.name
+      : undefined;
   const childrenByParent = new Map<string, Project[]>();
   const rootItems: Project[] = [];
 
@@ -472,7 +674,7 @@ export function Sidebar() {
     // The server would skip a project the user cannot edit, so say so instead
     // of letting it silently snap back after the refetch.
     if (!canUseProjectShell(activeItem, authUser)) {
-      toast.info(PROJECTS_NOT_REORDERED_MESSAGE);
+      toast.info(t('sidebar.projects.notReordered'));
       return;
     }
 
@@ -494,6 +696,47 @@ export function Sidebar() {
       onError: () => setItems(previousItems),
     });
   }
+
+  const clearSearch = () => setSearch('');
+  const navigate = useNavigate();
+  const onSearchKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (!isSearching || event.nativeEvent.isComposing) return;
+    if (event.key === 'Escape') {
+      // Handled here, so the mobile drawer's Escape handler leaves it open.
+      event.preventDefault();
+      clearSearch();
+    } else if (event.key === 'Enter') {
+      const first = filteredItems[0];
+      if (!first) return;
+      event.preventDefault();
+      const target = resolveProjectTarget(
+        first,
+        config,
+        useStore.getState().activeObjectiveByProject[first.id] ?? null,
+      );
+      void navigate(target);
+      clearSearch();
+      if (isMobileViewport) setSidebarOpen(false);
+    }
+  };
+
+  // Bring the open project's row into view once per project, after its parent
+  // has been expanded.
+  const scrolledForProjectRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!projectId) {
+      scrolledForProjectRef.current = undefined;
+      return;
+    }
+    if (!projectsExpanded || isSearching) return;
+    if (scrolledForProjectRef.current === projectId) return;
+    const row = document.querySelector<HTMLElement>(
+      `#sidebar-projects-list [data-roving-row="${window.CSS.escape(projectId)}"]`,
+    );
+    if (!row) return;
+    scrolledForProjectRef.current = projectId;
+    row.scrollIntoView?.({ block: 'nearest' });
+  }, [projectId, projectsExpanded, isSearching, items, collapsedParents]);
 
   const activeParentId = items.find((item) => item.id === projectId)?.parentId;
   const displayItems = isSearching ? filteredItems : rootItems;
@@ -601,26 +844,35 @@ export function Sidebar() {
     },
   };
 
-  return (
+  const sidebar = (
     <aside
       id="global-sidebar"
       data-ui="global-sidebar"
+      ref={sidebarResize.sidebarRef}
       {...(isMobileDrawerOpen && {
         role: 'dialog',
         'aria-modal': true,
-        'aria-label': 'Project menu',
+        'aria-label': t('sidebar.drawerLabel'),
       })}
       className={cn(
-        'flex-shrink-0 border-r border-border bg-sidebar flex flex-col overflow-hidden transition-all duration-300 z-50',
-        'fixed inset-y-0 left-0 w-[min(90vw,360px)] md:w-72 md:max-w-none md:relative md:translate-x-0',
+        'flex-shrink-0 border-r border-border md:border-r-0 md:pr-1 bg-sidebar flex flex-col overflow-hidden transition-all duration-300 z-50',
+        'fixed inset-y-0 left-0 w-[min(90vw,360px)] md:w-80 md:max-w-none md:relative md:translate-x-0',
         // Below md, visibility flips at once on open (so focus can move in) and
         // after the slide-out on close.
         sidebarOpen
           ? 'translate-x-0 max-md:[transition:transform_300ms,translate_300ms,visibility_0s]!'
           : '-translate-x-full max-md:invisible max-md:[transition:transform_300ms,translate_300ms,visibility_0s_linear_300ms]! md:translate-x-0',
         desktopSidebarCollapsed &&
-          'md:!w-0 md:!border-r-0 md:!invisible md:!pointer-events-none',
+          'md:!w-0 md:!border-r-0 md:!p-0 md:!invisible md:!pointer-events-none',
       )}
+      style={
+        !isMobileViewport && !desktopSidebarCollapsed
+          ? {
+              width: sidebarResize.width ?? undefined,
+              transition: sidebarResize.isResizing ? 'none' : undefined,
+            }
+          : undefined
+      }
     >
       {/* Branding */}
       <div
@@ -652,17 +904,24 @@ export function Sidebar() {
           // transition-none: a transitioning child would keep inherited
           // visibility hidden for a frame and refuse the open-time focus.
           className="md:hidden transition-none max-md:size-11"
-          aria-label="Close menu"
+          aria-label={t('sidebar.closeMenu')}
           onClick={() => setSidebarOpen(false)}
         >
           <X className="size-4" />
         </Button>
-        <Tooltip content="Hide project sidebar" side="right">
+        <Tooltip
+          content={t('sidebar.hideSidebarHint', {
+            shortcut: shortcutHint('B'),
+          })}
+          side="right"
+          redundant={false}
+        >
           <Button
             variant="ghost"
             size="icon-xs"
             className="hidden md:inline-flex"
-            aria-label="Hide project sidebar"
+            aria-label={t('sidebar.hideSidebar')}
+            aria-keyshortcuts="Control+B Meta+B"
             aria-expanded={!desktopSidebarCollapsed}
             aria-controls="global-sidebar"
             data-ui="global-sidebar-collapse"
@@ -692,16 +951,26 @@ export function Sidebar() {
             // With Projects collapsed, Now takes the remaining sidebar height.
             nowExpanded && !projectsExpanded
               ? 'flex-1'
-              : 'max-h-[35%] shrink-0',
+              : 'max-h-[45%] shrink-0',
           )}
         >
           <SidebarSectionToggle
             ui="sidebar-now-toggle"
             controls="sidebar-now-list"
-            label="Now"
+            label={t('sidebar.sections.now')}
             count={isMobileViewport ? countNowItems(nowGroups) : nowBadgeCount}
             expanded={nowExpanded}
             onToggle={() => setNowExpanded(!nowExpanded)}
+            status={
+              quietNowCount > 0 ? (
+                <SidebarQuietCue
+                  ui="sidebar-now-quiet-count"
+                  dot
+                  count={quietNowCount}
+                  label={t('sidebar.now.quietCount', { count: quietNowCount })}
+                />
+              ) : undefined
+            }
           />
           {nowExpanded && (
             <ScrollArea
@@ -729,9 +998,20 @@ export function Sidebar() {
           <SidebarSectionToggle
             ui="sidebar-projects-toggle"
             controls="sidebar-projects-list"
-            label="Projects"
+            label={t('sidebar.sections.projects')}
             expanded={projectsExpanded}
             onToggle={() => setProjectsExpanded(!projectsExpanded)}
+            status={
+              activeEntries.length > 0 ? (
+                <SidebarQuietCue
+                  ui="sidebar-projects-active-cue"
+                  label={t('sidebar.projects.activeCue', {
+                    count: activeEntries.length,
+                  })}
+                  tooltip={t('sidebar.projects.activeCueTooltip')}
+                />
+              ) : undefined
+            }
           />
           {projectsExpanded && (
             <>
@@ -743,12 +1023,15 @@ export function Sidebar() {
               >
                 <SearchInput
                   compact
-                  aria-label="Search projects"
-                  placeholder="Search..."
+                  data-ui="sidebar-project-search"
+                  aria-label={t('sidebar.projects.searchLabel')}
+                  aria-keyshortcuts="Control+K Meta+K"
+                  placeholder={t('sidebar.projects.searchPlaceholder')}
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  onClear={() => setSearch('')}
-                  clearLabel="Clear project search"
+                  onKeyDown={onSearchKeyDown}
+                  onClear={clearSearch}
+                  clearLabel={t('sidebar.projects.clearSearch')}
                   wrapperClassName="flex-1"
                   className="max-md:h-11"
                 />
@@ -758,7 +1041,9 @@ export function Sidebar() {
                   className="hidden shrink-0 max-md:inline-flex max-md:size-11 [@media(hover:none)]:inline-flex"
                   data-ui="project-reorder-toggle"
                   aria-label={
-                    reorderActive ? 'Done reordering' : 'Reorder projects'
+                    reorderActive
+                      ? t('sidebar.projects.doneReordering')
+                      : t('sidebar.projects.reorder')
                   }
                   aria-pressed={reorderActive}
                   disabled={isSearching}
@@ -767,12 +1052,15 @@ export function Sidebar() {
                   <ArrowUpDown className="size-3.5" />
                 </Button>
                 {config?.enableWhatsApp && (
-                  <Tooltip content="Connect WhatsApp group" side="bottom">
+                  <Tooltip
+                    content={t('sidebar.projects.connectWhatsApp')}
+                    side="bottom"
+                  >
                     <Button
                       variant="ghost"
                       size="icon-sm"
                       className="shrink-0 max-md:size-11"
-                      aria-label="Connect WhatsApp group"
+                      aria-label={t('sidebar.projects.connectWhatsApp')}
                       onClick={() =>
                         useStore.getState().setAddWhatsAppGroupDialogOpen(true)
                       }
@@ -781,12 +1069,12 @@ export function Sidebar() {
                     </Button>
                   </Tooltip>
                 )}
-                <Tooltip content="New project" side="bottom">
+                <Tooltip content={t('sidebar.projects.new')} side="bottom">
                   <Button
                     variant="ghost"
                     size="icon-sm"
                     className="shrink-0 max-md:size-11"
-                    aria-label="New project"
+                    aria-label={t('sidebar.projects.new')}
                     onClick={() =>
                       useStore.getState().setAddProjectDialogOpen(true)
                     }
@@ -800,7 +1088,7 @@ export function Sidebar() {
                 className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block [&_[data-slot=scroll-area-viewport]>div]:!w-full"
               >
                 <nav
-                  aria-label="Projects"
+                  aria-label={t('sidebar.sections.projects')}
                   className="pr-2 pb-2"
                   data-roving-root
                   {...listNavProps}
@@ -809,7 +1097,7 @@ export function Sidebar() {
                     projectsLoad.staleError && (
                       <QueryErrorState
                         compact
-                        title="Could not refresh projects"
+                        title={t('sidebar.projects.refreshError')}
                         error={projectsLoad.staleError}
                         onRetry={projectsLoad.retry}
                         isRetrying={projectsLoad.isRetrying}
@@ -818,6 +1106,43 @@ export function Sidebar() {
                   <DndContext
                     sensors={sensors}
                     collisionDetection={closestCenter}
+                    accessibility={{
+                      screenReaderInstructions: {
+                        draggable: t('sidebar.projects.dnd.instructions'),
+                      },
+                      announcements: {
+                        onDragStart({ active }) {
+                          return t('sidebar.projects.dnd.dragStart', {
+                            id: String(active.id),
+                          });
+                        },
+                        onDragOver({ active, over }) {
+                          return over
+                            ? t('sidebar.projects.dnd.dragOver', {
+                                id: String(active.id),
+                                overId: String(over.id),
+                              })
+                            : t('sidebar.projects.dnd.dragOverNone', {
+                                id: String(active.id),
+                              });
+                        },
+                        onDragEnd({ active, over }) {
+                          return over
+                            ? t('sidebar.projects.dnd.dragEnd', {
+                                id: String(active.id),
+                                overId: String(over.id),
+                              })
+                            : t('sidebar.projects.dnd.dragEndNone', {
+                                id: String(active.id),
+                              });
+                        },
+                        onDragCancel({ active }) {
+                          return t('sidebar.projects.dnd.dragCancel', {
+                            id: String(active.id),
+                          });
+                        },
+                      },
+                    }}
                     onDragStart={() => {
                       draggingRef.current = true;
                     }}
@@ -845,6 +1170,21 @@ export function Sidebar() {
                               activeProjectId={projectId}
                               searchActive={isSearching}
                               modeStatuses={statusSummary?.projects[project.id]}
+                              childActivity={
+                                !isSearching &&
+                                project.settings?.isParent &&
+                                collapsedParents.has(project.id)
+                                  ? collapsedChildActivity(
+                                      childrenByParent.get(project.id),
+                                      config,
+                                      statusSummary?.projects,
+                                    )
+                                  : undefined
+                              }
+                              parentName={
+                                isSearching ? parentNameOf(project) : undefined
+                              }
+                              onNavigate={isSearching ? clearSearch : undefined}
                               sandboxDown={sandboxDownIds.has(project.id)}
                               isCollapsed={collapsedParents.has(project.id)}
                               containsActive={project.id === activeParentId}
@@ -910,7 +1250,7 @@ export function Sidebar() {
                   ) : projectsLoad.phase === 'error' ? (
                     <QueryErrorState
                       compact
-                      title="Could not load projects"
+                      title={t('sidebar.projects.loadError')}
                       error={projectsLoad.error}
                       onRetry={projectsLoad.retry}
                       isRetrying={projectsLoad.isRetrying}
@@ -920,7 +1260,7 @@ export function Sidebar() {
                       data-ui="sidebar-projects-empty"
                       className="space-y-2 px-3 py-2 text-xs md:text-sm text-muted-foreground"
                     >
-                      <p>No projects yet</p>
+                      <p>{t('sidebar.projects.empty')}</p>
                       <Button
                         variant="outline"
                         size="xs"
@@ -929,12 +1269,12 @@ export function Sidebar() {
                           useStore.getState().setAddProjectDialogOpen(true)
                         }
                       >
-                        <Plus aria-hidden /> New project
+                        <Plus aria-hidden /> {t('sidebar.projects.new')}
                       </Button>
                     </div>
                   ) : isSearching && !filteredItems.length ? (
                     <p className="px-3 py-2 text-xs md:text-sm text-muted-foreground italic text-center">
-                      No projects match "{search}"
+                      {t('sidebar.projects.noMatch', { query: search })}
                     </p>
                   ) : null}
                 </nav>
@@ -948,7 +1288,7 @@ export function Sidebar() {
               className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block [&_[data-slot=scroll-area-viewport]>div]:!w-full"
             >
               <nav
-                aria-label="Active projects"
+                aria-label={t('sidebar.projects.activeNav')}
                 className="pr-2 pb-2"
                 data-roving-root
                 {...listNavProps}
@@ -989,10 +1329,16 @@ export function Sidebar() {
           <SidebarSectionToggle
             ui="sidebar-sandboxes-toggle"
             controls="sidebar-sandboxes-panel"
-            label="Sandboxes"
+            label={t('sidebar.sections.sandboxes')}
             count={runningSandboxes?.length}
             expanded={sandboxesExpanded}
             onToggle={() => setSandboxesExpanded(!sandboxesExpanded)}
+            status={
+              sandboxesExpanded ? undefined : (
+                <SandboxHeaderStatus sandbox={selectedSandbox} />
+              )
+            }
+            action={<SandboxQuickAction sandbox={selectedSandbox} />}
           />
           {sandboxesExpanded && (
             <ScrollArea
@@ -1005,19 +1351,19 @@ export function Sidebar() {
         </section>
       </div>
 
-      {/* Account menu — collapses Knowledge Hub / Users & Roles / Devices / Account / Log Out
-          into a single avatar dropdown so the projects tree gets the recovered rows. */}
+      {/* Avatar dropdown: Knowledge Hub first, then the admin overlays,
+          Account and Log Out, so the projects tree keeps its rows. */}
       <div className="px-2 pt-2 pb-1 border-t border-sidebar-border/40">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Tooltip
-              content={username ?? 'Account'}
+              content={username ?? t('sidebar.account.label')}
               whenClipped={accountNameRef}
               side="right"
             >
               <button
                 type="button"
-                aria-label="Account menu"
+                aria-label={t('sidebar.account.menuLabel')}
                 className="flex items-center gap-2 w-full px-2 py-1.5 max-md:min-h-11 rounded-md text-sm text-sidebar-foreground hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring transition-colors"
               >
                 <span className="size-7 rounded-full bg-primary/15 text-primary text-xs md:text-sm font-semibold flex items-center justify-center shrink-0">
@@ -1027,7 +1373,7 @@ export function Sidebar() {
                   ref={accountNameRef}
                   className="flex-1 text-left truncate text-xs md:text-sm"
                 >
-                  {username ?? 'Account'}
+                  {username ?? t('sidebar.account.label')}
                 </span>
                 <ChevronUp className="size-3.5 text-muted-foreground shrink-0" />
               </button>
@@ -1037,15 +1383,17 @@ export function Sidebar() {
             <DropdownMenuLabel className="font-normal">
               <div className="flex flex-col gap-0.5">
                 <span className="text-sm font-medium text-foreground truncate">
-                  {username ?? 'Account'}
+                  {username ?? t('sidebar.account.label')}
                 </span>
                 <span className="text-xs text-muted-foreground">
-                  {isAdmin ? 'Administrator' : 'User'}
+                  {isAdmin
+                    ? t('sidebar.account.roleAdmin')
+                    : t('sidebar.account.roleUser')}
                 </span>
               </div>
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
-            <DropdownMenuGroup>
+            <DropdownMenuGroup data-ui="account-menu-group-knowledge">
               <DropdownMenuItem
                 asChild
                 className={cn(
@@ -1054,146 +1402,164 @@ export function Sidebar() {
                     'bg-accent text-accent-foreground',
                 )}
               >
-                <Link to="/knowledge">
+                <Link to="/knowledge" data-ui="sidebar-knowledge-link">
                   <Database className="size-3.5 text-primary" />
-                  <span>Knowledge Hub</span>
+                  <span>{t('sidebar.account.knowledgeHub')}</span>
                 </Link>
               </DropdownMenuItem>
-              {isAdmin && (
-                <DropdownMenuItem
-                  className={cn(
-                    'gap-2 cursor-pointer',
-                    adminOverlay === 'provider-accounts' &&
-                      'bg-accent text-accent-foreground',
-                  )}
-                  onSelect={() => openAdminOverlay('provider-accounts')}
-                >
-                  <ShieldCheck className="size-3.5 text-primary" />
-                  <span>Provider accounts</span>
-                </DropdownMenuItem>
-              )}
-              {isAdmin && (
-                <DropdownMenuItem
-                  className={cn(
-                    'gap-2 cursor-pointer',
-                    adminOverlay === 'mcp-connections' &&
-                      'bg-accent text-accent-foreground',
-                  )}
-                  onSelect={() => openAdminOverlay('mcp-connections')}
-                >
-                  <Plug className="size-3.5 text-primary" />
-                  <span>MCP connections</span>
-                </DropdownMenuItem>
-              )}
-              {isAdmin && (
-                <DropdownMenuItem
-                  className={cn(
-                    'gap-2 cursor-pointer',
-                    adminOverlay === 'boxes' &&
-                      'bg-accent text-accent-foreground',
-                  )}
-                  onSelect={() => openAdminOverlay('boxes')}
-                >
-                  <Server className="size-3.5 text-primary" />
-                  <span>CarapaBox hosts</span>
-                </DropdownMenuItem>
-              )}
-              {isAdmin && (
-                <DropdownMenuItem
-                  className={cn(
-                    'gap-2 cursor-pointer',
-                    adminOverlay === 'ai-users' &&
-                      'bg-accent text-accent-foreground',
-                  )}
-                  onSelect={() => openAdminOverlay('ai-users')}
-                >
-                  <Bot className="size-3.5 text-cyan-700 dark:text-cyan-400" />
-                  <span>AI Users</span>
-                </DropdownMenuItem>
-              )}
-              {isAdmin && (
-                <DropdownMenuItem
-                  className={cn(
-                    'gap-2 cursor-pointer',
-                    adminOverlay === 'memory-review' &&
-                      'bg-accent text-accent-foreground',
-                  )}
-                  onSelect={() => openAdminOverlay('memory-review')}
-                >
-                  <BrainCircuit className="size-3.5 text-violet-600 dark:text-violet-400" />
-                  <span>Memory Review</span>
-                </DropdownMenuItem>
-              )}
-              {isAdmin && (
-                <DropdownMenuItem
-                  className={cn(
-                    'gap-2 cursor-pointer',
-                    adminOverlay === 'costs' &&
-                      'bg-accent text-accent-foreground',
-                  )}
-                  onSelect={() => openAdminOverlay('costs')}
-                >
-                  <ChartNoAxesCombined className="size-3.5 text-primary" />
-                  <span>API Cost Report</span>
-                </DropdownMenuItem>
-              )}
-              {isAdmin && (
-                <DropdownMenuItem
-                  className={cn(
-                    'gap-2 cursor-pointer',
-                    adminOverlay === 'users' &&
-                      'bg-accent text-accent-foreground',
-                  )}
-                  onSelect={() => openAdminOverlay('users')}
-                >
-                  <Users className="size-3.5 text-indigo-600 dark:text-indigo-400" />
-                  <span>Users & Roles</span>
-                </DropdownMenuItem>
-              )}
-              {isAdmin && (
-                <DropdownMenuItem
-                  className={cn(
-                    'gap-2 cursor-pointer',
-                    adminOverlay === 'devices' &&
-                      'bg-accent text-accent-foreground',
-                  )}
-                  onSelect={() => openAdminOverlay('devices')}
-                >
-                  <ShieldCheck className="size-3.5 text-amber-700 dark:text-amber-400" />
-                  <span>Devices</span>
-                </DropdownMenuItem>
-              )}
-              {isAdmin && config?.enableBoardSelfDeploy && (
-                <DropdownMenuItem
-                  className="gap-2 cursor-pointer"
-                  onSelect={() => {
-                    void rebuildBoard()
-                      .then(() => {
-                        queryClient.setQueryData(queryKeys.serverWebBuild, {
-                          status: 'building',
-                        });
-                        toast.success(
-                          'Server & web build started. Restart will appear when ready.',
-                        );
-                      })
-                      .catch((error) =>
-                        toast.error(
-                          `Could not start build: ${error instanceof Error ? error.message : String(error)}`,
-                        ),
-                      );
-                  }}
-                  data-ui="admin-server-web-build-trigger"
-                >
-                  <Server className="size-3.5 text-emerald-700 dark:text-emerald-400" />
-                  <span>Build app</span>
-                </DropdownMenuItem>
-              )}
-              {isAdmin && (
-                <BuildStatusMenuItem
-                  serverBuildVersion={config?.buildVersion}
-                  serverBuildTime={config?.buildTime}
-                />
-              )}
+            </DropdownMenuGroup>
+            <DropdownMenuSeparator />
+            {isAdmin && (
+              <>
+                <DropdownMenuGroup data-ui="account-menu-group-ai">
+                  <DropdownMenuLabel className={accountSectionLabelClass}>
+                    {t('sidebar.account.sections.aiIntegrations')}
+                  </DropdownMenuLabel>
+                  <DropdownMenuItem
+                    className={cn(
+                      'gap-2 cursor-pointer',
+                      adminOverlay === 'runtime-defaults' &&
+                        'bg-accent text-accent-foreground',
+                    )}
+                    onSelect={() => openAdminOverlay('runtime-defaults')}
+                  >
+                    <SlidersHorizontal className="size-3.5 text-primary" />
+                    <span>{t('sidebar.account.defaultModels')}</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    className={cn(
+                      'gap-2 cursor-pointer',
+                      adminOverlay === 'provider-accounts' &&
+                        'bg-accent text-accent-foreground',
+                    )}
+                    onSelect={() => openAdminOverlay('provider-accounts')}
+                  >
+                    <KeyRound className="size-3.5 text-primary" />
+                    <span>{t('sidebar.account.providerAccounts')}</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    className={cn(
+                      'gap-2 cursor-pointer',
+                      adminOverlay === 'mcp-connections' &&
+                        'bg-accent text-accent-foreground',
+                    )}
+                    onSelect={() => openAdminOverlay('mcp-connections')}
+                  >
+                    <Plug className="size-3.5 text-primary" />
+                    <span>{t('sidebar.account.mcpConnections')}</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    className={cn(
+                      'gap-2 cursor-pointer',
+                      adminOverlay === 'ai-users' &&
+                        'bg-accent text-accent-foreground',
+                    )}
+                    onSelect={() => openAdminOverlay('ai-users')}
+                  >
+                    <Bot className="size-3.5 text-cyan-700 dark:text-cyan-400" />
+                    <span>{t('sidebar.account.aiUsers')}</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    className={cn(
+                      'gap-2 cursor-pointer',
+                      adminOverlay === 'memory-review' &&
+                        'bg-accent text-accent-foreground',
+                    )}
+                    onSelect={() => openAdminOverlay('memory-review')}
+                  >
+                    <BrainCircuit className="size-3.5 text-violet-600 dark:text-violet-400" />
+                    <span>{t('sidebar.account.memoryReview')}</span>
+                  </DropdownMenuItem>
+                </DropdownMenuGroup>
+                <DropdownMenuSeparator />
+                <DropdownMenuGroup data-ui="account-menu-group-admin">
+                  <DropdownMenuLabel className={accountSectionLabelClass}>
+                    {t('sidebar.account.sections.administration')}
+                  </DropdownMenuLabel>
+                  <DropdownMenuItem
+                    className={cn(
+                      'gap-2 cursor-pointer',
+                      adminOverlay === 'boxes' &&
+                        'bg-accent text-accent-foreground',
+                    )}
+                    onSelect={() => openAdminOverlay('boxes')}
+                  >
+                    <Server className="size-3.5 text-primary" />
+                    <span>{t('sidebar.account.carapaBoxHosts')}</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    className={cn(
+                      'gap-2 cursor-pointer',
+                      adminOverlay === 'costs' &&
+                        'bg-accent text-accent-foreground',
+                    )}
+                    onSelect={() => openAdminOverlay('costs')}
+                  >
+                    <ChartNoAxesCombined className="size-3.5 text-primary" />
+                    <span>{t('sidebar.account.apiCostReport')}</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    className={cn(
+                      'gap-2 cursor-pointer',
+                      adminOverlay === 'users' &&
+                        'bg-accent text-accent-foreground',
+                    )}
+                    onSelect={() => openAdminOverlay('users')}
+                  >
+                    <Users className="size-3.5 text-indigo-600 dark:text-indigo-400" />
+                    <span className="flex-1">
+                      {t('sidebar.account.usersAndRoles')}
+                    </span>
+                    {deletionRequestCount > 0 && (
+                      <span
+                        data-ui="users-deletion-badge"
+                        role="status"
+                        aria-label={t('sidebar.account.deletion.badgeTitle', {
+                          count: deletionRequestCount,
+                        })}
+                        className="min-w-4.5 rounded-full bg-destructive px-1.5 text-center text-[10px] font-bold leading-4.5 text-destructive-foreground"
+                      >
+                        {deletionRequestCount}
+                      </span>
+                    )}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    className={cn(
+                      'gap-2 cursor-pointer',
+                      adminOverlay === 'devices' &&
+                        'bg-accent text-accent-foreground',
+                    )}
+                    onSelect={() => openAdminOverlay('devices')}
+                  >
+                    <MonitorSmartphone className="size-3.5 text-amber-700 dark:text-amber-400" />
+                    <span>{t('sidebar.account.devices')}</span>
+                  </DropdownMenuItem>
+                </DropdownMenuGroup>
+                <DropdownMenuSeparator />
+                {config?.enableBoardSelfDeploy && (
+                  <>
+                    <DropdownMenuGroup data-ui="account-menu-group-system">
+                      <DropdownMenuLabel className={accountSectionLabelClass}>
+                        {t('sidebar.account.sections.system')}
+                      </DropdownMenuLabel>
+                      <DropdownMenuItem
+                        className="gap-2 cursor-pointer"
+                        onSelect={() => void startServerWebBuild()}
+                        data-ui="admin-server-web-build-trigger"
+                      >
+                        <Hammer className="size-3.5 text-emerald-700 dark:text-emerald-400" />
+                        <span>{t('sidebar.account.buildApp')}</span>
+                      </DropdownMenuItem>
+                    </DropdownMenuGroup>
+                    <DropdownMenuSeparator />
+                  </>
+                )}
+              </>
+            )}
+            <DropdownMenuGroup data-ui="account-menu-group-account">
+              <DropdownMenuLabel className={accountSectionLabelClass}>
+                {t('sidebar.account.label')}
+              </DropdownMenuLabel>
               <DropdownMenuItem
                 asChild
                 className={cn(
@@ -1202,9 +1568,9 @@ export function Sidebar() {
                     'bg-accent text-accent-foreground',
                 )}
               >
-                <Link to="/account">
+                <Link to="/account" search={{ tab: 'general' }}>
                   <UserCircle className="size-3.5 text-emerald-700 dark:text-emerald-400" />
-                  <span>Account</span>
+                  <span>{t('sidebar.account.label')}</span>
                 </Link>
               </DropdownMenuItem>
             </DropdownMenuGroup>
@@ -1216,8 +1582,17 @@ export function Sidebar() {
               className="gap-2 cursor-pointer text-red-600 focus:text-red-600 dark:text-red-500 dark:focus:text-red-500"
             >
               <LogOut className="size-3.5" />
-              <span>Log Out</span>
+              <span>{t('sidebar.account.logOut')}</span>
             </DropdownMenuItem>
+            {isAdmin && (
+              <>
+                <DropdownMenuSeparator />
+                <BuildStatusMenuItem
+                  serverBuildVersion={config?.buildVersion}
+                  serverBuildTime={config?.buildTime}
+                />
+              </>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
@@ -1233,10 +1608,28 @@ export function Sidebar() {
       {config?.enableWhatsApp && <LinkProjectToWhatsAppDialog />}
     </aside>
   );
+
+  return (
+    <>
+      {sidebar}
+      {/* The aside clips its overflow, so the 8px grab strip lives in a
+          zero-width sibling at the aside's right edge. */}
+      {!desktopSidebarCollapsed && (
+        <div className="relative z-50 hidden w-0 shrink-0 md:block">
+          <ResizeHandle
+            data-ui="global-sidebar-resize"
+            onPointerDown={sidebarResize.startResize}
+            className="-left-[3px]"
+          />
+        </div>
+      )}
+    </>
+  );
 }
 
 /** "Loading projects…", which turns into "Still loading…" after a few seconds. */
 function ProjectsLoading() {
+  const { t } = useTranslation('layout');
   const [slow, setSlow] = useState(false);
   useEffect(() => {
     const timer = setTimeout(() => setSlow(true), 3000);
@@ -1249,7 +1642,9 @@ function ProjectsLoading() {
       data-ui="sidebar-projects-loading"
       className="px-3 py-2 text-xs md:text-sm text-muted-foreground"
     >
-      {slow ? 'Still loading…' : 'Loading projects…'}
+      {slow
+        ? t('sidebar.projects.stillLoading')
+        : t('sidebar.projects.loading')}
     </p>
   );
 }
@@ -1261,6 +1656,8 @@ function SidebarSectionToggle({
   count,
   expanded,
   onToggle,
+  status,
+  action,
 }: {
   ui: string;
   controls: string;
@@ -1268,30 +1665,78 @@ function SidebarSectionToggle({
   count?: number;
   expanded: boolean;
   onToggle: () => void;
+  /** Non-interactive indicators shown inside the toggle, after the label. */
+  status?: ReactNode;
+  /** Interactive control beside the toggle (never nested inside it). */
+  action?: ReactNode;
 }) {
   return (
-    <button
-      type="button"
-      data-ui={ui}
-      aria-expanded={expanded}
-      aria-controls={controls}
-      onClick={onToggle}
-      className="flex w-full shrink-0 items-center gap-1.5 border-b border-sidebar-border/60 bg-muted/40 px-3 py-1.5 max-md:min-h-11 text-left transition-colors outline-none hover:bg-muted/70 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-    >
-      {expanded ? (
-        <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
-      ) : (
-        <ChevronRight className="size-3 shrink-0 text-muted-foreground" />
-      )}
-      <span className="min-w-0 flex-1 truncate text-xs font-semibold text-foreground/80">
-        {label}
-      </span>
-      {count !== undefined && count > 0 && (
-        <span className="inline-flex h-4 shrink-0 items-center rounded-full bg-secondary px-1.5 text-[10px] font-medium leading-none text-secondary-foreground">
-          {count}
+    <div className="flex shrink-0 items-stretch border-b border-sidebar-border/60 bg-muted/40">
+      <button
+        type="button"
+        data-ui={ui}
+        aria-expanded={expanded}
+        aria-controls={controls}
+        onClick={onToggle}
+        className="flex min-w-0 flex-1 items-center gap-1.5 px-3 py-1.5 max-md:min-h-11 text-left transition-colors outline-none hover:bg-muted/70 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      >
+        {expanded ? (
+          <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
+        ) : (
+          <ChevronRight className="size-3 shrink-0 text-muted-foreground" />
+        )}
+        <span className="min-w-0 flex-1 truncate text-xs font-semibold text-foreground/80">
+          {label}
         </span>
-      )}
-    </button>
+        {status}
+        {count !== undefined && count > 0 && (
+          <span className="inline-flex h-4 shrink-0 items-center rounded-full bg-secondary px-1.5 text-[10px] font-medium leading-none text-secondary-foreground">
+            {count}
+          </span>
+        )}
+      </button>
+      {action}
+    </div>
+  );
+}
+
+/** Muted, non-interactive header cue: a count (optionally with a dot) that explains a collapsed section. */
+function SidebarQuietCue({
+  ui,
+  label,
+  tooltip,
+  count,
+  dot,
+}: {
+  ui: string;
+  /** Accessible text; also the visible text unless `count` is given. */
+  label: string;
+  tooltip?: string;
+  count?: number;
+  dot?: boolean;
+}) {
+  return (
+    <Tooltip content={tooltip ?? label} side="top">
+      <span
+        data-ui={ui}
+        className="inline-flex h-4 shrink-0 items-center gap-1 rounded-full bg-muted px-1.5 text-[10px] font-medium leading-none text-foreground/70"
+      >
+        {dot && (
+          <span
+            aria-hidden="true"
+            className="size-1.5 rounded-full bg-emerald-600 dark:bg-emerald-500"
+          />
+        )}
+        {count === undefined ? (
+          label
+        ) : (
+          <>
+            <span aria-hidden="true">{count}</span>
+            <span className="sr-only">{label}</span>
+          </>
+        )}
+      </span>
+    </Tooltip>
   );
 }
 
@@ -1299,12 +1744,31 @@ function formatBuildTime(value: string | undefined): string | undefined {
   if (!value) return undefined;
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return undefined;
-  return new Intl.DateTimeFormat(undefined, {
+  return new Intl.DateTimeFormat(uiLocale(), {
     month: 'short',
     day: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
   }).format(date);
+}
+
+function androidOtaStatusKey(status: AndroidOtaStatus): string {
+  switch (status.kind) {
+    case 'current':
+      return 'sidebar.build.ota.current';
+    case 'ready':
+      return 'sidebar.build.ota.ready';
+    case 'incompatible':
+      return 'sidebar.build.ota.incompatible';
+    case 'unavailable':
+      return status.reason === 'no-key'
+        ? 'sidebar.build.ota.unavailableNoKey'
+        : 'sidebar.build.ota.unavailableNotPublished';
+    case 'error':
+      return 'sidebar.build.ota.error';
+    case 'checking':
+      return 'sidebar.build.ota.checking';
+  }
 }
 
 function BuildStatusMenuItem({
@@ -1314,6 +1778,7 @@ function BuildStatusMenuItem({
   serverBuildVersion?: string;
   serverBuildTime?: string;
 }) {
+  const { t } = useTranslation('layout');
   const androidStatus = useSyncExternalStore(
     subscribeAndroidOtaStatus,
     getAndroidOtaStatus,
@@ -1328,11 +1793,20 @@ function BuildStatusMenuItem({
   if (!nativeAndroid) {
     const version = serverBuildVersion || webBuild;
     const shortVersion =
-      version === 'development' ? 'Development' : version.slice(0, 12);
+      version === 'development'
+        ? t('sidebar.build.development')
+        : version.slice(0, 12);
     const formattedTime = formatBuildTime(serverBuildTime);
     return (
       <Tooltip
-        content={`Installed server & web build ${version}${serverBuildTime ? `, built ${serverBuildTime}` : ''}`}
+        content={
+          serverBuildTime
+            ? t('sidebar.build.installedTooltipWithTime', {
+                version,
+                time: serverBuildTime,
+              })
+            : t('sidebar.build.installedTooltip', { version })
+        }
         side="right"
       >
         <DropdownMenuLabel
@@ -1341,9 +1815,11 @@ function BuildStatusMenuItem({
           data-ui="admin-installed-build"
           data-build-version={version}
         >
-          <Server className="size-3.5" />
+          <Info className="size-3.5" />
           <span className="flex min-w-0 flex-col">
-            <span className="font-mono">Build {shortVersion}</span>
+            <span className="font-mono">
+              {t('sidebar.build.buildVersion', { version: shortVersion })}
+            </span>
             {formattedTime && (
               <span
                 className="text-[10px] font-normal text-muted-foreground"
@@ -1358,7 +1834,11 @@ function BuildStatusMenuItem({
     );
   }
 
-  const label = androidOtaStatusLabel(androidStatus);
+  const label = t(androidOtaStatusKey(androidStatus));
+  const shortWebBuild =
+    webBuild === 'development'
+      ? t('sidebar.build.development')
+      : webBuild.slice(0, 12);
 
   return (
     <DropdownMenuItem
@@ -1378,8 +1858,7 @@ function BuildStatusMenuItem({
           className="text-[10px] font-normal text-muted-foreground"
           data-ui="android-ota-web-build"
         >
-          Web build{' '}
-          {webBuild === 'development' ? 'Development' : webBuild.slice(0, 12)}
+          {t('sidebar.build.webBuildVersion', { version: shortWebBuild })}
         </span>
       </span>
     </DropdownMenuItem>
@@ -1472,6 +1951,27 @@ function isProjectActive(
   );
 }
 
+/** How many child projects of a collapsed parent are working or finished. */
+type ChildActivity = { working: number; finished: number };
+
+function collapsedChildActivity(
+  children: Project[] | undefined,
+  config: Parameters<typeof resolveEnabledModes>[1],
+  statuses: Record<string, ProjectModeStatuses | undefined> | undefined,
+): ChildActivity | undefined {
+  const activity: ChildActivity = { working: 0, finished: 0 };
+  for (const child of children ?? []) {
+    const enabledModes = resolveEnabledModes(child, config);
+    const childStatuses = statuses?.[child.id];
+    const states = PROJECT_MODE_STATUS_DEFINITIONS.filter(
+      ({ mode }) => enabledModes[mode],
+    ).map(({ mode }) => childStatuses?.[mode]);
+    if (states.includes('working')) activity.working += 1;
+    else if (states.includes('finished')) activity.finished += 1;
+  }
+  return activity.working + activity.finished > 0 ? activity : undefined;
+}
+
 /**
  * Compact, non-interactive status dot on a project row. It is a labelled image
  * (not a control): blue and pulsing while any enabled mode is working, green
@@ -1482,22 +1982,38 @@ function ProjectStatusIndicator({
   projectId,
   statuses,
   enabledModes,
+  childActivity,
 }: {
   projectId: string;
   statuses?: ProjectModeStatuses;
   enabledModes: Record<ProjectMode, boolean>;
+  /** Collapsed parent only: activity hidden inside its children. */
+  childActivity?: ChildActivity;
 }) {
-  const active = PROJECT_MODE_STATUS_DEFINITIONS.flatMap(({ mode, label }) => {
+  const { t } = useTranslation('layout');
+  const active = PROJECT_MODE_STATUS_DEFINITIONS.flatMap(({ mode }) => {
     const state = statuses?.[mode];
     return enabledModes[mode] && (state === 'working' || state === 'finished')
-      ? [{ label, state }]
+      ? [{ mode, state }]
       : [];
   });
-  if (active.length === 0) return null;
-  const description = active
-    .map(({ label, state }) => `${label} ${MODE_STATE_LABEL[state]}`)
-    .join(', ');
-  const working = active.some(({ state }) => state === 'working');
+  if (active.length === 0 && !childActivity) return null;
+  const description = [
+    ...active.map(({ mode, state }) =>
+      t('modes.statusLabel', {
+        mode: t(`modes.${mode}`),
+        state: t(`modes.state.${state}`),
+      }),
+    ),
+    ...(childActivity?.working
+      ? [t('sidebar.projects.childWorking', { count: childActivity.working })]
+      : []),
+    ...(childActivity?.finished
+      ? [t('sidebar.projects.childFinished', { count: childActivity.finished })]
+      : []),
+  ].join(', ');
+  const working =
+    active.some(({ state }) => state === 'working') || !!childActivity?.working;
   return (
     <Tooltip content={description} side="right">
       <span
@@ -1507,9 +2023,9 @@ function ProjectStatusIndicator({
         data-project-id={projectId}
         data-state={working ? 'working' : 'finished'}
         className={cn(
-          'absolute left-[17px] top-1/2 -mt-2.5 size-2 rounded-full ring-2 ring-[var(--row-bg)] before:absolute before:-inset-1.5 before:content-[""]',
+          'relative size-2 shrink-0 rounded-full before:absolute before:-inset-1.5 before:content-[""]',
           working
-            ? 'animate-pulse bg-blue-600 dark:bg-blue-500'
+            ? 'bg-blue-600 dark:bg-blue-500'
             : 'bg-green-600 dark:bg-green-500',
         )}
       />
@@ -1522,6 +2038,12 @@ type ProjectRowProps = {
   activeProjectId?: string;
   searchActive?: boolean;
   modeStatuses?: ProjectModeStatuses;
+  /** Collapsed parent row: working/finished children rolled up into its dot. */
+  childActivity?: ChildActivity;
+  /** Search results: the parent's name, shown before a child's name. */
+  parentName?: string;
+  /** Called when the row link is followed (the sidebar clears its search). */
+  onNavigate?: () => void;
   /** The project's sandbox is not running (its host is reachable). */
   sandboxDown?: boolean;
   isChild?: boolean;
@@ -1543,9 +2065,13 @@ type ProjectRowProps = {
 type ProjectRowSortable = ReturnType<typeof useSortable>;
 
 export function SortableProjectItem(props: ProjectRowProps) {
+  const { t } = useTranslation('layout');
   const sortable = useSortable({
     id: props.project.id,
     disabled: props.searchActive,
+    attributes: {
+      roleDescription: t('sidebar.projects.dnd.roleDescription'),
+    },
   });
   return <ProjectRow {...props} sortable={sortable} />;
 }
@@ -1561,6 +2087,9 @@ function ProjectRow({
   activeProjectId,
   searchActive,
   modeStatuses,
+  childActivity,
+  parentName,
+  onNavigate,
   sandboxDown,
   isChild,
   isLastChild,
@@ -1573,6 +2102,7 @@ function ProjectRow({
   onToggleCollapse,
   sortable,
 }: ProjectRowProps & { sortable?: ProjectRowSortable }) {
+  const { t } = useTranslation('layout');
   const style = sortable && {
     transform: CSS.Transform.toString(sortable.transform),
     transition: sortable.transition,
@@ -1589,6 +2119,11 @@ function ProjectRow({
   const sandboxStopped = !!sandboxDown && !boxOffline;
   const enabledModes = resolveEnabledModes(project, config);
   const [menuOpen, setMenuOpen] = useState(false);
+  // Keyboard-focus highlight gate: set when a row descendant receives focus
+  // after a keyboard interaction, so a pointer-closed menu whose focus Radix
+  // restores to the "..." trigger (still :focus-visible under the browser's
+  // sticky heuristic) does not keep the highlight.
+  const [kbFocus, setKbFocus] = useState(false);
   const nameRef = useRef<HTMLSpanElement>(null);
 
   return (
@@ -1597,6 +2132,14 @@ function ProjectRow({
       style={style}
       role={listItem === false ? undefined : 'listitem'}
       data-roving-row={project.id}
+      data-kb-focus={kbFocus ? '' : undefined}
+      onFocusCapture={() => setKbFocus(inputModality.current === 'keyboard')}
+      onBlurCapture={(event) => {
+        const next = event.relatedTarget;
+        if (!(next instanceof Node) || !event.currentTarget.contains(next)) {
+          setKbFocus(false);
+        }
+      }}
       onContextMenu={(event) => {
         if (reorderMode) return;
         event.preventDefault();
@@ -1607,7 +2150,7 @@ function ProjectRow({
         // --row-bg mirrors the row highlight so the revealed mode icons can mask text beneath them.
         activeProjectId === project.id
           ? 'text-accent-foreground [--row-bg:var(--accent)]'
-          : 'text-sidebar-foreground [--row-bg:var(--sidebar)] hover:[--row-bg:color-mix(in_oklab,var(--sidebar),var(--accent)_50%)] focus-within:[--row-bg:color-mix(in_oklab,var(--sidebar),var(--accent)_50%)]',
+          : 'text-sidebar-foreground [--row-bg:var(--sidebar)] hover:[--row-bg:color-mix(in_oklab,var(--sidebar),var(--accent)_50%)] data-[kb-focus]:has-[:focus-visible]:[--row-bg:color-mix(in_oklab,var(--sidebar),var(--accent)_50%)] has-[[data-state=open]]:[--row-bg:color-mix(in_oklab,var(--sidebar),var(--accent)_50%)]',
         isDragging && 'opacity-50',
       )}
     >
@@ -1620,7 +2163,7 @@ function ProjectRow({
           isChild ? 'left-0' : 'left-2',
           activeProjectId === project.id
             ? 'bg-accent'
-            : 'group-hover:bg-accent/50 group-focus-within:bg-accent/50 group-active:bg-accent',
+            : 'group-hover:bg-accent/50 group-data-[kb-focus]:group-has-[:focus-visible]:bg-accent/50 group-has-[[data-state=open]]:bg-accent/50 group-active:bg-accent',
         )}
       />
       {activeProjectId === project.id && (
@@ -1667,7 +2210,14 @@ function ProjectRow({
         )}
       >
         {isParent && onToggleCollapse && (
-          <Tooltip content={isCollapsed ? 'Expand' : 'Collapse'} side="right">
+          <Tooltip
+            content={
+              isCollapsed
+                ? t('sidebar.projects.expand')
+                : t('sidebar.projects.collapse')
+            }
+            side="right"
+          >
             <button
               type="button"
               data-ui="project-expand-toggle"
@@ -1675,7 +2225,13 @@ function ProjectRow({
               tabIndex={-1}
               onClick={onToggleCollapse}
               className="relative z-[2] -mr-1 inline-flex size-6 shrink-0 items-center justify-center rounded transition-colors hover:bg-accent/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:size-11"
-              aria-label={`${isCollapsed ? 'Expand' : 'Collapse'} ${project.name}`}
+              aria-label={
+                isCollapsed
+                  ? t('sidebar.projects.expandProject', { name: project.name })
+                  : t('sidebar.projects.collapseProject', {
+                      name: project.name,
+                    })
+              }
               aria-expanded={!isCollapsed}
             >
               {isCollapsed ? (
@@ -1702,6 +2258,7 @@ function ProjectRow({
             tabIndex={rovingTabStop === false ? -1 : undefined}
             onClick={(event) => {
               if (reorderMode) event.preventDefault();
+              else onNavigate?.();
             }}
             className={cn(
               'flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-2 text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
@@ -1710,8 +2267,8 @@ function ProjectRow({
                 'font-medium',
               'relative max-md:min-h-11',
               reorderMode
-                ? 'max-md:pr-[88px] [@media(hover:none)]:pr-[88px]'
-                : 'max-md:pr-11 [@media(hover:none)]:pr-11',
+                ? 'max-md:pr-[92px] [@media(hover:none)]:pr-[92px]'
+                : 'max-md:pr-12 [@media(hover:none)]:pr-12',
             )}
           >
             {isParent ? (
@@ -1721,42 +2278,13 @@ function ProjectRow({
             ) : (
               <Folder className="size-3.5 shrink-0 text-muted-foreground" />
             )}
-            {/* Left of the name: the row-action overlay covers the row's right end on hover. */}
-            {boxOffline && (
-              <Tooltip
-                content={`Host "${project.effectiveSandbox?.boxId}" is offline`}
-                side="right"
+            {parentName && (
+              <span
+                data-ui="project-parent-name"
+                className="max-w-[40%] shrink-0 truncate text-muted-foreground"
               >
-                <span
-                  role="img"
-                  data-ui="project-box-offline"
-                  aria-label={`Host "${project.effectiveSandbox?.boxId}" is offline`}
-                  className="shrink-0"
-                >
-                  <CloudOff
-                    aria-hidden="true"
-                    className="size-3 text-muted-foreground"
-                  />
-                </span>
-              </Tooltip>
-            )}
-            {sandboxStopped && (
-              <Tooltip
-                content={`Sandbox "${projectSandboxName(project)}" is not running`}
-                side="right"
-              >
-                <span
-                  role="img"
-                  data-ui="project-sandbox-down"
-                  aria-label={`Sandbox "${projectSandboxName(project)}" is not running`}
-                  className="shrink-0"
-                >
-                  <PowerOff
-                    aria-hidden="true"
-                    className="size-3 text-muted-foreground"
-                  />
-                </span>
-              </Tooltip>
+                {parentName} /
+              </span>
             )}
             <span
               ref={nameRef}
@@ -1769,20 +2297,73 @@ function ProjectRow({
               {project.name}
             </span>
             {containsActive && activeProjectId !== project.id && (
-              <span className="sr-only">(contains the open project)</span>
+              <span className="sr-only">
+                {t('sidebar.projects.containsOpen')}
+              </span>
             )}
-            <ProjectStatusIndicator
-              projectId={project.id}
-              statuses={modeStatuses}
-              enabledModes={enabledModes}
-            />
+            {/* Trailing status slot: gives way to the row actions that overlay the row's right end on hover. */}
+            <span
+              data-ui="project-row-status"
+              className="flex shrink-0 items-center gap-1.5 transition-opacity md:[@media(hover:hover)]:group-data-[kb-focus]:group-has-[:focus-visible]:opacity-0 md:[@media(hover:hover)]:group-hover:opacity-0 md:[@media(hover:hover)]:group-has-[[data-state=open]]:opacity-0"
+            >
+              {boxOffline && (
+                <Tooltip
+                  content={t('sidebar.projects.hostOffline', {
+                    boxId: project.effectiveSandbox?.boxId,
+                  })}
+                  side="right"
+                >
+                  <span
+                    role="img"
+                    data-ui="project-box-offline"
+                    aria-label={t('sidebar.projects.hostOffline', {
+                      boxId: project.effectiveSandbox?.boxId,
+                    })}
+                    className="shrink-0"
+                  >
+                    <CloudOff
+                      aria-hidden="true"
+                      className="size-3 text-muted-foreground"
+                    />
+                  </span>
+                </Tooltip>
+              )}
+              {sandboxStopped && (
+                <Tooltip
+                  content={t('sidebar.projects.sandboxNotRunning', {
+                    name: projectSandboxName(project),
+                  })}
+                  side="right"
+                >
+                  <span
+                    role="img"
+                    data-ui="project-sandbox-down"
+                    aria-label={t('sidebar.projects.sandboxNotRunning', {
+                      name: projectSandboxName(project),
+                    })}
+                    className="shrink-0"
+                  >
+                    <PowerOff
+                      aria-hidden="true"
+                      className="size-3 text-muted-foreground"
+                    />
+                  </span>
+                </Tooltip>
+              )}
+              <ProjectStatusIndicator
+                projectId={project.id}
+                statuses={modeStatuses}
+                enabledModes={enabledModes}
+                childActivity={childActivity}
+              />
+            </span>
           </Link>
         </Tooltip>
       </div>
       <div
         data-ui="project-row-actions"
         className={cn(
-          'absolute inset-y-0 right-0 z-[3] flex items-center rounded-r-md bg-[var(--row-bg)] pl-1 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto has-[[data-state=open]]:opacity-100 has-[[data-state=open]]:pointer-events-auto max-md:opacity-100 max-md:pointer-events-auto [@media(hover:none)]:opacity-100 [@media(hover:none)]:pointer-events-auto',
+          'absolute inset-y-0 right-0 z-[3] flex items-center rounded-r-md bg-[var(--row-bg)] pl-1 before:pointer-events-none before:absolute before:inset-y-0 before:right-full before:w-4 before:bg-gradient-to-r before:from-transparent before:to-[var(--row-bg)] before:content-[""] max-md:before:hidden [@media(hover:none)]:before:hidden opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-data-[kb-focus]:group-has-[:focus-visible]:opacity-100 group-data-[kb-focus]:group-has-[:focus-visible]:pointer-events-auto has-[[data-state=open]]:opacity-100 has-[[data-state=open]]:pointer-events-auto max-md:opacity-100 max-md:pointer-events-auto [@media(hover:none)]:opacity-100 [@media(hover:none)]:pointer-events-auto',
           reorderMode && 'opacity-100 pointer-events-auto',
         )}
       >
@@ -1811,7 +2392,9 @@ function ProjectRow({
                   rovingKeyDown(event);
                 }
               }}
-              aria-label={`Actions for ${project.name}`}
+              aria-label={t('sidebar.projects.actionsFor', {
+                name: project.name,
+              })}
               className="inline-flex size-6 shrink-0 items-center justify-center rounded transition-colors hover:bg-accent/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:size-11"
             >
               <Ellipsis
@@ -1833,7 +2416,9 @@ function ProjectRow({
             // dnd-kit contributes role/aria-roledescription but no accessible
             // name, and a tab stop. The list is one roving tab stop, so the
             // handle is reached with ArrowRight from its row's link.
-            aria-label={`Reorder ${project.name}`}
+            aria-label={t('sidebar.projects.reorderProject', {
+              name: project.name,
+            })}
             tabIndex={-1}
             className={cn(
               'inline-flex size-6 shrink-0 cursor-grab touch-manipulation select-none items-center justify-center rounded transition-colors [-webkit-touch-callout:none] hover:bg-accent/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing max-md:size-11',
@@ -1853,6 +2438,7 @@ function ProjectRow({
 }
 
 function WhatsAppPanel() {
+  const { t } = useTranslation('layout');
   const { data: waStatus, isLoading } = useWhatsAppStatus();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const queryClient = useQueryClient();
@@ -1861,8 +2447,8 @@ function WhatsAppPanel() {
   const qr = waStatus?.qr;
   const logoutLabel =
     status === 'connected'
-      ? 'Disconnect WhatsApp session'
-      : 'Reset session & show QR';
+      ? t('sidebar.whatsapp.disconnect')
+      : t('sidebar.whatsapp.resetAndShowQr');
 
   const logoutMutation = useMutation({
     mutationFn: logoutWhatsApp,
@@ -1898,22 +2484,22 @@ function WhatsAppPanel() {
           className={cn(
             'size-2.5 rounded-full',
             isLoading
-              ? 'bg-yellow-700 dark:bg-yellow-500 animate-pulse'
+              ? 'bg-yellow-700 dark:bg-yellow-500'
               : status === 'connected'
                 ? 'bg-green-600 dark:bg-green-500'
                 : status === 'qr_pending'
-                  ? 'bg-yellow-700 dark:bg-yellow-500 animate-pulse'
+                  ? 'bg-yellow-700 dark:bg-yellow-500'
                   : 'bg-red-600 dark:bg-red-500',
           )}
         />
         <span className="text-xs md:text-sm text-muted-foreground flex-1">
           {isLoading
-            ? 'Checking...'
+            ? t('sidebar.whatsapp.checking')
             : status === 'connected'
-              ? 'WhatsApp connected'
+              ? t('sidebar.whatsapp.connected')
               : status === 'qr_pending'
-                ? 'Scan QR to connect'
-                : 'WhatsApp disconnected'}
+                ? t('sidebar.whatsapp.scanQr')
+                : t('sidebar.whatsapp.disconnected')}
         </span>
         {(status === 'connected' || status === 'disconnected') && (
           <Tooltip content={logoutLabel} side="right">
@@ -1946,11 +2532,29 @@ function WhatsAppPanel() {
 
 const reloadCurrentPage = () => window.location.reload();
 
+const BOARD_RESTART_WAITING_ON_KEYS: Record<string, string> = {
+  'direct-chat': 'directChat',
+  'memory audit': 'memoryAudit',
+  'history review': 'historyReview',
+  reflector: 'reflector',
+  'title job': 'titleJob',
+  'indexing job': 'indexingJob',
+  'maintenance job': 'maintenanceJob',
+};
+
 /** "1 reflector, 2 memory audits" from the server's in-flight counts. */
-function formatWaitingOn(waitingOn: Record<string, number> | undefined) {
+function formatWaitingOn(
+  waitingOn: Record<string, number> | undefined,
+  t: (key: string, options: { count: number }) => string,
+) {
   return Object.entries(waitingOn ?? {})
     .filter(([, count]) => count > 0)
-    .map(([label, count]) => `${count} ${label}${count > 1 ? 's' : ''}`)
+    .map(([label, count]) => {
+      const key = BOARD_RESTART_WAITING_ON_KEYS[label];
+      return key
+        ? t(`sidebar.restartBanner.waitingOn.${key}`, { count })
+        : `${count} ${label}${count > 1 ? 's' : ''}`;
+    })
     .join(', ');
 }
 
@@ -1959,6 +2563,7 @@ export function RestartBanner({
 }: {
   reloadPage?: () => void;
 } = {}) {
+  const { t } = useTranslation('layout');
   // Driven solely by the recoverable build-status query: readiness survives
   // sidebar close/reopen, route changes, app background/foreground, and
   // WebSocket reconnects to the same process, and clears once the new server
@@ -1981,7 +2586,7 @@ export function RestartBanner({
   const queryClient = useQueryClient();
   const status = buildStatus?.status;
   const restartPending = buildStatus?.restartPending === true;
-  const waitingOn = formatWaitingOn(buildStatus?.waitingOn);
+  const waitingOn = formatWaitingOn(buildStatus?.waitingOn, t);
   const pending = status === 'ready';
   const building = status === 'building';
   const deviceClockOutOfSync =
@@ -2057,10 +2662,10 @@ export function RestartBanner({
           <AlertCircle className="size-3.5 mt-0.5 shrink-0 text-destructive" />
           <div className="min-w-0 space-y-1">
             <p className="text-xs md:text-sm font-medium text-destructive">
-              Device time is out of sync
+              {t('sidebar.restartBanner.clockOutOfSyncTitle')}
             </p>
             <p className="text-xs text-muted-foreground">
-              Synchronize the date and time, then reload this page.
+              {t('sidebar.restartBanner.clockOutOfSyncHint')}
             </p>
           </div>
         </div>
@@ -2082,7 +2687,7 @@ export function RestartBanner({
             data-ui="board-restart-pending-waiting-on"
             className="min-w-0 text-xs md:text-sm text-amber-700 dark:text-amber-400"
           >
-            Restart pending — waiting for {waitingOn}
+            {t('sidebar.restartBanner.pendingWaitingFor', { waitingOn })}
           </span>
         </div>
         <div className="mt-1.5 flex flex-wrap items-center justify-end gap-1">
@@ -2093,7 +2698,7 @@ export function RestartBanner({
             className="h-6 md:h-7 px-2 text-xs md:text-sm text-muted-foreground"
             onClick={cancelRestart}
           >
-            Cancel
+            {t('common:cancel')}
           </Button>
           <Button
             variant="ghost"
@@ -2103,7 +2708,7 @@ export function RestartBanner({
             onClick={() => requestRestart(true)}
           >
             <RotateCcw className="size-3 mr-1" />
-            Restart now
+            {t('sidebar.restartBanner.restartNow')}
           </Button>
         </div>
       </div>
@@ -2120,7 +2725,7 @@ export function RestartBanner({
           <div className="flex items-center gap-2 min-w-0">
             <AlertCircle className="size-3.5 shrink-0 text-destructive" />
             <span className="text-xs md:text-sm text-destructive">
-              Build failed
+              {t('sidebar.restartBanner.buildFailed')}
             </span>
           </div>
           <Button
@@ -2130,7 +2735,7 @@ export function RestartBanner({
             className="h-6 md:h-7 px-2 text-xs md:text-sm text-destructive hover:text-destructive"
             onClick={() => showBuildLog(buildStatus.output!)}
           >
-            View log
+            {t('sidebar.restartBanner.viewLog')}
           </Button>
         </div>
       </div>
@@ -2148,7 +2753,9 @@ export function RestartBanner({
         <div className="flex items-center gap-2 min-w-0">
           <AlertCircle className="size-3.5 shrink-0 text-amber-700 dark:text-amber-500" />
           <span className="text-xs md:text-sm text-amber-700 dark:text-amber-400 whitespace-nowrap">
-            {building ? 'Building...' : 'New build'}
+            {building
+              ? t('sidebar.restartBanner.building')
+              : t('sidebar.restartBanner.newBuild')}
           </span>
         </div>
         <Button
@@ -2164,10 +2771,10 @@ export function RestartBanner({
             <RotateCcw className="size-3 mr-1" />
           )}
           {restarting || restartPending
-            ? 'Restarting...'
+            ? t('sidebar.restartBanner.restarting')
             : building
-              ? 'Please wait'
-              : 'Restart'}
+              ? t('sidebar.restartBanner.pleaseWait')
+              : t('sidebar.restartBanner.restart')}
         </Button>
       </div>
     </div>
@@ -2203,7 +2810,8 @@ function InstanceUrlLink({
   );
 }
 
-function SandboxPanel() {
+function useSelectedSandbox() {
+  const { t } = useTranslation('layout');
   const { projectId } = useParams({ strict: false }) as {
     projectId?: string;
   };
@@ -2228,16 +2836,7 @@ function SandboxPanel() {
   const { data: allInstances } = useSandboxPs();
   const { data: selectedInstances } = useSandboxInstancePs(effectiveInstance);
   const startMutation = useStartSandbox();
-  const restartMutation = useRestartSandbox();
   const restartWhenIdleMutation = useRestartSandboxWhenIdle();
-  const cancelPendingMutation = useCancelPendingRestart();
-  const [expanded, setExpanded] = useState(false);
-  const [infoOpen, setInfoOpen] = useState(false);
-  const publishedAppUrlRef = useRef<HTMLSpanElement>(null);
-  const restartingSandboxes = useStore((s) => s.restartingSandboxes);
-  const authUser = useAuth((s) => s.user);
-  // An immediate restart or stop interrupts running work: owners (and admins) only.
-  const canRestartNow = canEditRepositoryConnection(selectedProject, authUser);
 
   // Determine if the selected group's sandbox is running
   const statusKey = group_folder || Object.keys(status ?? {})[0];
@@ -2249,6 +2848,7 @@ function SandboxPanel() {
   // Degraded: some services run while another crash-loops (restarting/dead).
   const isDegraded = groupStatus?.status === 'degraded';
   const isRunning = groupStatus?.status === 'running' || isDegraded;
+  const restartingSandboxes = useStore((s) => s.restartingSandboxes);
   const isRestarting =
     !!effectiveInstance && !!restartingSandboxes[effectiveInstance];
   const { data: pendingRestart } = useSandboxPendingRestart(
@@ -2258,16 +2858,20 @@ function SandboxPanel() {
   );
   const restartWaitingOn =
     pendingRestart?.pending === true
-      ? [
-          [pendingRestart.waitingOn.taskRuns, 'task'],
-          [pendingRestart.waitingOn.chatRuns, 'chat'],
-          [pendingRestart.waitingOn.launches ?? 0, 'launch'],
-          [pendingRestart.waitingOn.brainRuns, 'objective'],
-          [pendingRestart.waitingOn.builds ?? 0, 'build'],
-          [pendingRestart.waitingOn.holds ?? 0, 'restart hold'],
-        ]
-          .filter(([count]) => (count as number) > 0)
-          .map(([count, label]) => `${count} ${label}${count === 1 ? '' : 's'}`)
+      ? (
+          [
+            [pendingRestart.waitingOn.taskRuns, 'task'],
+            [pendingRestart.waitingOn.chatRuns, 'chat'],
+            [pendingRestart.waitingOn.launches ?? 0, 'launch'],
+            [pendingRestart.waitingOn.brainRuns, 'objective'],
+            [pendingRestart.waitingOn.builds ?? 0, 'build'],
+            [pendingRestart.waitingOn.holds ?? 0, 'hold'],
+          ] as const
+        )
+          .filter(([count]) => count > 0)
+          .map(([count, key]) =>
+            t(`sidebar.sandbox.waitingOn.${key}`, { count }),
+          )
           .join(', ')
       : '';
 
@@ -2297,18 +2901,202 @@ function SandboxPanel() {
     ? versionableContainers
         .map((c) =>
           c.upToDate
-            ? `${c.service}: up to date`
-            : `${c.service}: outdated — newer image available`,
+            ? t('sidebar.sandbox.serviceUpToDate', { service: c.service })
+            : t('sidebar.sandbox.serviceOutdated', { service: c.service }),
         )
         .join('\n')
     : '';
+
+  const statusLabel = !group_folder
+    ? t('sidebar.sandbox.selectProject')
+    : isLoading
+      ? t('sidebar.sandbox.checking')
+      : isRestarting
+        ? t('sidebar.sandbox.restarting')
+        : !lifecycleManaged
+          ? t('sidebar.sandbox.externallyManaged')
+          : isDegraded
+            ? t('sidebar.sandbox.crashLooping')
+            : isRunning
+              ? t('sidebar.sandbox.running')
+              : t('sidebar.sandbox.stopped');
+
+  return {
+    projectId,
+    selectedProject,
+    group_folder,
+    stack,
+    effectiveInstance,
+    lifecycleManaged,
+    publication,
+    publishedAppUrl,
+    isLoading,
+    isDegraded,
+    isRunning,
+    isRestarting,
+    pendingRestart,
+    restartWaitingOn,
+    currentInstance,
+    otherInstances,
+    otherRunningCount,
+    aggregatedVersionStatus,
+    versionTitle,
+    statusLabel,
+    startMutation,
+    restartWhenIdleMutation,
+  };
+}
+
+type SelectedSandbox = ReturnType<typeof useSelectedSandbox>;
+
+/** Status dot, shown only while a project is selected. */
+function sandboxDotClass(sandbox: SelectedSandbox): string {
+  return cn(
+    'size-2.5 rounded-full shrink-0',
+    sandbox.isLoading
+      ? 'bg-yellow-700 dark:bg-yellow-500'
+      : sandbox.isRestarting
+        ? 'bg-orange-600 dark:bg-orange-500'
+        : !sandbox.lifecycleManaged
+          ? 'bg-slate-600 dark:bg-slate-500'
+          : sandbox.isDegraded
+            ? 'bg-amber-600 dark:bg-amber-500'
+            : sandbox.isRunning
+              ? 'bg-green-600 dark:bg-green-500'
+              : 'bg-red-600 dark:bg-red-500',
+  );
+}
+
+function SandboxVersionIcon({ sandbox }: { sandbox: SelectedSandbox }) {
+  const { aggregatedVersionStatus, versionTitle } = sandbox;
+  if (!aggregatedVersionStatus) return null;
+  return (
+    <Tooltip content={versionTitle} side="right">
+      <span role="img" aria-label={versionTitle.replace(/\n/g, ', ')}>
+        {aggregatedVersionStatus === 'up-to-date' ? (
+          <Check className="size-3 shrink-0 text-green-700 dark:text-green-500" />
+        ) : aggregatedVersionStatus === 'outdated' ? (
+          <AlertCircle className="size-3 shrink-0 text-amber-700 dark:text-amber-500" />
+        ) : (
+          <HelpCircle className="size-3 shrink-0 text-muted-foreground/50" />
+        )}
+      </span>
+    </Tooltip>
+  );
+}
+
+/** Compact health indicators in the collapsed Sandboxes header. */
+function SandboxHeaderStatus({ sandbox }: { sandbox: SelectedSandbox }) {
+  if (!sandbox.group_folder) return null;
+  return (
+    <>
+      <Tooltip content={sandbox.statusLabel} side="top">
+        <span
+          role="img"
+          data-ui="sidebar-sandboxes-status-dot"
+          aria-label={sandbox.statusLabel}
+          className={sandboxDotClass(sandbox)}
+        />
+      </Tooltip>
+      <SandboxVersionIcon sandbox={sandbox} />
+    </>
+  );
+}
+
+/** Start / Restart-when-idle for the selected project's lifecycle-managed sandbox. */
+function SandboxQuickAction({ sandbox }: { sandbox: SelectedSandbox }) {
+  const { t } = useTranslation('layout');
+  const {
+    group_folder,
+    stack,
+    lifecycleManaged,
+    isRunning,
+    isRestarting,
+    pendingRestart,
+    startMutation,
+    restartWhenIdleMutation,
+  } = sandbox;
+  if (!group_folder || !lifecycleManaged) return null;
+  if (isRunning) {
+    if (pendingRestart?.pending) return null;
+    return (
+      <Tooltip content={t('sidebar.sandbox.restartWhenIdle')} side="top">
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          className="my-auto mr-1 shrink-0 max-md:size-11"
+          data-ui="sidebar-sandbox-restart-when-idle"
+          aria-label={t('sidebar.sandbox.restartWhenIdleLabel')}
+          onClick={() =>
+            restartWhenIdleMutation.mutate({ stack, group: group_folder })
+          }
+          disabled={restartWhenIdleMutation.isPending || isRestarting}
+        >
+          {restartWhenIdleMutation.isPending ? (
+            <Loader2 className="size-3 animate-spin" />
+          ) : (
+            <Clock className="size-3" />
+          )}
+        </Button>
+      </Tooltip>
+    );
+  }
+  return (
+    <Tooltip content={t('sidebar.sandbox.start')} side="top">
+      <Button
+        variant="ghost"
+        size="icon-xs"
+        className="my-auto mr-1 shrink-0 max-md:size-11"
+        data-ui="sidebar-sandbox-start"
+        aria-label={t('sidebar.sandbox.start')}
+        onClick={() => startMutation.mutate({ stack, group: group_folder })}
+        disabled={startMutation.isPending}
+      >
+        {startMutation.isPending ? (
+          <Loader2 className="size-3 animate-spin" />
+        ) : (
+          <Power className="size-3" />
+        )}
+      </Button>
+    </Tooltip>
+  );
+}
+
+function SandboxPanel() {
+  const { t } = useTranslation('layout');
+  const sandbox = useSelectedSandbox();
+  const {
+    projectId,
+    selectedProject,
+    group_folder,
+    stack,
+    effectiveInstance,
+    publication,
+    publishedAppUrl,
+    pendingRestart,
+    restartWaitingOn,
+    currentInstance,
+    otherInstances,
+    otherRunningCount,
+    isRestarting,
+    statusLabel,
+  } = sandbox;
+  const restartMutation = useRestartSandbox();
+  const cancelPendingMutation = useCancelPendingRestart();
+  const [expanded, setExpanded] = useState(false);
+  const [infoOpen, setInfoOpen] = useState(false);
+  const publishedAppUrlRef = useRef<HTMLSpanElement>(null);
+  const restartingSandboxes = useStore((s) => s.restartingSandboxes);
+  const authUser = useAuth((s) => s.user);
+  // An immediate restart or stop interrupts running work: owners (and admins) only.
+  const canRestartNow = canEditRepositoryConnection(selectedProject, authUser);
 
   return (
     <div data-ui="sidebar-sandbox-panel" className="px-3 pt-0.5 pb-2">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
           <Tooltip
-            content={group_folder ? 'Sandbox details' : null}
+            content={group_folder ? t('sidebar.sandbox.details') : null}
             side="right"
             redundant={false}
           >
@@ -2325,101 +3113,14 @@ function SandboxPanel() {
                 !group_folder && 'cursor-default',
               )}
             >
-              <span
-                className={cn(
-                  'size-2.5 rounded-full shrink-0',
-                  isLoading
-                    ? 'bg-yellow-700 dark:bg-yellow-500 animate-pulse'
-                    : isRestarting
-                      ? 'bg-orange-600 dark:bg-orange-500 animate-pulse'
-                      : !lifecycleManaged
-                        ? 'bg-slate-600 dark:bg-slate-500'
-                        : isDegraded
-                          ? 'bg-amber-600 dark:bg-amber-500 animate-pulse'
-                          : isRunning
-                            ? 'bg-green-600 dark:bg-green-500'
-                            : 'bg-red-600 dark:bg-red-500',
-                )}
-              />
+              <span className={sandboxDotClass(sandbox)} />
               <span className="text-xs md:text-sm text-muted-foreground truncate">
-                {!group_folder
-                  ? 'Select a project'
-                  : isLoading
-                    ? 'Checking...'
-                    : isRestarting
-                      ? 'Restarting...'
-                      : !lifecycleManaged
-                        ? 'Sandbox externally managed'
-                        : isDegraded
-                          ? 'Sandbox service crash-looping'
-                          : isRunning
-                            ? `Sandbox running`
-                            : `Sandbox stopped`}
+                {statusLabel}
               </span>
             </button>
           </Tooltip>
-          {aggregatedVersionStatus && (
-            <Tooltip content={versionTitle} side="right">
-              <span role="img" aria-label={versionTitle.replace(/\n/g, ', ')}>
-                {aggregatedVersionStatus === 'up-to-date' ? (
-                  <Check className="size-3 shrink-0 text-green-700 dark:text-green-500" />
-                ) : aggregatedVersionStatus === 'outdated' ? (
-                  <AlertCircle className="size-3 shrink-0 text-amber-700 dark:text-amber-500" />
-                ) : (
-                  <HelpCircle className="size-3 shrink-0 text-muted-foreground/50" />
-                )}
-              </span>
-            </Tooltip>
-          )}
+          <SandboxVersionIcon sandbox={sandbox} />
         </div>
-        {group_folder && lifecycleManaged && (
-          <div className="flex items-center gap-0.5">
-            {isRunning && !pendingRestart?.pending && (
-              <Tooltip content="Restart when idle" side="top">
-                <Button
-                  variant="ghost"
-                  size="icon-xs"
-                  className="max-md:size-11"
-                  data-ui="sidebar-sandbox-restart-when-idle"
-                  aria-label="Restart sandbox when idle"
-                  onClick={() =>
-                    restartWhenIdleMutation.mutate({
-                      stack,
-                      group: group_folder,
-                    })
-                  }
-                  disabled={restartWhenIdleMutation.isPending || isRestarting}
-                >
-                  {restartWhenIdleMutation.isPending ? (
-                    <Loader2 className="size-3 animate-spin" />
-                  ) : (
-                    <Clock className="size-3" />
-                  )}
-                </Button>
-              </Tooltip>
-            )}
-            {!isRunning && (
-              <Tooltip content="Start" side="top">
-                <Button
-                  variant="ghost"
-                  size="icon-xs"
-                  className="max-md:size-11"
-                  aria-label="Start"
-                  onClick={() =>
-                    startMutation.mutate({ stack, group: group_folder })
-                  }
-                  disabled={startMutation.isPending}
-                >
-                  {startMutation.isPending ? (
-                    <Loader2 className="size-3 animate-spin" />
-                  ) : (
-                    <Power className="size-3" />
-                  )}
-                </Button>
-              </Tooltip>
-            )}
-          </div>
-        )}
       </div>
 
       {group_folder && pendingRestart?.pending && (
@@ -2428,8 +3129,11 @@ function SandboxPanel() {
           className="mt-1.5 ml-5 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-xs md:text-sm text-muted-foreground"
         >
           <span className="min-w-0">
-            Restart pending
-            {restartWaitingOn ? ` — waiting on ${restartWaitingOn}` : ''}
+            {restartWaitingOn
+              ? t('sidebar.sandbox.restartPendingWaitingOn', {
+                  waitingOn: restartWaitingOn,
+                })
+              : t('sidebar.sandbox.restartPending')}
           </span>
           <div className="ml-auto flex shrink-0 items-center gap-1">
             <Button
@@ -2442,7 +3146,7 @@ function SandboxPanel() {
               }
               disabled={cancelPendingMutation.isPending}
             >
-              Cancel
+              {t('common:cancel')}
             </Button>
             {canRestartNow && (
               <Button
@@ -2452,14 +3156,19 @@ function SandboxPanel() {
                 className="max-md:h-11"
                 onClick={async () => {
                   const confirmed = await confirmAction(
-                    `${
-                      restartWaitingOn
-                        ? `Still running: ${restartWaitingOn}. `
-                        : ''
-                    }Runs still in progress are interrupted.`,
+                    restartWaitingOn
+                      ? t(
+                          'sidebar.sandbox.restartNowConfirmMessageWithWaiting',
+                          {
+                            waitingOn: restartWaitingOn,
+                          },
+                        )
+                      : t('sidebar.sandbox.restartNowConfirmMessage'),
                     {
-                      title: 'Restart sandbox now?',
-                      confirmLabel: 'Restart now',
+                      title: t('sidebar.sandbox.restartNowConfirmTitle'),
+                      confirmLabel: t('sidebar.sandbox.restartNow'),
+                      cancelLabel: t('common:cancel'),
+                      closeLabel: t('common:close'),
                       destructive: true,
                     },
                   );
@@ -2473,7 +3182,7 @@ function SandboxPanel() {
                 ) : (
                   <RotateCcw className="size-3 mr-1" />
                 )}
-                Restart now
+                {t('sidebar.sandbox.restartNow')}
               </Button>
             )}
           </div>
@@ -2490,7 +3199,9 @@ function SandboxPanel() {
                 <>
                   {clipped && <span className="block">{publishedAppUrl}</span>}
                   {!publication?.ready && (
-                    <span className="block">Route not ready</span>
+                    <span className="block">
+                      {t('sidebar.sandbox.routeNotReady')}
+                    </span>
                   )}
                 </>
               );
@@ -2504,7 +3215,15 @@ function SandboxPanel() {
               data-ui="sidebar-published-app-link"
               data-project-id={projectId}
               className="flex max-w-full items-center gap-1 text-xs md:text-sm text-cyan-700 hover:text-cyan-600 dark:text-cyan-400 dark:hover:text-cyan-300"
-              aria-label={`Open published app for ${selectedProject?.name}${publication?.ready ? '' : ' (route not ready)'}`}
+              aria-label={
+                publication?.ready
+                  ? t('sidebar.sandbox.openPublishedApp', {
+                      name: selectedProject?.name,
+                    })
+                  : t('sidebar.sandbox.openPublishedAppNotReady', {
+                      name: selectedProject?.name,
+                    })
+              }
             >
               <ExternalLink className="size-3 shrink-0" />
               <span ref={publishedAppUrlRef} className="truncate">
@@ -2552,8 +3271,9 @@ function SandboxPanel() {
             )}
             <Server className="size-3" />
             <span>
-              {otherRunningCount} other sandbox
-              {otherRunningCount !== 1 ? 'es' : ''}
+              {t('sidebar.sandbox.otherSandboxes', {
+                count: otherRunningCount,
+              })}
             </span>
           </button>
           {expanded && (
@@ -2577,9 +3297,9 @@ function SandboxPanel() {
                         className={cn(
                           'size-1.5 shrink-0 rounded-full',
                           isOtherRestarting
-                            ? 'bg-orange-600 dark:bg-orange-500 animate-pulse'
+                            ? 'bg-orange-600 dark:bg-orange-500'
                             : isOtherDegraded
-                              ? 'bg-amber-600 dark:bg-amber-500 animate-pulse'
+                              ? 'bg-amber-600 dark:bg-amber-500'
                               : 'bg-green-600 dark:bg-green-500',
                         )}
                       />

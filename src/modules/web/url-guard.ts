@@ -12,6 +12,8 @@
  * Only the TARGET URL is checked. HTTP_PROXY / HTTPS_PROXY / NO_PROXY are left
  * to the runtime, so fetches keep routing through the configured egress proxy.
  *
+ * Reserved documentation, transition and translation ranges are also blocked.
+ *
  * Known residual risks (not covered by a pre-resolve check):
  * - DNS rebinding: the name may resolve differently between this check and the
  *   runtime's own lookup when it connects.
@@ -55,8 +57,12 @@ const BLOCKED_IPV4: ReadonlyArray<readonly [number, number]> = [
   [0xa9fe0000, 16], // 169.254.0.0/16
   [0xac100000, 12], // 172.16.0.0/12
   [0xc0000000, 24], // 192.0.0.0/24
+  [0xc0000200, 24], // 192.0.2.0/24
+  [0xc0586300, 24], // 192.88.99.0/24
   [0xc0a80000, 16], // 192.168.0.0/16
   [0xc6120000, 15], // 198.18.0.0/15
+  [0xc6336400, 24], // 198.51.100.0/24
+  [0xcb007100, 24], // 203.0.113.0/24
   [0xe0000000, 4], // 224.0.0.0/4
   [0xf0000000, 4], // 240.0.0.0/4 (includes 255.255.255.255)
 ];
@@ -120,50 +126,29 @@ function isBlockedIPv6(address: string): boolean {
   const groups = parseIPv6(address);
   if (!groups) return true; // unparseable: fail closed
 
-  const leadingZero = groups.slice(0, 5).every((group) => group === 0);
-  // IPv4-mapped (::ffff:a.b.c.d) and IPv4-compatible (::a.b.c.d) addresses are
-  // judged by their embedded IPv4 address; :: and ::1 fall out as 0.0.0.0/8.
-  if (leadingZero && (groups[5] === 0xffff || groups[5] === 0)) {
-    return isBlockedIPv4Value(groups[6] * 0x10000 + groups[7]);
-  }
-
-  const embeddedV4 = (high: number, low: number) =>
-    isBlockedIPv4Value(high * 0x10000 + low);
-  const zeroTo = (end: number) =>
-    groups.slice(0, end).every((group) => group === 0);
-
-  // IPv4-translated (SIIT, ::ffff:0:a.b.c.d) and NAT64 (64:ff9b::/96) carry the
-  // IPv4 address in the last 32 bits.
-  if (zeroTo(4) && groups[4] === 0xffff && groups[5] === 0) {
-    return embeddedV4(groups[6], groups[7]);
-  }
-  if (groups[0] === 0x64 && groups[1] === 0xff9b) {
-    // 64:ff9b:1::/48 is local-use NAT64 whose IPv4 sits at prefix-dependent
-    // offsets; refuse it outright.
-    if (groups[2] === 1) return true;
-    if (
-      groups[2] === 0 &&
-      groups[3] === 0 &&
-      groups[4] === 0 &&
-      groups[5] === 0
-    ) {
-      return embeddedV4(groups[6], groups[7]);
-    }
-  }
-  // 6to4 (2002::/16) carries the IPv4 address in bits 16-47.
-  if (groups[0] === 0x2002) return embeddedV4(groups[1], groups[2]);
-  // Teredo (2001::/32) tunnels over IPv4 and is deprecated; refuse it outright.
-  if (groups[0] === 0x2001 && groups[1] === 0) return true;
-
   return (
-    (groups[0] & 0xfe00) === 0xfc00 || // fc00::/7
-    (groups[0] & 0xffc0) === 0xfe80 || // fe80::/10
-    groups[0] >> 8 === 0xff // ff00::/8
+    groups.slice(0, 6).every((group) => group === 0) || // ::/96
+    (groups.slice(0, 5).every((group) => group === 0) &&
+      groups[5] === 0xffff) || // ::ffff:0:0/96
+    (groups.slice(0, 4).every((group) => group === 0) &&
+      groups[4] === 0xffff &&
+      groups[5] === 0) || // SIIT
+    (groups[0] === 0x64 &&
+      groups[1] === 0xff9b &&
+      (groups[2] === 1 || groups.slice(2, 6).every((group) => group === 0))) ||
+    (groups[0] === 0x100 && groups.slice(1, 4).every((group) => group === 0)) || // 100::/64
+    (groups[0] === 0x2001 && (groups[1] & 0xfe00) === 0) || // 2001::/23
+    (groups[0] === 0x2001 && groups[1] === 0xdb8) ||
+    groups[0] === 0x2002 ||
+    (groups[0] & 0xfe00) === 0xfc00 ||
+    (groups[0] & 0xffc0) === 0xfe80 ||
+    (groups[0] & 0xffc0) === 0xfec0 ||
+    groups[0] >> 8 === 0xff
   );
 }
 
 /** True when the literal IPv4/IPv6 address is loopback, private, reserved or multicast. */
-function isBlockedAddress(address: string): boolean {
+export function isBlockedAddress(address: string): boolean {
   const family = isIP(address);
   if (family === 4) {
     const value = parseIPv4(address);

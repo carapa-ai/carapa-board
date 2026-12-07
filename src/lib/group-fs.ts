@@ -36,7 +36,11 @@ import type { Response } from 'express';
 
 import { GROUPS_DIR } from '../config.js';
 import { isPathInside } from './path-containment.js';
-import { getGroupDir } from '../group-dir.js';
+import {
+  getGroupDir,
+  isSafeGroupFolderSegment,
+  UnsafeGroupFolderError,
+} from '../group-dir.js';
 import { logger } from '../logger.js';
 
 export type GroupFsErrorCode =
@@ -618,7 +622,17 @@ function warnSymlinkedGroup(folder: string): void {
 
 /** Path segments from GROUPS_DIR to the group's directory (nested children have two). */
 function groupRootSegments(folder: string): string[] {
-  const dir = getGroupDir(folder);
+  let dir: string;
+  try {
+    dir = getGroupDir(folder);
+  } catch (err) {
+    // getGroupDir refuses non-single-segment folders; keep the group-fs
+    // contract (invalid_path) for them.
+    if (err instanceof UnsafeGroupFolderError) {
+      throw new GroupFsError('invalid_path', `Invalid group folder: ${folder}`);
+    }
+    throw err;
+  }
   if (!isPathInside(GROUPS_DIR, dir, { allowRoot: false })) {
     throw new GroupFsError('invalid_path', `Invalid group folder: ${folder}`);
   }
@@ -749,8 +763,12 @@ function splitParent(absPath: string): ParentSplit {
     return { rootSegments: [], rest: [], name, trusted: GROUPS_DIR };
   }
   // A nested child lives at GROUPS_DIR/<parent>/<child>; its folder is a root of its own.
+  // A parent part that is not a safe group-folder segment (e.g. one containing
+  // `..`) can never be a group folder: count it as not nested instead of letting
+  // getGroupDir throw UnsafeGroupFolderError here.
   const nested =
     parentParts.length >= 2 &&
+    isSafeGroupFolderSegment(parentParts[1]) &&
     getGroupDir(parentParts[1]) ===
       path.join(GROUPS_DIR, parentParts[0], parentParts[1]);
   const rootLength = nested ? 2 : 1;
@@ -1180,6 +1198,20 @@ export interface WriteFileOptions {
 
 export type FileData = string | Uint8Array;
 
+/** Data for the async writers, which also accept a stream (never held whole in memory). */
+export type StreamableFileData = FileData | AsyncIterable<Uint8Array>;
+
+async function writeData(
+  handle: fsp.FileHandle,
+  data: StreamableFileData,
+): Promise<void> {
+  if (typeof data === 'string' || data instanceof Uint8Array) {
+    await handle.writeFile(data);
+  } else {
+    for await (const chunk of data) await handle.writeFile(chunk);
+  }
+}
+
 function notFound(label: string): GroupFsError {
   return new GroupFsError('not_found', `Not found: ${label}`);
 }
@@ -1215,7 +1247,7 @@ const missingToNull = (err: unknown): null => {
 async function writeAtomic(
   parent: PinnedDir,
   name: string,
-  data: FileData,
+  data: StreamableFileData,
   opts: WriteFileOptions,
 ): Promise<true> {
   const label = path.join(parent.label, name);
@@ -1232,7 +1264,7 @@ async function writeAtomic(
       opts.mode ?? 0o644,
     );
     try {
-      await handle.writeFile(data);
+      await writeData(handle, data);
     } finally {
       await handle.close();
     }
@@ -1367,7 +1399,7 @@ export function mkdirAtSync(
 export async function writeFileAt(
   dir: PinnedDir,
   rel: string,
-  data: FileData,
+  data: StreamableFileData,
   opts: WriteFileOptions = {},
 ): Promise<void> {
   assertSupported();
@@ -1385,7 +1417,7 @@ export async function writeFileAt(
           opts.mode ?? 0o644,
           async (handle) => {
             await handle.truncate(0);
-            await handle.writeFile(data);
+            await writeData(handle, data);
           },
         ),
   );
@@ -1418,6 +1450,35 @@ export function writeFileAtSync(
         ),
   );
   if (!done) throw notFound(path.join(dir.label, rel));
+}
+
+/**
+ * Create the single-segment entry `name` of `dir` exclusively
+ * (`O_CREAT | O_EXCL | O_NOFOLLOW`, mode `opts.mode ?? 0o600`), write `data`,
+ * fsync and close. An existing entry or a planted leaf link fails with a raw
+ * EEXIST that propagates unchanged, so the caller can race on it; nothing is
+ * ever written through a link.
+ */
+export function createFileAtSync(
+  dir: PinnedDir,
+  name: string,
+  data: FileData,
+  opts: Pick<WriteFileOptions, 'mode'> = {},
+): void {
+  assertSupported();
+  assertSegment(name);
+  runHookSync(dir.label, name);
+  const fd = fs.openSync(
+    dir.entry(name),
+    O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW,
+    opts.mode ?? 0o600,
+  );
+  try {
+    fs.writeFileSync(fd, data);
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 /**

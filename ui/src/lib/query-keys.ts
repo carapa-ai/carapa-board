@@ -4,9 +4,14 @@ export const queryKeys = {
   devices: {
     account: ['devices', 'account'] as const,
     admin: ['admin', 'devices'] as const,
+    pairingScopes: ['admin', 'device-pairing-scopes'] as const,
   },
   admin: {
+    runtimeDefaults: ['admin', 'runtime-defaults'] as const,
     users: ['admin', 'users'] as const,
+    ownerlessProjects: ['admin', 'ownerless-projects'] as const,
+    userOwnedProjects: (userId: string) =>
+      ['admin', 'user-owned-projects', userId] as const,
     aiUsers: ['admin', 'ai-users'] as const,
     aiUserTeams: ['admin', 'ai-user-teams'] as const,
     ttsVoices: ['admin', 'tts-voices'] as const,
@@ -25,6 +30,7 @@ export const queryKeys = {
   },
   chatAgents: ['chatAgents'] as const,
   runtimeCatalog: ['runtimeCatalog'] as const,
+  accountRuntimeDefaults: ['account', 'runtime-defaults'] as const,
   projectHarnesses: (projectId: string) =>
     ['projectHarnesses', projectId] as const,
   projects: {
@@ -91,6 +97,15 @@ export const queryKeys = {
     all: (project_id: string, conversation_id: string) =>
       ['chatTranscript', project_id, conversation_id] as const,
   },
+  chatPromptIndex: {
+    /** `signature` changes when the transcript's prompt set changes. */
+    all: (project_id: string, conversation_id: string, signature: string) =>
+      ['chatPromptIndex', project_id, conversation_id, signature] as const,
+  },
+  chatPromptBookmarks: {
+    all: (project_id: string, conversation_id: string) =>
+      ['chatPromptBookmarks', project_id, conversation_id] as const,
+  },
   conversations: {
     all: (project_id: string) => ['conversations', project_id] as const,
   },
@@ -126,7 +141,20 @@ export const queryKeys = {
       ['conversationDiff', project_id, 'shared'] as const,
   },
   defaultBranchSync: {
-    all: (project_id: string) => ['defaultBranchSync', project_id] as const,
+    all: (project_id: string, repository?: string, branch?: string) =>
+      branch
+        ? repository
+          ? (['defaultBranchSync', project_id, repository, branch] as const)
+          : (['defaultBranchSync', project_id, '', branch] as const)
+        : repository
+          ? (['defaultBranchSync', project_id, repository] as const)
+          : (['defaultBranchSync', project_id] as const),
+  },
+  promotePreview: {
+    all: (project_id: string, repository?: string) =>
+      repository
+        ? (['promotePreview', project_id, repository] as const)
+        : (['promotePreview', project_id] as const),
   },
   fileFavorites: {
     all: (project_id: string) => ['fileFavorites', project_id] as const,
@@ -212,7 +240,6 @@ export const queryKeys = {
     all: (project_id: string, objective_id: string) =>
       ['objectiveConversations', project_id, objective_id] as const,
   },
-  gitNexusRepos: ['gitNexusRepos'] as const,
   unreadNotifications: ['unreadNotifications'] as const,
   attention: {
     all: ['attention'] as const,

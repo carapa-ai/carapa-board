@@ -1,8 +1,9 @@
+import { useTranslation } from 'react-i18next';
 import { Select, SelectItem } from '@/components/ui/select';
 import { Checkbox } from '@/components/ui/checkbox';
 import { TabsContent } from '@/components/ui/tabs';
 import { Input } from '@/components/ui/input';
-import type { Project } from '@/types';
+import type { Project, StageDefinition } from '@/types';
 import { isStageAlternativeId } from '@/lib/stages';
 import { AppPublishingSettings } from '../app-publishing-settings';
 import { SettingsSection, TAB_CONTENT_CLASS, type FormProps } from './shared';
@@ -11,6 +12,8 @@ interface DeployTabProps extends FormProps {
   project: Project | undefined;
   sandboxDraftChanged: boolean;
   canEditDeployService: boolean;
+  /** Effective draft stages (own or inherited/default), so projects without a stage override still list stages. */
+  draftEffectiveStages: StageDefinition[];
 }
 
 export function DeployTab({
@@ -19,7 +22,9 @@ export function DeployTab({
   project,
   sandboxDraftChanged,
   canEditDeployService,
+  draftEffectiveStages,
 }: DeployTabProps) {
+  const { t } = useTranslation('project-settings');
   return (
     <TabsContent
       value="deploy"
@@ -27,14 +32,14 @@ export function DeployTab({
       className={TAB_CONTENT_CLASS}
     >
       <div className="space-y-4">
-        <SettingsSection name="deploy" title="Deploy">
+        <SettingsSection name="deploy" title={t('deploy.title')}>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="space-y-2">
               <label
                 className="text-sm font-medium"
                 htmlFor="settings-deploy-service"
               >
-                Deploy Service
+                {t('deploy.service.label')}
               </label>
               <Input
                 id="settings-deploy-service"
@@ -49,11 +54,11 @@ export function DeployTab({
                 }
               />
               <p className="text-xs text-muted-foreground">
-                Managed service name from managed-services.json
+                {t('deploy.service.hint')}
               </p>
               {!canEditDeployService && (
                 <p className="text-xs text-muted-foreground">
-                  Only a board admin can change this
+                  {t('deploy.service.adminOnly')}
                 </p>
               )}
             </div>
@@ -62,7 +67,7 @@ export function DeployTab({
                 className="text-sm font-medium"
                 htmlFor="settings-deploy-stage"
               >
-                Deploy Stage
+                {t('deploy.stage.label')}
               </label>
               <Select
                 id="settings-deploy-stage"
@@ -75,8 +80,8 @@ export function DeployTab({
                   })
                 }
               >
-                <SelectItem value="">First done stage (default)</SelectItem>
-                {(form.stages ?? [])
+                <SelectItem value="">{t('deploy.stage.default')}</SelectItem>
+                {draftEffectiveStages
                   .filter((s) => !s.inactive && !isStageAlternativeId(s.id))
                   .map((s) => (
                     <SelectItem key={s.id} value={s.id}>
@@ -85,12 +90,12 @@ export function DeployTab({
                   ))}
               </Select>
               <p className="text-xs text-muted-foreground">
-                Stage that triggers auto-deploy when a task is moved to it
+                {t('deploy.stage.hint')}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-start space-x-2 pt-1">
             <Checkbox
               id="settings-graceful-deploy"
               checked={form.gracefulDeploy ?? false}
@@ -101,16 +106,17 @@ export function DeployTab({
                 })
               }
             />
-            <label
-              className="text-sm font-medium"
-              htmlFor="settings-graceful-deploy"
-            >
-              Graceful deploy
-            </label>
-            <p className="text-xs text-muted-foreground">
-              Build image only, then let the service restart itself (requires
-              Brain Container)
-            </p>
+            <div>
+              <label
+                htmlFor="settings-graceful-deploy"
+                className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70"
+              >
+                {t('deploy.graceful.label')}
+              </label>
+              <p className="text-xs text-muted-foreground mt-1">
+                {t('deploy.graceful.hint')}
+              </p>
+            </div>
           </div>
         </SettingsSection>
 

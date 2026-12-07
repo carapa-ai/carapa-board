@@ -173,4 +173,50 @@ describe('GET /uploads/:folder/:filename', () => {
 
     expect((await get('real.png', jwt['ba-stranger'])).status).toBe(403);
   });
+
+  test('refuses a traversal-shaped folder parameter before access checks', async () => {
+    // Express decodes %2F inside :folder, so `x/../P` arrives as one param.
+    // It must be refused as-is; path.basename must not collapse it to P.
+    const traversal = encodeURIComponent(`x/../${P}`);
+    const headers = { Authorization: `Bearer ${jwt['ba-member']}` };
+    for (const url of [
+      `${baseUrl}/uploads/${traversal}/real.png`,
+      `${baseUrl}/artifacts/${traversal}/docs/ok.txt`,
+    ]) {
+      const res = await fetch(url, { headers });
+      expect(res.status).toBe(404);
+    }
+    // An admin gets the same refusal — the raw value never reaches the
+    // access check.
+    const asAdmin = await fetch(`${baseUrl}/uploads/${traversal}/real.png`, {
+      headers: { Authorization: `Bearer ${jwt['ba-admin']}` },
+    });
+    expect(asAdmin.status).toBe(404);
+    // A well-formed folder still works.
+    const t = await generateAgentToken({
+      group_folder: P,
+      permissions: { '*': ['*:*'] },
+    });
+    expect((await get('real.png', t)).status).toBe(200);
+  });
+
+  test('refuses a symlinked upload directory', async () => {
+    const t = await generateAgentToken({
+      group_folder: P,
+      permissions: { '*': ['*:*'] },
+    });
+    fs.writeFileSync(path.join(outsideDir, 'real.png'), 'top-secret');
+    const moved = `${uploadDir}.bak`;
+    fs.renameSync(uploadDir, moved);
+    try {
+      fs.symlinkSync(outsideDir, uploadDir);
+      const r = await get('real.png', t);
+      expect(r.status).toBe(404);
+      expect(await r.text()).not.toContain('top-secret');
+    } finally {
+      fs.rmSync(uploadDir, { force: true });
+      fs.renameSync(moved, uploadDir);
+      fs.rmSync(path.join(outsideDir, 'real.png'), { force: true });
+    }
+  });
 });

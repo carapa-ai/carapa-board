@@ -9,6 +9,7 @@ import {
   getUnreadPayloads,
   countUnreadPayloads,
   getPayloadById,
+  getMcpElicitation,
   ackPayload,
   ackUnreadPayloads,
   persistFormResponse,
@@ -20,18 +21,26 @@ import {
 } from '../db.js';
 import { getUserById } from '../modules/knowledge/db-kb.js';
 import {
+  attentionRefFromActionUrl,
+  attentionRefKey,
+  resolveAttentionHarnessIds,
+} from '../lib/attention-harness.js';
+import {
   deliverFormResponse,
   cancelPending,
 } from '../modules/push/pending-responses.js';
 import { routeFormResponse } from '../modules/push/form-response-router.js';
+import { WEB_PUSH_ENABLED } from '../config.js';
+import { parseWebPushSubscription } from '../modules/push/web-push-sender.js';
 import {
   compileFormValidator,
   formatAjvErrors,
 } from '../modules/push/payload-store.js';
 import { sendPing } from '../modules/push/fcm-sender.js';
-import { broadcast } from '../modules/objectives/ws-events.js';
+import { broadcast } from '../ws-events.js';
 import { logger } from '../logger.js';
 import { isRecord } from '../lib/type-guards.js';
+import { finishMcpElicitation } from '../modules/push/mcp-elicitations.js';
 import { serveTtsAsset } from '../modules/tts/audio-response.js';
 import {
   ensurePersonaMessageSpeech,
@@ -51,7 +60,7 @@ import { startLiveQueueMessage } from '../modules/ai-users/live-queue.js';
  *
  * Fire-and-forget: never blocks the ACK response.
  */
-async function dispatchDismissPing(
+export async function dispatchDismissPing(
   user_id: string,
   payload_id: string,
 ): Promise<void> {
@@ -144,6 +153,22 @@ router.post('/devices/push-token', async (req: any, res: any) => {
     return res
       .status(400)
       .json({ error: 'platform must be android, ios, or web' });
+  }
+  if (platform === 'web') {
+    if (!WEB_PUSH_ENABLED) {
+      return res
+        .status(400)
+        .json({ error: 'web push is not configured on this server' });
+    }
+    const subscription = parseWebPushSubscription(token);
+    if (!subscription.ok) {
+      res.locals.pushToken = {
+        ...res.locals.pushToken,
+        webPushReason: subscription.reason,
+        webPushHost: subscription.endpointHost,
+      };
+      return res.status(400).json({ error: 'invalid web push subscription' });
+    }
   }
   await upsertDevicePushToken(ctx.device_id, ctx.user_id, platform, token);
   return res.json({ ok: true });
@@ -333,7 +358,21 @@ export async function handleUnreadNotifications(
     getUnreadPayloads(user_id),
     countUnreadPayloads(user_id),
   ]);
-  return res.json({ items, count });
+  // A Now row built from a notification names the harness of the
+  // conversation or task it links to.
+  const refs = items.flatMap((item) => {
+    const ref = attentionRefFromActionUrl(item.action_url);
+    return ref ? [ref] : [];
+  });
+  const harnessIds = await resolveAttentionHarnessIds(refs);
+  return res.json({
+    items: items.map((item) => {
+      const ref = attentionRefFromActionUrl(item.action_url);
+      const harnessId = ref && harnessIds.get(attentionRefKey(ref));
+      return harnessId ? { ...item, harnessId } : item;
+    }),
+    count,
+  });
 }
 
 export async function handleAckUnreadNotifications(
@@ -376,6 +415,8 @@ async function runGetPayloadById(
 ): Promise<any> {
   const item = await getPayloadById(req.params.id, user_id);
   if (!item) return res.status(404).json({ error: 'Not found' });
+  if (item.kind === 'mcp_elicitation' && req.authCredentialKind === 'agent')
+    return res.sendStatus(403);
   return res.json({ item });
 }
 
@@ -386,6 +427,44 @@ async function runAckPayload(
 ): Promise<any> {
   const payload = await getPayloadById(req.params.id, user_id);
   if (!payload) return res.status(404).json({ error: 'Not found' });
+
+  if (payload.kind === 'mcp_elicitation') {
+    if (req.authCredentialKind === 'agent') return res.sendStatus(403);
+    if (
+      isRecord(payload.form_response) &&
+      payload.form_response.status === 'cancelled' &&
+      payload.form_response.source === 'relay'
+    )
+      return res.status(410).json({ error: 'expired' });
+    const action =
+      req.body?.action ??
+      (isRecord(req.body?.form_response) ? 'accepted' : 'cancelled');
+    if (!['accepted', 'declined', 'cancelled'].includes(action))
+      return res.status(400).json({ error: 'invalid_request' });
+    const values = req.body?.form_response;
+    if (action === 'accepted') {
+      if (!isRecord(values))
+        return res.status(400).json({ error: 'Invalid form response' });
+      const { requestedSchema } = JSON.parse(payload.content);
+      const validate = compileFormValidator(JSON.stringify(requestedSchema));
+      if (!validate(values))
+        return res.status(400).json({
+          error: 'Invalid form response',
+          details: formatAjvErrors(validate.errors),
+        });
+    }
+    const result = await finishMcpElicitation(
+      payload.id,
+      user_id,
+      action === 'accepted'
+        ? { status: action, content: values }
+        : { status: action },
+    );
+    if (result === 'already_answered')
+      return res.status(409).json({ error: result });
+    if (result === 'expired') return res.status(410).json({ error: result });
+    return res.json({ ok: true });
+  }
 
   const formResponse = req.body?.form_response;
   const isForm = payload.kind === 'json_form';
@@ -503,6 +582,11 @@ export async function handlePayloadByIdSession(
   res: any,
   next: any,
 ): Promise<any> {
+  if (
+    req.authCredentialKind === 'agent' &&
+    (await getMcpElicitation(req.params.id))
+  )
+    return res.sendStatus(403);
   const user_id: string | undefined = req.authUser?.id;
   if (!user_id) return next();
   return runGetPayloadById(req, res, user_id);
@@ -513,6 +597,11 @@ export async function handleAckPayloadSession(
   res: any,
   next: any,
 ): Promise<any> {
+  if (
+    req.authCredentialKind === 'agent' &&
+    (await getMcpElicitation(req.params.id))
+  )
+    return res.sendStatus(403);
   const user_id: string | undefined = req.authUser?.id;
   if (!user_id) return next();
   return runAckPayload(req, res, user_id);

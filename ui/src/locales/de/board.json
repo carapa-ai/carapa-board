@@ -1,0 +1,219 @@
+{
+  "loadingTasks": "Aufgaben werden geladen...",
+  "loadTasksError": "Aufgaben konnten nicht geladen werden",
+  "connectionError": "Verbindung zum Server fehlgeschlagen",
+  "unknownError": "Unbekannter Fehler",
+  "search": {
+    "placeholder": "Aufgaben durchsuchen...",
+    "clear": "Suche leeren"
+  },
+  "filters": {
+    "toggleTitle": "Nach Besitzer, Auslöser oder Ziel filtern",
+    "label": "Filter",
+    "active": "Filter (aktiv)",
+    "owner": "Besitzer",
+    "allOwners": "Alle Besitzer",
+    "triggeredBy": "Ausgelöst von",
+    "allTriggerers": "Alle Auslöser",
+    "objective": "Ziel",
+    "allObjectives": "Alle Ziele"
+  },
+  "actions": {
+    "more": "Weitere Board-Aktionen",
+    "moreWithArchived": "Weitere Board-Aktionen (archivierte Aufgaben sichtbar)",
+    "replayHistory": "Board-Verlauf abspielen",
+    "showArchived": "Archivierte anzeigen",
+    "cleanBoard": "Board aufräumen"
+  },
+  "sections": {
+    "automations_one": "Automationen ({{count}})",
+    "automations_other": "Automationen ({{count}})",
+    "archived_one": "Archiviert ({{count}})",
+    "archived_other": "Archiviert ({{count}})",
+    "scheduledTasks_one": "Geplante Aufgaben ({{count}})",
+    "scheduledTasks_other": "Geplante Aufgaben ({{count}})",
+    "objectives_one": "Ziele ({{count}})",
+    "objectives_other": "Ziele ({{count}})",
+    "objectivesLoadError": "Ziele konnten nicht geladen werden"
+  },
+  "cleanBoard": {
+    "noneFound": "Keine nicht archivierten abgeschlossenen Aufgaben gefunden.",
+    "confirmTitle": "Board aufräumen?",
+    "confirmMessage_one": "{{count}} abgeschlossene Aufgabe wird archiviert. Du kannst sie über „Archivierte anzeigen“ zurückholen.",
+    "confirmMessage_other": "{{count}} abgeschlossene Aufgaben werden archiviert. Du kannst sie über „Archivierte anzeigen“ zurückholen."
+  },
+  "bulk": {
+    "selected_one": "{{count}} ausgewählt",
+    "selected_other": "{{count}} ausgewählt",
+    "execute": "Ausführen",
+    "stop": "Stoppen",
+    "archive": "Archivieren",
+    "restore": "Wiederherstellen",
+    "moveTo": "Verschieben…",
+    "clear": "Aufheben",
+    "startOver": {
+      "label": "Neu starten",
+      "firstActiveStage": "die erste aktive Phase",
+      "skipNote_one": " {{count}} ausgewählte Karte ist nicht in einer Wartephase und wird übersprungen.",
+      "skipNote_other": " {{count}} ausgewählte Karten sind nicht in einer Wartephase und werden übersprungen.",
+      "confirmTitle_one": "{{count}} Karte neu starten?",
+      "confirmTitle_other": "{{count}} Karten neu starten?",
+      "confirmMessage": "Worktree, Branch und Chat-Verlauf jeder Karte werden verworfen, und die Karten wechseln in {{stage}}.{{skipNote}}"
+    },
+    "delete": {
+      "stopNote_one": " {{count}} laufende Aufgabe wird zuerst gestoppt.",
+      "stopNote_other": " {{count}} laufende Aufgaben werden zuerst gestoppt.",
+      "confirmTitle_one": "{{count}} ausgewähltes Element löschen?",
+      "confirmTitle_other": "{{count}} ausgewählte Elemente löschen?",
+      "confirmMessage": "Dies kann nicht rückgängig gemacht werden.{{stopNote}}"
+    },
+    "announce": {
+      "move_one": "Verschieben von {{count}} Aufgabe nach {{stage}} angefordert",
+      "move_other": "Verschieben von {{count}} Aufgaben nach {{stage}} angefordert",
+      "start_one": "Start von {{count}} Aufgabe angefordert",
+      "start_other": "Start von {{count}} Aufgaben angefordert",
+      "stop_one": "Stoppen von {{count}} Aufgabe angefordert",
+      "stop_other": "Stoppen von {{count}} Aufgaben angefordert",
+      "startOver_one": "Neustart von {{count}} Aufgabe angefordert",
+      "startOver_other": "Neustart von {{count}} Aufgaben angefordert",
+      "delete_one": "Löschen von {{count}} Aufgabe angefordert",
+      "delete_other": "Löschen von {{count}} Aufgaben angefordert",
+      "archive_one": "Archivieren von {{count}} Aufgabe angefordert",
+      "archive_other": "Archivieren von {{count}} Aufgaben angefordert",
+      "restore_one": "Wiederherstellen von {{count}} Aufgabe angefordert",
+      "restore_other": "Wiederherstellen von {{count}} Aufgaben angefordert"
+    }
+  },
+  "dnd": {
+    "instructions": "Drücke die Leertaste, um ein verschiebbares Element aufzunehmen. Nutze beim Ziehen die Pfeiltasten, um das Element zu bewegen. Drücke erneut die Leertaste, um es an der neuen Position abzulegen, oder Escape zum Abbrechen.",
+    "task": "Aufgabe",
+    "taskNamed": "Aufgabe „{{title}}“",
+    "pickedUp": "{{task}} aufgenommen.",
+    "pickedUpFrom": "{{task}} aus Phase {{stage}} aufgenommen.",
+    "overStage": "{{task}} befindet sich über Phase {{stage}}.",
+    "notOverStage": "{{task}} befindet sich über keiner Phase.",
+    "droppedNoChange": "{{task}} abgelegt. Keine Änderung.",
+    "droppedInStage": "{{task}} in Phase {{stage}} abgelegt.",
+    "movedToStage": "{{task}} in Phase {{stage}} verschoben.",
+    "cancelled": "Ziehen abgebrochen. {{task}} zurückgesetzt.",
+    "cancelledToStage": "Ziehen abgebrochen. {{task}} in Phase {{stage}} zurückgesetzt."
+  },
+  "column": {
+    "expand": "{{title}} aufklappen",
+    "collapse": "{{title}} einklappen",
+    "selectAll": "Alle in {{title}} auswählen",
+    "empty": "Keine Aufgaben",
+    "emptySearch": "Keine Ergebnisse für „{{query}}“",
+    "emptyObjective": "Keine Aufgaben in {{objective}}",
+    "emptySearchInObjective": "Keine Ergebnisse für „{{query}}“ in {{objective}}"
+  },
+  "pipelineNotice": {
+    "setupPrompt": "Nutze den Skill project-setup, um dieses Projekt einzurichten",
+    "body": "Karten auf diesem Board werden von einem Agenten ausgeführt, und nichts prüft das Ergebnis. Wenn dieses Projekt es braucht, kannst du Testing- und Review-Phasen, einen Prüf-Befehl und passende Prompts hinzufügen – auch für Projekte ohne Code. Frag im Projekt-Chat: <code>{{prompt}}</code>, oder bearbeite die Phasen in den Projekteinstellungen.",
+    "copyPrompt": "Prompt kopieren",
+    "copied": "Kopiert",
+    "openSettings": "Projekteinstellungen öffnen",
+    "dismiss": "Ausblenden"
+  },
+  "card": {
+    "sortableRole": "verschiebbar",
+    "owner": "Besitzer: {{username}}",
+    "taskId": "Aufgaben-ID: {{id}}",
+    "createdByAgent": "Erstellt von Agent",
+    "createdByCronjob": "Erstellt von Cronjob",
+    "cannotExecuteBlocked": "Kann nicht ausgeführt werden. Blockiert durch: {{titles}}",
+    "unmergedBranch": "Nicht gemergter Branch: {{branch}}",
+    "totalCost": "Gemessene Gesamtkosten der Aufgabe",
+    "totalExecutionTime": "Gesamtlaufzeit über alle Durchläufe",
+    "runs_one": "{{count}} Lauf",
+    "runs_other": "{{count}} Läufe",
+    "executionRuns_one": "{{count}} Durchlauf",
+    "executionRuns_other": "{{count}} Durchläufe",
+    "ranAt": "lief {{time}}",
+    "latestRunTooltip": "Letzter Durchlauf beendet {{completedAt}} · Aufgabe erstellt {{createdAt}}",
+    "createdAtTooltip": "Aufgabe erstellt {{createdAt}}",
+    "objective": {
+      "heldTooltip": "{{label}} ({{status}}) – die Arbeit startet nicht automatisch",
+      "aria": "Ziel: {{label}}",
+      "ariaHeld": "Ziel: {{label}}, {{status}}"
+    },
+    "status": {
+      "running": "Läuft",
+      "preparingWorktree": "Worktree wird vorbereitet",
+      "preparingWorktreeShort": "Worktree wird vorbereitet…",
+      "waitingToStart": "Wartet auf Start",
+      "mergingBranch": "Aufgaben-Branch wird gemergt",
+      "merging": "Wird gemergt…"
+    },
+    "badges": {
+      "archived": "Archiviert",
+      "blockedBy": "Blockiert durch: {{titles}}",
+      "blockedCount_one": "Blockiert durch {{count}} Aufgabe",
+      "blockedCount_other": "Blockiert durch {{count}} Aufgaben",
+      "skipStagesTitle": "Überspringt beim Weiterrücken: {{stages}}",
+      "skipStages": "überspringt: {{stages}}",
+      "stalled": "Stockt",
+      "stalledTimeout": "Durch Leerlauf-Timeout beendet (keine Agenten-Ausgabe)"
+    },
+    "review": {
+      "openForTask": "Letztes Review für {{title}} öffnen",
+      "openTranscript": "Letztes Review-Transkript öffnen"
+    },
+    "actions": {
+      "selectTask": "{{title}} auswählen",
+      "copyId": "Aufgaben-ID kopieren",
+      "mergeParked": "In den Default-Branch mergen",
+      "stop": "Aufgabe stoppen",
+      "runManually": "Aufgabe manuell starten",
+      "blockedTooltip": "Durch offene Abhängigkeiten blockiert",
+      "retry": "Aufgabe erneut starten",
+      "archive": "Aufgabe archivieren",
+      "restore": "Aufgabe wiederherstellen"
+    }
+  },
+  "addDialog": {
+    "title": "Aufgabe hinzufügen",
+    "description": "Erstelle eine neue Aufgabe für dieses Projekt.",
+    "loadingRuntimes": "Laufzeitumgebungen werden geladen…",
+    "loadRuntimesError": "Laufzeitumgebungen konnten nicht geladen werden.",
+    "loadObjectivesError": "Ziele konnten nicht geladen werden.",
+    "objectiveNone": "Keines",
+    "attachFiles": "Dateien anhängen",
+    "create": "Erstellen",
+    "createAndExecute": "Erstellen & starten",
+    "runtime": {
+      "label": "Laufzeitumgebung",
+      "default": "Standard-Laufzeitumgebung",
+      "model": "Modell",
+      "reasoning": "Denktiefe",
+      "inheritReasoning": "Denktiefe erben",
+      "preset": "Vorlage",
+      "unavailableSuffix": " (nicht verfügbar)"
+    },
+    "fields": {
+      "title": "Titel",
+      "titlePlaceholder": "Aufgabentitel",
+      "description": "Beschreibung",
+      "descriptionPlaceholder": "Beschreibe, was der Agent tun soll… (Screenshots mit Strg+V einfügen oder Büroklammer nutzen)",
+      "objective": "Ziel (optional)",
+      "dependsOn": "Abhängig von (optional)",
+      "executeStage": "In Phase ausführen",
+      "priority": "Priorität"
+    },
+    "priority": {
+      "next": "Nächste in der Reihe",
+      "top": "Höchste Priorität"
+    },
+    "dependencies": {
+      "select": "Abhängigkeit auswählen…",
+      "addAnother": "Weitere Abhängigkeit hinzufügen…",
+      "projectTasks": "Projektaufgaben",
+      "showingCurrent": "Nur aktuelle Aufgaben anzeigen",
+      "showingAll": "Alle Aufgaben anzeigen",
+      "clearAll": "Alle entfernen",
+      "noMatches": "Keine Aufgaben für „{{query}}“ gefunden",
+      "tryDisablingFilter": "Versuche, den Filter „Nur aktuelle“ zu deaktivieren",
+      "remove": "Abhängigkeit {{title}} entfernen"
+    }
+  }
+}

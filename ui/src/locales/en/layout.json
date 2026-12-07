@@ -1,0 +1,241 @@
+{
+  "modes": {
+    "chat": "Chat",
+    "kanban": "Kanban",
+    "objectives": "Objectives",
+    "state": {
+      "working": "working",
+      "finished": "finished"
+    },
+    "modeLabel": "{{mode}} mode",
+    "modeLabelWithState": "{{mode}} mode, {{state}}",
+    "statusLabel": "{{mode}} {{state}}"
+  },
+  "header": {
+    "projectViews": "Project views",
+    "openMenu": "Open menu",
+    "showSidebar": "Show project sidebar",
+    "showSidebarHint": "Show project sidebar ({{shortcut}})",
+    "run": {
+      "parallel": "Parallel",
+      "parallelColon": "Parallel:",
+      "parallelWorktrees": "Parallel worktrees",
+      "parallelWorktreesRange": "Parallel worktrees (1–10)",
+      "increase": "Increase",
+      "decrease": "Decrease",
+      "increaseParallelWorktrees": "Increase parallel worktrees",
+      "decreaseParallelWorktrees": "Decrease parallel worktrees",
+      "stopAllAgents": "Stop all agents",
+      "pauseHint": "Pause (finish current, no new tasks)",
+      "start": "Start",
+      "controls": "Project run controls",
+      "startProcessing": "Start processing",
+      "pause": "Pause",
+      "stopAll": "Stop All",
+      "stopAllConfirmTitle": "Stop all agents?",
+      "stopAllConfirmMessage": "All running agents and tasks on this board will be stopped immediately.",
+      "stopAllConfirmLabel": "Stop all"
+    },
+    "boardStatus": {
+      "paused": "Board paused",
+      "stopped": "Board stopped",
+      "tooltip": "Switch to the Kanban board"
+    },
+    "create": {
+      "triggerLabel": "New task, dataset task, or cronjob",
+      "new": "New",
+      "addTask": "Add Task",
+      "addDatasetTask": "Add Dataset Task",
+      "addCronjob": "Add Cronjob"
+    },
+    "newChat": "New chat",
+    "workspace": {
+      "label": "Workspace",
+      "open": "Open workspace",
+      "close": "Close workspace"
+    }
+  },
+  "sidebar": {
+    "drawerLabel": "Project menu",
+    "closeMenu": "Close menu",
+    "hideSidebar": "Hide project sidebar",
+    "hideSidebarHint": "Hide project sidebar ({{shortcut}})",
+    "sections": {
+      "now": "Now",
+      "projects": "Projects",
+      "sandboxes": "Sandboxes"
+    },
+    "now": {
+      "quietCount_one": "{{count}} unread reply or finished item",
+      "quietCount_other": "{{count}} unread replies or finished items"
+    },
+    "projects": {
+      "searchLabel": "Search projects",
+      "searchPlaceholder": "Search...",
+      "clearSearch": "Clear project search",
+      "reorder": "Reorder projects",
+      "doneReordering": "Done reordering",
+      "connectWhatsApp": "Connect WhatsApp group",
+      "new": "New project",
+      "refreshError": "Could not refresh projects",
+      "loadError": "Could not load projects",
+      "loading": "Loading projects…",
+      "stillLoading": "Still loading…",
+      "empty": "No projects yet",
+      "noMatch": "No projects match \"{{query}}\"",
+      "activeNav": "Active projects",
+      "activeCue_one": "{{count}} active",
+      "activeCue_other": "{{count}} active",
+      "activeCueTooltip": "Recently active projects stay visible while Projects is collapsed",
+      "notReordered": "Some projects were not reordered: you can only reorder projects you own or edit.",
+      "expand": "Expand",
+      "collapse": "Collapse",
+      "expandProject": "Expand {{name}}",
+      "collapseProject": "Collapse {{name}}",
+      "hostOffline": "Host \"{{boxId}}\" is offline",
+      "sandboxNotRunning": "Sandbox \"{{name}}\" is not running",
+      "containsOpen": "(contains the open project)",
+      "childWorking_one": "{{count}} child project working",
+      "childWorking_other": "{{count}} child projects working",
+      "childFinished_one": "{{count}} child project finished",
+      "childFinished_other": "{{count}} child projects finished",
+      "actionsFor": "Actions for {{name}}",
+      "reorderProject": "Reorder {{name}}",
+      "dnd": {
+        "roleDescription": "sortable",
+        "instructions": "To pick up a draggable item, press the space bar. While dragging, use the arrow keys to move the item. Press space again to drop the item in its new position, or press escape to cancel.",
+        "dragStart": "Picked up draggable item {{id}}.",
+        "dragOver": "Draggable item {{id}} was moved over droppable area {{overId}}.",
+        "dragOverNone": "Draggable item {{id}} is no longer over a droppable area.",
+        "dragEnd": "Draggable item {{id}} was dropped over droppable area {{overId}}",
+        "dragEndNone": "Draggable item {{id}} was dropped.",
+        "dragCancel": "Dragging was cancelled. Draggable item {{id}} was dropped."
+      }
+    },
+    "account": {
+      "label": "Account",
+      "menuLabel": "Account menu",
+      "roleAdmin": "Administrator",
+      "roleUser": "User",
+      "sections": {
+        "aiIntegrations": "AI & Integrations",
+        "administration": "Administration",
+        "system": "System"
+      },
+      "knowledgeHub": "Knowledge Hub",
+      "defaultModels": "Default models",
+      "providerAccounts": "Provider accounts",
+      "mcpConnections": "MCP connections",
+      "carapaBoxHosts": "CarapaBox hosts",
+      "aiUsers": "AI Users",
+      "memoryReview": "Memory Review",
+      "apiCostReport": "API Cost Report",
+      "usersAndRoles": "Users & Roles",
+      "devices": "Devices",
+      "buildApp": "Build app",
+      "buildConfirmTitle": "Build app",
+      "buildConfirmMessage": "Start a server & web build? The board is rebuilt in the background and a restart prompt appears when it is ready.",
+      "buildConfirmLabel": "Build app",
+      "buildStarted": "Server & web build started. Restart will appear when ready.",
+      "buildStartFailed": "Could not start build: {{error}}",
+      "logOut": "Log Out",
+      "deletion": {
+        "badgeTitle_one": "{{count}} account deletion request",
+        "badgeTitle_other": "{{count}} account deletion requests"
+      }
+    },
+    "build": {
+      "development": "Development",
+      "installedTooltip": "Installed server & web build {{version}}",
+      "installedTooltipWithTime": "Installed server & web build {{version}}, built {{time}}",
+      "buildVersion": "Build {{version}}",
+      "webBuildVersion": "Web build {{version}}",
+      "ota": {
+        "current": "Android · Up to date",
+        "ready": "Android · Update ready",
+        "incompatible": "Android · APK update required",
+        "unavailableNoKey": "Android · OTA disabled (APK built without OTA key; reinstall via ui/android/install-apk.sh)",
+        "unavailableNotPublished": "Android · No update published",
+        "error": "Android · Check failed",
+        "checking": "Android · Checking update…"
+      }
+    },
+    "whatsapp": {
+      "disconnect": "Disconnect WhatsApp session",
+      "resetAndShowQr": "Reset session & show QR",
+      "checking": "Checking...",
+      "connected": "WhatsApp connected",
+      "scanQr": "Scan QR to connect",
+      "disconnected": "WhatsApp disconnected"
+    },
+    "restartBanner": {
+      "clockOutOfSyncTitle": "Device time is out of sync",
+      "clockOutOfSyncHint": "Synchronize the date and time, then reload this page.",
+      "pendingWaitingFor": "Restart pending — waiting for {{waitingOn}}",
+      "restartNow": "Restart now",
+      "buildFailed": "Build failed",
+      "viewLog": "View log",
+      "building": "Building...",
+      "newBuild": "New build",
+      "restarting": "Restarting...",
+      "pleaseWait": "Please wait",
+      "restart": "Restart",
+      "waitingOn": {
+        "directChat_one": "{{count}} direct-chat",
+        "directChat_other": "{{count}} direct-chats",
+        "memoryAudit_one": "{{count}} memory audit",
+        "memoryAudit_other": "{{count}} memory audits",
+        "historyReview_one": "{{count}} history review",
+        "historyReview_other": "{{count}} history reviews",
+        "reflector_one": "{{count}} reflector",
+        "reflector_other": "{{count}} reflectors",
+        "titleJob_one": "{{count}} title job",
+        "titleJob_other": "{{count}} title jobs",
+        "indexingJob_one": "{{count}} indexing job",
+        "indexingJob_other": "{{count}} indexing jobs",
+        "maintenanceJob_one": "{{count}} maintenance job",
+        "maintenanceJob_other": "{{count}} maintenance jobs"
+      }
+    },
+    "sandbox": {
+      "details": "Sandbox details",
+      "selectProject": "Select a project",
+      "checking": "Checking...",
+      "restarting": "Restarting...",
+      "externallyManaged": "Sandbox externally managed",
+      "crashLooping": "Sandbox service crash-looping",
+      "running": "Sandbox running",
+      "stopped": "Sandbox stopped",
+      "serviceUpToDate": "{{service}}: up to date",
+      "serviceOutdated": "{{service}}: outdated — newer image available",
+      "restartWhenIdle": "Restart when idle",
+      "restartWhenIdleLabel": "Restart sandbox when idle",
+      "start": "Start",
+      "restartPending": "Restart pending",
+      "restartPendingWaitingOn": "Restart pending — waiting on {{waitingOn}}",
+      "restartNow": "Restart now",
+      "restartNowConfirmTitle": "Restart sandbox now?",
+      "restartNowConfirmMessage": "Runs still in progress are interrupted.",
+      "restartNowConfirmMessageWithWaiting": "Still running: {{waitingOn}}. Runs still in progress are interrupted.",
+      "routeNotReady": "Route not ready",
+      "openPublishedApp": "Open published app for {{name}}",
+      "openPublishedAppNotReady": "Open published app for {{name}} (route not ready)",
+      "otherSandboxes_one": "{{count}} other sandbox",
+      "otherSandboxes_other": "{{count}} other sandboxes",
+      "waitingOn": {
+        "task_one": "{{count}} task",
+        "task_other": "{{count}} tasks",
+        "chat_one": "{{count}} chat",
+        "chat_other": "{{count}} chats",
+        "launch_one": "{{count}} launch",
+        "launch_other": "{{count}} launches",
+        "objective_one": "{{count}} objective",
+        "objective_other": "{{count}} objectives",
+        "build_one": "{{count}} build",
+        "build_other": "{{count}} builds",
+        "hold_one": "{{count}} restart hold",
+        "hold_other": "{{count}} restart holds"
+      }
+    }
+  }
+}

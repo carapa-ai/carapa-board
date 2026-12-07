@@ -21,6 +21,7 @@ import { ipcReplica } from '../sandbox/ipc-replica.js';
 import {
   appPublicationInput,
   getAppPublication,
+  getAppTabUrl,
   setAppPublication,
 } from '../sandbox/app-publication.js';
 
@@ -35,6 +36,7 @@ import {
 } from '../lib/project-ownership.js';
 import {
   isSafeRepositoryUrl,
+  isSshRepositoryUrl,
   isValidGitBranchName,
 } from '../lib/git-ref-name.js';
 import { verifyFreshSignature } from '../lib/device-auth/fresh-signature.js';
@@ -49,7 +51,6 @@ import {
   resolveProjectRuntimeTiers,
   RuntimeTiersHarnessError,
 } from '../modules/objectives/objective-runtime-tiers.js';
-import mailRouter from './mail.js';
 import path from 'path';
 import {
   Router,
@@ -70,11 +71,13 @@ import {
 import {
   getChatAgents,
   getRuntimeCatalog,
+  directRuntimeBaseUrl,
   isDirectRuntime,
   resolveRuntimeSelection,
   validateRuntimeSelection,
   type RuntimeSelection,
 } from '../lib/chat-agents.js';
+import { getRuntimeCatalogWithAvailability } from '../lib/runtime-availability.js';
 import { revokeGroupTokens } from '../mcp/auth-tokens.js';
 import { hasPermission } from '../mcp/auth.js';
 import {
@@ -101,6 +104,7 @@ import {
   getAiUserTeamRow,
   countProjectTasksByStatus,
   commitProjectStageMigration,
+  type CommittedPlacement,
   releaseAndNotifyStageEntryEvents,
   updateProjectSettingsWithAdmissionLock,
   ProjectAdmissionConflictError,
@@ -134,6 +138,7 @@ import {
   applyGroupUpdateInMemory,
   serializeSettingsForDb,
   normalizeTaskCheckoutSettings,
+  redactSecretSettings,
   migrateGroupSession,
   regenerateGroupPrompt,
   getGroupByFolder,
@@ -161,7 +166,7 @@ import {
   reconcileSandboxPool,
   killChatAgentProcess,
 } from '../mcp/mcp-runner.js';
-import { syncCarapaMailRelayToken } from '../sandbox/relay-token-sync.js';
+import { syncRelayToken } from '../sandbox/relay-token-sync.js';
 import {
   checkReparentAllowed,
   ProjectReparentError,
@@ -183,7 +188,16 @@ import {
   isReservedProjectFolder,
 } from '../modules/projects/reserved-folders.js';
 import { getVectorStoreHooks } from '../modules/vector-store/hooks.js';
-import { STAGE_ID_PATTERN, validateStages } from '../modules/kanban/stages.js';
+import {
+  STAGE_ID_PATTERN,
+  validateStages,
+  getStageAlternatives,
+} from '../modules/kanban/stages.js';
+import {
+  attentionRefFromActionUrl,
+  attentionRefKey,
+  resolveAttentionHarnessIds,
+} from '../lib/attention-harness.js';
 import {
   inheritParentStages,
   StageInheritanceError,
@@ -221,6 +235,7 @@ import {
   parseChunkParams,
   applyUtf8SafeWindow,
   MAX_TEXT_READ_BYTES,
+  fileValidator,
   setRawFileHeaders,
 } from '../lib/file-content.js';
 import {
@@ -243,7 +258,7 @@ import {
   replaceEditableLocalFile,
   type EditableFileSource,
 } from '../lib/editable-local-file.js';
-import { broadcast } from '../modules/objectives/ws-events.js';
+import { broadcast } from '../ws-events.js';
 import {
   deleteGroupPath,
   GroupFileOpError,
@@ -283,13 +298,33 @@ import {
 import { loadChatModePrompt } from '../prompt-loader.js';
 import { shellQuote } from '../utils.js';
 import {
+  confirmedNestedRepositoryUrl,
+  confirmedRemoteUrl,
+  confirmedRepositoryRemotes,
+  extraRemoteTrackingRef,
   fetchDefaultBranch,
+  fetchExtraRemoteBranch,
   getDefaultBranchSyncStatus,
+  getExtraRemoteSyncCounts,
+  isLinkedRepositoryPath,
   isLocalRepoMode,
+  listRepositoryRemotes,
+  PROJECT_REPOSITORY_SETTING_KEY,
   pullDefaultBranchFastForward,
   recordPushedDefaultBranch,
+  recordPushedExtraRemote,
+  resolveMainCheckoutRepository,
+  resolveSyncRemotes,
+  runGitInNestedRepository,
+  runGitInNestedRepositoryPrefixed,
+  runGitKeyless,
   withProjectGitLock,
   runGitInRepo,
+  type DefaultBranchSyncStatus,
+  type GitRunner,
+  type LinkedRepositoryInspection,
+  type RepositoryRemote,
+  type SyncRemoteInfo,
 } from '../lib/git-ops.js';
 import {
   normalizeDiscoveryOptions,
@@ -309,6 +344,7 @@ import {
   StageRemovalConflictError,
 } from '../modules/kanban/stage-configuration.js';
 import { importIssuesForProject } from '../modules/kanban/issue-import.js';
+import { validateTaskMergeModeWrite } from '../modules/kanban/merge-mode-settings.js';
 import { getRunsForTask } from '../db/active-runs.js';
 import { findMergePending } from '../modules/kanban/tools.js';
 import { readTaskMessages } from '../modules/transcripts/transcript-store.js';
@@ -1089,7 +1125,6 @@ const PARENT_ACCESS_DENIED = {
 router.use('/projects/:pid', enforceProjectAccess);
 
 // Mount domain sub-routers — they all use /projects/:pid/… paths
-router.use(mailRouter);
 router.use(tasksRouter);
 router.use(conversationsRouter);
 router.use(conversationSharesRouter);
@@ -1105,7 +1140,12 @@ router.use(fileFavoritesRouter);
 
 // --- Config ---
 
-import { getModuleConfigFlags } from '../modules/loader.js';
+import {
+  getModuleConfigFlags,
+  getModuleProjectSettingKeys,
+  getModuleRelayTokens,
+  getSecretProjectSettingKeys,
+} from '../modules/loader.js';
 import {
   getConfigurableToolsets,
   getDefaultToolsets,
@@ -1123,7 +1163,16 @@ router.get('/projects/:pid/published-app', async (req, res) => {
   const group = getGroupByFolder(req.params.pid);
   if (!group) return res.status(404).json({ error: 'Project not found' });
   try {
-    res.json(await getAppPublication(group));
+    const publication = await getAppPublication(group);
+    // appUrl is the URL the App workspace tab frames: the publication URL when
+    // one is enabled and ready, otherwise the effective sandbox's own web
+    // route. enabled/ready/url keep their publication-only meaning.
+    const appTab = await getAppTabUrl(group, publication);
+    res.json({
+      ...publication,
+      appUrl: appTab.url,
+      appUrlSource: appTab.source,
+    });
   } catch (error) {
     res.status(502).json({ error: String(error) });
   }
@@ -1154,7 +1203,16 @@ router.put('/projects/:pid/published-app', async (req: any, res) => {
       error: parsed.error.issues.map((issue) => issue.message).join('; '),
     });
   try {
-    res.json(await setAppPublication(group, parsed.data));
+    const publication = await setAppPublication(group, parsed.data);
+    // Same appUrl/appUrlSource as the GET, so a mutation result cached by the
+    // settings UI keeps the App tab consistent: publishing shows the app,
+    // disabling falls back to the sandbox's own web route.
+    const appTab = await getAppTabUrl(group, publication);
+    res.json({
+      ...publication,
+      appUrl: appTab.url,
+      appUrlSource: appTab.source,
+    });
   } catch (error) {
     res.status(502).json({ error: String(error) });
   }
@@ -1165,7 +1223,7 @@ router.get('/chat-agents', (_req, res) => {
 });
 
 router.get('/runtime-catalog', (_req, res) => {
-  res.json(getRuntimeCatalog());
+  res.json(getRuntimeCatalogWithAvailability());
 });
 
 router.get('/projects/:pid/harnesses', async (req, res) => {
@@ -1179,11 +1237,12 @@ router.get('/projects/:pid/support-runtimes', (req, res) => {
   const toSupportRuntime = (selection: RuntimeSelection | undefined) => {
     if (!selection) return null;
     const runtime = resolveRuntimeSelection(selection);
-    if (!isDirectRuntime(runtime) || !runtime.baseUrl || !runtime.model) {
+    const baseUrl = directRuntimeBaseUrl(runtime);
+    if (!isDirectRuntime(runtime) || !baseUrl || !runtime.model) {
       return null;
     }
     return {
-      baseUrl: runtime.baseUrl,
+      baseUrl,
       model: runtime.model,
       wireApi: runtime.wireApi ?? 'chat_completions',
       reasoningEffort: runtime.reasoning_effort ?? null,
@@ -1296,11 +1355,9 @@ async function projectData(jid: string, g: RegisteredGroup) {
     readStarterPrompts(g.folder),
   ]);
   const starterPrompts = loadedStarterPrompts || g.settings?.starterPrompts;
-  const {
-    brainAuthToken: _brainAuthToken,
-    carapaMailToken: _carapaMailToken,
-    ...safeSettings
-  } = normalizeTaskCheckoutSettings(g.settings ?? {});
+  const { safe: safeSettings, secretSet } = redactSecretSettings(
+    normalizeTaskCheckoutSettings(g.settings ?? {}),
+  );
   // Enrich stages with workerPrompt loaded from filesystem
   const enrichedStages = await enrichStagePrompts(
     safeSettings.stages,
@@ -1350,6 +1407,31 @@ async function projectData(jid: string, g: RegisteredGroup) {
       : {}),
     ...(g.parentId ? { parentId: g.parentId } : {}),
     effectiveStages,
+    ...(stagesInherited
+      ? {
+          inheritedStageAlternatives: getStageAlternatives(g).map(
+            ({ id, title, type, color, runtimeSelection, mainAiUserId }) => ({
+              id,
+              title,
+              type,
+              color,
+              runtimeSelection,
+              mainAiUserId,
+            }),
+          ),
+          inheritedStageVariantDefaults: Object.fromEntries(
+            Object.entries(
+              effectiveStageOwner?.settings?.stageVariantDefaults ?? {},
+            ).filter(
+              ([id, suffix]) =>
+                suffix !== 'a' &&
+                getStageAlternatives(g).some(
+                  (stage) => stage.id === `${id}.${suffix}`,
+                ),
+            ),
+          ),
+        }
+      : {}),
     // Alternatives are stripped from effectiveStages; expose the inherited
     // suffixes so a member who only sees this project can offer "Run variants".
     abVariantSuffixes: listAbVariantSuffixes(g, getGroupByFolder),
@@ -1364,9 +1446,8 @@ async function projectData(jid: string, g: RegisteredGroup) {
       toolCallDisplay: resolveToolCallDisplay(safeSettings.toolCallDisplay),
       effectivePrivacyMode: effectivePrivacy.mode,
       privacyModeInheritedFrom: effectivePrivacy.inheritedFrom,
-      brainAuthTokenSet: !!_brainAuthToken,
+      ...secretSet,
       brainAuthRejected: brainAuthRejected(g.folder),
-      carapaMailTokenSet: !!_carapaMailToken,
       systemPrompt,
       workerPrompt,
       starterPrompts,
@@ -1703,6 +1784,7 @@ async function collectAttentionItems(
         }),
         state: 'running',
         at: row.startedAt,
+        ...(row.pinned ? { pinned: true } : {}),
       });
     }
   }
@@ -1729,6 +1811,7 @@ async function collectAttentionItems(
       title: conversationTitle(conversation),
       state,
       at,
+      ...(conversation.pinned ? { pinned: true } : {}),
       ...(userId
         ? {
             unread:
@@ -1792,6 +1875,17 @@ async function collectAttentionItems(
   return { items, hiddenCounts, canSeeConversation };
 }
 
+/** Add the harness each item runs on; items without a known harness stay without `harnessId`. */
+async function withHarnessIds(
+  items: AttentionItem[],
+): Promise<AttentionItem[]> {
+  const harnessIds = await resolveAttentionHarnessIds(items);
+  return items.map((item) => {
+    const harnessId = harnessIds.get(attentionRefKey(item));
+    return harnessId ? { ...item, harnessId } : item;
+  });
+}
+
 /**
  * GET /api/projects/attention
  * A compact cross-project "Now" list: running work, items needing the user,
@@ -1821,7 +1915,7 @@ router.get('/projects/attention', async (req: any, res) => {
     .map((objective) => ({ id: objective.id, title: objective.title }));
 
   const response: AttentionResponse = {
-    items,
+    items: await withHarnessIds(items),
     objectives,
     hiddenCounts,
     generatedAt,
@@ -1917,19 +2011,10 @@ async function collectNotificationConversationTargets(
 function conversationTargetFromActionUrl(
   actionUrl: string | null | undefined,
 ): { projectId: string; id: string } | null {
-  if (!actionUrl) return null;
-  const [path, query = ''] = actionUrl.split('?');
-  const segments = path.split('/').filter(Boolean);
-  if (segments[0] !== 'chat' || !segments[1]) return null;
-  const conversationId = new URLSearchParams(query).get('conversationId');
-  if (!conversationId) return null;
-  let projectId: string;
-  try {
-    projectId = decodeURIComponent(segments[1]);
-  } catch {
-    projectId = segments[1];
-  }
-  return { projectId, id: conversationId };
+  const ref = attentionRefFromActionUrl(actionUrl);
+  return ref?.kind === 'conversation'
+    ? { projectId: ref.projectId, id: ref.id }
+    : null;
 }
 
 /**
@@ -2274,6 +2359,7 @@ router.post('/projects', async (req, res) => {
     name: rawName,
     folder: rawFolder,
     parentId: rawParentId,
+    codeEnabled: rawCodeEnabled,
   } = req.body || {};
 
   if (rawName === undefined || rawName === null || rawName === '') {
@@ -2294,6 +2380,13 @@ router.post('/projects', async (req, res) => {
   ) {
     return res.status(400).json({ error: 'folder must be a string' });
   }
+  // Optional; when supplied it is stored in the initial settings. An absent
+  // key keeps the read-side default (`codeEnabled ?? !is_main`); any supplied
+  // non-boolean value, including null, is rejected.
+  if (rawCodeEnabled !== undefined && typeof rawCodeEnabled !== 'boolean') {
+    return res.status(400).json({ error: 'codeEnabled must be a boolean' });
+  }
+  const codeEnabled = rawCodeEnabled;
 
   const nameErr = lenError(name, MAX_LEN.name, 'name');
   if (nameErr) return res.status(400).json({ error: nameErr });
@@ -2372,7 +2465,10 @@ router.post('/projects', async (req, res) => {
       folder,
       trigger: `@${ASSISTANT_NAME}`,
       added_at: new Date().toISOString(),
-      settings: { mode: 'chat' },
+      settings: {
+        mode: 'chat',
+        ...(codeEnabled !== undefined ? { codeEnabled } : {}),
+      },
       user_id: reqAny.authUser.id,
       ...(parentId ? { parentId } : {}),
     },
@@ -2639,6 +2735,19 @@ router.patch('/projects/:pid', async (req, res) => {
   }
 });
 
+/**
+ * Response body for a refused save: the refusal's own message, plus the sandbox
+ * warning when the rollback of a refused reparent could not bring the sandbox
+ * back up either (attached to the refusal by `persistParent`).
+ */
+function refusalErrorBody(error: unknown, message: string) {
+  const warning = (error as { sandboxWarning?: unknown } | null)
+    ?.sandboxWarning;
+  return typeof warning === 'string' && warning
+    ? { error: message, sandboxWarning: warning }
+    : { error: message };
+}
+
 async function patchProject(
   req: Request<{ pid: string }>,
   res: Response,
@@ -2707,6 +2816,9 @@ async function patchProject(
         'Disable app publishing for this project and its affected children before changing sandbox ownership or identity',
     });
   let stagePipelineUpdateRequested = false;
+  // True only for an authorized request that really changes the value; the
+  // DB write keeps the stored value otherwise (see keepStoredUrgentPush).
+  let allowUrgentPushChange = false;
   const canCommitStagePipeline = () =>
     stagePipelineUpdateRequested && isRecord(settings);
   const deferredStageSaveSideEffects: Array<() => Promise<void>> = [];
@@ -2773,10 +2885,22 @@ async function patchProject(
         error instanceof ProjectReparentError ? error.persistCause : undefined;
       if (
         cause instanceof ProjectAdmissionConflictError ||
-        ['StageRemovalConflictError', 'StageMigrationValidationError'].includes(
-          (cause as Error | undefined)?.name ?? '',
-        )
+        [
+          'StageRemovalConflictError',
+          'StageMigrationValidationError',
+          'ProjectSettingsInvalidError',
+        ].includes((cause as Error | undefined)?.name ?? '')
       ) {
+        // When the sandboxes stopped for the refused reparent could not be
+        // brought back up either, the warning travels with the refusal so the
+        // response can report both instead of only the refusal.
+        const warning =
+          error instanceof ProjectReparentError
+            ? error.sandboxWarning
+            : undefined;
+        if (warning)
+          (cause as Error & { sandboxWarning?: string }).sandboxWarning =
+            warning;
         throw cause;
       }
       throw error;
@@ -2899,6 +3023,16 @@ async function patchProject(
         .status(400)
         .json({ error: 'issueImportEnabled must be a boolean' });
     }
+    if (
+      'issueWriteBack' in settings &&
+      settings.issueWriteBack !== 'off' &&
+      settings.issueWriteBack !== 'comment' &&
+      settings.issueWriteBack !== 'comment_and_close'
+    ) {
+      return res.status(400).json({
+        error: "issueWriteBack must be 'off', 'comment' or 'comment_and_close'",
+      });
+    }
     const prospectiveIssueImportEnabled =
       settings.issueImportEnabled ??
       group.settings?.issueImportEnabled ??
@@ -2915,6 +3049,13 @@ async function patchProject(
       return res.status(400).json({
         error: 'A repository URL is required to enable GitLab issue import',
       });
+    }
+    const mergeModeError = validateTaskMergeModeWrite(
+      group.settings,
+      settings as Record<string, unknown>,
+    );
+    if (mergeModeError) {
+      return res.status(400).json({ error: mergeModeError });
     }
     if (
       REPOSITORY_CONNECTION_FIELDS.some((field) => field in settings) &&
@@ -2975,6 +3116,31 @@ async function patchProject(
         }
       }
       (settings as Record<string, unknown>).memorySourceProjects = sources;
+    }
+    if ('allowUrgentPush' in settings) {
+      const next = (settings as Record<string, unknown>).allowUrgentPush;
+      if (next !== null && typeof next !== 'boolean') {
+        return res
+          .status(400)
+          .json({ error: 'allowUrgentPush must be a boolean' });
+      }
+      // Urgent pushes wake users inside their quiet hours, so only the project
+      // owner or a board admin may switch them on or off. The settings dialog
+      // resends the whole form, so an unchanged value passes without effect.
+      if ((next ?? false) !== (group.settings?.allowUrgentPush ?? false)) {
+        const authUser = (req as any).authUser;
+        if (
+          !authUser ||
+          (!adminBypassesProject(authUser, group.folder) &&
+            !(await userIsProjectOwner(authUser.id, group.folder)))
+        ) {
+          return res.status(403).json({
+            error:
+              'Only the project owner or a board admin can change urgent pushes',
+          });
+        }
+        allowUrgentPushChange = true;
+      }
     }
     if ('privacyMode' in settings) {
       const rawMode = (settings as Record<string, unknown>).privacyMode;
@@ -3116,20 +3282,23 @@ async function patchProject(
       ['sharedWorkspaceContainerRoot', MAX_LEN.short],
       ['webRootPath', MAX_LEN.short],
       ['defaultBranch', MAX_LEN.short],
+      ['releaseBranch', MAX_LEN.short],
       ['repositoryUrl', MAX_LEN.url],
       ['repositoryLocation', MAX_LEN.short],
       ['workspacePath', MAX_LEN.short],
       ['deployService', MAX_LEN.short],
       ['brainContainer', MAX_LEN.short],
-      ['brainAuthToken', MAX_LEN.token],
-      ['carapaMailToken', MAX_LEN.token],
       ['systemPrompt', MAX_LEN.prompt],
+      ...getSecretProjectSettingKeys().map((key): [string, number] => [
+        key,
+        MAX_LEN.token,
+      ]),
     ];
     for (const [key, max] of stringLimits) {
       const e = lenError((settings as Record<string, unknown>)[key], max, key);
       if (e) return res.status(400).json({ error: e });
     }
-    const { defaultBranch, repositoryUrl } = settings as Record<
+    const { defaultBranch, releaseBranch, repositoryUrl } = settings as Record<
       string,
       unknown
     >;
@@ -3141,6 +3310,36 @@ async function patchProject(
       return res
         .status(400)
         .json({ error: 'defaultBranch is not a valid git branch name' });
+    }
+    if (
+      typeof releaseBranch === 'string' &&
+      releaseBranch &&
+      !isValidGitBranchName(releaseBranch)
+    ) {
+      return res
+        .status(400)
+        .json({ error: 'releaseBranch is not a valid git branch name' });
+    }
+    if ('defaultBranch' in settings || 'releaseBranch' in settings) {
+      // The release branch must differ from the effective default branch of
+      // the merged settings, whichever of the two this request changes.
+      const rawDefault =
+        'defaultBranch' in settings
+          ? defaultBranch
+          : group.settings?.defaultBranch;
+      const rawRelease =
+        'releaseBranch' in settings
+          ? releaseBranch
+          : group.settings?.releaseBranch;
+      const effectiveDefault =
+        (typeof rawDefault === 'string' ? rawDefault : '').trim() || 'develop';
+      const effectiveRelease =
+        typeof rawRelease === 'string' ? rawRelease.trim() : '';
+      if (effectiveRelease && effectiveRelease === effectiveDefault) {
+        return res.status(400).json({
+          error: 'releaseBranch must differ from the default branch',
+        });
+      }
     }
     if (
       typeof repositoryUrl === 'string' &&
@@ -3250,6 +3449,34 @@ async function patchProject(
             v,
           ]),
         );
+    }
+    if (
+      'stageVariantDefaults' in settings &&
+      settings.stageVariantDefaults !== null
+    ) {
+      const defaults = settings.stageVariantDefaults;
+      if (
+        !defaults ||
+        typeof defaults !== 'object' ||
+        Array.isArray(defaults) ||
+        Object.getPrototypeOf(defaults) !== Object.prototype
+      ) {
+        return res.status(400).json({
+          error: 'stageVariantDefaults must be a plain object or null',
+        });
+      }
+      for (const [id, suffix] of Object.entries(defaults)) {
+        if (
+          !STAGE_ID_PATTERN.test(id) ||
+          id.includes('.') ||
+          typeof suffix !== 'string' ||
+          !/^[a-z][a-z0-9]{0,7}$/.test(suffix)
+        ) {
+          return res.status(400).json({
+            error: `Invalid stageVariantDefaults entry "${id}": ${String(suffix)}`,
+          });
+        }
+      }
     }
     if ('stages' in settings && Array.isArray(settings.stages)) {
       for (const stage of settings.stages) {
@@ -3766,11 +3993,18 @@ async function patchProject(
           .status(error.status)
           .json({ error: error.message, state: error.state });
       }
+      if ((error as Error).name === 'ProjectSettingsInvalidError') {
+        return res
+          .status(400)
+          .json(refusalErrorBody(error, (error as Error).message));
+      }
       if (
         (error as Error).name === 'StageRemovalConflictError' ||
         (error as Error).name === 'StageMigrationValidationError'
       ) {
-        return res.status(409).json({ error: (error as Error).message });
+        return res
+          .status(409)
+          .json(refusalErrorBody(error, (error as Error).message));
       }
       throw error;
     } finally {
@@ -3893,10 +4127,13 @@ async function patchProject(
       'toolCallDisplay',
       'taskCheckoutMode',
       'autoPushAfterMerge',
+      'taskMergeMode',
       'kanbanTaskCostLimitUsd',
       'defaultBranch',
+      'releaseBranch',
       'repositoryUrl',
       'issueImportEnabled',
+      'issueWriteBack',
       'repositoryLocation',
       'repositoryRelativePath',
       'defaultSandbox',
@@ -3922,17 +4159,16 @@ async function patchProject(
       'worktreeFiles',
       'brainContainer',
       'brainAuthToken',
-      'carapaMailToken',
-      'carapaMailEnabled',
       'gracefulDeploy',
       'allowAgentTaskCreation',
-      'relatedRepositories',
+      'allowUrgentPush',
       'memorySourceProjects',
       'disableObservations',
       'disabledToolsets',
       'disabledSkills',
       'enabledModes',
       'kanbanRuntimeSelection',
+      'stageVariantDefaults',
       'chatRuntimeSelection',
       'defaultMainAiUserId',
       'defaultInvitedAiUserIds',
@@ -3940,7 +4176,13 @@ async function patchProject(
       'privacyMode',
     ];
     const merged = { ...(group.settings ?? {}) };
-    for (const key of allowed) {
+    // Module-owned keys are not in ProjectSettings; merge them like core keys.
+    const mergedByKey = merged as Record<string, unknown>;
+    const settingKeys: string[] = [
+      ...allowed,
+      ...getModuleProjectSettingKeys(),
+    ];
+    for (const key of settingKeys) {
       if (key in settings) {
         if (
           settings[key] === null &&
@@ -3949,9 +4191,9 @@ async function patchProject(
             key === 'defaultMainAiUserId' ||
             key === 'privacyMode')
         ) {
-          delete merged[key];
+          delete mergedByKey[key];
         } else {
-          merged[key] = settings[key] ?? undefined;
+          mergedByKey[key] = settings[key] ?? undefined;
         }
       }
     }
@@ -4035,8 +4277,10 @@ async function patchProject(
     // Capture old values before updating the in-memory group.
     const oldMax = group.settings?.maxParallelWorktrees ?? 1;
     const oldStatus = group.settings?.status ?? 'running';
-    const oldMailToken = group.settings?.carapaMailToken;
-    const oldMailEnabled = group.settings?.carapaMailEnabled ?? false;
+    const relayTokensBefore = getModuleRelayTokens().map(({ relayToken }) => ({
+      relayToken,
+      before: relayToken.token(group) || undefined,
+    }));
     const oldIssueImportEnabled = group.settings?.issueImportEnabled ?? false;
     const oldIssueRepositoryUrl = group.settings?.repositoryUrl;
     const oldProxyHostnameAliases = group.settings?.proxyHostnameAliases;
@@ -4063,8 +4307,7 @@ async function patchProject(
         let changedTasks;
         try {
           changedTasks = await persistParent(async () => {
-            const committedPlacement: { sshEnabled?: boolean; boxId?: string } =
-              {};
+            const committedPlacement: CommittedPlacement = {};
             const { tasks, entryEvents } = await commitProjectStageMigration(
               group.folder,
               serializeSettingsForDb(merged),
@@ -4075,7 +4318,7 @@ async function patchProject(
                 : undefined,
               objectiveWorkDirChange(deferredParentId),
               committedPlacement,
-              { deferStageEntryNotifications: true },
+              { deferStageEntryNotifications: true, allowUrgentPushChange },
             );
             deferredMigrationEntryEvents.push(...entryEvents);
             // The restart that follows reads the registry, so apply it first.
@@ -4084,6 +4327,7 @@ async function patchProject(
               group.settings?.whatsappSelfChatAutoLinkDisabled;
             merged.sshEnabled = committedPlacement.sshEnabled;
             merged.boxId = committedPlacement.boxId;
+            merged.allowUrgentPush = committedPlacement.allowUrgentPush;
             applyGroupUpdateInMemory(jid, {
               settings: merged,
               ...('parentId' in (req.body || {})
@@ -4098,12 +4342,19 @@ async function patchProject(
               .status(error.status)
               .json({ error: error.message, state: error.state });
           }
+          if ((error as Error).name === 'ProjectSettingsInvalidError') {
+            return res
+              .status(400)
+              .json(refusalErrorBody(error, (error as Error).message));
+          }
           if (
             error instanceof ProjectAdmissionConflictError ||
             (error as Error).name === 'StageRemovalConflictError' ||
             (error as Error).name === 'StageMigrationValidationError'
           ) {
-            return res.status(409).json({ error: (error as Error).message });
+            return res
+              .status(409)
+              .json(refusalErrorBody(error, (error as Error).message));
           }
           throw error;
         }
@@ -4111,14 +4362,21 @@ async function patchProject(
           emitStageMigrationTaskUpdated(task);
         }
       } else {
+        let committedUrgentPush: boolean | undefined;
         try {
-          await updateProjectSettingsWithAdmissionLock(
-            group.folder,
-            serializeSettingsForDb(merged) ?? '{}',
-          );
+          committedUrgentPush = (
+            await updateProjectSettingsWithAdmissionLock(
+              group.folder,
+              serializeSettingsForDb(merged) ?? '{}',
+              { allowUrgentPushChange },
+            )
+          ).allowUrgentPush;
         } catch (error) {
           if (error instanceof ProjectAdmissionConflictError) {
             return res.status(409).json({ error: error.message });
+          }
+          if ((error as Error).name === 'ProjectSettingsInvalidError') {
+            return res.status(400).json({ error: (error as Error).message });
           }
           throw error;
         }
@@ -4127,6 +4385,7 @@ async function patchProject(
         merged.whatsappSelfChatAutoLinkDisabled =
           group.settings?.whatsappSelfChatAutoLinkDisabled;
         merged.boxId = group.settings?.boxId;
+        merged.allowUrgentPush = committedUrgentPush;
         applyGroupUpdateInMemory(jid, { settings: merged });
       }
       if ('kanbanRuntimeSelection' in settings) {
@@ -4207,14 +4466,15 @@ async function patchProject(
       );
     }
 
-    // Carapa-mail token/enable changed → push it straight into carapa-box's
-    // relay-token store so the api-relay serves the new token without a
+    // Module relay tokens that changed → push them straight into carapa-box's
+    // relay-token store so the api-relay serves the new value without a
     // sandbox (or board) restart. Fire-and-forget; the helper logs failures.
-    if (
-      oldMailToken !== merged.carapaMailToken ||
-      oldMailEnabled !== (merged.carapaMailEnabled ?? false)
-    ) {
-      void syncCarapaMailRelayToken(registeredGroups[jid]);
+    const updatedGroup = registeredGroups[jid];
+    for (const { relayToken, before } of relayTokensBefore) {
+      const after = relayToken.token(updatedGroup) || undefined;
+      if (before !== after) {
+        void syncRelayToken(updatedGroup, relayToken.scope, after);
+      }
     }
 
     // Alias edits are controller metadata, so apply them to the running host
@@ -4333,11 +4593,8 @@ async function patchProject(
     readPrompt(updated.folder, resolveGroup?.parentId, 'worker.md'),
     readStarterPrompts(updated.folder),
   ]);
-  const {
-    brainAuthToken: _patchBrainAuthToken,
-    carapaMailToken: _patchCarapaMailToken,
-    ...safePatchSettings
-  } = updated.settings ?? {};
+  const { safe: safePatchSettings, secretSet: patchSecretSet } =
+    redactSecretSettings(updated.settings ?? {});
   // Enrich stages with workerPrompt loaded from filesystem
   const enrichedStages = await enrichStagePrompts(
     safePatchSettings.stages,
@@ -4368,9 +4625,8 @@ async function patchProject(
       toolCallDisplay: resolveToolCallDisplay(
         safePatchSettings.toolCallDisplay,
       ),
-      brainAuthTokenSet: !!_patchBrainAuthToken,
+      ...patchSecretSet,
       brainAuthRejected: brainAuthRejected(updated.folder),
-      carapaMailTokenSet: !!_patchCarapaMailToken,
       systemPrompt,
       workerPrompt,
       starterPrompts,
@@ -4580,6 +4836,11 @@ export async function preserveDetachedChildDirectory(
   }
 }
 
+/** Outcome of `deleteProjectByFolder`: success, or the HTTP status and message of the refusal. */
+export type ProjectDeletionResult =
+  | { ok: true }
+  | { ok: false; status: number; error: string };
+
 /**
  * DELETE /api/projects/:pid
  * Permanently delete a project and all associated data.
@@ -4610,14 +4871,29 @@ router.delete('/projects/:pid', async (req, res) => {
     return res.status(403).json({ error: 'Owner or admin access required' });
   }
 
+  const result = await deleteProjectByFolder(req.params.pid);
+  if (!result.ok) {
+    return res.status(result.status).json({ error: result.error });
+  }
+  res.json({ ok: true });
+});
+
+/**
+ * Permanently delete the project at `folder` and all its data; owned children
+ * are detached, not deleted. Callers do their own authorization and refuse a
+ * personal main first.
+ */
+export async function deleteProjectByFolder(
+  folder: string,
+): Promise<ProjectDeletionResult> {
   // Detaching children rewrites their `parentId` and moves directories: it
   // must not interleave with a parent change.
   return withReparentMutex(async () => {
     // The project and its children are read again under the mutex: a parent
     // change or rename that ran first has moved things since the request began.
-    const fresh = getGroupEntryByFolder(req.params.pid);
+    const fresh = getGroupEntryByFolder(folder);
     if (!fresh) {
-      return res.status(404).json({ error: 'Project not found' });
+      return { ok: false, status: 404, error: 'Project not found' };
     }
     const { jid, group } = fresh;
     const deletionSandbox = projectDeletionSandboxTarget(group);
@@ -4644,10 +4920,12 @@ router.delete('/projects/:pid', async (req, res) => {
         { folder: group.folder, err: String(error) },
         'Could not delete project integration keys',
       );
-      return res.status(502).json({
+      return {
+        ok: false,
+        status: 502,
         error:
           'Could not delete the project integration keys from CarapaBox; the project was not deleted',
-      });
+      };
     }
 
     try {
@@ -4659,9 +4937,11 @@ router.delete('/projects/:pid', async (req, res) => {
           await setAppPublication(affected, { enabled: false });
       }
     } catch (error) {
-      return res.status(502).json({
+      return {
+        ok: false,
+        status: 502,
         error: `Could not revoke published app before project deletion: ${String(error)}`,
-      });
+      };
     }
 
     // Child group directories live below the parent directory. Quiesce every
@@ -4701,9 +4981,11 @@ router.delete('/projects/:pid', async (req, res) => {
             { child: child.folder, oldChildDir, newChildDir, err },
             'Failed to preserve child data while deleting parent',
           );
-          return res.status(500).json({
+          return {
+            ok: false,
+            status: 500,
             error: `Failed to detach child project "${child.folder}"`,
-          });
+          };
         }
       }
     }
@@ -4802,9 +5084,9 @@ router.delete('/projects/:pid', async (req, res) => {
     await unregisterGroup(jid);
 
     logger.info({ folder: group.folder }, 'Project deleted');
-    res.json({ ok: true });
+    return { ok: true };
   });
-});
+}
 
 // --- Git push ---
 
@@ -5205,6 +5487,7 @@ router.head('/projects/:pid/files/group/content', async (req, res) => {
     );
     res.setHeader('Content-Type', mimetype);
     res.setHeader('Content-Length', String(opened.stat.size));
+    res.setHeader('ETag', fileValidator(opened.stat));
     res.setHeader('Cache-Control', 'private, max-age=60');
     res.status(200).end();
   } catch {
@@ -5323,6 +5606,8 @@ router.get('/projects/:pid/files/group/content', async (req, res) => {
         offset - readStart + length,
         0,
       );
+      res.setHeader('ETag', fileValidator(stat));
+      res.setHeader('Cache-Control', 'private, no-cache');
       res.json({
         path: relPath,
         mimetype,
@@ -5344,6 +5629,7 @@ router.get('/projects/:pid/files/group/content', async (req, res) => {
     }
     setRawFileHeaders(res, mimetype, path.basename(relPath));
     res.setHeader('Content-Length', String(total));
+    res.setHeader('ETag', fileValidator(stat));
     res.setHeader('Cache-Control', 'private, max-age=60');
     handedOff = true;
     sendPinnedFile(res, opened);
@@ -5371,70 +5657,473 @@ const withGitLockInLocalRepoMode = <T>(
 
 const PUSH_SNAPSHOT_REF = 'refs/board/push-snapshot';
 
+/** Outcome of resolving a route's optional `repository` parameter. */
+type RepositoryResolution =
+  | { entry: LinkedRepositoryInspection | undefined }
+  | { failure: { status: number; body: { error: string } } };
+
+/**
+ * Validate the optional `repository` of a project-level git route against a
+ * fresh main-checkout inspect run. The hook script is agent-writable, so its
+ * output is untrusted: only a safe relative path it currently reports passes
+ * (400 otherwise, before any git command). `undefined` in the request means
+ * the project's own checkout.
+ */
+async function resolveGitRepositoryParam(
+  group: RegisteredGroup,
+  raw: unknown,
+  logContext: Record<string, unknown>,
+): Promise<RepositoryResolution> {
+  if (raw === undefined) return { entry: undefined };
+  if (typeof raw !== 'string' || !isLinkedRepositoryPath(raw)) {
+    return {
+      failure: {
+        status: 400,
+        body: { error: `Unknown repository: ${String(raw)}` },
+      },
+    };
+  }
+  const entry = await resolveMainCheckoutRepository(group, raw, logContext);
+  if (!entry) {
+    return {
+      failure: { status: 400, body: { error: `Unknown repository: ${raw}` } },
+    };
+  }
+  return { entry };
+}
+
+/**
+ * fetch/pull/push against a nested repository need a non-detached HEAD and a
+ * stored (user-confirmed) URL for the remote the hook reports; without them
+ * the route answers 409 and runs no git command.
+ */
+function nestedRepositorySyncBlocker(
+  group: RegisteredGroup,
+  entry: LinkedRepositoryInspection,
+): string | undefined {
+  if (!entry.branch || entry.branch === 'HEAD') {
+    return `Cannot sync "${entry.path}": its HEAD is detached`;
+  }
+  if (!entry.remote_name) {
+    return `Cannot sync "${entry.path}": it has no remote`;
+  }
+  if (!confirmedNestedRepositoryUrl(group, entry)) {
+    return `Cannot sync "${entry.path}": confirm the URL of its remote "${entry.remote_name}" first`;
+  }
+  return undefined;
+}
+
+/** One remote's outcome of a push or fetch. */
+interface RemoteSyncResult {
+  remote: string;
+  ok: boolean;
+  output?: string;
+  /** Set instead of `output` when the remote was not attempted. */
+  skipped?: string;
+}
+
+/** The remotes of one repository (project or nested) as the sync routes see them. */
+interface RepositorySyncContext {
+  /** Setting key the confirmed URLs are stored under (`.` for the project). */
+  repositoryKey: string;
+  /** Runner adding the nested repository's `-C <path>` prefix (project: plain). */
+  prefixed: GitRunner;
+  /** Keyless runner for local-only commands (never pins a remote). */
+  localRunner: GitRunner;
+  configRemotes: RepositoryRemote[];
+  syncRemotes: SyncRemoteInfo[];
+  /** Stored confirmed URLs of this repository (`remote name → url`). */
+  confirmed: Record<string, string>;
+}
+
+/**
+ * Read a repository's remotes from its local git config (keyless) and classify
+ * them: the primary (the project's `repositoryUrl`, or the nested repository's
+ * hook-reported tracked remote) and the extra remotes with their confirmation
+ * state. The project's own checkout is the key `.`.
+ */
+async function loadRepositorySyncContext(
+  group: RegisteredGroup,
+  repositoryEntry: LinkedRepositoryInspection | undefined,
+): Promise<RepositorySyncContext> {
+  const repositoryKey = repositoryEntry
+    ? repositoryEntry.path
+    : PROJECT_REPOSITORY_SETTING_KEY;
+  const prefixed = repositoryEntry
+    ? runGitInNestedRepositoryPrefixed(repositoryEntry.path)
+    : runGitInRepo;
+  const localRunner = repositoryEntry
+    ? runGitInNestedRepository(repositoryEntry.path, null)
+    : runGitKeyless();
+  const configRemotes = await listRepositoryRemotes(group, localRunner);
+  const confirmed = confirmedRepositoryRemotes(group, repositoryKey);
+  const syncRemotes = resolveSyncRemotes({
+    remotes: configRemotes,
+    primaryName: repositoryEntry
+      ? (repositoryEntry.remote_name ?? '')
+      : undefined,
+    primaryUrl: repositoryEntry
+      ? undefined
+      : group.settings?.repositoryUrl?.trim() || '',
+    confirmed,
+  });
+  return {
+    repositoryKey,
+    prefixed,
+    localRunner,
+    configRemotes,
+    syncRemotes,
+    confirmed,
+  };
+}
+
+/** Display name of the primary remote: the config remote it matches, else the URL. */
+function primaryRemoteLabel(
+  repositoryEntry: LinkedRepositoryInspection | undefined,
+  configRemotes: RepositoryRemote[],
+  primaryUrl: string,
+): string {
+  if (repositoryEntry) return repositoryEntry.remote_name ?? primaryUrl;
+  return (
+    configRemotes.find((r) => r.url === primaryUrl || r.name === primaryUrl)
+      ?.name ?? primaryUrl
+  );
+}
+
+/**
+ * The sync-status `remotes` list: every remote of the repository with its role,
+ * confirmation state and (from the local tracking refs, no network) its
+ * ahead/behind counts. The primary's counts are the status fields themselves.
+ */
+async function buildSyncRemotesList(
+  group: RegisteredGroup,
+  branch: string,
+  repositoryEntry: LinkedRepositoryInspection | undefined,
+  primaryStatus: DefaultBranchSyncStatus,
+): Promise<SyncRemoteInfo[]> {
+  const ctx = await loadRepositorySyncContext(group, repositoryEntry);
+  const remotes = ctx.syncRemotes;
+  for (const remote of remotes) {
+    if (remote.primary) {
+      if (primaryStatus.available) {
+        remote.ahead = primaryStatus.ahead;
+        remote.behind = primaryStatus.behind;
+        remote.fetched = primaryStatus.fetched;
+      }
+      continue;
+    }
+    const counts = await getExtraRemoteSyncCounts(
+      group,
+      branch,
+      remote.name,
+      undefined,
+      ctx.localRunner,
+    );
+    if (counts.fetched) {
+      remote.ahead = counts.ahead;
+      remote.behind = counts.behind;
+      remote.fetched = true;
+    }
+  }
+  return remotes;
+}
+
+/**
+ * POST /projects/:pid/git/confirm-remote — store one user-confirmed remote URL
+ * DELETE /projects/:pid/git/confirm-remote (or POST with `url: null`) — drop it
+ *
+ * The setting `confirmedNestedRepositoryRemotes` holds confirmed URLs as
+ * `path → { remoteName → url }`, where `.` is the project's own checkout and
+ * any other key is a nested repository's hook-reported path. Human-only
+ * (signed-in user with project write access): a repository's `.git/config` is
+ * writable by sandbox agents, so its remote URL is never used for a git
+ * command — only the URL a human confirmed here. Body: `repository` (`.` for
+ * the project, otherwise a path the main-checkout inspect hook reports now),
+ * `remote` and `url`; the remote must exist in that repository's local config
+ * right now (the hook-reported tracked remote of a nested repository counts as
+ * well), and `url` must be an SSH URL in one of the two forms CarapaBox's
+ * pinned path accepts. The setting is never accepted from the general settings
+ * update, an MCP tool or an agent token. Storing keeps other stored remotes of
+ * the same repository untouched.
+ */
+const confirmRemoteHandler = async (req: any, res: any) => {
+  if (!requireSignedInUser(req, res)) return;
+  const { pid } = req.params;
+  const group = getGroupByFolder(pid);
+  if (!group) return res.status(404).json({ error: 'Project not found' });
+  if (!canEditProjectLocalFiles(req)) {
+    return res
+      .status(403)
+      .json({ error: 'Write access to this project required' });
+  }
+  const repository = req.body?.repository;
+  const remote = req.body?.remote;
+  const url = req.body?.url;
+  const removing = req.method === 'DELETE' || url === null;
+  let repositoryKey: string;
+  let entry: LinkedRepositoryInspection | undefined;
+  if (repository === PROJECT_REPOSITORY_SETTING_KEY) {
+    repositoryKey = PROJECT_REPOSITORY_SETTING_KEY;
+  } else if (
+    typeof repository === 'string' &&
+    isLinkedRepositoryPath(repository)
+  ) {
+    // Fresh inspect per request: only a currently reported path is accepted.
+    entry = await resolveMainCheckoutRepository(group, repository, { pid });
+    if (!entry) {
+      return res
+        .status(400)
+        .json({ error: `Unknown repository: ${repository}` });
+    }
+    repositoryKey = repository;
+  } else {
+    return res
+      .status(400)
+      .json({ error: `Unknown repository: ${String(repository)}` });
+  }
+  if (typeof remote !== 'string' || !/^[A-Za-z0-9._-]+$/.test(remote)) {
+    return res.status(400).json({ error: 'Invalid remote name' });
+  }
+  const stored = {
+    ...(group.settings?.confirmedNestedRepositoryRemotes ?? {}),
+  };
+  if (removing) {
+    const repoStored = { ...(stored[repositoryKey] ?? {}) };
+    if (confirmedRemoteUrl(repoStored, remote) === undefined) {
+      return res.status(404).json({
+        error: `No confirmed remote "${remote}" stored for repository "${repositoryKey}"`,
+      });
+    }
+    delete repoStored[remote];
+    if (Object.keys(repoStored).length > 0) stored[repositoryKey] = repoStored;
+    else delete stored[repositoryKey];
+    const entryByFolder = getGroupEntryByFolder(pid);
+    await updateGroup(entryByFolder?.jid ?? group.jid ?? `${pid}@web`, {
+      settings: {
+        ...(group.settings ?? {}),
+        confirmedNestedRepositoryRemotes: stored,
+      },
+    });
+    logger.info(
+      { project_id: pid, repository: repositoryKey, remote },
+      '[git] removed confirmed repository remote',
+    );
+    return res.json({
+      ok: true,
+      repository: repositoryKey,
+      remote,
+      removed: true,
+    });
+  }
+  if (typeof url !== 'string' || !url || !isSafeRepositoryUrl(url)) {
+    return res.status(400).json({
+      error:
+        'url must not be empty, contain whitespace or control characters, or start with "-"',
+    });
+  }
+  if (!isSshRepositoryUrl(url)) {
+    return res.status(400).json({
+      error:
+        'url must be an SSH URL in one of the two forms CarapaBox accepts: git@host:path or ssh://[user@]host[:port]/path',
+    });
+  }
+  // The remote must exist in that repository's local config right now (keyless
+  // read, no git command runs against a remote here).
+  const localRunner = entry
+    ? runGitInNestedRepository(entry.path, null)
+    : runGitKeyless();
+  const configRemotes = await listRepositoryRemotes(group, localRunner);
+  const inConfig = configRemotes.some((r) => r.name === remote);
+  if (!inConfig && !(entry && entry.remote_name === remote)) {
+    return res.status(400).json({
+      error: `Repository "${repositoryKey}" has no remote "${remote}" in its local config now`,
+    });
+  }
+  stored[repositoryKey] = { ...(stored[repositoryKey] ?? {}), [remote]: url };
+  const entryByFolder = getGroupEntryByFolder(pid);
+  await updateGroup(entryByFolder?.jid ?? group.jid ?? `${pid}@web`, {
+    settings: {
+      ...(group.settings ?? {}),
+      confirmedNestedRepositoryRemotes: stored,
+    },
+  });
+  logger.info(
+    { project_id: pid, repository: repositoryKey, remote },
+    '[git] confirmed repository remote',
+  );
+  return res.json({ ok: true, repository: repositoryKey, remote, url });
+};
+router.post('/projects/:pid/git/confirm-remote', confirmRemoteHandler);
+router.delete('/projects/:pid/git/confirm-remote', confirmRemoteHandler);
+
 router.post('/projects/:pid/git/push', async (req, res) => {
   if (!requireSignedInUser(req, res)) return;
   const { pid } = req.params;
   const group = getGroupByFolder(pid);
   if (!group) return res.status(404).json({ error: 'Project not found' });
 
-  const defaultBranch = group.settings?.defaultBranch?.trim() || 'develop';
+  const resolved = await resolveGitRepositoryParam(
+    group,
+    req.body?.repository,
+    { pid },
+  );
+  if ('failure' in resolved) {
+    return res.status(resolved.failure.status).json(resolved.failure.body);
+  }
+  const repositoryEntry = resolved.entry;
+
   const repositoryUrl = group.settings?.repositoryUrl?.trim() || 'origin';
-  const branchRef = `refs/heads/${defaultBranch}`;
+  // A nested repository syncs its own current branch (the one the hook
+  // reports) against its stored, user-confirmed remote URL — never the URL in
+  // its `.git/config` and never the project's URL. An explicit `branch` must
+  // be that row branch or the configured release branch.
+  const branchResolved = resolveSyncBranchParam(
+    group,
+    repositoryEntry,
+    req.body?.branch,
+  );
+  if ('failure' in branchResolved) {
+    return res
+      .status(branchResolved.failure.status)
+      .json(branchResolved.failure.body);
+  }
+  const branch = branchResolved.branch;
+  const branchRef = `refs/heads/${branch}`;
+  let primaryUrl = repositoryUrl;
+  if (repositoryEntry) {
+    const blocker = nestedRepositorySyncBlocker(group, repositoryEntry);
+    if (blocker) return res.status(409).json({ ok: false, error: blocker });
+    primaryUrl = confirmedNestedRepositoryUrl(group, repositoryEntry)!;
+  }
 
   try {
     const pushFn = async (): Promise<{
       ok: boolean;
       output: string;
       warning?: string;
+      results: RemoteSyncResult[];
     }> => {
-      const branch = await runGitInRepo(
-        group,
-        `rev-parse --verify ${shellQuote(`${branchRef}^{commit}`)}`,
+      // The repository's remotes from its local config (keyless): the primary
+      // is pushed first, then each extra remote in name order — confirmed ones
+      // to their stored URL, unconfirmed ones reported as needing confirmation.
+      const ctx = await loadRepositorySyncContext(group, repositoryEntry);
+      const primaryLabel = primaryRemoteLabel(
+        repositoryEntry,
+        ctx.configRemotes,
+        primaryUrl,
       );
-      if (!branch.ok) {
+      const targets: Array<{
+        remote: string;
+        url?: string;
+        /** Pin for the push call: the URL in the command (project primary keeps the effective pin). */
+        callUrl?: string;
+        skipped?: string;
+        primary?: boolean;
+      }> = [
+        {
+          remote: primaryLabel,
+          url: primaryUrl,
+          callUrl: repositoryEntry ? primaryUrl : undefined,
+          primary: true,
+        },
+      ];
+      for (const extra of ctx.syncRemotes.filter((r) => !r.primary)) {
+        const extraUrl = confirmedRemoteUrl(ctx.confirmed, extra.name);
+        if (extra.confirmed && extraUrl) {
+          targets.push({
+            remote: extra.name,
+            url: extraUrl,
+            callUrl: extraUrl,
+          });
+        } else {
+          targets.push({
+            remote: extra.name,
+            skipped: 'needs-confirmation',
+          });
+        }
+      }
+      // `remoteUrl` pins the URL a network command addresses; local-only
+      // commands pass `null` (keyless), `undefined` keeps the effective pin.
+      const run = (
+        args: string,
+        remoteUrl: string | null | undefined,
+        options?: { waitForCompletion?: boolean },
+      ): Promise<{ ok: boolean; output: string }> =>
+        ctx.prefixed(group, args, undefined, {
+          ...options,
+          ...(remoteUrl === undefined ? {} : { remoteUrl }),
+        });
+
+      const branchRes = await run(
+        `rev-parse --verify ${shellQuote(`${branchRef}^{commit}`)}`,
+        null,
+      );
+      if (!branchRes.ok) {
+        const output = `Cannot read local branch "${branch}". Check that it has a commit and that Default Branch names the branch you want to publish.\n${branchRes.output}`;
         return {
           ok: false,
-          output: `Cannot read local branch "${defaultBranch}". Check that it has a commit and that Default Branch names the branch you want to publish.\n${branch.output}`,
+          output,
+          results: [{ remote: primaryLabel, ok: false, output }],
         };
       }
       // Push and record one captured commit: a running agent may advance the
       // branch ref between these calls, which would make the recorded
       // tracking ref disagree with what was actually published.
-      const pushedSha = branch.output.trim();
+      const pushedSha = branchRes.output.trim();
       if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(pushedSha)) {
+        const output = `Could not resolve local branch "${branch}" to a commit.\n${branchRes.output}`;
         return {
           ok: false,
-          output: `Could not resolve local branch "${defaultBranch}" to a commit.\n${branch.output}`,
+          output,
+          results: [{ remote: primaryLabel, ok: false, output }],
         };
       }
       // CarapaBox qualifies a bare push source as refs/heads/<src>, so a raw
       // SHA cannot be pushed to a pinned URL. Pin the captured commit under a
       // fully qualified Board-owned ref and push that instead.
-      const snapshot = await runGitInRepo(
-        group,
+      const snapshot = await run(
         `update-ref ${shellQuote(PUSH_SNAPSHOT_REF)} ${shellQuote(pushedSha)}`,
-        undefined,
+        null,
         { waitForCompletion: true },
       );
       if (!snapshot.ok) {
+        const output = `Could not snapshot local branch "${branch}" for pushing.\n${snapshot.output}`;
         return {
           ok: false,
-          output: `Could not snapshot local branch "${defaultBranch}" for pushing.\n${snapshot.output}`,
+          output,
+          results: [{ remote: primaryLabel, ok: false, output }],
         };
       }
-      let pushed: { ok: boolean; output: string };
+      // One CarapaBox call per remote, all under this one lock and one
+      // snapshot, so every remote gets the same commit. A failure on one
+      // remote does not stop the others.
+      const results: RemoteSyncResult[] = [];
+      const warnings: string[] = [];
       try {
-        pushed = await runGitInRepo(
-          group,
-          `push -- ${shellQuote(repositoryUrl)} ${shellQuote(`${PUSH_SNAPSHOT_REF}:${branchRef}`)}`,
-          undefined,
-          { waitForCompletion: true },
-        );
+        for (const target of targets) {
+          if (target.skipped) {
+            results.push({
+              remote: target.remote,
+              ok: false,
+              skipped: target.skipped,
+            });
+            continue;
+          }
+          const pushed = await run(
+            `push -- ${shellQuote(target.url!)} ${shellQuote(`${PUSH_SNAPSHOT_REF}:${branchRef}`)}`,
+            target.callUrl,
+            { waitForCompletion: true },
+          );
+          results.push({
+            remote: target.remote,
+            ok: pushed.ok,
+            output: pushed.output,
+          });
+        }
       } finally {
-        const cleanup = await runGitInRepo(
-          group,
+        const cleanup = await run(
           `update-ref -d ${shellQuote(PUSH_SNAPSHOT_REF)}`,
-          undefined,
+          null,
           { waitForCompletion: true },
         ).catch((err: unknown) => ({ ok: false, output: String(err) }));
         if (!cleanup.ok) {
@@ -5444,27 +6133,41 @@ router.post('/projects/:pid/git/push', async (req, res) => {
           );
         }
       }
-      if (!pushed.ok) return pushed;
-      // Pushing to a URL leaves tracking refs untouched. If refreshing the
-      // Board-owned one fails, the push still happened: report it so the
-      // caller does not present stale ahead/behind counts as current.
-      const recorded = await recordPushedDefaultBranch(
-        group,
-        defaultBranch,
-        pushedSha,
-      );
-      if (!recorded.ok) {
-        logger.warn(
-          { project_id: pid, output: recorded.output },
-          '[git] could not refresh default-branch tracking ref after push',
-        );
-        return {
-          ...pushed,
-          warning:
-            `Pushed, but could not refresh the remote-tracking ref, so ahead/behind may be stale: ${recorded.output}`.trim(),
-        };
+      // Pushing to a URL leaves tracking refs untouched. After each successful
+      // push, point that remote's tracking ref at the pushed commit: the
+      // primary's `refs/remotes/carapa-sync/<branch>`, an extra remote's
+      // `refs/board/remotes/<remote>/<branch>`.
+      for (const [index, target] of targets.entries()) {
+        if (!results[index]?.ok) continue;
+        const recorded = target.primary
+          ? await recordPushedDefaultBranch(
+              group,
+              branch,
+              pushedSha,
+              undefined,
+              ctx.localRunner,
+            )
+          : await recordPushedExtraRemote(
+              group,
+              branch,
+              target.remote,
+              pushedSha,
+              undefined,
+              ctx.localRunner,
+            );
+        if (!recorded.ok) {
+          warnings.push(
+            `Pushed to ${target.remote}, but could not refresh its remote-tracking ref, so ahead/behind may be stale: ${recorded.output}`.trim(),
+          );
+        }
       }
-      return pushed;
+      const failed = results.filter((r) => !r.ok && !r.skipped);
+      return {
+        ok: failed.length === 0,
+        output: results[0]?.output ?? '',
+        ...(warnings.length > 0 ? { warning: warnings.join('\n') } : {}),
+        results,
+      };
     };
     // Always serialize: concurrent pushes share one snapshot ref, in every
     // repository mode. Network git can outlast the default lock timeout.
@@ -5473,25 +6176,32 @@ router.post('/projects/:pid/git/push', async (req, res) => {
     });
 
     if (!result.ok) {
-      logger.warn(
-        { project_id: pid, output: result.output },
-        '[git] push to remote failed',
-      );
+      const failed = result.results.filter((r) => !r.ok && !r.skipped);
+      const output =
+        failed
+          .map((f) => f.output || '')
+          .filter(Boolean)
+          .join('\n') ||
+        result.output ||
+        'Git push failed without an error message';
+      logger.warn({ project_id: pid, output }, '[git] push to remote failed');
       return res.status(500).json({
         ok: false,
-        error: result.output || 'Git push failed without an error message',
-        output: result.output,
+        error: `Push failed on ${failed.length === 1 ? 'remote' : 'remotes'}: ${failed.map((f) => f.remote).join(', ')}`,
+        output,
+        results: result.results,
       });
     }
 
     logger.info(
-      { project_id: pid, branch: defaultBranch },
+      { project_id: pid, branch, repository: repositoryEntry?.path },
       '[git] pushed default branch to remote',
     );
     return res.json({
       ok: true,
       output: result.output,
       ...(result.warning ? { warning: result.warning } : {}),
+      results: result.results,
     });
   } catch (err) {
     logger.error({ project_id: pid, err }, '[git] push threw');
@@ -5499,6 +6209,7 @@ router.post('/projects/:pid/git/push', async (req, res) => {
       ok: false,
       error: String(err),
       output: String(err),
+      results: [],
     });
   }
 });
@@ -5511,14 +6222,163 @@ function defaultBranchSyncTarget(group: RegisteredGroup) {
   };
 }
 
+/** The effective default branch of the project (setting default: `develop`). */
+function effectiveDefaultBranch(group: RegisteredGroup): string {
+  return group.settings?.defaultBranch?.trim() || 'develop';
+}
+
+/** The configured release branch, trimmed, when set. */
+function releaseBranchOf(group: RegisteredGroup): string | undefined {
+  const trimmed = group.settings?.releaseBranch?.trim();
+  return trimmed ? trimmed : undefined;
+}
+
+/**
+ * The branch a repository's default sync row syncs: the hook-reported branch
+ * of a nested repository, else the project's effective default branch.
+ */
+function syncRowBranch(
+  group: RegisteredGroup,
+  entry: LinkedRepositoryInspection | undefined,
+): string {
+  return entry?.branch || effectiveDefaultBranch(group);
+}
+
+/**
+ * Validate the optional `branch` of a sync route: it must be the configured
+ * default branch or the configured release branch; anything else is a 400
+ * before any git command runs. `undefined` keeps the row's own branch (the
+ * hook-reported branch of a nested repository, else the default branch).
+ */
+function resolveSyncBranchParam(
+  group: RegisteredGroup,
+  entry: LinkedRepositoryInspection | undefined,
+  raw: unknown,
+):
+  | { branch: string }
+  | { failure: { status: number; body: { error: string } } } {
+  if (raw === undefined) return { branch: syncRowBranch(group, entry) };
+  const release = releaseBranchOf(group);
+  const allowed = [effectiveDefaultBranch(group)];
+  if (release !== undefined) allowed.push(release);
+  if (typeof raw === 'string' && allowed.includes(raw)) {
+    return { branch: raw };
+  }
+  return {
+    failure: {
+      status: 400,
+      body: { error: `Unknown branch: ${String(raw)}` },
+    },
+  };
+}
+
+/** Whether `refs/heads/<branch>` exists locally (keyless read, no network). */
+async function localBranchExists(
+  group: RegisteredGroup,
+  branch: string,
+  runGit: GitRunner,
+): Promise<boolean> {
+  const res = await runGit(
+    group,
+    `for-each-ref --format='%(refname)' ${shellQuote(`refs/heads/${branch}`)}`,
+    undefined,
+    { remoteUrl: null },
+  );
+  return res.ok && res.output.trim() === `refs/heads/${branch}`;
+}
+
 /** Ahead/behind of the default branch from the last fetch (no network). */
 router.get('/projects/:pid/git/sync-status', async (req, res) => {
   const { pid } = req.params;
   const group = getGroupByFolder(pid);
   if (!group) return res.status(404).json({ error: 'Project not found' });
   try {
-    const { defaultBranch } = defaultBranchSyncTarget(group);
-    return res.json(await getDefaultBranchSyncStatus(group, defaultBranch));
+    const rawRepository = Array.isArray(req.query.repository)
+      ? req.query.repository[0]
+      : req.query.repository;
+    const rawBranch = Array.isArray(req.query.branch)
+      ? req.query.branch[0]
+      : req.query.branch;
+    const resolved =
+      rawRepository !== undefined
+        ? await resolveGitRepositoryParam(group, rawRepository, { pid })
+        : { entry: undefined as LinkedRepositoryInspection | undefined };
+    if ('failure' in resolved) {
+      return res.status(resolved.failure.status).json(resolved.failure.body);
+    }
+    const entry = resolved.entry;
+    const branchResolved = resolveSyncBranchParam(group, entry, rawBranch);
+    if ('failure' in branchResolved) {
+      return res
+        .status(branchResolved.failure.status)
+        .json(branchResolved.failure.body);
+    }
+    const branch = branchResolved.branch;
+    const releaseBranch = releaseBranchOf(group);
+    const sourceBranch = effectiveDefaultBranch(group);
+    const localRunner = entry
+      ? runGitInNestedRepository(entry.path, null)
+      : runGitKeyless();
+    // Whether the release branch exists locally decides whether the block
+    // shows the second sync row; the Promote action additionally needs the
+    // configured source (default) branch locally — a repository without both
+    // branches shows no Promote (keyless local reads).
+    const releaseBranchAvailable =
+      releaseBranch !== undefined &&
+      (await localBranchExists(group, releaseBranch, localRunner));
+    const sourceBranchAvailable =
+      releaseBranch !== undefined &&
+      (await localBranchExists(group, sourceBranch, localRunner));
+    if (entry) {
+      // The status is local git only and never touches the network, so no
+      // remote is pinned for these commands (in particular not the project's
+      // URL, which names another repository). The stored URL of the nested
+      // repository is reported for display and confirmation.
+      const status = await getDefaultBranchSyncStatus(
+        group,
+        branch,
+        undefined,
+        runGitInNestedRepository(entry.path, null),
+        { skipRepositoryUrlCheck: true },
+      );
+      const confirmedUrl = confirmedNestedRepositoryUrl(group, entry);
+      const remotes = await buildSyncRemotesList(group, branch, entry, status);
+      return res.json({
+        ...status,
+        reportedUrl: entry.remote_url,
+        remoteName: entry.remote_name,
+        confirmedUrl,
+        needsConfirmation: !confirmedUrl || confirmedUrl !== entry.remote_url,
+        remotes,
+        ...(releaseBranch !== undefined
+          ? {
+              releaseBranch,
+              releaseBranchAvailable,
+              sourceBranch,
+              sourceBranchAvailable,
+            }
+          : {}),
+      });
+    }
+    const status = await getDefaultBranchSyncStatus(group, branch);
+    const remotes = await buildSyncRemotesList(
+      group,
+      branch,
+      undefined,
+      status,
+    );
+    return res.json({
+      ...status,
+      remotes,
+      ...(releaseBranch !== undefined
+        ? {
+            releaseBranch,
+            releaseBranchAvailable,
+            sourceBranch,
+            sourceBranchAvailable,
+          }
+        : {}),
+    });
   } catch (err) {
     logger.error({ project_id: pid, err }, '[git] sync-status threw');
     return res
@@ -5555,8 +6415,39 @@ for (const action of ['fetch', 'pull'] as const) {
     const { pid } = req.params;
     const group = getGroupByFolder(pid);
     if (!group) return res.status(404).json({ error: 'Project not found' });
-    const { defaultBranch, repositoryUrl } = defaultBranchSyncTarget(group);
-    if (!repositoryUrl) {
+    const resolved = await resolveGitRepositoryParam(
+      group,
+      req.body?.repository,
+      { pid },
+    );
+    if ('failure' in resolved) {
+      return res.status(resolved.failure.status).json(resolved.failure.body);
+    }
+    const repositoryEntry = resolved.entry;
+    const { repositoryUrl } = defaultBranchSyncTarget(group);
+    // A nested repository syncs its own current branch (the one the hook
+    // reports) against its stored, user-confirmed remote URL. An explicit
+    // `branch` must be that row branch or the configured release branch.
+    const branchResolved = resolveSyncBranchParam(
+      group,
+      repositoryEntry,
+      req.body?.branch,
+    );
+    if ('failure' in branchResolved) {
+      return res
+        .status(branchResolved.failure.status)
+        .json(branchResolved.failure.body);
+    }
+    const branch = branchResolved.branch;
+    let url = repositoryUrl;
+    let runGit: ReturnType<typeof runGitInNestedRepository> | undefined;
+    if (repositoryEntry) {
+      const blocker = nestedRepositorySyncBlocker(group, repositoryEntry);
+      if (blocker) return res.status(409).json({ ok: false, error: blocker });
+      url = confirmedNestedRepositoryUrl(group, repositoryEntry)!;
+      runGit = runGitInNestedRepository(repositoryEntry.path, url);
+    }
+    if (!url) {
       return res
         .status(400)
         .json({ ok: false, error: 'No repository URL saved for this project' });
@@ -5564,8 +6455,6 @@ for (const action of ['fetch', 'pull'] as const) {
     let lease: Awaited<ReturnType<typeof acquireSharedCheckoutLease>> | null =
       null;
     try {
-      const run =
-        action === 'fetch' ? fetchDefaultBranch : pullDefaultBranchFastForward;
       if (action === 'pull') {
         lease = await acquireSharedCheckoutForPull(pid);
         if (!lease) {
@@ -5576,9 +6465,69 @@ for (const action of ['fetch', 'pull'] as const) {
           });
         }
       }
-      const result = await withGitLockInLocalRepoMode(group, pid, () =>
-        run(group, defaultBranch, repositoryUrl),
-      );
+      const result = await withGitLockInLocalRepoMode(group, pid, async () => {
+        if (action === 'pull') {
+          // Pull is unchanged: the primary remote only, fast-forward.
+          return pullDefaultBranchFastForward(
+            group,
+            branch,
+            url,
+            undefined,
+            runGit,
+            repositoryEntry ? { skipRepositoryUrlCheck: true } : {},
+          );
+        }
+        // Fetch: the primary into its tracking ref, as before, then every
+        // confirmed extra remote into `refs/board/remotes/<remote>/<branch>`.
+        // A failed extra fetch does not fail the primary fetch; it is reported.
+        const primary = await fetchDefaultBranch(
+          group,
+          branch,
+          url,
+          undefined,
+          runGit,
+        );
+        const ctx = await loadRepositorySyncContext(group, repositoryEntry);
+        const results: RemoteSyncResult[] = [
+          {
+            remote: primaryRemoteLabel(repositoryEntry, ctx.configRemotes, url),
+            ok: primary.ok,
+            output: primary.output,
+          },
+        ];
+        for (const extra of ctx.syncRemotes.filter((r) => !r.primary)) {
+          const extraUrl = confirmedRemoteUrl(ctx.confirmed, extra.name);
+          if (!extra.confirmed || !extraUrl) {
+            results.push({
+              remote: extra.name,
+              ok: false,
+              skipped: 'needs-confirmation',
+            });
+            continue;
+          }
+          const extraRunner: GitRunner = repositoryEntry
+            ? runGitInNestedRepository(repositoryEntry.path, extraUrl)
+            : (g, args, instance, options) =>
+                runGitInRepo(g, args, instance, {
+                  ...options,
+                  remoteUrl: extraUrl,
+                });
+          const fetched = await fetchExtraRemoteBranch(
+            group,
+            branch,
+            extra.name,
+            extraUrl,
+            undefined,
+            extraRunner,
+          );
+          results.push({
+            remote: extra.name,
+            ok: fetched.ok,
+            output: fetched.output,
+          });
+        }
+        return { ok: primary.ok, output: primary.output, results };
+      });
       if (!result.ok) {
         logger.warn(
           { project_id: pid, output: result.output },
@@ -5589,13 +6538,22 @@ for (const action of ['fetch', 'pull'] as const) {
           error:
             result.output || `Git ${action} failed without an error message`,
           output: result.output,
+          ...('results' in result ? { results: result.results } : {}),
         });
       }
       logger.info(
-        { project_id: pid, branch: defaultBranch },
+        {
+          project_id: pid,
+          branch,
+          repository: repositoryEntry?.path,
+        },
         `[git] ${action} default branch`,
       );
-      return res.json({ ok: true, output: result.output });
+      return res.json({
+        ok: true,
+        output: result.output,
+        ...('results' in result ? { results: result.results } : {}),
+      });
     } catch (err) {
       logger.error({ project_id: pid, err }, `[git] ${action} threw`);
       return res
@@ -5606,6 +6564,702 @@ for (const action of ['fetch', 'pull'] as const) {
     }
   });
 }
+
+// ---------------------------------------------------------------------------
+// Promote: fast-forward the release branch to the default branch, push both
+// ---------------------------------------------------------------------------
+
+/** At most this many commits the promote preview lists. */
+const PROMOTE_PREVIEW_COMMIT_LIMIT = 50;
+
+/** Board-owned tracking ref of a branch on the primary remote. */
+function primaryTrackingRef(branch: string): string {
+  return `refs/remotes/carapa-sync/${branch}`;
+}
+
+/** Outcome of the local promote checks: the SHAs and the first refusal. */
+interface PromoteChecks {
+  blockedReason?: string;
+  sourceSha?: string;
+  targetSha?: string;
+}
+
+/**
+ * The promote refusals, in order, evaluated keyless (local git only, no
+ * network): missing source or target, a changed source SHA, the target
+ * checked out in the shared checkout or any worktree, the local source behind
+ * its primary tracking ref, the local target not an ancestor of the source,
+ * the primary's tracking target not an ancestor of the source, and an empty
+ * `target..source` range on a completed delivery. Every required inspection
+ * fails closed: when git cannot answer one of them, Promote is refused rather
+ * than treating the unknown state as safe. `deliveryRefs` are the tracking
+ * refs of the target branch on the remotes a push would reach; an empty range
+ * is only "already promoted" when all of them already point at the source
+ * commit — otherwise it is the accepted partial-success retry (an extra
+ * remote rejected the first attempt) and the push proceeds, a no-op for the
+ * up-to-date remotes. Used by the preview (without `expectedSourceSha`) and
+ * by Promote itself, after it fetched both branches so the tracking-ref
+ * checks see the fresh state.
+ */
+async function evaluatePromoteChecks(
+  group: RegisteredGroup,
+  source: string,
+  target: string,
+  runGit: GitRunner,
+  deliveryRefs: string[],
+  expectedSourceSha?: string,
+): Promise<PromoteChecks> {
+  const sourceRef = `refs/heads/${source}`;
+  const targetRef = `refs/heads/${target}`;
+  const sourceRes = await runGit(
+    group,
+    `rev-parse --verify ${shellQuote(`${sourceRef}^{commit}`)}`,
+    undefined,
+    { remoteUrl: null },
+  );
+  const sourceSha = sourceRes.ok ? sourceRes.output.trim() : undefined;
+  const targetRes = await runGit(
+    group,
+    `rev-parse --verify ${shellQuote(`${targetRef}^{commit}`)}`,
+    undefined,
+    { remoteUrl: null },
+  );
+  const targetSha = targetRes.ok ? targetRes.output.trim() : undefined;
+  if (!sourceSha) {
+    return {
+      blockedReason: `The source branch "${source}" does not exist locally`,
+    };
+  }
+  if (!targetSha) {
+    return {
+      blockedReason: `The release branch "${target}" does not exist locally`,
+    };
+  }
+  if (expectedSourceSha !== undefined && sourceSha !== expectedSourceSha) {
+    return {
+      blockedReason: `The "${source}" branch changed since you reviewed it (expected ${expectedSourceSha}, now ${sourceSha}); review again`,
+      sourceSha,
+      targetSha,
+    };
+  }
+  // The target must not be checked out in the shared checkout or any worktree.
+  // A failed listing is refused, not treated as "not checked out".
+  const worktrees = await runGit(
+    group,
+    'worktree list --porcelain',
+    undefined,
+    {
+      remoteUrl: null,
+    },
+  );
+  if (!worktrees.ok) {
+    return {
+      blockedReason: `Could not list the worktrees to check whether "${target}" is checked out; refusing to promote`,
+      sourceSha,
+      targetSha,
+    };
+  }
+  if (
+    worktrees.output.split('\n').some((line) => line === `branch ${targetRef}`)
+  ) {
+    return {
+      blockedReason: `The release branch "${target}" is checked out in the shared checkout or a worktree; switch away from it first`,
+      sourceSha,
+      targetSha,
+    };
+  }
+  // The local source must not be behind its primary tracking ref. A missing
+  // tracking ref (never fetched) means "not behind"; a failed count is
+  // refused.
+  const sourceTracking = await runGit(
+    group,
+    `rev-parse --verify --quiet ${shellQuote(primaryTrackingRef(source))}`,
+    undefined,
+    { remoteUrl: null },
+  );
+  if (sourceTracking.ok && sourceTracking.output.trim()) {
+    const behind = await runGit(
+      group,
+      `rev-list --count ${shellQuote(`${sourceRef}..${primaryTrackingRef(source)}`)}`,
+      undefined,
+      { remoteUrl: null },
+    );
+    const behindCount = behind.ok ? Number(behind.output.trim()) : NaN;
+    if (!Number.isInteger(behindCount)) {
+      return {
+        blockedReason: `Could not compare "${source}" with its fetched state; refusing to promote`,
+        sourceSha,
+        targetSha,
+      };
+    }
+    if (behindCount > 0) {
+      return {
+        blockedReason: `The local "${source}" is behind the remote; pull first`,
+        sourceSha,
+        targetSha,
+      };
+    }
+  }
+  // The local target must be an ancestor of the local source (fast-forward only).
+  const ancestor = await runGit(
+    group,
+    `merge-base --is-ancestor ${shellQuote(targetRef)} ${shellQuote(sourceRef)}`,
+    undefined,
+    { remoteUrl: null },
+  );
+  if (!ancestor.ok) {
+    return {
+      blockedReason: `The release branch "${target}" is not an ancestor of "${source}"; promoting would need a merge, which Promote never does`,
+      sourceSha,
+      targetSha,
+    };
+  }
+  // The primary's tracking target must not have commits the source lacks.
+  const remoteTarget = await runGit(
+    group,
+    `rev-parse --verify --quiet ${shellQuote(primaryTrackingRef(target))}`,
+    undefined,
+    { remoteUrl: null },
+  );
+  if (remoteTarget.ok && remoteTarget.output.trim()) {
+    const remoteAncestor = await runGit(
+      group,
+      `merge-base --is-ancestor ${shellQuote(primaryTrackingRef(target))} ${shellQuote(sourceRef)}`,
+      undefined,
+      { remoteUrl: null },
+    );
+    if (!remoteAncestor.ok) {
+      return {
+        blockedReason: `The remote "${target}" has commits that "${source}" lacks; the push would not be a fast-forward`,
+        sourceSha,
+        targetSha,
+      };
+    }
+  }
+  const range = await runGit(
+    group,
+    `rev-list --count ${shellQuote(`${targetRef}..${sourceRef}`)}`,
+    undefined,
+    { remoteUrl: null },
+  );
+  const rangeCount = range.ok ? Number(range.output.trim()) : NaN;
+  if (!Number.isInteger(rangeCount)) {
+    return {
+      blockedReason: `Could not count the commits of "${target}..${source}"; refusing to promote`,
+      sourceSha,
+      targetSha,
+    };
+  }
+  if (rangeCount === 0) {
+    // "Already promoted" only when every remote a push would reach already
+    // tracks the source commit on the target branch; a lagging one is the
+    // accepted partial-success retry and the push proceeds.
+    let delivered = true;
+    for (const ref of deliveryRefs) {
+      const tracked = await runGit(
+        group,
+        `rev-parse --verify --quiet ${shellQuote(ref)}`,
+        undefined,
+        { remoteUrl: null },
+      );
+      if (!tracked.ok || tracked.output.trim() !== sourceSha) {
+        delivered = false;
+        break;
+      }
+    }
+    if (delivered) {
+      return {
+        blockedReason: `"${target}" is already at "${source}" (already promoted)`,
+        sourceSha,
+        targetSha,
+      };
+    }
+  }
+  return { sourceSha, targetSha };
+}
+
+/** Source and target branches of a promote request, or a failure response. */
+async function resolvePromoteBranches(
+  group: RegisteredGroup,
+  rawRepository: unknown,
+  logContext: Record<string, unknown>,
+): Promise<
+  | {
+      entry: LinkedRepositoryInspection | undefined;
+      source: string;
+      target: string;
+    }
+  | { failure: { status: number; body: { error: string } } }
+> {
+  const resolved = await resolveGitRepositoryParam(
+    group,
+    rawRepository,
+    logContext,
+  );
+  if ('failure' in resolved) return resolved;
+  const target = releaseBranchOf(group);
+  if (!target) {
+    return {
+      failure: {
+        status: 400,
+        body: { error: 'No release branch configured for this project' },
+      },
+    };
+  }
+  return {
+    entry: resolved.entry,
+    // The promote source is always the configured default branch — also for a
+    // nested repository whose sync row shows its own checked-out branch — so
+    // Promote publishes the staging-tested branch, never an arbitrary one.
+    source: effectiveDefaultBranch(group),
+    target,
+  };
+}
+
+/**
+ * The tracking refs of the target branch on the remotes a promote push would
+ * reach (the primary's `refs/remotes/carapa-sync/<target>`, each confirmed
+ * extra's `refs/board/remotes/<remote>/<target>`), used to tell a completed
+ * delivery from the accepted partial-success retry.
+ */
+function promoteDeliveryRefs(
+  ctx: RepositorySyncContext,
+  target: string,
+): string[] {
+  return [
+    primaryTrackingRef(target),
+    ...ctx.syncRemotes
+      .filter((remote) => !remote.primary)
+      .filter((remote) => confirmedRemoteUrl(ctx.confirmed, remote.name))
+      .map((remote) => extraRemoteTrackingRef(remote.name, target)),
+  ];
+}
+
+/** The remotes a promote would push (primary first) and skip, from the config. */
+function promoteRemoteList(
+  group: RegisteredGroup,
+  entry: LinkedRepositoryInspection | undefined,
+  ctx: RepositorySyncContext,
+  primaryUrl: string,
+) {
+  const primaryLabel = primaryRemoteLabel(entry, ctx.configRemotes, primaryUrl);
+  return [
+    { name: primaryLabel, url: primaryUrl, primary: true, confirmed: true },
+    ...ctx.syncRemotes
+      .filter((remote) => !remote.primary)
+      .map((extra) => {
+        const extraUrl = confirmedRemoteUrl(ctx.confirmed, extra.name);
+        return extraUrl
+          ? {
+              name: extra.name,
+              url: extraUrl,
+              primary: false,
+              confirmed: true,
+            }
+          : {
+              name: extra.name,
+              url: extra.url,
+              primary: false,
+              confirmed: false,
+              skipped: 'needs-confirmation' as const,
+            };
+      }),
+  ];
+}
+
+/**
+ * GET /projects/:pid/git/promote-preview?repository=<optional> — what Promote
+ * would do, with no network access: the source (the configured default
+ * branch) and target (the release branch) with the source SHA, up to 50
+ * commits of `target..source` plus their total, the remotes that would be
+ * pushed (the primary and the confirmed extras) and the unconfirmed ones
+ * that would be skipped, and the first refusal Promote would answer, if any.
+ */
+router.get('/projects/:pid/git/promote-preview', async (req, res) => {
+  const { pid } = req.params;
+  const group = getGroupByFolder(pid);
+  if (!group) return res.status(404).json({ error: 'Project not found' });
+  try {
+    const rawRepository = Array.isArray(req.query.repository)
+      ? req.query.repository[0]
+      : req.query.repository;
+    const resolved = await resolvePromoteBranches(group, rawRepository, {
+      pid,
+    });
+    if ('failure' in resolved) {
+      return res.status(resolved.failure.status).json(resolved.failure.body);
+    }
+    const { entry, source, target } = resolved;
+    const ctx = await loadRepositorySyncContext(group, entry);
+    const checks = await evaluatePromoteChecks(
+      group,
+      source,
+      target,
+      ctx.localRunner,
+      promoteDeliveryRefs(ctx, target),
+    );
+    let commits: Array<{ sha: string; subject: string }> = [];
+    let total = 0;
+    if (checks.sourceSha && checks.targetSha) {
+      const range = shellQuote(`refs/heads/${target}..refs/heads/${source}`);
+      const [logRes, countRes] = await Promise.all([
+        ctx.localRunner(
+          group,
+          `log -n ${PROMOTE_PREVIEW_COMMIT_LIMIT} --format=%H%x09%s ${range}`,
+          undefined,
+          { remoteUrl: null },
+        ),
+        ctx.localRunner(group, `rev-list --count ${range}`, undefined, {
+          remoteUrl: null,
+        }),
+      ]);
+      if (logRes.ok) {
+        commits = logRes.output
+          .split('\n')
+          .filter(Boolean)
+          .map((line) => {
+            const tab = line.indexOf('\t');
+            return tab === -1
+              ? { sha: line, subject: '' }
+              : { sha: line.slice(0, tab), subject: line.slice(tab + 1) };
+          });
+      }
+      const count = Number(countRes.ok ? countRes.output.trim() : '');
+      total = Number.isInteger(count) && count >= 0 ? count : 0;
+    }
+    const primaryUrl = entry
+      ? (confirmedNestedRepositoryUrl(group, entry) ?? entry.remote_url ?? '')
+      : group.settings?.repositoryUrl?.trim() || '';
+    return res.json({
+      source,
+      target,
+      sourceSha: checks.sourceSha,
+      commits,
+      total,
+      remotes: promoteRemoteList(group, entry, ctx, primaryUrl),
+      ...(checks.blockedReason ? { blockedReason: checks.blockedReason } : {}),
+    });
+  } catch (err) {
+    logger.error({ project_id: pid, err }, '[git] promote-preview threw');
+    return res
+      .status(500)
+      .json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+/**
+ * POST /projects/:pid/git/promote — fast-forward the release branch to the
+ * default branch and push both to every confirmed remote. Human-only
+ * (signed-in user with project write access): this publishes to what are
+ * usually production branches with the host SSH keys. Body: `repository`
+ * (optional, as on the sync routes) and `expectedSourceSha` from the preview.
+ *
+ * Everything runs under one project git lock: fetch source and target from
+ * the primary into their tracking refs, answer 409 with no push command on
+ * any refusal (see `evaluatePromoteChecks`, plus the changed-SHA check), then
+ * pin the source commit as `refs/board/push-snapshot` and push it to the
+ * primary first, then each confirmed extra remote in name order — one push
+ * per remote with both refspecs, never forced. When the primary push
+ * succeeded, the local target moves with an old-value-guarded `update-ref`
+ * and each successfully pushed remote's tracking refs for both branches are
+ * set to the promoted commit; when it failed, the local target is not moved
+ * and the extras are not attempted. Answers per-remote `results`, as Push
+ * does: 200 when every attempted push succeeded, otherwise 500 naming the
+ * failed remotes.
+ */
+router.post('/projects/:pid/git/promote', async (req, res) => {
+  if (!requireSignedInUser(req, res)) return;
+  const { pid } = req.params;
+  const group = getGroupByFolder(pid);
+  if (!group) return res.status(404).json({ error: 'Project not found' });
+  if (!canEditProjectLocalFiles(req)) {
+    return res
+      .status(403)
+      .json({ error: 'Write access to this project required' });
+  }
+  const resolved = await resolvePromoteBranches(group, req.body?.repository, {
+    pid,
+  });
+  if ('failure' in resolved) {
+    return res.status(resolved.failure.status).json(resolved.failure.body);
+  }
+  const { entry, source, target } = resolved;
+  const expectedSourceSha = req.body?.expectedSourceSha;
+  if (
+    typeof expectedSourceSha !== 'string' ||
+    !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(expectedSourceSha)
+  ) {
+    return res.status(400).json({
+      error:
+        'expectedSourceSha must be the source commit SHA of the promote preview',
+    });
+  }
+  let primaryUrl = group.settings?.repositoryUrl?.trim() || '';
+  if (entry) {
+    const blocker = nestedRepositorySyncBlocker(group, entry);
+    if (blocker) return res.status(409).json({ ok: false, error: blocker });
+    primaryUrl = confirmedNestedRepositoryUrl(group, entry)!;
+  }
+  if (!primaryUrl) {
+    return res
+      .status(400)
+      .json({ ok: false, error: 'No repository URL saved for this project' });
+  }
+  try {
+    const outcome = await withProjectGitLock(
+      pid,
+      async (): Promise<{ status: number; body: Record<string, unknown> }> => {
+        const ctx = await loadRepositorySyncContext(group, entry);
+        const run = (
+          args: string,
+          remoteUrl: string | null | undefined,
+          options?: { waitForCompletion?: boolean },
+        ): Promise<{ ok: boolean; output: string }> =>
+          ctx.prefixed(group, args, undefined, {
+            ...options,
+            ...(remoteUrl === undefined ? {} : { remoteUrl }),
+          });
+        const networkRunner = entry
+          ? runGitInNestedRepository(entry.path, primaryUrl)
+          : runGitInRepo;
+        // 1. Fetch source and target from the primary into their tracking refs.
+        for (const branch of [source, target]) {
+          const fetched = await fetchDefaultBranch(
+            group,
+            branch,
+            primaryUrl,
+            undefined,
+            networkRunner,
+          );
+          if (!fetched.ok) {
+            return {
+              status: 500,
+              body: {
+                ok: false,
+                error: `Fetch of "${branch}" from the primary remote failed`,
+                output: fetched.output,
+              },
+            };
+          }
+        }
+        // 2. Refuse (409, no push command) on any unsafe state.
+        const checks = await evaluatePromoteChecks(
+          group,
+          source,
+          target,
+          ctx.localRunner,
+          promoteDeliveryRefs(ctx, target),
+          expectedSourceSha,
+        );
+        if (checks.blockedReason || !checks.sourceSha || !checks.targetSha) {
+          return {
+            status: 409,
+            body: {
+              ok: false,
+              error: checks.blockedReason ?? 'Promote is not possible',
+            },
+          };
+        }
+        const sourceSha = checks.sourceSha;
+        const targetSha = checks.targetSha;
+        const sourceRef = `refs/heads/${source}`;
+        const targetRef = `refs/heads/${target}`;
+        const primaryLabel = primaryRemoteLabel(
+          entry,
+          ctx.configRemotes,
+          primaryUrl,
+        );
+        const targets: Array<{
+          remote: string;
+          url?: string;
+          callUrl?: string;
+          skipped?: string;
+          primary?: boolean;
+        }> = [
+          {
+            remote: primaryLabel,
+            url: primaryUrl,
+            callUrl: entry ? primaryUrl : undefined,
+            primary: true,
+          },
+        ];
+        for (const extra of ctx.syncRemotes.filter((r) => !r.primary)) {
+          const extraUrl = confirmedRemoteUrl(ctx.confirmed, extra.name);
+          if (extraUrl) {
+            targets.push({
+              remote: extra.name,
+              url: extraUrl,
+              callUrl: extraUrl,
+            });
+          } else {
+            targets.push({ remote: extra.name, skipped: 'needs-confirmation' });
+          }
+        }
+        // 3. Pin the source commit under the Board-owned snapshot ref.
+        const snapshot = await run(
+          `update-ref ${shellQuote(PUSH_SNAPSHOT_REF)} ${shellQuote(sourceSha)}`,
+          null,
+          { waitForCompletion: true },
+        );
+        if (!snapshot.ok) {
+          return {
+            status: 500,
+            body: {
+              ok: false,
+              error: `Could not snapshot "${source}" for pushing.`,
+              output: snapshot.output,
+            },
+          };
+        }
+        const results: RemoteSyncResult[] = [];
+        try {
+          // 4. Primary first, then each confirmed extra in name order; one
+          // push per remote with both refspecs, never forced.
+          const pushArgs = (url: string) =>
+            `push -- ${shellQuote(url)} ${shellQuote(`${PUSH_SNAPSHOT_REF}:${sourceRef}`)} ${shellQuote(`${PUSH_SNAPSHOT_REF}:${targetRef}`)}`;
+          const primary = targets[0];
+          const pushedPrimary = await run(
+            pushArgs(primary.url!),
+            primary.callUrl,
+            {
+              waitForCompletion: true,
+            },
+          );
+          results.push({
+            remote: primary.remote,
+            ok: pushedPrimary.ok,
+            output: pushedPrimary.output,
+          });
+          if (pushedPrimary.ok) {
+            for (const extra of targets.slice(1)) {
+              if (extra.skipped) {
+                results.push({
+                  remote: extra.remote,
+                  ok: false,
+                  skipped: extra.skipped,
+                });
+                continue;
+              }
+              const pushed = await run(pushArgs(extra.url!), extra.callUrl, {
+                waitForCompletion: true,
+              });
+              results.push({
+                remote: extra.remote,
+                ok: pushed.ok,
+                output: pushed.output,
+              });
+            }
+            // 5. Move the local target, guarded by its old value.
+            const moved = await run(
+              `update-ref ${shellQuote(targetRef)} ${shellQuote(sourceSha)} ${shellQuote(targetSha)}`,
+              null,
+              { waitForCompletion: true },
+            );
+            if (!moved.ok) {
+              logger.warn(
+                { project_id: pid, output: moved.output },
+                '[git] promote could not move the local release branch',
+              );
+            }
+            // 6. Point each successfully pushed remote's tracking refs for
+            // both branches at the promoted commit.
+            for (const [index, pushed] of targets.entries()) {
+              if (!results[index]?.ok) continue;
+              const record =
+                pushed.primary === true
+                  ? (branch: string) =>
+                      recordPushedDefaultBranch(
+                        group,
+                        branch,
+                        sourceSha,
+                        undefined,
+                        ctx.localRunner,
+                      )
+                  : (branch: string) =>
+                      recordPushedExtraRemote(
+                        group,
+                        branch,
+                        pushed.remote,
+                        sourceSha,
+                        undefined,
+                        ctx.localRunner,
+                      );
+              await record(source);
+              await record(target);
+            }
+          } else {
+            // The primary failed: the local target is not moved and the
+            // confirmed extras are not attempted.
+            for (const extra of targets.slice(1)) {
+              results.push({
+                remote: extra.remote,
+                ok: false,
+                skipped: extra.skipped ?? 'primary-failed',
+              });
+            }
+          }
+        } finally {
+          // 7. Always remove the snapshot ref.
+          const cleanup = await run(
+            `update-ref -d ${shellQuote(PUSH_SNAPSHOT_REF)}`,
+            null,
+            { waitForCompletion: true },
+          ).catch((err: unknown) => ({ ok: false, output: String(err) }));
+          if (!cleanup.ok) {
+            logger.warn(
+              { project_id: pid, output: cleanup.output },
+              '[git] could not delete push snapshot ref',
+            );
+          }
+        }
+        const failed = results.filter((r) => !r.ok && !r.skipped);
+        if (failed.length > 0) {
+          const output =
+            failed
+              .map((f) => f.output || '')
+              .filter(Boolean)
+              .join('\n') ||
+            results[0]?.output ||
+            'Promote push failed without an error message';
+          return {
+            status: 500,
+            body: {
+              ok: false,
+              error: `Promote push failed on ${failed.length === 1 ? 'remote' : 'remotes'}: ${failed.map((f) => f.remote).join(', ')}`,
+              output,
+              results,
+            },
+          };
+        }
+        return {
+          status: 200,
+          body: { ok: true, output: results[0]?.output ?? '', results },
+        };
+      },
+      { waitForCompletion: true },
+    );
+    if (outcome.status === 200) {
+      logger.info(
+        { project_id: pid, source, target, repository: entry?.path },
+        '[git] promoted release branch to the default branch',
+      );
+    } else {
+      logger.warn(
+        { project_id: pid, ...outcome.body },
+        '[git] promote refused or failed',
+      );
+    }
+    return res.status(outcome.status).json(outcome.body);
+  } catch (err) {
+    logger.error({ project_id: pid, err }, '[git] promote threw');
+    return res.status(500).json({
+      ok: false,
+      error: String(err),
+      output: String(err),
+      results: [],
+    });
+  }
+});
 
 // A rename or settings change refused because CarapaBox could not list or
 // delete the project's integration keys answers 502, a rename that finds its

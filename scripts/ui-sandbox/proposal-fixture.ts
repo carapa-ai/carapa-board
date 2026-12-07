@@ -66,3 +66,72 @@ export async function seedProposalFixtures(
     ],
   });
 }
+
+const LARGE_SKILL_NAMES = [1, 2, 3, 4].map(
+  (n) => `ui-sandbox-large-skill-${n}`,
+);
+const LARGE_FILE_LINES = 300;
+
+/** About `LARGE_FILE_LINES` generated lines, so each diff is long to render. */
+function largeFileContent(skill: string, file: string): string {
+  const lines = Array.from(
+    { length: LARGE_FILE_LINES },
+    (_, line) =>
+      `- ${skill} ${file} step ${line + 1}: check the output and note anything unexpected.`,
+  );
+  return `# ${skill} ${file}\n\n${lines.join('\n')}\n`;
+}
+
+/**
+ * Seed a second pending conversation with 4 skill proposals of 3 large files
+ * each, through the real `createProposals`, so the cards have several long,
+ * collapsed file sections. Reruns return the existing rows.
+ */
+export async function seedLargeProposalFixtures(
+  projectId: string,
+): Promise<{ conversation_id: string; proposal_ids: string[] }> {
+  const existing = await drizzleDbRef.current
+    .select()
+    .from(proposals)
+    .where(
+      and(
+        eq(proposals.project_id, projectId),
+        inArray(proposals.name, LARGE_SKILL_NAMES),
+      ),
+    )
+    .orderBy(asc(proposals.created_at), asc(proposals.id));
+  if (existing.length > 0) {
+    return {
+      conversation_id: existing[0].conversation_id,
+      proposal_ids: existing.map((row) => row.id),
+    };
+  }
+
+  return createProposals({
+    project_id: projectId,
+    title: 'UI sandbox large proposals',
+    proposals: LARGE_SKILL_NAMES.map((name, index) => ({
+      kind: 'skill' as const,
+      name,
+      target_layer: 'project' as const,
+      rationale: `Large skill ${index + 1} with three long reference files.`,
+      approve_action: {
+        type: 'write_item' as const,
+        files: [
+          {
+            path: 'SKILL.md',
+            content: `---\nname: ${name}\ndescription: Large generated skill ${index + 1} for scroll checks. Use when testing long proposal diffs.\n---\n${largeFileContent(name, 'SKILL.md')}`,
+          },
+          {
+            path: 'references/guide.md',
+            content: largeFileContent(name, 'guide.md'),
+          },
+          {
+            path: 'references/checklist.md',
+            content: largeFileContent(name, 'checklist.md'),
+          },
+        ],
+      },
+    })),
+  });
+}

@@ -846,8 +846,23 @@ export function parseAntigravitySession(
   };
 }
 
+const NATIVE_CONVERSATION_PROVIDERS = [
+  'claude',
+  'codex',
+  'gemini',
+  'cursor',
+  'vscode',
+  'antigravity',
+] as const;
+
+export function isNativeImportedConversationId(id: string): boolean {
+  return NATIVE_CONVERSATION_PROVIDERS.some((provider) =>
+    id.startsWith(`conv-${provider}-`),
+  );
+}
+
 export function deterministicNativeConversationId(
-  provider: 'claude' | 'codex' | 'gemini' | 'cursor' | 'vscode' | 'antigravity',
+  provider: (typeof NATIVE_CONVERSATION_PROVIDERS)[number],
   sessionId: string,
 ): string {
   if (provider === 'codex') return deterministicCodexConversationId(sessionId);

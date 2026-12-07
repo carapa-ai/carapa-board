@@ -36,9 +36,14 @@ import {
   takeOAuthAuthorizationCode,
   takeOAuthAuthorizationRequest,
   updateOAuthGrant,
+  updateOAuthClientMetadata,
   type OAuthGrantRow,
   type OAuthTokenInsert,
 } from '../db/oauth.js';
+import {
+  fetchClientMetadata,
+  isMetadataClientId,
+} from '../lib/oauth/client-metadata.js';
 import { GRANT_DAYS } from '../lib/device-auth/scopes.js';
 import { verifyFreshSignature } from '../lib/device-auth/fresh-signature.js';
 import {
@@ -133,9 +138,11 @@ function protectedResourceMetadata(origin: string, name: string) {
 function authorizationServerMetadata(origin: string) {
   return {
     issuer: origin,
+    authorization_response_iss_parameter_supported: true,
     authorization_endpoint: `${origin}/oauth/authorize`,
     token_endpoint: `${origin}/oauth/token`,
     registration_endpoint: `${origin}/oauth/register`,
+    client_id_metadata_document_supported: true,
     revocation_endpoint: `${origin}/oauth/revoke`,
     scopes_supported: SCOPES_SUPPORTED,
     response_types_supported: ['code'],
@@ -452,10 +459,86 @@ export function getOAuthPublicRouter(): Router {
       res.setHeader('Cache-Control', 'no-store');
       res.setHeader('Referrer-Policy', 'no-referrer');
       const q = req.query;
-      const client = str(q.client_id)
-        ? await getOAuthClient(str(q.client_id)!)
-        : undefined;
+      const clientId = str(q.client_id);
       const redirectUri = str(q.redirect_uri);
+      let client = clientId ? await getOAuthClient(clientId) : undefined;
+      if (clientId && isMetadataClientId(clientId)) {
+        if (
+          !client?.metadata_expires_at ||
+          Date.parse(client.metadata_expires_at) <= Date.now()
+        ) {
+          let host = 'invalid';
+          let metadata: { name: string; uris: string[]; expires: string };
+          try {
+            host = new URL(clientId).host;
+            const document = await fetchClientMetadata(clientId);
+            const parsed = registrationSchema
+              .pick({ redirect_uris: true, token_endpoint_auth_method: true })
+              .extend({
+                client_id: z.literal(clientId),
+                client_name: z.string().max(200),
+              })
+              .safeParse(document.body);
+            if (
+              !parsed.success ||
+              !parsed.data.redirect_uris.every(isValidRedirectUri)
+            )
+              throw new Error('invalid document');
+            metadata = {
+              name: cleanName(parsed.data.client_name),
+              uris: [...new Set(parsed.data.redirect_uris as string[])],
+              expires: iso(Date.now() + document.maxAge * 1000),
+            };
+            logger.info(
+              { host, result: 'success' },
+              'OAuth client metadata fetch',
+            );
+          } catch {
+            logger.info(
+              { host, result: 'failure' },
+              'OAuth client metadata fetch',
+            );
+            return oauthError(
+              res,
+              400,
+              'invalid_client',
+              'Invalid client metadata',
+            );
+          }
+          if (!redirectUri || !metadata.uris.includes(redirectUri)) {
+            return oauthError(
+              res,
+              400,
+              'invalid_request',
+              'redirect_uri does not exactly match a registered URI',
+            );
+          }
+          if (client) {
+            await updateOAuthClientMetadata(
+              clientId,
+              metadata.name,
+              metadata.uris,
+              metadata.expires,
+            );
+          } else if (
+            !(await insertOAuthClient({
+              id: clientId,
+              client_name: metadata.name,
+              redirect_uris: metadata.uris,
+              created_at: iso(),
+              metadata_expires_at: metadata.expires,
+            }))
+          ) {
+            return oauthError(
+              res,
+              503,
+              'temporarily_unavailable',
+              'Too many unapproved clients; try again later',
+            );
+          }
+          client = await getOAuthClient(clientId);
+        }
+      }
       // Never redirect to an unverified redirect_uri: report these directly.
       if (!client) {
         return oauthError(res, 400, 'invalid_request', 'Unknown client_id');
@@ -476,6 +559,7 @@ export function getOAuthPublicRouter(): Router {
             error,
             error_description: description,
             state,
+            iss: origin,
           }),
         );
       if (
@@ -706,7 +790,13 @@ export function getOAuthApiRouter(): Router {
       }
       res.json({
         id: request.id,
-        client: { id: client.id, name: client.client_name },
+        client: {
+          id: client.id,
+          name: client.client_name,
+          ...(isMetadataClientId(client.id)
+            ? { metadataHost: new URL(client.id).host }
+            : {}),
+        },
         redirectHost: new URL(request.redirect_uri).host,
         resource: request.resource,
         expiresAt: request.expires_at,
@@ -757,6 +847,7 @@ export function getOAuthApiRouter(): Router {
           redirectUrl: redirectWith(request.redirect_uri, {
             error: 'access_denied',
             state: request.state ?? undefined,
+            iss: originOfResource(request.resource)!,
           }),
         });
       }
@@ -818,6 +909,7 @@ export function getOAuthApiRouter(): Router {
         redirectUrl: redirectWith(request.redirect_uri, {
           code,
           state: request.state ?? undefined,
+          iss: resourceOrigin,
         }),
       });
     } catch (err) {

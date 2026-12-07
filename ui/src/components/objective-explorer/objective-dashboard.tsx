@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { useQuery } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { fetchObjectiveDashboardTicket } from '@/lib/api';
 import { API_BASE_URL } from '@/lib/api-config';
 import { useStore } from '@/store';
@@ -15,6 +16,7 @@ export function ObjectiveDashboard({
   objective_id: string;
   objective_title: string;
 }) {
+  const { t } = useTranslation('objectives');
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const refreshCount = useStore(
     (state) => state.dashboardRefresh[objective_id] || 0,
@@ -92,9 +94,9 @@ export function ObjectiveDashboard({
       <button
         type="button"
         onClick={reloadDashboard}
-        className="absolute right-2 top-2 z-10 rounded-md border border-border bg-background/80 p-1.5 text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover/dashboard:opacity-100"
-        title="Refresh dashboard"
-        aria-label="Refresh dashboard"
+        className="absolute right-2 top-2 z-10 flex items-center justify-center rounded-md border border-border bg-background/80 p-1.5 text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover/dashboard:opacity-100 [@media(hover:none)]:size-11 [@media(hover:none)]:opacity-100"
+        title={t('dashboard.refresh')}
+        aria-label={t('dashboard.refresh')}
       >
         <RefreshCw className="size-3.5" />
       </button>
@@ -103,7 +105,7 @@ export function ObjectiveDashboard({
         ref={iframeRef}
         src={dashboardSrc}
         className="h-full w-full border-0 bg-background"
-        title={`${objective_title} Dashboard`}
+        title={t('dashboard.frameTitle', { title: objective_title })}
         sandbox="allow-scripts allow-forms allow-popups"
       />
     </div>

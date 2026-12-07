@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Dialog,
   DialogClose,
@@ -8,7 +9,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Tabs } from '@/components/ui/tabs';
+import { Tooltip } from '@/components/ui/tooltip';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { useStore } from '@/store';
@@ -31,7 +33,6 @@ import { toast } from 'sonner';
 import {
   fetchProjectDetails,
   fetchRuntimeCatalog,
-  fetchGitNexusRepos,
   fetchProjectPreferences,
   updateProjectPreferences,
   fetchProjectPushPref,
@@ -49,7 +50,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/query-keys';
-import { privacyModePatch } from '@/lib/privacy-mode';
+import { normalizePrivacyMode, privacyModePatch } from '@/lib/privacy-mode';
 import {
   canEditRepositoryConnection,
   settingsForProjectUpdate,
@@ -79,6 +80,7 @@ import { chatModeIdError } from './project-settings/chat-mode-validation';
 import { parseTaskCostLimit } from './project-settings/task-cost-limit';
 import {
   defaultBranchError,
+  releaseBranchNameError,
   repositoryUrlError,
 } from './project-settings/repository-validation';
 import { BoardTab } from './project-settings/board-tab';
@@ -86,8 +88,10 @@ import { RepositoryTab } from './project-settings/repository-tab';
 import { SandboxTab } from './project-settings/sandbox-tab';
 import { DeployTab } from './project-settings/deploy-tab';
 import { IntegrationsTab } from './project-settings/integrations-tab';
+import { settingTab, type DraftTab } from './project-settings/draft-tabs';
 import { PreferencesTab } from './project-settings/preferences-tab';
 import { DangerTab } from './project-settings/danger-tab';
+import { ProjectSettingsTabNavigation } from './project-settings/tab-navigation';
 import {
   hasNoSelectedMode,
   modeRoutePath,
@@ -95,6 +99,7 @@ import {
 } from '@/lib/modes';
 import { confirmAction } from '@/components/confirm-dialog';
 import { useAppConfig } from '@/hooks/use-app-config';
+import { useMediaQuery } from '@/hooks/use-media-query';
 
 type ProjectDraftBaseline = {
   id: string;
@@ -130,14 +135,118 @@ function canonicalJson(value: unknown): string {
   return JSON.stringify(value ?? null, (_key, v) =>
     v && typeof v === 'object' && !Array.isArray(v)
       ? Object.fromEntries(
-          Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+          Object.entries(v)
+            // Nested '' and null mean the same "unset" as an absent key (the
+            // server omits them), e.g. a cleared chat-mode prompt leaves
+            // {mode: ''} which must equal the saved empty map.
+            .filter(([, entry]) => entry !== null && entry !== '')
+            .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
         )
       : v,
   );
 }
 
+// Absent, null and '' all mean "unset": clearing an optional input writes ''
+// while the server reports the field as absent (a cleared prompt file reads
+// back as undefined), so reverting such an edit must return to the clean
+// state. Empty lists are not normalized: enabledModes: [] selects no mode,
+// while an absent enabledModes defaults to kanban+chat.
+function unsetAsUndefined(value: unknown): unknown {
+  if (value === null || value === undefined) return undefined;
+  if (typeof value === 'string' && value === '') return undefined;
+  return value;
+}
+
 function sameValue(a: unknown, b: unknown): boolean {
-  return a === b || canonicalJson(a) === canonicalJson(b);
+  const left = unsetAsUndefined(a);
+  const right = unsetAsUndefined(b);
+  return left === right || canonicalJson(left) === canonicalJson(right);
+}
+
+// The value a tab displays (and the server applies) when a setting is absent,
+// so a draft reverted to that default is not an unsaved change.
+function settingDefault(key: keyof ProjectSettings, isMain: boolean): unknown {
+  switch (key) {
+    case 'allowAgentTaskCreation':
+    case 'autoStartStack':
+      return true;
+    case 'allowUrgentPush':
+    case 'autoPushAfterMerge':
+    case 'disableObservations':
+    case 'gracefulDeploy':
+    case 'isParent':
+    case 'issueImportEnabled':
+      return false;
+    case 'codeEnabled':
+      return !isMain;
+    case 'enabledModes':
+      return ['kanban', 'chat'];
+    case 'issueWriteBack':
+      return 'off';
+    case 'maxParallelWorktrees':
+      return 1;
+    case 'sandboxOwnership':
+      return 'standalone';
+    case 'taskCheckoutMode':
+      return 'shared';
+    case 'taskMergeMode':
+      return 'local';
+    case 'toolCallDisplay':
+      return 'compact';
+    default:
+      return undefined;
+  }
+}
+
+// Multi-select settings whose entry order carries no meaning; compared sorted
+// so toggling an entry off and back on returns to the clean state.
+const UNORDERED_SELECTION_KEYS: ReadonlySet<keyof ProjectSettings> = new Set([
+  'enabledModes',
+  'defaultInvitedAiUserIds',
+  'defaultInvitedAiUserTeamIds',
+  'disabledToolsets',
+  'disabledSkills',
+  'memorySourceProjects',
+]);
+
+// One settings key compared as the UI displays it: absent reads as the field's
+// default, and an empty list or object reads as absent — except enabledModes,
+// where [] selects no mode and must stay distinct from the kanban+chat default.
+function comparableSetting(
+  key: keyof ProjectSettings,
+  value: unknown,
+  isMain: boolean,
+): unknown {
+  // The privacy select writes null for Off while the API preserves an explicit
+  // 'off'; both display as Off, so compare through the shared normalizer.
+  if (key === 'privacyMode') {
+    return normalizePrivacyMode(value as ProjectSettings['privacyMode']);
+  }
+  let v = unsetAsUndefined(value);
+  if (Array.isArray(v) && v.length === 0 && key !== 'enabledModes') {
+    v = undefined;
+  } else if (typeof v === 'object' && v !== null && !Array.isArray(v)) {
+    // An object whose entries are all unset ({} or {mode: ''}) reads as absent.
+    if (Object.values(v).every((entry) => entry === null || entry === '')) {
+      v = undefined;
+    }
+  }
+  if (v === undefined) v = settingDefault(key, isMain);
+  if (UNORDERED_SELECTION_KEYS.has(key) && Array.isArray(v)) {
+    v = [...v].sort();
+  }
+  return v;
+}
+
+function sameSetting(
+  key: keyof ProjectSettings,
+  a: unknown,
+  b: unknown,
+  isMain: boolean,
+): boolean {
+  const left = comparableSetting(key, a, isMain);
+  const right = comparableSetting(key, b, isMain);
+  return left === right || canonicalJson(left) === canonicalJson(right);
 }
 
 // No stage list and an empty one both mean "inherit the parent's stages".
@@ -147,6 +256,7 @@ function withoutEmptyStages(settings: ProjectSettings): ProjectSettings {
 }
 
 export function ProjectSettingsDialog() {
+  const { t } = useTranslation('project-settings');
   const project_id = useStore((s) => s.settingsProjectId);
   const setProjectId = useStore((s) => s.setSettingsProjectId);
   const queryClient = useQueryClient();
@@ -180,14 +290,6 @@ export function ProjectSettingsDialog() {
     queryFn: () => fetchProjectAvailableAiUserTeams(project_id ?? ''),
     enabled: !!project_id,
     staleTime: 0,
-  });
-  const { data: gitNexusRepos } = useQuery({
-    queryKey: queryKeys.gitNexusRepos,
-    queryFn: fetchGitNexusRepos,
-    // Wait for /api/config; only fire when GitNexus is enabled. When disabled,
-    // gitNexusRepos stays undefined and both Repository tab fields fall back
-    // to the existing free-text inputs.
-    enabled: !!config && config.enableGitNexus,
   });
   const navigate = useNavigate();
 
@@ -276,6 +378,16 @@ export function ProjectSettingsDialog() {
   const kanbanEnabled = (form.enabledModes ?? ['kanban', 'chat']).includes(
     'kanban',
   );
+  // Same default as the General tab's "Code project" switch.
+  const codeEnabled = form.codeEnabled ?? !project?.isMain;
+  const offTabs = new Set<string>([
+    ...(kanbanEnabled ? [] : ['board']),
+    ...(codeEnabled ? [] : ['repository']),
+  ]);
+  const [activeTab, setActiveTab] = useState('general');
+  // Matches the rail's `md:` breakpoint: arrow keys follow the layout.
+  const railLayout = useMediaQuery('(min-width: 768px)');
+  const nameRef = useRef<HTMLSpanElement>(null);
   // Sandbox selection edits that must be saved before publishing or SSH
   // settings (which act on the saved sandbox) can be changed.
   const sandboxDraftChanged =
@@ -295,6 +407,7 @@ export function ProjectSettingsDialog() {
       'repositoryLocation',
       'repositoryRelativePath',
       'defaultBranch',
+      'releaseBranch',
     ] as const
   ).some((key) => (form[key] ?? '') !== (savedProjectSettings?.[key] ?? ''));
   const [discoveringRepositories, setDiscoveringRepositories] = useState(false);
@@ -319,10 +432,13 @@ export function ProjectSettingsDialog() {
   const taskCostLimitInvalid = !parseTaskCostLimit(taskCostLimitText).ok;
   const authUser = useAuth((s) => s.user);
   const canEditRepository = canEditRepositoryConnection(project, authUser);
-  // A non-owner cannot send the repository URL, so its value must not block Save.
+  // A non-owner cannot send the repository URL, so its value must not block
+  // Save. The release branch equal to the default branch also stays saveable:
+  // the server refuses it with 400 and the error is shown on save.
   const repositoryInvalid = Boolean(
     (canEditRepository && repositoryUrlError(form.repositoryUrl)) ||
-    defaultBranchError(form.defaultBranch),
+    defaultBranchError(form.defaultBranch) ||
+    releaseBranchNameError(form.releaseBranch),
   );
   const [proxyHostnameAliasesText, setProxyHostnameAliasesText] = useState('');
   // Raw text buffer for the comma-separated extraMounts input (same reason as above).
@@ -354,6 +470,8 @@ export function ProjectSettingsDialog() {
 
   const isAdmin = authUser?.role === 'admin';
   const [privacyModeError, setPrivacyModeError] = useState<string | null>(null);
+  // The server's refusal of the last save (e.g. a 400), shown in the footer.
+  const [saveError, setSaveError] = useState<string | null>(null);
   // Admins and the project owner may delete the project.
   const canManageProject = !!(
     project &&
@@ -384,19 +502,6 @@ export function ProjectSettingsDialog() {
     };
   }, []);
   const [checkingAvailability, setCheckingAvailability] = useState(false);
-  // Shared by the Save button and the Enter-key shortcut.
-  const canSave =
-    !!project &&
-    !mutation.isPending &&
-    !checkingAvailability &&
-    !stageSuffixInvalid &&
-    !stageIdDuplicate &&
-    !stageIdInvalid &&
-    !modeIdError &&
-    !taskCostLimitInvalid &&
-    !repositoryInvalid &&
-    !noModeSelected;
-
   // Per-project transient state that must never carry over to another project
   // (or a reopened dialog): discovery inputs.
   const resetProjectScopedState = () => {
@@ -430,6 +535,7 @@ export function ProjectSettingsDialog() {
     const next = projectDraftBaseline(project);
     draftBaselineRef.current = next;
     setPrivacyModeError(null);
+    setSaveError(null);
     if (!previous || previous.id !== next.id) {
       setProjectName(next.name);
       setProjectFolder(next.folder);
@@ -466,8 +572,11 @@ export function ProjectSettingsDialog() {
         ...Object.keys(previous.settings),
         ...Object.keys(next.settings),
       ]) as Set<keyof ProjectSettings>;
+      const isMain = project?.isMain === true;
       for (const key of keys) {
-        if (!sameValue(current[key], previous.settings[key])) continue;
+        if (!sameSetting(key, current[key], previous.settings[key], isMain)) {
+          continue;
+        }
         if (key in next.settings) {
           (merged as Record<string, unknown>)[key] = next.settings[key];
         } else {
@@ -514,8 +623,7 @@ export function ProjectSettingsDialog() {
     if (!project_id) return;
     if (!discoveryAvailability.enabled) {
       toast.error(
-        discoveryAvailability.reason ||
-          'Save workspace settings before discovery',
+        discoveryAvailability.reason || t('dialog.toast.discoveryUnavailable'),
       );
       return;
     }
@@ -537,7 +645,9 @@ export function ProjectSettingsDialog() {
     } catch (error) {
       if (projectIdRef.current !== requestedProjectId) return;
       toast.error(
-        error instanceof Error ? error.message : 'Repository discovery failed',
+        error instanceof Error
+          ? error.message
+          : t('dialog.toast.discoveryFailed'),
       );
     } finally {
       if (projectIdRef.current === requestedProjectId) {
@@ -575,26 +685,97 @@ export function ProjectSettingsDialog() {
   // dialog opened (or last adopted from the server), plus pending stage
   // migrations and the per-user preference drafts.
   const baseline = draftBaselineRef.current;
-  const hasUnsavedChanges =
-    !!baseline &&
-    baseline.id === project_id &&
-    (!sameValue(
-      withoutEmptyStages(form),
-      withoutEmptyStages(baseline.settings),
-    ) ||
+  const dirtyTabs = new Set<DraftTab>();
+  if (baseline && baseline.id === project_id) {
+    const draft = withoutEmptyStages(form);
+    const saved = withoutEmptyStages(baseline.settings);
+    const settingKeys = new Set([
+      ...Object.keys(draft),
+      ...Object.keys(saved),
+    ]) as Set<keyof ProjectSettings>;
+    const isMain = project?.isMain === true;
+    for (const key of settingKeys) {
+      // Compared as displayed: absent reads as the field's default and '' /
+      // empty list / empty object read as absent, so reverting an edit (e.g.
+      // clearing System Prompt or toggling Disable observations back off)
+      // returns to the clean state.
+      if (!sameSetting(key, draft[key], saved[key], isMain)) {
+        dirtyTabs.add(settingTab(key));
+      }
+    }
+    const markIf = (changed: boolean, tab: DraftTab) => {
+      if (changed) dirtyTabs.add(tab);
+    };
+    markIf(
       projectName !== baseline.name ||
-      group_folder !== baseline.folder ||
-      parentId !== baseline.parentId ||
-      workspaceRootsText !== baseline.workspaceRootsText ||
-      worktreeFilesText !== baseline.worktreeFilesText ||
-      taskCostLimitText !== baseline.taskCostLimitText ||
-      proxyHostnameAliasesText !== baseline.proxyHostnameAliasesText ||
-      extraMountsText !== baseline.extraMountsText ||
+        group_folder !== baseline.folder ||
+        parentId !== baseline.parentId,
+      'general',
+    );
+    markIf(taskCostLimitText !== baseline.taskCostLimitText, 'agents');
+    markIf(
       stageMigrations.length > 0 ||
-      // Typed-but-uncommitted stage suffixes live only inside StageAlternatives.
-      stageSuffixInvalid ||
-      memberPrefs !== memberPrefsBaseline ||
-      pushPref !== pushPrefBaseline);
+        // Typed-but-uncommitted stage suffixes live only inside StageAlternatives.
+        stageSuffixInvalid,
+      'board',
+    );
+    markIf(worktreeFilesText !== baseline.worktreeFilesText, 'repository');
+    markIf(
+      workspaceRootsText !== baseline.workspaceRootsText ||
+        proxyHostnameAliasesText !== baseline.proxyHostnameAliasesText ||
+        extraMountsText !== baseline.extraMountsText,
+      'sandbox',
+    );
+    markIf(
+      memberPrefs !== memberPrefsBaseline || pushPref !== pushPrefBaseline,
+      'preferences',
+    );
+  }
+  const hasUnsavedChanges = dirtyTabs.size > 0;
+
+  // Tabs holding a blocking validation error, in the order the footer reports
+  // them. The first entry names the tab the footer message jumps to.
+  const blockers: Array<{ tab: DraftTab; message: string }> = [];
+  if (stageSuffixInvalid)
+    blockers.push({
+      tab: 'board',
+      message: t('dialog.saveBlocked.stageSuffix'),
+    });
+  if (stageIdDuplicate)
+    blockers.push({
+      tab: 'board',
+      message: t('dialog.saveBlocked.stageIdDuplicate'),
+    });
+  if (stageIdInvalid)
+    blockers.push({
+      tab: 'board',
+      message: t('dialog.saveBlocked.stageIdInvalid'),
+    });
+  if (modeIdError)
+    blockers.push({
+      tab: 'prompts',
+      message: t('dialog.saveBlocked.chatModes', { error: modeIdError }),
+    });
+  if (taskCostLimitInvalid)
+    blockers.push({
+      tab: 'agents',
+      message: t('dialog.saveBlocked.costLimit'),
+    });
+  if (repositoryInvalid)
+    blockers.push({
+      tab: 'repository',
+      message: t('dialog.saveBlocked.repository'),
+    });
+  if (noModeSelected)
+    blockers.push({ tab: 'general', message: t('dialog.saveBlocked.noMode') });
+  const errorTabs = new Set<string>(blockers.map((blocker) => blocker.tab));
+  const saveBlocker = blockers[0];
+  const canSave =
+    !!project &&
+    hasUnsavedChanges &&
+    !mutation.isPending &&
+    !checkingAvailability &&
+    !saveBlocker;
 
   const handleCancel = () => {
     setStageMigrations([]);
@@ -608,9 +789,11 @@ export function ProjectSettingsDialog() {
   const requestClose = async () => {
     if (
       hasUnsavedChanges &&
-      !(await confirmAction('Your unsaved changes will be lost.', {
-        title: 'Discard unsaved changes?',
-        confirmLabel: 'Discard',
+      !(await confirmAction(t('dialog.discard.message'), {
+        title: t('dialog.discard.title'),
+        confirmLabel: t('dialog.discard.confirm'),
+        cancelLabel: t('common:cancel'),
+        closeLabel: t('common:close'),
         destructive: true,
       }))
     ) {
@@ -628,7 +811,7 @@ export function ProjectSettingsDialog() {
     setConflictProspectiveStages(null);
     setConflictDraftInherited(false);
     setForm(({ stages: _stages, ...rest }) => rest);
-    toast.success('This project now inherits its parent stages');
+    toast.success(t('dialog.toast.inheritsStages'));
   };
 
   const handleSave = async () => {
@@ -658,7 +841,7 @@ export function ProjectSettingsDialog() {
       available = { availableAiUsers: users, availableAiUserTeams: teams };
     } catch {
       if (ownsDialog()) {
-        toast.error('Could not load available personas. Try saving again.');
+        toast.error(t('dialog.toast.personasLoadFailed'));
       }
       return;
     } finally {
@@ -680,6 +863,7 @@ export function ProjectSettingsDialog() {
       isAdmin,
     );
     setPrivacyModeError(null);
+    setSaveError(null);
     let result;
     try {
       result = await mutation.mutateAsync({
@@ -687,7 +871,7 @@ export function ProjectSettingsDialog() {
           ...currentSettings,
           ...privacyPatch,
           disabledToolsets: (form.disabledToolsets ?? []).filter(
-            (name) => name !== 'core' && name !== 'mail',
+            (name) => name !== 'core',
           ),
         },
         name: projectName,
@@ -696,6 +880,7 @@ export function ProjectSettingsDialog() {
         stageMigrations,
       });
     } catch (error) {
+      setSaveError(error instanceof Error ? error.message : String(error));
       if (
         'privacyMode' in privacyPatch &&
         error instanceof ApiError &&
@@ -727,9 +912,7 @@ export function ProjectSettingsDialog() {
           });
           setOpenRemovalStageId(missingOccupied[0].id);
         }
-        toast.error(
-          'Cards moved stages while editing. Review the stage removal and try Save again.',
-        );
+        toast.error(t('dialog.toast.stagesMoved'));
       }
       return;
     }
@@ -759,7 +942,9 @@ export function ProjectSettingsDialog() {
       } catch (err: any) {
         prefsSaveFailed = true;
         toast.error(
-          `Failed to save preferences: ${err?.message ?? 'unknown error'}`,
+          t('dialog.toast.preferencesSaveFailed', {
+            message: err?.message ?? t('dialog.toast.unknownError'),
+          }),
         );
       }
     }
@@ -777,11 +962,13 @@ export function ProjectSettingsDialog() {
       } catch (err: any) {
         prefsSaveFailed = true;
         toast.error(
-          `Failed to save push preference: ${err?.message ?? 'unknown error'}`,
+          t('dialog.toast.pushPreferenceSaveFailed', {
+            message: err?.message ?? t('dialog.toast.unknownError'),
+          }),
         );
       }
     }
-    if (!prefsSaveFailed) toast.success('Settings saved');
+    if (!prefsSaveFailed) toast.success(t('dialog.toast.saved'));
     // The dialog was dismissed or moved to another project while saving: the
     // save itself is done, but the open dialog is not ours to close or reset.
     if (!ownsDialog()) return;
@@ -818,35 +1005,42 @@ export function ProjectSettingsDialog() {
       <DialogContent
         showCloseButton={false}
         data-ui="project-settings-dialog"
-        className="w-[calc(100%-2rem)] min-w-0 p-0 overflow-hidden sm:max-w-3xl"
+        className="w-[calc(100%-2rem)] min-w-0 p-0 overflow-hidden sm:max-w-4xl"
       >
         <DialogClose
           data-ui="project-settings-close"
           className="absolute right-3 top-3 z-20 rounded-xs opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none"
         >
           <X className="size-4" />
-          <span className="sr-only">Close</span>
+          <span className="sr-only">{t('common:close')}</span>
         </DialogClose>
-        <div
-          className="flex w-full min-w-0 flex-col max-h-[85vh]"
-          onKeyDown={(e) => {
-            if (
-              e.key === 'Enter' &&
-              e.target instanceof HTMLInputElement &&
-              !e.defaultPrevented
-            ) {
-              e.preventDefault();
-              if (canSave) handleSave();
-            }
-          }}
-        >
+        <div className="flex w-full min-w-0 flex-col max-h-[85vh]">
           <div className="px-6 pt-6 pb-4 border-b border-border">
-            <DialogHeader>
-              <DialogTitle>Project Settings</DialogTitle>
+            <DialogHeader className="min-w-0 pr-8">
+              <DialogTitle>{t('dialog.title')}</DialogTitle>
               <DialogDescription className="sr-only">
-                Configure this project's general settings, prompts, repository,
-                sandbox, stages, and access.
+                {t('dialog.description')}
               </DialogDescription>
+              {project && (
+                <div
+                  data-ui="project-settings-project-identity"
+                  className="flex min-w-0 items-baseline gap-2 text-sm"
+                >
+                  <Tooltip content={project.name} whenClipped={nameRef}>
+                    <span
+                      ref={nameRef}
+                      className="min-w-0 truncate font-medium"
+                    >
+                      {project.name}
+                    </span>
+                  </Tooltip>
+                  {project.folder && project.folder !== project.name && (
+                    <span className="min-w-0 max-w-[40%] shrink-0 truncate font-mono text-xs text-muted-foreground">
+                      {project.folder}
+                    </span>
+                  )}
+                </div>
+              )}
             </DialogHeader>
           </div>
 
@@ -856,42 +1050,26 @@ export function ProjectSettingsDialog() {
               className="p-6 text-sm text-muted-foreground"
               role="status"
             >
-              {detailsError
-                ? 'Unable to load project settings. Close and reopen to retry.'
-                : 'Loading project settings…'}
+              {detailsError ? t('dialog.loadError') : t('dialog.loading')}
             </p>
           )}
           <Tabs
-            defaultValue="general"
+            value={activeTab}
+            onValueChange={setActiveTab}
+            orientation={railLayout ? 'vertical' : 'horizontal'}
             className={
-              project ? 'flex w-full min-w-0 flex-1 flex-col min-h-0' : 'hidden'
+              project
+                ? 'flex w-full min-w-0 flex-1 flex-col min-h-0 md:flex-row'
+                : 'hidden'
             }
           >
-            <div
-              data-ui="project-settings-tab-navigation"
-              className="min-w-0 overflow-x-auto px-6 pt-3 touch-pan-x sm:overflow-visible"
-            >
-              <TabsList className="w-max min-w-full justify-start gap-0.5 h-auto flex-nowrap sm:w-full sm:flex-wrap">
-                <TabsTrigger value="general">General</TabsTrigger>
-                <TabsTrigger value="agents">Agents</TabsTrigger>
-                <TabsTrigger value="memory">Memory</TabsTrigger>
-                <TabsTrigger value="prompts">Prompts</TabsTrigger>
-                <TabsTrigger value="board">Board</TabsTrigger>
-                <TabsTrigger value="repository">Repository</TabsTrigger>
-                <TabsTrigger value="sandbox">Sandbox</TabsTrigger>
-                <TabsTrigger value="deploy">
-                  Deploy &amp; publishing
-                </TabsTrigger>
-                <TabsTrigger value="integrations">Integrations</TabsTrigger>
-                <TabsTrigger value="preferences">My preferences</TabsTrigger>
-                <TabsTrigger
-                  value="danger"
-                  className="data-[state=active]:text-destructive ml-auto"
-                >
-                  Danger
-                </TabsTrigger>
-              </TabsList>
-            </div>
+            <ProjectSettingsTabNavigation
+              activeTab={activeTab}
+              showDanger={!project?.isMain}
+              offTabs={offTabs}
+              dirtyTabs={dirtyTabs}
+              errorTabs={errorTabs}
+            />
 
             <ScrollArea
               data-ui="project-settings-content"
@@ -984,7 +1162,6 @@ export function ProjectSettingsDialog() {
                 setForm={setForm}
                 project_id={project_id}
                 config={config}
-                gitNexusRepos={gitNexusRepos}
                 savedProjectSettings={savedProjectSettings}
                 pushSettingsChanged={pushSettingsChanged}
                 canEditRepository={canEditRepository}
@@ -1029,6 +1206,7 @@ export function ProjectSettingsDialog() {
                 project={project}
                 sandboxDraftChanged={sandboxDraftChanged}
                 canEditDeployService={isAdmin}
+                draftEffectiveStages={draftEffectiveStages}
               />
               <IntegrationsTab
                 form={form}
@@ -1047,14 +1225,16 @@ export function ProjectSettingsDialog() {
                 setPushPref={setPushPref}
                 pushEffective={pushEffective}
               />
-              <DangerTab
-                projectName={projectName}
-                confirmDelete={confirmDelete}
-                setConfirmDelete={setConfirmDelete}
-                deleteMutation={deleteMutation}
-                handleDelete={handleDelete}
-                canDelete={!authUser || canManageProject}
-              />
+              {!project?.isMain && (
+                <DangerTab
+                  projectName={projectName}
+                  confirmDelete={confirmDelete}
+                  setConfirmDelete={setConfirmDelete}
+                  deleteMutation={deleteMutation}
+                  handleDelete={handleDelete}
+                  canDelete={!authUser || canManageProject}
+                />
+              )}
             </ScrollArea>
           </Tabs>
 
@@ -1062,55 +1242,59 @@ export function ProjectSettingsDialog() {
             data-ui="project-settings-footer"
             className="gap-2 px-6 py-4 border-t border-border"
           >
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Button variant="outline" onClick={requestClose}>
-                Cancel
+                {t('common:cancel')}
               </Button>
-              {(stageSuffixInvalid ||
-                stageIdDuplicate ||
-                stageIdInvalid ||
-                modeIdError ||
-                taskCostLimitInvalid ||
-                repositoryInvalid ||
-                noModeSelected) && (
+              {saveError && (
+                <p
+                  data-ui="project-settings-save-error"
+                  className="text-xs text-destructive"
+                >
+                  {saveError}
+                </p>
+              )}
+              {saveBlocker && (
                 <p
                   id="project-settings-save-blocked"
                   data-ui="project-settings-save-blocked"
                   className="text-xs text-destructive"
                 >
-                  {stageSuffixInvalid
-                    ? 'Finish or revert the stage alternative suffix edit to save.'
-                    : stageIdDuplicate
-                      ? 'Give every stage a unique ID to save.'
-                      : stageIdInvalid
-                        ? 'Give every stage a valid ID (lowercase letters, digits, underscores; start with a letter) to save.'
-                        : modeIdError
-                          ? `${modeIdError} Fix the chat modes to save.`
-                          : taskCostLimitInvalid
-                            ? 'Fix the per-task cost limit to save.'
-                            : repositoryInvalid
-                              ? 'Fix the repository URL or default branch to save.'
-                              : 'Select at least one mode to save.'}
+                  <button
+                    type="button"
+                    data-ui="project-settings-save-blocked-jump"
+                    className="text-left underline underline-offset-2 hover:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    onClick={() => setActiveTab(saveBlocker.tab)}
+                  >
+                    {saveBlocker.message}
+                    <span className="sr-only">
+                      {' '}
+                      {t('dialog.saveBlocked.jump', {
+                        tab: t(`dialog.tabs.${saveBlocker.tab}`),
+                      })}
+                    </span>
+                  </button>
+                </p>
+              )}
+              {hasUnsavedChanges && (
+                <p
+                  data-ui="project-settings-unsaved"
+                  role="status"
+                  className="text-xs text-muted-foreground"
+                >
+                  {t('dialog.unsaved')}
                 </p>
               )}
               <Button
                 onClick={handleSave}
                 disabled={!canSave}
                 aria-describedby={
-                  stageSuffixInvalid ||
-                  stageIdDuplicate ||
-                  stageIdInvalid ||
-                  modeIdError ||
-                  taskCostLimitInvalid ||
-                  repositoryInvalid ||
-                  noModeSelected
-                    ? 'project-settings-save-blocked'
-                    : undefined
+                  saveBlocker ? 'project-settings-save-blocked' : undefined
                 }
               >
                 {mutation.isPending || checkingAvailability
-                  ? 'Saving...'
-                  : 'Save'}
+                  ? t('dialog.saving')
+                  : t('common:save')}
               </Button>
             </div>
           </DialogFooter>

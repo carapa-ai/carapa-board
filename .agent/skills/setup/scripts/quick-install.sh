@@ -12,6 +12,10 @@
 #   bash quick-install.sh --with-whatsapp --board-port 4000
 #
 # Flags: see usage() below.
+#
+# Exit codes: 0 = installed (warnings, if any, are repeated at the end),
+# 1 = a required part failed, 2 = a component requested with --with-* failed
+# (the rest of the install still ran) or the command line was invalid.
 
 set -euo pipefail
 
@@ -33,12 +37,16 @@ WITH_BRAIN="false"
 WITH_MAIL="false"
 # Agent CLIs installed into the sandbox harness volume. codex is the seeded
 # Kanban default; playwright backs the distributed playwright-cli skill.
-HARNESSES="codex playwright"
+HARNESSES="codex claude playwright"
 BOARD_PORT=""
 BOX_PORT=""
 WA_PORT=""
-NON_INTERACTIVE="false"
 SKIP_PREREQS="false"
+# Image source: "build" compiles every image from the checkouts (needs
+# `docker login dhi.io`); "prebuilt" pulls the published release images.
+# Unset, a re-run keeps the previous install's choice; default "build".
+IMAGES="${CARAPA_IMAGES:-}"
+IMAGE_NAMESPACE="${CARAPA_IMAGE_NAMESPACE:-}"
 
 SECRETS_BOX_DIR="$HOME/.carapa/secrets/box"
 SECRETS_BOARD_DIR="$HOME/.carapa/secrets/board"
@@ -61,8 +69,44 @@ step() {
 
 info()  { echo "    $1"; }
 ok()    { echo "    ${c_green}✓${c_reset} $1"; }
-warn()  { echo "    ${c_yellow}!${c_reset} $1"; }
+# Every warning is kept and repeated in the final summary, so it cannot scroll
+# away. warn must not run in a subshell: the array would not reach the summary.
+WARNINGS=()
+# Components requested with --with-* that failed; the run finishes and exits 2.
+OPTIONAL_FAILURES=()
+SUMMARY_PRINTED="false"
+warn()  { WARNINGS+=("$1"); echo "    ${c_yellow}!${c_reset} $1"; }
 fail()  { echo "    ${c_red}✗${c_reset} $1" >&2; }
+
+# optional_failed NAME REASON: record a failed optional component and go on.
+optional_failed() {
+    fail "$1: $2"
+    OPTIONAL_FAILURES+=("$1: $2")
+}
+
+# List what failed and what warned.
+print_findings() {
+    local item
+    for item in ${OPTIONAL_FAILURES[@]+"${OPTIONAL_FAILURES[@]}"}; do
+        echo "    ${c_red}✗${c_reset} $item"
+    done
+    for item in ${WARNINGS[@]+"${WARNINGS[@]}"}; do
+        echo "    ${c_yellow}!${c_reset} $item"
+    done
+}
+
+# On any non-zero exit, repeat the recorded failures and warnings (the final
+# summary has already listed them when it ran).
+on_exit() {
+    local exit_code=$?
+    if [[ $exit_code -ne 0 && "$SUMMARY_PRINTED" != "true" \
+          && $(( ${#OPTIONAL_FAILURES[@]} + ${#WARNINGS[@]} )) -gt 0 ]]; then
+        echo
+        echo "  Recorded before the install stopped:"
+        print_findings
+    fi
+}
+trap on_exit EXIT
 
 on_error() {
     local exit_code=$?
@@ -98,14 +142,26 @@ OPTIONS
     --with-mail             Also install carapa-mail (SMTP/IMAP security proxy).
     --harnesses "<list>"    Agent CLIs to install in the sandbox, space-separated
                             (codex, claude, opencode, pi, grok, ...).
-                            Default: "codex playwright"
+                            Default: "codex claude playwright"
     --git-base <url>        Clone base URL. Default: https://github.com/carapa-ai
                             (env: CARAPA_GIT_BASE)
     --branch <name>         Branch to clone. Default: main
     --board-port <n>        Host port for board UI. Default: first free >= 3000
     --box-port <n>          Host port for box API. Default: first free >= 3100
     --wa-port <n>           Host port for wa-link MCP. Default: first free >= 3467
-    --non-interactive       Don't prompt for Claude auth; run skill or edit .env after.
+    --non-interactive       Accepted for compatibility. The installer never prompts
+                            (only sudo may ask for a password).
+    --images <mode>         build: build every image from source (developers;
+                            needs 'docker login dhi.io').
+                            prebuilt: pull the published CarapaBoard, CarapaBox
+                            and CarapaBot images instead (no dhi.io login, no
+                            local build). Tags follow the checkouts'
+                            package.json and carapa-bot VERSION. Optional
+                            components (--with-*) are still built locally.
+                            Env: CARAPA_IMAGES. Default: the previous install's
+                            mode, else build.
+    --image-namespace <ns>  Registry namespace of the prebuilt images.
+                            Env: CARAPA_IMAGE_NAMESPACE. Default: carapaai
     --skip-prereqs          Don't auto-install Docker/Bun or load AppArmor
                             profiles, and continue without a dhi.io login.
     --help                  Show this help.
@@ -113,6 +169,7 @@ OPTIONS
 EXAMPLES
     ${SCRIPT_NAME}
     ${SCRIPT_NAME} --with-whatsapp
+    ${SCRIPT_NAME} --images prebuilt
     ${SCRIPT_NAME} --with-brain --with-mail --harnesses "codex claude playwright"
     ${SCRIPT_NAME} --install-dir /opt/carapa --board-port 4000
 EOF
@@ -135,7 +192,9 @@ while [[ $# -gt 0 ]]; do
         --board-port)      BOARD_PORT="$2"; shift 2 ;;
         --box-port)        BOX_PORT="$2"; shift 2 ;;
         --wa-port)         WA_PORT="$2"; shift 2 ;;
-        --non-interactive) NON_INTERACTIVE="true"; shift ;;
+        --images)          IMAGES="$2"; shift 2 ;;
+        --image-namespace) IMAGE_NAMESPACE="$2"; shift 2 ;;
+        --non-interactive) shift ;;  # no-op: the installer never prompts
         --skip-prereqs)    SKIP_PREREQS="true"; shift ;;
         --help|-h)         usage; exit 0 ;;
         *)                 fail "Unknown flag: $1"; usage; exit 2 ;;
@@ -150,6 +209,24 @@ DEPLOY_DIR="${DEPLOY_DIR:-$HOME/.carapa/deploy}"
 STACKS_DIR="${STACKS_DIR/#\~/$HOME}"
 DATA_DIR="${DATA_DIR/#\~/$HOME}"
 DEPLOY_DIR="${DEPLOY_DIR/#\~/$HOME}"
+
+# A re-run keeps the image mode and namespace of the previous install.
+state_value() {
+    [[ -f "$INSTALL_STATE_FILE" ]] || return 0
+    awk -v k="$1" 'index($0, k "=") == 1 { v = substr($0, length(k) + 2) } END { print v }' "$INSTALL_STATE_FILE"
+}
+PREV_IMAGE_NAMESPACE="$(state_value IMAGE_NAMESPACE)"
+IMAGES="${IMAGES:-$(state_value IMAGES)}"
+IMAGES="${IMAGES:-build}"
+IMAGE_NAMESPACE="${IMAGE_NAMESPACE:-${PREV_IMAGE_NAMESPACE:-carapaai}}"
+if [[ "$IMAGES" != "build" && "$IMAGES" != "prebuilt" ]]; then
+    fail "--images must be build or prebuilt"; exit 2
+fi
+if [[ ! "$IMAGE_NAMESPACE" =~ ^[a-z0-9]([a-z0-9._:/-]*[a-z0-9])?$ ]]; then
+    fail "--image-namespace is not a valid registry namespace"; exit 2
+fi
+IMAGES_LABEL="build from source"
+[[ "$IMAGES" == "build" ]] || IMAGES_LABEL="prebuilt from $IMAGE_NAMESPACE"
 
 # CarapaWaLink and CarapaBrain are not public yet. Refuse before any install
 # step when a requested repo is not reachable at $GIT_BASE (a private
@@ -198,6 +275,45 @@ stat_gid() {
     fi
 }
 
+# Echo the number of seccomp filters WSL's init (PID 1) carries. In mirrored
+# networking mode that is > 0, and every process inherits the filter, which
+# breaks gVisor's default systrap platform (runsc containers fail with a
+# misleading "out of memory"). A missing or unreadable field counts as 0.
+# The path is a parameter so tests can point it at fixture files.
+wsl_seccomp_filter_count() {
+    local status_file="${1:-/proc/1/status}" count=""
+    if [[ -r "$status_file" ]]; then
+        count="$(awk '/^Seccomp_filters:/ { print $2; exit }' "$status_file" 2>/dev/null || true)"
+    fi
+    [[ "$count" =~ ^[0-9]+$ ]] || count=0
+    echo "$count"
+}
+
+# Print the NAT-networking hint for WSL hosts whose init holds a seccomp
+# filter. The installer never edits .wslconfig itself: it is a Windows-side,
+# machine-wide setting that only the user can change.
+wsl_nat_hint() {
+    cat <<'EOF'
+    WSL mirrored networking installs a seccomp filter that every process
+    inherits, and it breaks gVisor: runsc containers fail to start with a
+    misleading "out of memory" error.
+    Fix (on Windows, in PowerShell):
+      1. In %UserProfile%\.wslconfig, under [wsl2], set networkingMode=nat
+         (or remove the networkingMode=mirrored line).
+      2. Run: wsl --shutdown   then reopen the distro.
+      3. Verify: grep Seccomp_filters /proc/1/status        -> 0
+                docker run --rm --runtime=runsc hello-world  -> succeeds
+    Trade-offs of NAT networking:
+      - Windows -> WSL localhost forwarding keeps working, so the Board stays
+        reachable from a Windows browser at http://localhost:<port>.
+      - WSL can no longer reach Windows services on 127.0.0.1; use the Windows
+        host IP from: ip route show default | awk '{print $3}'
+      - Other LAN devices (e.g. a phone running the Android app) can reach the
+        Board only via 'netsh interface portproxy' plus a firewall rule.
+    Full guide: docs/INSTALL-WSL.md
+EOF
+}
+
 # ── Banner ───────────────────────────────────────────────────────────────
 cat <<EOF
 ${c_bold}
@@ -220,6 +336,7 @@ ${c_reset}
   brain       : ${WITH_BRAIN}
   mail        : ${WITH_MAIL}
   harnesses   : ${HARNESSES}
+  images      : ${IMAGES_LABEL}
 
 EOF
 
@@ -361,15 +478,21 @@ append_unique() {
     grep -qxF "$line" "$file" || { ensure_final_newline "$file"; echo "$line" >> "$file"; }
 }
 
-# Generate a random hex secret into $1 if the file doesn't exist.
+# Generate a random hex secret into $1. A non-empty file is never touched; an
+# empty one (left by an interrupted or failed earlier run) counts as missing.
+# The value is generated before the file is written, so a failing openssl
+# cannot leave an empty secret behind.
 gen_secret() {
-    local path=$1
-    if [[ ! -f "$path" ]]; then
-        mkdir -p "$(dirname "$path")"
-        openssl rand -hex 32 > "$path"
-        chmod 600 "$path"
-        ok "generated $(basename "$path")"
+    local path=$1 value
+    [[ -s "$path" ]] && return 0
+    mkdir -p "$(dirname "$path")"
+    if ! value="$(openssl rand -hex 32)" || [[ -z "$value" ]]; then
+        fail "could not generate $(basename "$path"): openssl rand failed or printed nothing."
+        exit 1
     fi
+    ( umask 077; printf '%s\n' "$value" > "$path" )
+    chmod 600 "$path"
+    ok "generated $(basename "$path")"
 }
 
 # Wait up to ${2:-60}s for HTTP $1 to return 2xx/3xx.
@@ -423,6 +546,138 @@ clone_or_update() {
     ok "$repo ready"
 }
 
+# Codex reads its provider from its own config.toml, which CarapaBox does not
+# create. Without it Codex calls api.openai.com directly and every run fails
+# with "401 Missing bearer" (the account is attached by the relay's /codex
+# route). Written once; an existing config is kept and only checked.
+seed_codex_relay_config() {
+    local home=$1 dir="$1/.codex" cfg="$1/.codex/config.toml"
+    mkdir -p "$dir"
+    if [[ ! -f "$cfg" ]]; then
+        cat > "$cfg" <<'TOML'
+# Generated by quick-install.sh: route Codex through the CarapaBox relay, which
+# attaches the ChatGPT account connected in Provider accounts.
+forced_login_method = "api"
+model_provider = "relay"
+
+[model_providers.relay]
+name = "relay"
+base_url = "http://api-relay:8080/codex"
+wire_api = "responses"
+TOML
+        ok "wrote $cfg (Codex uses the relay's /codex route)"
+    elif ! grep -q 'api-relay:8080/codex' "$cfg"; then
+        warn "$cfg does not point at the relay (http://api-relay:8080/codex); Codex runs will fail with 401 until it does (see agent-runtimes.md)"
+    fi
+    if [[ -e "$dir/auth.json" ]]; then
+        warn "$dir/auth.json exists: Codex will bypass the relay with it. Remove it unless you mean to."
+    fi
+}
+
+# Write the install state that later runs read (ports, optional components).
+persist_install_state() {
+    cat > "$INSTALL_STATE_FILE" <<EOF
+# Carapa install state — generated by quick-install.sh
+INSTALL_DIR=$INSTALL_DIR
+STACKS_DIR=$STACKS_DIR
+DATA_DIR=$DATA_DIR
+AGENT_HOME_DIR=$AGENT_HOME_DIR
+DEPLOY_DIR=$DEPLOY_DIR
+BOARD_HOST_PORT=$BOARD_HOST_PORT
+BOX_HOST_PORT=$BOX_HOST_PORT
+WA_HOST_PORT=$WA_HOST_PORT
+WITH_WHATSAPP=$WITH_WHATSAPP
+WITH_BRAIN=$WITH_BRAIN
+WITH_MAIL=$WITH_MAIL
+IMAGES=$IMAGES
+IMAGE_NAMESPACE=$IMAGE_NAMESPACE
+SCRIPT_VERSION=$SCRIPT_VERSION
+EOF
+    ok "wrote $INSTALL_STATE_FILE"
+}
+
+# ── Prebuilt images (--images prebuilt) ──────────────────────────────────
+# Published names: carapa-box/docs/publishing-images.md and
+# carapa-board/docs/RELEASING.md. Tags come from the checkouts, so the images
+# match the Compose files, policies and relay code installed with them. Board,
+# Box, OPA and egress images are also tagged with the local names that the
+# Compose files, Box itself and the egress before-start hook use; the sandbox
+# image keeps its published name (CARAPA_BOT_IMAGE, PROVIDER_LOGIN_IMAGE,
+# WEB_BROWSER_IMAGE), because harness.py requires a versioned reference.
+prebuilt_init() {
+    local box_version board_version bot_version_file="$STACKS_DIR/carapa-bot/VERSION"
+    local -a read_version=(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])')
+    box_version="$("${read_version[@]}" "$INSTALL_DIR/carapa-box/package.json")"
+    board_version="$("${read_version[@]}" "$INSTALL_DIR/carapa-board/package.json")"
+    [[ -f "$bot_version_file" ]] || bot_version_file="$INSTALL_DIR/carapa-box/stacks/carapa-bot/VERSION"
+    PREBUILT_BOT_IMAGE="$IMAGE_NAMESPACE/carapa-bot:$(tr -d '[:space:]' < "$bot_version_file")"
+    # "<published> <local>" pairs.
+    PREBUILT_PAIRS=(
+        "$IMAGE_NAMESPACE/carapa-box:$box_version carapa-box:latest"
+        "$IMAGE_NAMESPACE/carapa-box-opa:$box_version carapa-box-opa:latest"
+        "$IMAGE_NAMESPACE/egress-proxy-squid:$box_version carapa/egress-proxy-squid:latest"
+        "$IMAGE_NAMESPACE/egress-proxy-api-relay:$box_version carapa/egress-proxy-api-relay:latest"
+        "$IMAGE_NAMESPACE/egress-proxy-llama-proxy:$box_version carapa/egress-proxy-llama-proxy:latest"
+        "$IMAGE_NAMESPACE/carapa-board:$board_version carapa-board:latest"
+        "$PREBUILT_BOT_IMAGE"
+    )
+}
+
+# Refuse before configuring anything when a tag is not published.
+prebuilt_check() {
+    local pair ref out missing=0
+    local -a bound=()
+    if command -v timeout >/dev/null 2>&1; then bound=(timeout 60); fi
+    for pair in "${PREBUILT_PAIRS[@]}"; do
+        ref="${pair%% *}"
+        if out="$(${bound[@]+"${bound[@]}"} docker manifest inspect "$ref" 2>&1 >/dev/null)"; then
+            ok "published: $ref"
+        else
+            fail "not available: $ref ($(tr -s '[:space:]' ' ' <<< "$out" | head -c 200))"
+            missing=1
+        fi
+    done
+    if [[ $missing -eq 1 ]]; then
+        info "Prebuilt images exist only for published releases. Install a released branch"
+        info "(--branch), another --image-namespace, or build from source: --images build"
+        exit 1
+    fi
+}
+
+# Pull, refuse an image built for another platform, and add the local names.
+prebuilt_pull() {
+    local pair ref local_name host image_platform
+    host="$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')"
+    for pair in "${PREBUILT_PAIRS[@]}"; do
+        ref="${pair%% *}"
+        local_name="${pair#* }"
+        info "pulling $ref"
+        docker pull "$ref"
+        image_platform="$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$ref")"
+        if [[ "$image_platform" != "$host" ]]; then
+            fail "$ref is built for $image_platform, but this Docker host is $host."
+            info "Build the images from source instead: --images build"
+            exit 1
+        fi
+        [[ "$local_name" == "$ref" ]] || docker tag "$ref" "$local_name"
+    done
+    ok "pulled the prebuilt images ($host)"
+}
+
+# What carapa-box/build.sh does after building: compile the stack, egress and
+# base policies with the OPA compiler image and deploy base.wasm to the live
+# config.
+compile_policies() {
+    local box_src="$INSTALL_DIR/carapa-box" egress_dir=$1 live_policies=$2
+    docker run --rm --user "$(id -u):$(id -g)" --tmpfs /tmp:exec \
+        -v "$box_src/config:/app/config" -v "$STACKS_DIR:/app/stacks" -v "$egress_dir:/app/egress-proxy" \
+        carapa-box-opa:latest bash /app/scripts/compile-policies.sh
+    chmod a+r "$box_src/config/policies/base.wasm" "$STACKS_DIR"/*/policy.wasm "$egress_dir/policy.wasm" 2>/dev/null || true
+    if [[ "$(realpath -m "$live_policies")" != "$(realpath -m "$box_src/config/policies")" ]]; then
+        install -m 644 "$box_src/config/policies/base.wasm" "$live_policies/base.wasm"
+    fi
+}
+
 # ── Step 1: Port resolution ──────────────────────────────────────────────
 step "Resolve host ports"
 
@@ -431,8 +686,11 @@ step "Resolve host ports"
 prev_board="" prev_box="" prev_wa=""
 if [[ -f "$INSTALL_STATE_FILE" ]]; then
     want_wa="$WITH_WHATSAPP" want_brain="$WITH_BRAIN" want_mail="$WITH_MAIL"
+    want_images="$IMAGES" want_namespace="$IMAGE_NAMESPACE"
     # shellcheck disable=SC1090
     source "$INSTALL_STATE_FILE"
+    # Already resolved from the flags and this state file above.
+    IMAGES="$want_images" IMAGE_NAMESPACE="$want_namespace"
     prev_board="${BOARD_HOST_PORT:-}"
     prev_box="${BOX_HOST_PORT:-}"
     prev_wa="${WA_HOST_PORT:-}"
@@ -458,7 +716,7 @@ step "Check prerequisites"
 require_cmd() {
     if ! command -v "$1" >/dev/null 2>&1; then
         fail "$1 is required but not installed."
-        info "install via your package manager (apt/dnf/brew) and re-run."
+        info "install via your package manager (e.g. sudo apt-get install -y $1) and re-run."
         exit 1
     fi
 }
@@ -470,9 +728,11 @@ require_cmd openssl
 require_cmd awk
 require_cmd grep
 require_cmd sed
-
-# jq is optional — only used by the skill for parsing compose state.
-command -v jq >/dev/null 2>&1 || warn "jq not found (optional; install for nicer status output)"
+require_cmd tar
+# jq: parses compose/deploy state. bzip2: tar needs it to unpack the gVisor
+# .tar.bz2 archive (install-gvisor.sh); minimal WSL/Ubuntu images lack both.
+require_cmd jq
+require_cmd bzip2
 
 install_docker_engine() {
     info "installing Docker Engine via get.docker.com (requires sudo)"
@@ -549,26 +809,77 @@ if [[ "$(printf '%s\n' 2.24.4 "$compose_version" | sort -V | head -n1)" != "2.24
 fi
 ok "docker $(docker --version | awk '{print $3}' | tr -d ,) + compose ${compose_version}"
 
+# On WSL, mirrored networking makes init hold a seccomp filter that breaks
+# gVisor (runsc). Warn now so the failure at the gVisor smoke test below is not
+# a surprise; a missing field counts as 0 and stays silent.
+if [[ "$OS" == "wsl" ]] && [[ "$(wsl_seccomp_filter_count)" -gt 0 ]]; then
+    warn "WSL init carries $(wsl_seccomp_filter_count) seccomp filter(s) (Seccomp_filters in /proc/1/status) — gVisor (runsc) containers will fail with a misleading \"out of memory\" error."
+    wsl_nat_hint
+fi
+
 # carapa-box and the carapa-bot stack pull from Docker Hardened Images
 # (dhi.io). Without a registry login, docker build fails with "pull access
-# denied" at the FROM step. Check the user's docker config for an entry;
-# this is best-effort — the config file path can vary, and Docker has
-# multiple credential-helper backends — so we just warn rather than fail.
+# denied" at the FROM step. A plain `auths` entry in the docker config shows a
+# login. A login kept by a credential helper (credsStore/credHelpers) leaves no
+# such entry, so when the grep finds none, the check is finished after the clone
+# step (check_dhi_login), once there is a dhi.io image to probe.
+# Prebuilt images need no dhi.io login: nothing built locally starts from a
+# dhi.io image (Brain builds on the pulled sandbox image; wa-link and mail on
+# public Alpine).
 docker_config="${DOCKER_CONFIG:-$HOME/.docker}/config.json"
-if [[ -f "$docker_config" ]] && grep -q '"dhi.io"' "$docker_config" 2>/dev/null; then
+DHI_PROBE_PENDING="false"
+if [[ "$IMAGES" == "prebuilt" ]]; then
+    info "prebuilt images: no dhi.io login needed"
+elif [[ -f "$docker_config" ]] && grep -q '"dhi.io"' "$docker_config" 2>/dev/null; then
     ok "docker logged in to dhi.io"
 else
-    warn "no docker login for dhi.io detected — carapa-box and carapa-bot builds will fail."
-    info "Run: docker login dhi.io   (uses your Docker Hub account; pull access is free)"
-    info "Then re-run this script. See https://docs.docker.com/dhi/ for details."
-    if [[ "$SKIP_PREREQS" != "true" ]]; then
-        exit 1
-    fi
+    DHI_PROBE_PENDING="true"
+    info "no dhi.io entry in $docker_config; the login is verified against the registry after the clone step"
 fi
+
+# Finish the dhi.io login check with a read-only probe of the first dhi.io base
+# image the install builds. `docker manifest inspect` is chosen over
+# `docker login` (which would prompt or rewrite credentials) and over
+# `buildx imagetools inspect` (needs the buildx plugin): it sends the stored
+# credentials, so it works with credential helpers, and pulls no layers. Only
+# an authentication failure is fatal; a network or other failure leaves the
+# login unverified, so warn and continue. `timeout` (absent on stock macOS)
+# bounds a registry that does not answer.
+check_dhi_login() {
+    local image="" dockerfile out rc=0
+    for dockerfile in "$INSTALL_DIR/carapa-box/Dockerfile" "$INSTALL_DIR/carapa-board/Dockerfile"; do
+        [[ -f "$dockerfile" ]] || continue
+        image="$(sed -n 's/^FROM[[:space:]][[:space:]]*\(dhi\.io\/[^[:space:]]*\).*/\1/p' "$dockerfile" | head -n1)"
+        [[ -n "$image" ]] && break
+    done
+    if [[ -z "$image" ]]; then
+        warn "no dhi.io image found in the carapa-box or carapa-board Dockerfile; the dhi.io login was not verified."
+        return 0
+    fi
+    local -a bound=()
+    if command -v timeout >/dev/null 2>&1; then bound=(timeout 60); fi
+    out="$(${bound[@]+"${bound[@]}"} docker manifest inspect "$image" 2>&1 >/dev/null)" || rc=$?
+    if [[ $rc -eq 0 ]]; then
+        ok "docker logged in to dhi.io (verified against $image)"
+    elif grep -qiE 'unauthorized|denied|authentication required|no basic auth|\b40[13]\b' <<< "$out"; then
+        warn "no docker login for dhi.io detected — carapa-box and carapa-bot builds will fail."
+        info "Run: docker login dhi.io   (uses your Docker Hub account; pull access is free)"
+        info "Then re-run this script. See https://docs.docker.com/dhi/ for details."
+        if [[ "$SKIP_PREREQS" != "true" ]]; then
+            exit 1
+        fi
+    else
+        warn "could not verify the dhi.io login (network or registry problem, not an authentication failure): $(head -c 300 <<< "$out")"
+        info "continuing; builds fail later with \"pull access denied\" if you are not logged in (docker login dhi.io)."
+    fi
+}
 
 # The carapa-bot image build ends with a HIGH/CRITICAL CVE gate that needs
 # Trivy or Docker Scout. Without either, build without the gate and say so.
-if command -v trivy >/dev/null 2>&1 || docker scout version >/dev/null 2>&1; then
+# With prebuilt images only the optional Brain image is built here.
+if [[ "$IMAGES" == "prebuilt" && "$WITH_BRAIN" != "true" ]]; then
+    BOT_SCAN_ARGS=()
+elif command -v trivy >/dev/null 2>&1 || docker scout version >/dev/null 2>&1; then
     BOT_SCAN_ARGS=()
     ok "CVE scanner found (images are scanned after building)"
 else
@@ -654,10 +965,11 @@ if [[ "$WITH_MAIL" == "true" ]]; then
     clone_or_update carapa-mail
 fi
 
-# Stub for the gitnexus-hub bind mount referenced by carapa-board's compose.
-# Compose refuses to start if the host path doesn't exist; an empty stub
-# satisfies the read-only mount without needing the actual gitnexus-hub repo.
-mkdir -p "$INSTALL_DIR/gitnexus-hub/.gitnexus"
+if [[ "$DHI_PROBE_PENDING" == "true" ]]; then check_dhi_login; fi
+if [[ "$IMAGES" == "prebuilt" ]]; then
+    prebuilt_init
+    prebuilt_check
+fi
 
 # ── Step 5: Seed personal stacks ─────────────────────────────────────────
 step "Seed personal stacks dir"
@@ -685,6 +997,12 @@ if [[ ! -f "$bot_stack_env" ]] && [[ -f "$STACKS_DIR/carapa-bot/.env.example" ]]
 fi
 set_env_var "$bot_stack_env" AGENT_HOME       "$AGENT_HOME_DIR"
 set_env_var "$bot_stack_env" SSH_KEYS_FOLDER  "$HOME/.ssh"
+if [[ "$IMAGES" == "prebuilt" ]]; then
+    set_env_var "$bot_stack_env" CARAPA_BOT_IMAGE "$PREBUILT_BOT_IMAGE"
+elif [[ -n "$PREV_IMAGE_NAMESPACE" && "$(get_env_var "$bot_stack_env" CARAPA_BOT_IMAGE)" == "$PREV_IMAGE_NAMESPACE/carapa-bot:"* ]]; then
+    # Back to building: never tag a local build with the published name.
+    set_env_var "$bot_stack_env" CARAPA_BOT_IMAGE "carapa-bot:$(tr -d '[:space:]' < "$STACKS_DIR/carapa-bot/VERSION")"
+fi
 ok "carapa-bot stack .env: AGENT_HOME=$AGENT_HOME_DIR (isolated from host \$HOME)"
 if [[ ! -f "$STACKS_DIR/carapa-bot/harness.py" ]]; then
     fail "$STACKS_DIR/carapa-bot predates separately installed harnesses."
@@ -827,6 +1145,19 @@ if [[ -d "$squid_generated" ]]; then
 fi
 [[ -e "$squid_generated" ]] || : > "$squid_generated"
 
+# Box writes its audit log here as the deploy user. A missing bind source is
+# created by Docker as root and every audit write then fails with EACCES.
+audit_dir="${BOX_STATE_DIR:-$INSTALL_DIR/carapa-box/generated}/audit"
+if [[ -L "$audit_dir" ]]; then
+    fail "$audit_dir is a symlink; replace it with a directory and re-run."; exit 1
+fi
+mkdir -p "$audit_dir"
+if [[ "$(stat -c '%u' "$audit_dir" 2>/dev/null || stat -f '%u' "$audit_dir")" != "$(id -u)" ]]; then
+    info "repairing ownership of $audit_dir (created as root by Docker on an earlier start; requires sudo)"
+    sudo chown -h "$(id -u):$(id -g)" "$audit_dir" \
+        || warn "could not chown $audit_dir; Box cannot write its audit log (sudo chown $(id -u):$(id -g) $audit_dir)"
+fi
+
 # Base network policy. Without it Box cannot generate the squid config and
 # logs "[NETWORK-POLICY] Reload failed: No network policy domains found"
 # every minute. Existing policies are kept.
@@ -867,6 +1198,9 @@ set_env_var "$egress_env" SECRETS_DIR "$SECRETS_BOX_DIR"
 # compose, hook and squid files come from the deploy dir.
 set_env_var "$egress_env" EGRESS_SOURCE_DIR "$INSTALL_DIR/carapa-box/egress-proxy"
 set_env_var "$egress_env" EGRESS_CONFIG_DIR "$EGRESS_DEPLOY"
+# The relay looks up sandbox tokens and identities at Box; without this it
+# assumes port 3100 and every call fails (ECONNREFUSED) when Box is elsewhere.
+set_env_var "$egress_env" CARAPA_BOX_URL "http://host.docker.internal:${BOX_HOST_PORT}"
 # Squid mounts the controller's generated config from the same state dir
 # (the checkout's generated/ for installs that kept their legacy state).
 set_env_var "$egress_env" CARAPA_BOX_STATE_HOST_DIR "${BOX_STATE_DIR:-$INSTALL_DIR/carapa-box/generated}"
@@ -929,12 +1263,6 @@ if [[ "$WITH_BRAIN" == "true" ]]; then
     set_env_var "$board_env" ENABLE_OBJECTIVES "true"
 fi
 
-# Disabled by default — GitNexus needs the gitnexus-hub service running and
-# repos indexed before it adds value. Demo installs don't have either, and
-# leaving it on means every board startup logs noisy connection errors. Flip
-# to true after you've set up gitnexus-hub.
-set_env_var "$board_env" ENABLE_GITNEXUS      "false"
-
 # Run the board container as the installing user so bind-mounted dirs
 # (store/, groups/, data/) end up owned by the host user, not UID 1000.
 # Compose default is 1000:1000 — skip writing if that's already the host UID/GID.
@@ -957,25 +1285,27 @@ fi
 fix_ownership() {
     local target=$1
     shift
-    local excludes=("$@")
     [[ -d "$target" ]] || return 0
 
-    local find_args=()
-    for ex in "${excludes[@]}"; do
-        find_args+=(-not -path "${ex}*")
+    # Excluded subtrees are pruned, not just filtered, so find never descends
+    # into them (postgres data is mode 700 for UID 70).
+    local find_args=() ex
+    for ex in "$@"; do
+        find_args+=(-path "$ex" -prune -o)
     done
 
-    # Cheap path: try without sudo first. Succeeds when everything is already
-    # owned correctly or we own all the (non-excluded) files.
-    if find "$target" "${find_args[@]}" -print0 2>/dev/null \
-       | xargs -0 chown "$HOST_UID:$HOST_GID" 2>/dev/null; then
-        return 0
-    fi
-    # Slow path: at least one entry needs sudo.
-    warn "fixing $target ownership (some entries owned by root — likely Docker auto-created on a prior run)"
-    find "$target" "${find_args[@]}" -print0 2>/dev/null \
-        | sudo xargs -0 chown "$HOST_UID:$HOST_GID" \
-        || warn "could not chown $target — sandbox may fail to create subdirs"
+    # Only entries not already owned by the host user. -h: never follow a
+    # symlink. These dirs are writable from sandboxes, so a planted link (to
+    # /etc/shadow, say) must not make the chown below act on its target; and
+    # links the sandbox leaves dangling on the host would fail the chown.
+    local wrong
+    wrong="$(find "$target" "${find_args[@]}" \( ! -user "$HOST_UID" -o ! -group "$HOST_GID" \) -print 2>/dev/null | head -n 1)"
+    [[ -n "$wrong" ]] || return 0
+
+    warn "fixing $target ownership (some entries owned by another user — likely Docker auto-created on a prior run)"
+    find "$target" "${find_args[@]}" \( ! -user "$HOST_UID" -o ! -group "$HOST_GID" \) -print0 2>/dev/null \
+        | sudo xargs -0 -r chown -h "$HOST_UID:$HOST_GID" \
+        || warn "could not chown every entry in $target — sandbox may fail to create subdirs"
 }
 # Skip postgres data — postgres-alpine container runs as UID 70 and manages
 # that dir itself. Touching it from here causes "could not open … pg_filenode.map".
@@ -984,6 +1314,7 @@ fix_ownership "$AGENT_HOME_DIR"
 
 # Distribute runtime skills and rules from the agent kit, not Board's developer skills.
 bash "$INSTALL_DIR/carapa-agent-kit/scripts/install.sh" --agent-home "$AGENT_HOME_DIR"
+if [[ " $HARNESSES " == *" codex "* ]]; then seed_codex_relay_config "$AGENT_HOME_DIR"; fi
 fix_ownership "$STACKS_DIR"
 
 if [[ "$WITH_WHATSAPP" == "true" ]]; then
@@ -1011,23 +1342,48 @@ fi
 # exist; we never overwrite user configuration. defaults.chat and
 # defaults.kanban.fallback must name a declared binding before any account is
 # connected, so one Codex model is declared by hand; the codex account's other
-# models arrive through discovery. No local model is assumed: the Direct
-# harness stays empty (hidden) until the setup skill adds a binding.
+# models arrive through discovery. The claude harness is declared without a
+# model: its models arrive through discovery once an Anthropic account is
+# connected. Automatic memory is on by default, so the cheap gpt-6-luna is also
+# bound to the Direct harness through the codex-relay connection and selected
+# as defaults.reflector and defaults.observer. Direct has one discover block
+# per account that lists models (ChatGPT, Anthropic API key, OpenAI key,
+# Mistral key), each on its own connection, so a user who connects any of them
+# gets Direct models without editing the file; the two hand-declared models
+# stay because the defaults need them before an account is connected. These
+# defaults name the ChatGPT account's models; the board lets them follow the
+# first connected provider while that account is not connected, and applies
+# them as written once it is (docs/AGENTS-CONFIG.md).
 agents_file="$DATA_DIR/data/board_agents.jsonc"
 agents_seeded="false"
 if [[ ! -f "$agents_file" ]]; then
     cat > "$agents_file" <<'EOF'
 {
   "version": 2,
+  "connections": {
+    "codex-relay": { "baseUrl": "http://api-relay:8080/codex", "wireApi": "responses" },
+    "anthropic-api": { "baseUrl": "http://api-relay:8080/anthropic-api/v1", "env": { "ANTHROPIC_BASE_URL": "http://api-relay:8080/anthropic-api" } },
+    "openai": { "baseUrl": "http://api-relay:8080/openai/v1" },
+    "mistral-eu": { "baseUrl": "http://api-relay:8080/mistral-eu/v1" }
+  },
   "harnesses": {
-    "direct": { "label": "Direct LLM", "kind": "direct" },
-    "codex": { "label": "Codex", "kind": "cli", "agentCmd": "codex", "icon": "/harness-icons/codex.svg", "discover": { "account": "codex" } }
+    "direct": { "label": "Direct LLM", "kind": "direct", "discover": [
+      { "account": "codex", "connection": "codex-relay" },
+      { "account": "anthropic-api", "connection": "anthropic-api" },
+      { "account": "openai", "connection": "openai" },
+      { "account": "mistral-eu", "connection": "mistral-eu" }
+    ] },
+    "codex": { "label": "Codex", "kind": "cli", "agentCmd": "codex", "icon": "/harness-icons/codex.svg", "discover": { "account": "codex" } },
+    "claude": { "label": "Claude Code", "kind": "cli", "agentCmd": "claude", "sessionFamily": "claude", "icon": "/harness-icons/anthropic.svg", "discover": { "account": "anthropic", "model": "${id}[1m]", "capabilities": ["image"], "reasoning": { "options": ["low", "medium", "high", "xhigh", "max"], "default": "medium" } } }
   },
   "models": {
-    "gpt-6.2-sol": { "label": "GPT-6.2 Sol", "bindings": { "codex": { "model": "gpt-6.2-sol" } } }
+    "gpt-6.2-sol": { "label": "GPT-6.2 Sol", "bindings": { "codex": { "model": "gpt-6.2-sol" }, "direct": { "connection": "codex-relay", "model": "gpt-6.2-sol" } } },
+    "gpt-6-luna": { "label": "GPT-6 Luna", "bindings": { "direct": { "connection": "codex-relay", "model": "gpt-6-luna" } } }
   },
   "defaults": {
     "chat": { "harnessId": "codex", "modelId": "gpt-6.2-sol" },
+    "reflector": { "harnessId": "direct", "modelId": "gpt-6-luna" },
+    "observer": { "harnessId": "direct", "modelId": "gpt-6-luna" },
     "kanban": { "fallback": { "harnessId": "codex", "modelId": "gpt-6.2-sol" }, "stages": {} }
   }
 }
@@ -1036,6 +1392,37 @@ EOF
     agents_seeded="true"
 else
     info "$agents_file already exists — keeping user config"
+fi
+# Antigravity reports its own model list (Board probes it once the Google
+# account connects); without a catalog entry it never reaches the picker.
+if [[ " $HARNESSES " == *" antigravity-acp "* ]]; then
+    if python3 - "$agents_file" <<'PY'
+import json, re, sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+if '"antigravity-acp"' in text:
+    sys.exit(0)
+entry = ('    "antigravity-acp": { "label": "Antigravity", "kind": "cli", "agentCmd": "antigravity-acp", '
+         '"icon": "/harness-icons/antigravity.svg", "env": { "ANTIGRAVITY_ACP_AUTH_METHOD": "gemini-api-key", '
+         '"GOOGLE_GEMINI_BASE_URL": "http://api-relay:8080/antigravity" }, '
+         '"discover": { "account": "antigravity", "from": "harness", "effortVariants": ["low", "medium", "high"] } },\n')
+m = re.search(r'^(\s*"harnesses"\s*:\s*\{[ \t]*\n)', text, re.M)
+if not m:
+    sys.exit(1)
+updated = text[:m.end()] + entry + text[m.end():]
+try:
+    json.loads(updated)  # the seeded catalog is plain JSON; refuse to break it
+except ValueError:
+    if text.lstrip().startswith("{") and "//" not in text and "/*" not in text:
+        sys.exit(1)
+open(path + ".tmp", "w", encoding="utf-8").write(updated)
+import os; os.replace(path + ".tmp", path)
+PY
+    then
+        ok "Antigravity is in the runtime catalog (models appear after the Google account connects)"
+    else
+        warn "could not add Antigravity to $agents_file: add the antigravity-acp entry from .agent/skills/setup/references/agent-runtimes.md"
+    fi
 fi
 
 # ── Step 10b: Deployment Compose files ───────────────────────────────────
@@ -1079,7 +1466,11 @@ write_board_override() {
     if [[ "$board_bind" != "0.0.0.0" ]]; then
         local gw
         gw="$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}' 2>/dev/null || true)"
-        gw_port="      - \"${gw:-172.17.0.1}:${BOARD_HOST_PORT}:3000\""
+        if [[ -z "$gw" ]]; then
+            gw="172.17.0.1"
+            warn "could not read the Docker bridge gateway; guessing $gw for the Board health port (CarapaBox polls it there)"
+        fi
+        gw_port="      - \"${gw}:${BOARD_HOST_PORT}:3000\""
     fi
     if [[ "$WITH_WHATSAPP" == "true" ]]; then
         wa_env="      - MCP_WHATSAPP_URL=http://carapa-wa-link-carapawalink-1:3467/mcp"
@@ -1201,8 +1592,9 @@ EOF
     mail_env="$MAIL_DEPLOY/.env"
     adopt_env "$INSTALL_DIR/carapa-mail/.env" "$mail_env" "$INSTALL_DIR/carapa-mail/.env.example"
     set_env_var "$mail_env" SECRETS_DIR "$SECRETS_MAIL_DIR"
-    # Agents reach Mail through the relay's carapa-mail route, which targets
-    # carapa-mail-carapamail-1:3477 (also Board's default CARAPA_MAIL_MCP_URL).
+    # Board connects to carapa-mail through CARAPA_MAIL_MCP_URL (defaulting to
+    # carapa-mail-carapamail-1:3477); agents reach mail only through Board's
+    # MCP mail tools.
     set_env_var "$mail_env" MCP_ENABLED    "true"
     set_env_var "$mail_env" MCP_PORT       "3477"
     set_env_var "$mail_env" MCP_PUBLIC_URL "http://carapa-mail-carapamail-1:3477/mcp"
@@ -1260,24 +1652,64 @@ if [[ "$OS" != "mac" ]] \
     fi
 fi
 
+# Registered is not enough: on WSL with mirrored networking, runsc is
+# registered but every container fails ("out of memory" — actually the
+# inherited seccomp filter breaking gVisor's systrap platform). Smoke-test
+# that a runsc container really starts, on this run and on every re-run after
+# the user installed runsc.
+if [[ "$OS" != "mac" ]] \
+   && docker info --format '{{json .Runtimes}}' 2>/dev/null | grep -q '"runsc"'; then
+    info "smoke-testing the gVisor runtime: docker run --rm --runtime=runsc hello-world"
+    runsc_bound=()
+    if command -v timeout >/dev/null 2>&1; then runsc_bound=(timeout 120); fi
+    runsc_out="$("${runsc_bound[@]+"${runsc_bound[@]}"}" docker run --rm --runtime=runsc hello-world 2>&1)" \
+        && runsc_rc=0 || runsc_rc=$?
+    if [[ "$runsc_rc" -eq 0 ]]; then
+        ok "gVisor runtime works"
+    else
+        fail "gVisor runtime (runsc) is registered but a test container failed to start (exit ${runsc_rc}):"
+        tail -n 15 <<< "$runsc_out" | sed 's/^/    /' >&2
+        if [[ "$OS" == "wsl" ]] && [[ "$(wsl_seccomp_filter_count)" -gt 0 ]]; then
+            wsl_nat_hint
+        fi
+        if [[ "$SKIP_PREREQS" == "true" ]]; then
+            warn "continuing with --skip-prereqs; carapa-bot sandboxes will not start until the runsc failure above is fixed."
+        else
+            info "Fix the cause above (on WSL with a seccomp filter: switch to NAT networking), then re-run this script."
+            exit 1
+        fi
+    fi
+fi
+
 # ── Step 13: Build & start carapa-box ────────────────────────────────────
-step "Build & start carapa-box"
 cd "$INSTALL_DIR/carapa-box"
+if [[ "$IMAGES" == "prebuilt" ]]; then
+    step "Pull images & start carapa-box"
+    # Pulls every prebuilt image, the sandbox and Board images included.
+    prebuilt_pull
+    # The hook Box runs before starting the egress proxy: it creates empty
+    # placeholders for missing secret files and checks the images exist.
+    SECRETS_DIR="$SECRETS_BOX_DIR" sh "$EGRESS_DEPLOY/before-start.sh"
+    info "compiling OPA policies for $STACKS_DIR"
+    compile_policies "$EGRESS_DEPLOY" "$BOX_CONFIG_DIR/policies"
+else
+    step "Build & start carapa-box"
 
-info "building egress-proxy images (this creates placeholder secrets too)"
-SECRETS_DIR="$SECRETS_BOX_DIR" CARAPA_EGRESS_DEPLOY_DIR="$EGRESS_DEPLOY" bash egress-proxy/build.sh
+    info "building egress-proxy images (this creates placeholder secrets too)"
+    SECRETS_DIR="$SECRETS_BOX_DIR" CARAPA_EGRESS_DEPLOY_DIR="$EGRESS_DEPLOY" bash egress-proxy/build.sh
 
-# Export SANDBOX_STACKS_DIR (and SECRETS_DIR) so carapa-box/build.sh picks
-# them up from the shell environment — it does not source .env. Without this,
-# build.sh falls back to its in-repo ./stacks and compiles policy.wasm into
-# the WRONG stacks tree. Without policy.wasm, carapa-box refuses to register
-# the stack at runtime ("stack not found"). CARAPA_BOX_DEPLOY_DIR makes it
-# build with the deployment Compose file.
-info "building carapa-box image + compiling OPA policies for $STACKS_DIR"
-CARAPA_BOX_DEPLOY_DIR="$BOX_DEPLOY" \
-    SANDBOX_STACKS_DIR="$STACKS_DIR" \
-    SECRETS_DIR="$SECRETS_BOX_DIR" \
-    bash build.sh
+    # Export SANDBOX_STACKS_DIR (and SECRETS_DIR) so carapa-box/build.sh picks
+    # them up from the shell environment — it does not source .env. Without this,
+    # build.sh falls back to its in-repo ./stacks and compiles policy.wasm into
+    # the WRONG stacks tree. Without policy.wasm, carapa-box refuses to register
+    # the stack at runtime ("stack not found"). CARAPA_BOX_DEPLOY_DIR makes it
+    # build with the deployment Compose file.
+    info "building carapa-box image + compiling OPA policies for $STACKS_DIR"
+    CARAPA_BOX_DEPLOY_DIR="$BOX_DEPLOY" \
+        SANDBOX_STACKS_DIR="$STACKS_DIR" \
+        SECRETS_DIR="$SECRETS_BOX_DIR" \
+        bash build.sh
+fi
 
 info "starting carapa-box stack from $BOX_DEPLOY"
 (cd "$BOX_DEPLOY" && docker compose up -d)
@@ -1299,9 +1731,13 @@ fi
 # carapa-bot is required: every agent sandbox, Brain and the browser helper
 # use its image.
 step "Build sandbox stack images"
-info "building stack: carapa-bot ($BOT_IMAGE)"
-( cd "$STACKS_DIR/carapa-bot" && bash build.sh ${BOT_SCAN_ARGS[@]+"${BOT_SCAN_ARGS[@]}"} )
-ok "built carapa-bot"
+if [[ "$IMAGES" == "prebuilt" ]]; then
+    ok "carapa-bot uses the pulled image $BOT_IMAGE"
+else
+    info "building stack: carapa-bot ($BOT_IMAGE)"
+    ( cd "$STACKS_DIR/carapa-bot" && bash build.sh ${BOT_SCAN_ARGS[@]+"${BOT_SCAN_ARGS[@]}"} )
+    ok "built carapa-bot"
+fi
 shopt -s nullglob
 for stack_dir in "$STACKS_DIR"/*/; do
     stack_name="$(basename "$stack_dir")"
@@ -1309,6 +1745,7 @@ for stack_dir in "$STACKS_DIR"/*/; do
     if [[ -f "$stack_dir/build.sh" ]]; then
         info "building stack: $stack_name"
         ( cd "$stack_dir" && bash build.sh ) || {
+            # warn records the stack name for the final summary.
             warn "build failed for $stack_name — sandbox starts using it will fail until you fix it"
             continue
         }
@@ -1366,14 +1803,18 @@ fi
 if [[ "$WITH_BRAIN" == "true" ]]; then
     step "Build & start carapa-brain"
     info "building carapa-brain image on $BOT_IMAGE"
-    (cd "$INSTALL_DIR/carapa-brain" && CARAPA_BOT_IMAGE="$BOT_IMAGE" bash build.sh ${BOT_SCAN_ARGS[@]+"${BOT_SCAN_ARGS[@]}"})
-    info "starting the carapa-brain sandbox (instance main)"
-    if brain_start="$(box_tool sandbox_start '{"name":"carapa-brain","instance":"main"}')" \
-       && ! grep -q '"isError":true' <<< "$brain_start"; then
-        ok "carapa-brain started (container carapa-brain-main-agent-1)"
+    # A requested optional component: a failure is recorded, the run goes on and exits 2.
+    if ! (cd "$INSTALL_DIR/carapa-brain" && CARAPA_BOT_IMAGE="$BOT_IMAGE" bash build.sh ${BOT_SCAN_ARGS[@]+"${BOT_SCAN_ARGS[@]}"}); then
+        optional_failed carapa-brain "image build failed (see the build output above)"
     else
-        warn "carapa-brain did not start: $(sed -n 's/^data: //p' <<< "${brain_start:-}" | head -c 600)"
-        info "check: docker logs carapa-brain-main-agent-1"
+        info "starting the carapa-brain sandbox (instance main)"
+        if brain_start="$(box_tool sandbox_start '{"name":"carapa-brain","instance":"main"}')" \
+           && ! grep -q '"isError":true' <<< "$brain_start"; then
+            ok "carapa-brain started (container carapa-brain-main-agent-1)"
+        else
+            optional_failed carapa-brain "did not start: $(sed -n 's/^data: //p' <<< "${brain_start:-}" | head -c 600)"
+            info "check: docker logs carapa-brain-main-agent-1"
+        fi
     fi
 else
     step "Skip carapa-brain (use --with-brain to enable)"
@@ -1384,11 +1825,26 @@ fi
 step "Build & start carapa-board"
 cd "$INSTALL_DIR/carapa-board"
 
+# Board's compose declares egress_proxy as external: CarapaBox's egress relay
+# creates it. Without it `docker compose up` fails with a less helpful error.
+if ! docker network inspect egress_proxy >/dev/null 2>&1; then
+    fail "CarapaBox did not create the egress_proxy network."
+    info "check the Box logs: (cd $BOX_DEPLOY && docker compose logs)"
+    info "and the egress proxy:  (cd $EGRESS_DEPLOY && docker compose logs)"
+    exit 1
+fi
+
 # board_walink network is owned by board's compose (no `external: true`).
 # wa-link's compose attaches to it as external, so board starts first.
 
-info "building carapa-board image"
-CARAPA_BOARD_DEPLOY_DIR="$BOARD_DEPLOY" bash build.sh
+if [[ "$IMAGES" == "prebuilt" ]]; then
+    # build.sh creates the logs bind source; Docker would create it as root.
+    mkdir -p logs
+    ok "carapa-board uses the pulled image (tagged carapa-board:latest)"
+else
+    info "building carapa-board image"
+    CARAPA_BOARD_DEPLOY_DIR="$BOARD_DEPLOY" bash build.sh
+fi
 
 info "starting carapa-board stack from $BOARD_DEPLOY"
 (cd "$BOARD_DEPLOY" && docker compose up -d)
@@ -1397,7 +1853,22 @@ info "waiting for board on https://127.0.0.1:${BOARD_HOST_PORT}"
 if wait_http "https://127.0.0.1:${BOARD_HOST_PORT}" 90; then
     ok "carapa-board responding"
 else
-    warn "carapa-board didn't respond on :${BOARD_HOST_PORT} within 90s — check: (cd $BOARD_DEPLOY && docker compose logs)"
+    fail "carapa-board did not respond on :${BOARD_HOST_PORT} within 90s."
+    info "last 40 lines of: (cd $BOARD_DEPLOY && docker compose logs carapa-board)"
+    (cd "$BOARD_DEPLOY" && docker compose logs --tail 40 carapa-board 2>&1) | sed 's/^/      /' || true
+    # Keep the chosen ports so a re-run reuses them instead of moving to new ones.
+    persist_install_state
+    info "fix the problem shown above, then re-run this script (it is idempotent)."
+    exit 1
+fi
+
+# Offline check of the installed harness selection; the result goes in the summary.
+HARNESS_CHECK="passed"
+if harness_check_out="$(python3 "$harness_py" check 2>&1)"; then
+    ok "harness check passed"
+else
+    HARNESS_CHECK="failed"
+    warn "harness check failed (python3 $harness_py check): $(tail -n 3 <<< "$harness_check_out" | tr '\n' ' ')"
 fi
 
 # ── Step 18: Build & start carapa-wa-link (optional) ─────────────────────
@@ -1406,14 +1877,20 @@ if [[ "$WITH_WHATSAPP" == "true" ]]; then
     step "Build & start carapa-wa-link"
     cd "$INSTALL_DIR/carapa-wa-link"
     info "building wa-link image"
-    bash build.sh
-    info "starting wa-link stack from $WA_DEPLOY"
-    (cd "$WA_DEPLOY" && docker compose up -d)
-    info "waiting for wa-link on :${WA_HOST_PORT}"
-    if wait_http "http://127.0.0.1:${WA_HOST_PORT}/health" 60; then
-        ok "carapa-wa-link healthy"
+    if ! bash build.sh; then
+        optional_failed carapa-wa-link "image build failed (see the build output above)"
     else
-        warn "carapa-wa-link didn't respond — QR auth still needed (Step 5 of /setup skill)"
+        info "starting wa-link stack from $WA_DEPLOY"
+        if ! (cd "$WA_DEPLOY" && docker compose up -d); then
+            optional_failed carapa-wa-link "docker compose up failed in $WA_DEPLOY"
+        else
+            info "waiting for wa-link on :${WA_HOST_PORT}"
+            if wait_http "http://127.0.0.1:${WA_HOST_PORT}/health" 60; then
+                ok "carapa-wa-link healthy"
+            else
+                optional_failed carapa-wa-link "did not become healthy on :${WA_HOST_PORT} — check: (cd $WA_DEPLOY && docker compose logs)"
+            fi
+        fi
     fi
 else
     step "Skip wa-link startup"
@@ -1423,13 +1900,17 @@ fi
 if [[ "$WITH_MAIL" == "true" ]]; then
     step "Build & start carapa-mail"
     info "building carapa-mail image"
-    docker build -t carapamail:latest "$INSTALL_DIR/carapa-mail"
-    info "starting carapa-mail from $MAIL_DEPLOY"
-    (cd "$MAIL_DEPLOY" && docker compose up -d --no-build)
-    if wait_http "http://127.0.0.1:${MAIL_HTTP_PORT}/health" 60; then
-        ok "carapa-mail healthy"
+    if ! docker build -t carapamail:latest "$INSTALL_DIR/carapa-mail"; then
+        optional_failed carapa-mail "image build failed (see the build output above)"
     else
-        warn "carapa-mail didn't respond on :${MAIL_HTTP_PORT} — check: (cd $MAIL_DEPLOY && docker compose logs)"
+        info "starting carapa-mail from $MAIL_DEPLOY"
+        if ! (cd "$MAIL_DEPLOY" && docker compose up -d --no-build); then
+            optional_failed carapa-mail "docker compose up failed in $MAIL_DEPLOY"
+        elif wait_http "http://127.0.0.1:${MAIL_HTTP_PORT}/health" 60; then
+            ok "carapa-mail healthy"
+        else
+            optional_failed carapa-mail "did not become healthy on :${MAIL_HTTP_PORT} — check: (cd $MAIL_DEPLOY && docker compose logs)"
+        fi
     fi
 else
     step "Skip carapa-mail (use --with-mail to enable)"
@@ -1437,32 +1918,35 @@ fi
 
 # ── Step 20: Persist state + print summary ───────────────────────────────
 step "Persist install state"
-cat > "$INSTALL_STATE_FILE" <<EOF
-# Carapa install state — generated by quick-install.sh
-INSTALL_DIR=$INSTALL_DIR
-STACKS_DIR=$STACKS_DIR
-DATA_DIR=$DATA_DIR
-AGENT_HOME_DIR=$AGENT_HOME_DIR
-DEPLOY_DIR=$DEPLOY_DIR
-BOARD_HOST_PORT=$BOARD_HOST_PORT
-BOX_HOST_PORT=$BOX_HOST_PORT
-WA_HOST_PORT=$WA_HOST_PORT
-WITH_WHATSAPP=$WITH_WHATSAPP
-WITH_BRAIN=$WITH_BRAIN
-WITH_MAIL=$WITH_MAIL
-SCRIPT_VERSION=$SCRIPT_VERSION
-EOF
-ok "wrote $INSTALL_STATE_FILE"
+persist_install_state
 
 # A fresh Board prints the generated admin password once in its startup log.
 BOARD_ADMIN_PASSWORD="$(docker logs carapa-board 2>&1 | sed -n 's/^  password: //p' | tail -n1)"
 
+# The banner states the outcome: green when clean, yellow with warnings, red
+# when a requested optional component failed (exit 2 after the summary).
+SUMMARY_PRINTED="true"
+if [[ ${#OPTIONAL_FAILURES[@]} -gt 0 ]]; then
+    banner_color="$c_red"
+    banner_text="Carapa is up, but ${#OPTIONAL_FAILURES[@]} requested component(s) failed:"
+elif [[ ${#WARNINGS[@]} -gt 0 ]]; then
+    banner_color="$c_yellow"
+    banner_text="Carapa is up with ${#WARNINGS[@]} warning(s):"
+else
+    banner_color="$c_green"
+    banner_text="Carapa is up."
+fi
+echo
+echo "${banner_color}${c_bold}═══════════════════════════════════════════════════════════${c_reset}"
+echo "${banner_color}${c_bold}  ${banner_text}${c_reset}"
+echo "${banner_color}${c_bold}═══════════════════════════════════════════════════════════${c_reset}"
+if [[ ${#OPTIONAL_FAILURES[@]} -gt 0 || ${#WARNINGS[@]} -gt 0 ]]; then
+    echo
+    print_findings
+fi
 cat <<EOF
 
-${c_green}${c_bold}═══════════════════════════════════════════════════════════${c_reset}
-${c_green}${c_bold}  Carapa is up.${c_reset}
-${c_green}${c_bold}═══════════════════════════════════════════════════════════${c_reset}
-
+  Harness     : check ${HARNESS_CHECK}
   Board UI    : ${c_bold}https://localhost:${BOARD_HOST_PORT}${c_reset}
                 Trust the local CA ${DATA_DIR}/store/certs/ca.crt as an authority
                 in your browser (Firefox: Settings → Certificates → Authorities →
@@ -1489,31 +1973,65 @@ cat <<EOF
   Deploy dir  : ${DEPLOY_DIR}  (Compose files + .env for Box and Board — operator-only, never mount it into a sandbox)
 
   Next steps:
-    cd $INSTALL_DIR/carapa-board
-    claude    # then run /setup to finish agent auth$( [[ "$WITH_WHATSAPP" == "true" ]] && echo ", WhatsApp QR" )$( [[ "$WITH_BRAIN" == "true" ]] && echo ", Brain project settings" )$( [[ "$WITH_MAIL" == "true" ]] && echo ", mail account" )
+EOF
+# Name only the providers whose sign-in CLI was selected.
+provider_names=()
+if [[ " $HARNESSES " == *" codex "* ]]; then provider_names+=("ChatGPT (Codex)"); fi
+if [[ " $HARNESSES " == *" claude "* ]]; then provider_names+=("Claude"); fi
+if [[ " $HARNESSES " == *" antigravity-acp "* ]]; then provider_names+=("Google (Antigravity)"); fi
+provider_hint=""
+case ${#provider_names[@]} in
+    0) ;;
+    1) provider_hint=" (${provider_names[0]})" ;;
+    *) provider_hint=" ($(IFS=,; printf '%s' "${provider_names[*]}" | sed 's/,/, /g'))" ;;
+esac
+optional_parts=()
+if [[ "$WITH_WHATSAPP" == "true" ]]; then optional_parts+=("WhatsApp QR"); fi
+if [[ "$WITH_BRAIN" == "true" ]]; then optional_parts+=("Brain project settings"); fi
+if [[ "$WITH_MAIL" == "true" ]]; then optional_parts+=("mail account"); fi
+optional_list=""
+if [[ ${#optional_parts[@]} -gt 0 ]]; then
+    optional_list=": $(IFS=,; echo "${optional_parts[*]}" | sed 's/,/, /g')"
+fi
+cat <<EOF
+    1) Open the Board UI (the address above) and sign in as ${c_bold}admin${c_reset}.
+    2) Open Provider accounts and connect a subscription or save an API key${provider_hint}.
+    3) Start a chat.
+    Optional: the /setup skill, run with an agent CLI on the host in
+    $INSTALL_DIR/carapa-board, configures the remaining parts${optional_list}.
 
 EOF
 
 if [[ "$agents_seeded" == "true" ]]; then
+    update_harnesses_hint=""
+    if [[ -f "$STACKS_DIR/carapa-bot/update-harnesses.sh" ]]; then
+        update_harnesses_hint=", or pick from a list with $STACKS_DIR/carapa-bot/update-harnesses.sh"
+    fi
     cat <<EOF
   ${c_yellow}${c_bold}!  Configure a runtime before using Kanban agents${c_reset}
     Chat and Kanban default to ${c_bold}codex${c_reset} (gpt-6.2-sol), which answers once a
-    ChatGPT account is connected. Installed sandbox CLIs: ${HARNESSES:-none}
-    (add more: python3 $STACKS_DIR/carapa-bot/harness.py install claude).
+    ChatGPT account is connected; the defaults follow the first connected provider.
+    Installed sandbox CLIs: ${HARNESSES:-none}
+    (add more: python3 $STACKS_DIR/carapa-bot/harness.py install <name>${update_harnesses_hint}).
     Credentials stay with CarapaBox's relay, never in ${AGENT_HOME_DIR}:
       1) Connect each provider in Board → Provider accounts (a sign-in or an API key).
-      2) Apply the harness's own configuration (Codex: ${AGENT_HOME_DIR}/.codex/config.toml
-         pointing at the relay) and set the catalog defaults.
-    The /setup skill does both and verifies each agent
+      2) Start a chat. Codex already points at the relay
+         (${AGENT_HOME_DIR}/.codex/config.toml, written by this installer).
+    For other harnesses, the /setup skill applies their configuration and verifies each agent
     (.agent/skills/setup/references/agent-runtimes.md). Do not log a CLI in inside
     the sandbox or copy ~/.claude, ~/.codex or ~/.gemini into ${AGENT_HOME_DIR}:
     a Codex auth.json there bypasses the relay.
 
-  ${c_yellow}${c_bold}!  Automatic memory is off${c_reset}
-    The transcript memory reflector needs a model of its own. The /setup
-    skill asks which provider and model to use, then sets defaults.reflector
-    and defaults.observer in ${agents_file}
-    and ENABLE_MEMORY_REFLECTOR=true in ${BOARD_DEPLOY}/.env.
+  ${c_bold}Automatic memory is on${c_reset} with gpt-6-luna (Direct harness) once the ChatGPT
+    account is connected. Turn it off with ENABLE_MEMORY_REFLECTOR=false in
+    ${BOARD_DEPLOY}/.env, or change defaults.reflector and defaults.observer in
+    ${agents_file} (the /setup skill, step 8b).
 
 EOF
+fi
+
+# A requested optional component failed: everything else is installed, but the
+# exit code must say so.
+if [[ ${#OPTIONAL_FAILURES[@]} -gt 0 ]]; then
+    exit 2
 fi

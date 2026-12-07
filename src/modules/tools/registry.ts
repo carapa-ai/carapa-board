@@ -1,8 +1,13 @@
 import { ToolDefinition } from './types.js';
 import { getGroupByFolder } from '../../state-manager.js';
 import { getProjectPrivacyMode } from '../../lib/privacy-policy.js';
-import { ENABLE_GITNEXUS, ENABLE_KANBAN, ENABLE_MEMORY } from '../../config.js';
+import { ENABLE_KANBAN, ENABLE_MEMORY } from '../../config.js';
 import { invalidateGroupFullPromptCache } from '../../system-prompt-builder.js';
+import {
+  getModuleDefaultToolsets,
+  getModuleGatedToolsets,
+  onModuleToolsetDeclared,
+} from '../loader.js';
 
 // Import toolsets
 import * as core from './core-tools.js';
@@ -50,10 +55,13 @@ export const TOOLSET_MODULES: Record<string, ToolDefinition[]> = {
   build_info: toolDefinitionsFrom(buildInfo),
   agent_asks: toolDefinitionsFrom(agentAsks),
   web: [], // Populated dynamically by web module
-  gitnexus: [], // Populated dynamically if enabled
   knowledge: [], // Populated dynamically by knowledge module
-  mail: [], // Populated dynamically from carapa-mail when carapaMailEnabled
 };
+
+// A module's declared toolset exists (empty) from registration on; the module fills it.
+onModuleToolsetDeclared((name) => {
+  TOOLSET_MODULES[name] ??= [];
+});
 
 /** Toolsets enabled for every group before project-specific exclusions. */
 export function getDefaultToolsets(): string[] {
@@ -70,15 +78,20 @@ export function getDefaultToolsets(): string[] {
     'build_info',
     'agent_asks',
   ];
-  if (ENABLE_GITNEXUS) defaults.push('gitnexus');
   if (ENABLE_KANBAN) defaults.push('kanban');
   if (ENABLE_MEMORY) defaults.push('memory', 'knowledge');
-  return defaults;
+  return [...defaults, ...getModuleDefaultToolsets()];
 }
 
-/** Toolsets that may be displayed in project settings. Mail has its own gate. */
+/** Names of toolsets gated by a module's `activeFor`, enabled module or not. */
+function getGatedToolsetNames(): Set<string> {
+  return new Set(getModuleGatedToolsets().map((t) => t.name));
+}
+
+/** Toolsets that may be displayed in project settings. Gated toolsets have their own gate. */
 export function getConfigurableToolsets(): string[] {
-  return Object.keys(TOOLSET_MODULES).filter((name) => name !== 'mail');
+  const gated = getGatedToolsetNames();
+  return Object.keys(TOOLSET_MODULES).filter((name) => !gated.has(name));
 }
 
 /** Resolve a persona allowlist without mutating the group's globally active toolsets. */
@@ -107,9 +120,10 @@ const STRICT_PRIVACY_DISABLED_TOOLSETS = ['web', 'images'] as const;
 
 export function getDisabledToolsets(group_folder: string): Set<string> {
   const configured = getGroupByFolder(group_folder)?.settings?.disabledToolsets;
+  const gated = getGatedToolsetNames();
   const disabled = new Set(
     (Array.isArray(configured) ? configured : []).filter(
-      (name) => name !== 'core' && name !== 'mail',
+      (name) => name !== 'core' && !gated.has(name),
     ),
   );
   if (getProjectPrivacyMode(group_folder) === 'strict') {
@@ -120,7 +134,6 @@ export function getDisabledToolsets(group_folder: string): Set<string> {
 
 export function getActiveToolsets(group_folder: string): string[] {
   const group = getGroupByFolder(group_folder);
-  const settings = group?.settings;
 
   // Project settings subtract from the global baseline. Runtime load_toolset
   // calls may add capabilities, but cannot override an explicit project block.
@@ -130,13 +143,17 @@ export function getActiveToolsets(group_folder: string): string[] {
     ...new Set([...getDefaultToolsets(), ...(sets ?? [])]),
   ].filter((name) => !disabled.has(name));
 
-  // Central gate: the carapa-mail toolset is present iff the project enabled it,
-  // regardless of which branch produced `result` or whether load_toolset added it.
-  // The main agent always gets it so it can act on any mail-enabled project
-  // (e.g. mail-gmail, mail-yahoo) via the per-call `project_id` parameter.
-  const base = result.filter((s) => s !== 'mail');
-  const mailVisible = settings?.carapaMailEnabled || !!group?.is_main;
-  return mailVisible ? [...base, 'mail'] : base;
+  // Central gate: a gated toolset is present iff its module is enabled and
+  // `activeFor` accepts the group, regardless of defaults, `load_toolset` or
+  // `disabledToolsets`.
+  const gated = getModuleGatedToolsets();
+  const gatedNames = new Set(gated.map((t) => t.name));
+  return [
+    ...result.filter((s) => !gatedNames.has(s)),
+    ...new Set(
+      gated.filter((t) => t.enabled && t.activeFor(group)).map((t) => t.name),
+    ),
+  ];
 }
 
 export function resetToolsets(group_folder: string) {
@@ -172,8 +189,8 @@ const TOOLSET_PROMPT_TTL = 60_000;
 
 export function getToolsetsSystemPrompt(group_folder: string): string {
   const active = new Set(getActiveToolsets(group_folder));
-  // Mail is capability-gated by project settings and cannot be activated via
-  // load_toolset, so it must never appear in the "available to load" prompt.
+  // Gated toolsets cannot be activated via load_toolset, so they never appear
+  // in the "available to load" prompt (getConfigurableToolsets omits them).
   // Using the effective active set also prevents globally enabled defaults
   // from being advertised as unloaded.
   const available = getConfigurableToolsets().filter((s) => !active.has(s));

@@ -5,6 +5,7 @@ import {
 } from '../../db.js';
 import { readChatTranscriptAsync } from '../../group-dir.js';
 import { logger } from '../../logger.js';
+import { serialize } from '../../lib/serial-queue.js';
 import { getGroupByFolder } from '../../state-manager.js';
 import { chatEventScope } from '../chat/conversation-scope.js';
 import {
@@ -13,11 +14,12 @@ import {
   resolveBrainUrl,
   type PublishEventOutcome,
 } from '../objectives/brain-client.js';
-import { broadcast } from '../objectives/ws-events.js';
+import { broadcast } from '../../ws-events.js';
 import type { ChatMessage } from '../chat/types.js';
 import type { StartConversationTurnInput } from '../push/form-response-router.js';
 import {
   claimPendingAgentAsks,
+  promoteQueuedAgentAsk,
   setAgentAskDeliveryError,
   type AgentAskRow,
 } from './db-agent-asks.js';
@@ -266,6 +268,8 @@ async function deliverAsk(
  * A turn of `conversation_id` ended: settle the pending asks that target it
  * and deliver each answer to its caller, once. A conversation without a
  * pending ask costs one query and changes nothing. Delivery never retries.
+ * After settling, the next queued follow-up ask of the conversation is
+ * admitted to `pending` (its turn runs as the conversation's next turn).
  */
 export async function settleAgentAsksAfterTurn(
   input: {
@@ -277,11 +281,25 @@ export async function settleAgentAsksAfterTurn(
   },
   deps: AgentAskDeliveryDeps = defaultDeps,
 ): Promise<void> {
-  const asks = await claimPendingAgentAsks(
-    input.conversation_id,
-    SETTLED_STATUS[input.event],
-    undefined,
-    input.ask_id,
-  );
-  for (const ask of asks) await deliverAsk(ask, deps, input.answer);
+  // Serialized per target conversation with ask admission in tools.ts
+  // (serialize('agent-ask-target:<id>')): claiming the pending ask and
+  // promoting the next queued follow-up cannot interleave with a follow-up's
+  // pending-check → steer → insert, which would strand the queued ask.
+  await serialize(`agent-ask-target:${input.conversation_id}`, async () => {
+    const asks = await claimPendingAgentAsks(
+      input.conversation_id,
+      SETTLED_STATUS[input.event],
+      undefined,
+      input.ask_id,
+    );
+    for (const ask of asks) await deliverAsk(ask, deps, input.answer);
+    // The pending slot is free now: admit the next queued follow-up ask, so
+    // the one-pending-ask-per-conversation invariant still holds for it.
+    await promoteQueuedAgentAsk(input.conversation_id).catch((err) =>
+      logger.warn(
+        { conversation_id: input.conversation_id, err: String(err) },
+        '[agent-asks] could not admit a queued follow-up ask',
+      ),
+    );
+  });
 }

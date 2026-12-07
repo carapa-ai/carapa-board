@@ -42,5 +42,6 @@ export {
   chatRunAbortControllers,
   STAGE_HANDOFF_TIMEOUT_ABORT_REASON,
   chatAbortKey,
+  isSameChatRunController,
   tryClaimChatRunAbortController,
 } from '../sandbox/process.js';

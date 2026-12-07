@@ -11,7 +11,11 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PreviewPane } from './preview-pane';
 import { ConfirmDialogHost } from '@/components/confirm-dialog';
-import { EditableFileConflictError, saveEditableFile } from '@/lib/api';
+import {
+  EditableFileConflictError,
+  loadEditableFile,
+  saveEditableFile,
+} from '@/lib/api';
 import { registerPreviewTabLeaveGuard, useStore } from '@/store';
 import {
   snapshotOpenFileContext,
@@ -653,6 +657,12 @@ describe('PreviewPane mobile lifecycle', () => {
     expect((editor as HTMLTextAreaElement).value).toBe(draft);
 
     // Reload (offered after a save conflict) asks before replacing the draft.
+    // The latest content overlaps the draft, so it cannot be merged.
+    vi.mocked(loadEditableFile).mockResolvedValueOnce({
+      content: 'changed elsewhere',
+      revision: 'f'.repeat(64),
+      sensitive: false,
+    } as Awaited<ReturnType<typeof loadEditableFile>>);
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     await userEvent.click(
       await screen.findByRole('button', { name: 'Reload latest' }),

@@ -14,10 +14,16 @@ import {
 } from '../../lib/group-fs.js';
 import {
   assertExtractedTreeRegular,
+  assertArchiveMemberSizes,
   assertRegularArchive,
   assertRegularArchiveMembers,
 } from './archive-safety.js';
-import { PinnedArchive, boardTranscriptTempRoot } from './archive-tar.js';
+import {
+  archiveMemberSizeCapBytes,
+  archiveTotalSizeCapBytes,
+  PinnedArchive,
+  boardTranscriptTempRoot,
+} from './archive-tar.js';
 import { TRANSCRIPT_READ_LIMIT_BYTES } from './transcript-append-service.js';
 
 const DAY_MS = 86_400_000;
@@ -172,7 +178,7 @@ function hasIncompleteV1Pair(bundle: Bundle): boolean {
   return hasTranscript !== hasMetadata;
 }
 
-function weekStart(mtimeMs: number): string {
+export function weekStart(mtimeMs: number): string {
   const date = new Date(mtimeMs);
   date.setUTCHours(0, 0, 0, 0);
   const daysSinceMonday = (date.getUTCDay() + 6) % 7;
@@ -218,11 +224,21 @@ function assertSafeArchive(archivePath: string): string[] {
 
 /** Check a bundle in the agent-writable archive/ through its pinned descriptor. */
 function assertSafePinnedArchive(archive: PinnedArchive): string[] {
-  const members = assertSafeMembers(
-    parseMembers(archive.runSync(['-tzf', '-'], TAR_MAX_BUFFER).toString()),
-  );
-  assertRegularArchiveMembers(
-    archive.runSync(['-tvzf', '-'], TAR_MAX_BUFFER).toString(),
+  const rawNames = archive
+    .runSync(['-tzf', '-'], TAR_MAX_BUFFER)
+    .toString('utf8')
+    .split('\n')
+    .filter(Boolean);
+  const members = assertSafeMembers(parseMembers(rawNames.join('\n')));
+  const verbose = archive
+    .runSync(['--numeric-owner', '-tvzf', '-'], TAR_MAX_BUFFER)
+    .toString();
+  assertRegularArchiveMembers(verbose);
+  assertArchiveMemberSizes(
+    verbose,
+    rawNames,
+    archiveMemberSizeCapBytes(),
+    archiveTotalSizeCapBytes(),
   );
   return members;
 }

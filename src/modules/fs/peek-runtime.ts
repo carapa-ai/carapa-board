@@ -1,13 +1,18 @@
+import { directRuntimeBaseUrl } from '../../lib/chat-agents.js';
+
 export interface PeekRuntimeCandidate {
   id: string;
   harnessKind?: 'direct' | 'cli';
   baseUrl?: string;
+  env?: Record<string, string>;
 }
 
 function isHttpDirectRuntime<T extends PeekRuntimeCandidate>(
   candidate: T | undefined,
 ): candidate is T {
-  return candidate?.harnessKind === 'direct' && !!candidate.baseUrl;
+  return (
+    candidate?.harnessKind === 'direct' && !!directRuntimeBaseUrl(candidate)
+  );
 }
 
 /** Resolve peek_files without mistaking a synthetic persona ID for a catalog binding. */

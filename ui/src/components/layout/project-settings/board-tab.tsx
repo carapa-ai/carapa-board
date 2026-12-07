@@ -1,5 +1,11 @@
 import { Select, SelectItem } from '@/components/ui/select';
 import { Input } from '@/components/ui/input';
+import { Checkbox } from '@/components/ui/checkbox';
+import {
+  effectiveStageDefault,
+  canHaveStageAlternatives,
+  variantLabel,
+} from '@/lib/ab';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { confirmAction } from '@/components/confirm-dialog';
@@ -16,7 +22,13 @@ import type {
   StageOccupancy,
 } from '@/types';
 import { useState, type Dispatch, type SetStateAction } from 'react';
-import { SettingsSection, TAB_CONTENT_CLASS, type FormProps } from './shared';
+import { Trans, useTranslation } from 'react-i18next';
+import {
+  AppliesImmediately,
+  SettingsSection,
+  TAB_CONTENT_CLASS,
+  type FormProps,
+} from './shared';
 
 interface BoardTabProps extends FormProps {
   project: Project | undefined;
@@ -75,6 +87,7 @@ export function BoardTab({
   onStageSuffixInvalidChange,
   onInheritFromParent,
 }: BoardTabProps) {
+  const { t } = useTranslation('project-agents');
   const [inheriting, setInheriting] = useState(false);
   const [inheritError, setInheritError] = useState<string | null>(null);
   // Offered while the saved project owns a stage list that sits on a parent.
@@ -90,14 +103,19 @@ export function BoardTab({
         !parentStageIds.has(stage.id) && !isStageAlternativeId(stage.id),
     );
     const confirmed = await confirmAction(
-      `Parent stage changes will apply to this project automatically.${
+      `${t('board.stages.confirm.message')}${
         disappearing.length
-          ? ` These stages will disappear: ${disappearing
-              .map((stage) => `${stage.title} (${stage.id})`)
-              .join(', ')}.`
+          ? ` ${t('board.stages.confirm.disappearing', {
+              stages: disappearing
+                .map((stage) => `${stage.title} (${stage.id})`)
+                .join(', '),
+            })}`
           : ''
       }`,
-      { title: 'Inherit stages from parent?', confirmLabel: 'Inherit' },
+      {
+        title: t('board.stages.confirm.title'),
+        confirmLabel: t('board.stages.confirm.confirm'),
+      },
     );
     if (!confirmed) return;
     setInheriting(true);
@@ -119,16 +137,15 @@ export function BoardTab({
     >
       <div className="space-y-4">
         {kanbanEnabled && (
-          <SettingsSection name="stages" title="Stages">
+          <SettingsSection name="stages" title={t('board.stages.title')}>
             {project?.parentId && draftInheritsStages && !draftParentChanged ? (
               <div className="space-y-4">
                 <div className="rounded-md border border-border bg-muted/40 p-3">
                   <p className="text-sm font-medium">
-                    Inherited from parent project
+                    {t('board.stages.inheritedTitle')}
                   </p>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    Parent stage changes apply automatically until this project
-                    creates an override.
+                    {t('board.stages.inheritedHint')}
                   </p>
                   <Button
                     type="button"
@@ -144,33 +161,149 @@ export function BoardTab({
                       })
                     }
                   >
-                    Override stages for this project
+                    {t('board.stages.override')}
                   </Button>
                 </div>
                 <div className="space-y-2">
-                  {draftEffectiveStages.map((stage) => (
-                    <div
-                      key={stage.id}
-                      data-ui="inherited-project-stage"
-                      data-stage-id={stage.id}
-                      className="flex items-center gap-2 rounded-md border border-border bg-muted/20 p-2 text-sm"
-                    >
-                      <span
-                        className="size-3 shrink-0 rounded-full"
-                        style={{ backgroundColor: stage.color }}
-                      />
-                      <span className="min-w-0 flex-1 truncate font-medium">
-                        {stage.title}
-                      </span>
-                      <StageRuntimeLabel
-                        selection={stage.runtimeSelection}
-                        catalog={runtimeCatalog}
-                      />
-                      <span className="shrink-0 text-xs uppercase text-muted-foreground">
-                        {stage.type}
-                      </span>
-                    </div>
-                  ))}
+                  {draftEffectiveStages.map((stage) => {
+                    const alternatives = canHaveStageAlternatives(stage)
+                      ? (project.inheritedStageAlternatives?.filter((alt) =>
+                          alt.id.startsWith(`${stage.id}.`),
+                        ) ?? [])
+                      : [];
+                    const defaultSuffix = effectiveStageDefault(
+                      project,
+                      stage.id,
+                      form.stageVariantDefaults,
+                    );
+                    const inherited = !Object.hasOwn(
+                      form.stageVariantDefaults ?? {},
+                      stage.id,
+                    );
+                    const setDefault = (suffix: string) =>
+                      setForm((current) => ({
+                        ...current,
+                        stageVariantDefaults: {
+                          ...current.stageVariantDefaults,
+                          [stage.id]: suffix,
+                        },
+                      }));
+                    return (
+                      <div key={stage.id}>
+                        <div
+                          data-ui="inherited-project-stage"
+                          data-stage-id={stage.id}
+                          className="flex items-center gap-2 rounded-md border border-border bg-muted/20 p-2 text-sm"
+                        >
+                          <span
+                            className="size-3 shrink-0 rounded-full"
+                            style={{ backgroundColor: stage.color }}
+                          />
+                          <span className="min-w-0 flex-1 truncate font-medium">
+                            {stage.title}
+                          </span>
+                          <StageRuntimeLabel
+                            selection={stage.runtimeSelection}
+                            catalog={runtimeCatalog}
+                          />
+                          <span className="shrink-0 text-xs uppercase text-muted-foreground">
+                            {stage.type}
+                          </span>
+                          {Object.hasOwn(
+                            form.stageVariantDefaults ?? {},
+                            stage.id,
+                          ) && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              data-ui="stage-default-reset-to-parent"
+                              data-stage-id={stage.id}
+                              onClick={() => {
+                                const next = { ...form.stageVariantDefaults };
+                                delete next[stage.id];
+                                setForm((current) => ({
+                                  ...current,
+                                  stageVariantDefaults: next,
+                                }));
+                              }}
+                            >
+                              {t('board.stages.resetDefault')}
+                            </Button>
+                          )}
+                        </div>
+                        {alternatives.length > 0 && (
+                          <div
+                            data-ui="stage-alternative-base"
+                            data-stage-id={stage.id}
+                            className="ml-5 flex items-center gap-2 border-l px-3 py-2 text-xs"
+                          >
+                            <span className="flex flex-1 items-center gap-2">
+                              <span className="rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
+                                {variantLabel('a')}
+                              </span>
+                              <span>{stage.id}</span>
+                            </span>
+                            <StageRuntimeLabel
+                              selection={stage.runtimeSelection}
+                              catalog={runtimeCatalog}
+                            />
+                            {defaultSuffix === null && inherited && (
+                              <span data-ui="stage-default-inherited-marker">
+                                {t('board.stages.defaultInherited')}
+                              </span>
+                            )}
+                            <label className="flex items-center gap-1">
+                              <Checkbox
+                                data-ui="stage-alternative-default-toggle"
+                                data-stage-id={stage.id}
+                                checked={defaultSuffix === null}
+                                onCheckedChange={(value) => {
+                                  // A stage always has a default: only checking A does anything.
+                                  if (value === true) setDefault('a');
+                                }}
+                              />
+                              {t('board.stages.default')}
+                            </label>
+                          </div>
+                        )}
+                        {alternatives.map((alt) => {
+                          const suffix = alt.id.slice(stage.id.length + 1);
+                          const checked = defaultSuffix === suffix;
+                          return (
+                            <div
+                              key={alt.id}
+                              data-ui="inherited-stage-alternative"
+                              data-stage-id={alt.id}
+                              className="ml-5 flex items-center gap-2 border-l px-3 py-2 text-xs"
+                            >
+                              <span className="flex-1">{alt.id}</span>
+                              <StageRuntimeLabel
+                                selection={alt.runtimeSelection}
+                                catalog={runtimeCatalog}
+                              />
+                              {checked && inherited && (
+                                <span data-ui="stage-default-inherited-marker">
+                                  {t('board.stages.defaultInherited')}
+                                </span>
+                              )}
+                              <label className="flex items-center gap-1">
+                                <Checkbox
+                                  data-ui="stage-alternative-default-toggle"
+                                  data-stage-id={alt.id}
+                                  checked={checked}
+                                  onCheckedChange={(value) =>
+                                    setDefault(value === true ? suffix : 'a')
+                                  }
+                                />
+                                {t('board.stages.default')}
+                              </label>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             ) : (
@@ -180,12 +313,14 @@ export function BoardTab({
                     data-ui="inherit-parent-stages"
                     className="rounded-md border border-border bg-muted/40 p-3"
                   >
-                    <p className="text-sm font-medium">
-                      This project has its own stages
-                    </p>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <p className="text-sm font-medium">
+                        {t('board.stages.ownTitle')}
+                      </p>
+                      <AppliesImmediately />
+                    </div>
                     <p className="mt-1 text-xs text-muted-foreground">
-                      Remove the override to follow the parent project's stages
-                      again. This saves immediately.
+                      {t('board.stages.ownHint')}
                     </p>
                     <Button
                       type="button"
@@ -195,7 +330,7 @@ export function BoardTab({
                       disabled={inheriting}
                       onClick={() => void inheritFromParent()}
                     >
-                      Inherit from parent
+                      {t('board.stages.inherit')}
                     </Button>
                     {inheritError && (
                       <p
@@ -209,6 +344,13 @@ export function BoardTab({
                   </div>
                 )}
                 <StageEditor
+                  defaults={form.stageVariantDefaults}
+                  onDefaultsChange={(defaults) =>
+                    setForm((current) => ({
+                      ...current,
+                      stageVariantDefaults: defaults,
+                    }))
+                  }
                   stages={
                     draftInheritsStages
                       ? savedEffectiveStages
@@ -247,7 +389,11 @@ export function BoardTab({
                     }
                   }}
                   resetStages={parentId ? draftParentStages : undefined}
-                  resetLabel={parentId ? 'Reset to parent stages' : 'Reset'}
+                  resetLabel={
+                    parentId
+                      ? t('board.stages.resetToParent')
+                      : t('board.stages.reset')
+                  }
                   stageMigrations={stageMigrations}
                   onStageMigrationsChange={setStageMigrations}
                   runtimeCatalog={runtimeCatalog}
@@ -268,10 +414,10 @@ export function BoardTab({
                         (stage, index) =>
                           stage.id === inheritedTarget[index]?.id,
                       );
-                    setForm({
-                      ...form,
+                    setForm((current) => ({
+                      ...current,
                       stages: shouldKeepInherited ? [] : stages,
-                    });
+                    }));
                     setStageMigrations((migrations) =>
                       migrations.filter(
                         (migration) =>
@@ -293,19 +439,20 @@ export function BoardTab({
 
         <SettingsSection
           name="custom-values"
-          title="Custom Values"
+          title={t('board.customValues.title')}
           description={
-            <>
-              Define value fields that agents can set on tasks via{' '}
-              <code>update_values</code>
-            </>
+            <Trans
+              i18nKey="board.customValues.description"
+              ns="project-agents"
+              components={{ code: <code /> }}
+            />
           }
         >
           <div className="space-y-2">
             {(form.custom_values ?? []).map((cv, i) => (
               <div key={i} className="flex items-center gap-2">
                 <Input
-                  placeholder="key"
+                  placeholder={t('board.customValues.keyPlaceholder')}
                   className="flex-1"
                   value={cv.key}
                   onChange={(e) => {
@@ -315,7 +462,7 @@ export function BoardTab({
                   }}
                 />
                 <Input
-                  placeholder="label (optional)"
+                  placeholder={t('board.customValues.labelPlaceholder')}
                   className="flex-1"
                   value={cv.label ?? ''}
                   onChange={(e) => {
@@ -328,7 +475,7 @@ export function BoardTab({
                   }}
                 />
                 <Select
-                  aria-label="Custom value type"
+                  aria-label={t('board.customValues.typeAria')}
                   value={cv.type ?? 'text'}
                   onValueChange={(nextValue) => {
                     const updated = [...(form.custom_values ?? [])];
@@ -339,16 +486,20 @@ export function BoardTab({
                     setForm({ ...form, custom_values: updated });
                   }}
                 >
-                  <SelectItem value="text">text</SelectItem>
-                  <SelectItem value="number">number</SelectItem>
+                  <SelectItem value="text">
+                    {t('board.customValues.types.text')}
+                  </SelectItem>
+                  <SelectItem value="number">
+                    {t('board.customValues.types.number')}
+                  </SelectItem>
                 </Select>
                 <Button
                   variant="ghost"
                   size="icon"
                   aria-label={
                     cv.key
-                      ? `Remove custom value ${cv.key}`
-                      : 'Remove custom value'
+                      ? t('board.customValues.removeAria', { key: cv.key })
+                      : t('board.customValues.removeAriaUnnamed')
                   }
                   className="flex-shrink-0"
                   onClick={() => {
@@ -379,7 +530,7 @@ export function BoardTab({
               }
             >
               <Plus className="size-3.5 mr-1" />
-              Add Value
+              {t('board.customValues.add')}
             </Button>
           </div>
 
@@ -388,11 +539,11 @@ export function BoardTab({
               className="text-sm font-medium"
               htmlFor="settings-card-template"
             >
-              Card Template
+              {t('board.cardTemplate.label')}
             </label>
             <Textarea
               id="settings-card-template"
-              placeholder="<b>{{score}}</b>/10 — {{summary}}"
+              placeholder="<b>{{score}}</b>/10 — {{summary}}" // i18n-ignore: sample template code
               value={form.cardTemplate ?? ''}
               onChange={(e) =>
                 setForm({ ...form, cardTemplate: e.target.value })
@@ -400,8 +551,12 @@ export function BoardTab({
               rows={3}
             />
             <p className="text-xs text-muted-foreground">
-              HTML template rendered on task cards. Use <code>{'{{key}}'}</code>{' '}
-              placeholders matching your value keys above.
+              <Trans
+                i18nKey="board.cardTemplate.hint"
+                ns="project-agents"
+                values={{ placeholder: '{{key}}' }}
+                components={{ code: <code /> }}
+              />
             </p>
           </div>
         </SettingsSection>

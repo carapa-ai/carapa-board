@@ -279,7 +279,7 @@ describe('talking stick decisions', () => {
       },
       runRound: async () => [],
     });
-    expect(result).toBe('stopped');
+    expect(result).toEqual({ outcome: 'stopped', awaitingUserAnswer: false });
     expect(timerFired).toBe(true);
     expect(finishChecks).toBeLessThan(1000);
   });
@@ -419,7 +419,10 @@ describe('talking stick decisions', () => {
             };
       },
     });
-    expect(outcome).toBe('all-skipped');
+    expect(outcome).toEqual({
+      outcome: 'all-skipped',
+      awaitingUserAnswer: false,
+    });
     expect(rounds).toBe(2);
   });
 
@@ -444,7 +447,7 @@ describe('talking stick decisions', () => {
         ];
       },
     });
-    expect(outcome).toBe('stopped');
+    expect(outcome).toEqual({ outcome: 'stopped', awaitingUserAnswer: false });
     expect(rounds).toBe(4);
   });
 

@@ -1,0 +1,431 @@
+{
+  "stageNote": {
+    "updated": "Phasennotiz aktualisiert.",
+    "cleared": "Phasennotiz gelöscht.",
+    "updateError": "Die Phasennotiz konnte nicht aktualisiert werden.",
+    "updatedAgo": "Aktualisiert {{time}}",
+    "editLabel": "Dauerhafte Notiz der Phase {{stage}} bearbeiten",
+    "clear": "Notiz löschen",
+    "saved": "Phasennotiz gespeichert.",
+    "saveError": "Die Phasennotiz konnte nicht gespeichert werden.",
+    "stageForNew": "Phase für neue dauerhafte Notiz",
+    "label": "Dauerhafte Phasennotiz",
+    "placeholder": "Dauerhafte Notiz für diese Phase hinzufügen…",
+    "save": "Notiz speichern"
+  },
+  "stageId": "Phasen-ID: {{id}}",
+  "runDivider": {
+    "run": "Lauf {{number}}",
+    "cacheHitActive": "{{pct}} % Cache-Treffer (Anthropic cache_control aktiv)",
+    "cacheHitUnderlying": "{{pct}} % Cache-Treffer bei einem {{path}}-Lauf — von der zugrunde liegenden API, nicht vom Board",
+    "runId": "Lauf-ID (Verzeichnis auf Platte: {{dir}})"
+  },
+  "lazyBubble": {
+    "large": "Große ältere Nachricht ({{size}} KB) — zum Anzeigen klicken"
+  },
+  "streamingOutput": {
+    "loadErrorDetail": "Frühere Ausgabe konnte nicht geladen werden: {{message}}",
+    "loadError": "Frühere Ausgabe konnte nicht geladen werden",
+    "loading": "Frühere Ausgabe wird geladen…",
+    "load": "Frühere Ausgabe laden"
+  },
+  "changes": {
+    "loadError": "Änderungen konnten nicht geladen werden"
+  },
+  "defaultBranch": {
+    "title": "Standard-Branch",
+    "titleWithName": "Standard-Branch: {{branch}}",
+    "refresh": "Aktualisieren",
+    "loading": "Status des Standard-Branches wird geladen…",
+    "statusErrorDetail": "Status nicht verfügbar: {{message}}",
+    "statusError": "Status nicht verfügbar.",
+    "unresolved": "Ein ungelöster Merge/Rebase muss zuerst aufgelöst werden, bevor erneut gemergt wird.",
+    "upToDate": "Auf dem neuesten Stand.",
+    "behind_one": "{{count}} Commit von {{branch}} fehlt in dieser Aufgabe.",
+    "behind_other": "{{count}} Commits von {{branch}} fehlen in dieser Aufgabe.",
+    "dirty": "Committe oder verschiebe verfolgte, gestagte und nicht verfolgte Änderungen aus dem Worktree, bevor du mergst.",
+    "merging": "Wird gemergt…",
+    "merge": "{{branch}} in die Aufgabe mergen",
+    "mergingNotifying": "Merge läuft, Agent wird benachrichtigt…",
+    "result": {
+      "merged": "In die Aufgabe gemergt.",
+      "conflicted": "Merge-Konflikte müssen aufgelöst werden.",
+      "uncommitted": "Der Merge muss geprüft und per Merge-Commit abgeschlossen werden.",
+      "interrupted": "Merge unterbrochen; prüfe den Worktree der Aufgabe, bevor du es erneut versuchst.",
+      "upToDate": "Bereits auf dem neuesten Stand; keine Benachrichtigung gesendet.",
+      "failed": "Git-Merge fehlgeschlagen."
+    },
+    "delivery": {
+      "steered": "Agent per Steering benachrichtigt.",
+      "queued": "Anweisung für den Agent für die nächste Ausführung vorgemerkt."
+    }
+  },
+  "recordings": {
+    "stopLabel": "Aufnahme {{filename}} stoppen",
+    "playLabel": "Aufnahme {{filename}} abspielen",
+    "deleteLabel": "Aufnahme {{filename}} löschen",
+    "delete": "Aufnahme löschen",
+    "deleted_one": "{{count}} Aufnahme gelöscht, {{freed}} freigegeben.",
+    "deleted_other": "{{count}} Aufnahmen gelöscht, {{freed}} freigegeben.",
+    "deleteError": "Die Aufnahmen der Aufgabe konnten nicht gelöscht werden.",
+    "title": "Aufnahmen",
+    "description": "Browser-Aufnahmen, die während der Ausführung dieser Aufgabe erstellt wurden.",
+    "deleteAll": "Alle löschen",
+    "loading": "Aufnahmen werden geladen…",
+    "loadError": "Aufnahmen konnten nicht geladen werden",
+    "empty": "Für diese Aufgabe gibt es noch keine Aufnahmen.",
+    "deleteAllTitle": "Alle Aufnahmen löschen?",
+    "deleteTitle": "Aufnahme löschen?",
+    "deleteAllMessage_one": "Dadurch wird die {{count}} Aufnahme dieser Aufgabe endgültig gelöscht.",
+    "deleteAllMessage_other": "Dadurch werden alle {{count}} Aufnahmen dieser Aufgabe endgültig gelöscht.",
+    "deleteMessage": "Dadurch wird {{name}} endgültig gelöscht.",
+    "thisRecording": "diese Aufnahme",
+    "deleteAllConfirm": "Alle Aufnahmen löschen"
+  },
+  "description": {
+    "title": "Beschreibung",
+    "cancelEdit": "Bearbeitung der Beschreibung abbrechen",
+    "edit": "Beschreibung bearbeiten",
+    "editShort": "Ändern",
+    "aiTitle": "KI-Entwurf für diese Beschreibung erstellen",
+    "aiEdit": "KI-Entwurf",
+    "placeholder": "Beschreibe die Aufgabe…",
+    "save": "Beschreibung speichern",
+    "empty": "Keine Beschreibung vorhanden.",
+    "editEmpty": "Beschreibung hinzufügen"
+  },
+  "externalIssue": {
+    "syncedWithComments_one": "{{host}}-Issue und {{count}} neuer Kommentar synchronisiert.",
+    "syncedWithComments_other": "{{host}}-Issue und {{count}} neue Kommentare synchronisiert.",
+    "upToDate": "{{host}}-Issue ist auf dem neuesten Stand.",
+    "syncError": "Das {{host}}-Issue konnte nicht synchronisiert werden.",
+    "sync": "{{host}} synchronisieren"
+  },
+  "sourceRun": {
+    "noLink": "Der Quell-Lauf ist mit keiner Aufgabe oder Unterhaltung verknüpft.",
+    "openError": "Der Quell-Lauf konnte nicht geöffnet werden."
+  },
+  "chatAboutTask": {
+    "error": "Für diese Aufgabe konnte keine neue Unterhaltung gestartet werden.",
+    "aboutTask": "Über Aufgabe chatten"
+  },
+  "sendMessage": {
+    "errorDetail": "Die Nachricht konnte nicht gesendet werden: {{message}}",
+    "error": "Die Nachricht konnte nicht gesendet werden."
+  },
+  "deleteTask": {
+    "message": "Das kann nicht rückgängig gemacht werden.",
+    "title": "Diese Aufgabe löschen?"
+  },
+  "stoppedByUser": "Vom Benutzer gestoppt",
+  "steering": {
+    "steered": "Nachricht in den laufenden Lauf gelenkt.",
+    "queued": "Nachricht für die Fortsetzung vorgemerkt."
+  },
+  "notFound": {
+    "title": "Aufgabe nicht gefunden",
+    "description": "Diese Aufgabe wurde möglicherweise gelöscht, archiviert oder gehört zu einem anderen Projekt."
+  },
+  "dialog": {
+    "waitForDescription": "Warte, bis die Beschreibung aktualisiert ist",
+    "copyTaskId": "Aufgaben-ID kopieren",
+    "copyLink": "Link kopieren",
+    "linkCopied": "Link in die Zwischenablage kopiert",
+    "linkCopyError": "Link konnte nicht kopiert werden",
+    "description": "Aufgabendetails, Beschreibung, Phase und Lauf-Transkript.",
+    "sourceConversation": "Quell-Unterhaltung",
+    "sourceRun": "Quell-Lauf"
+  },
+  "header": {
+    "stage": {
+      "label": "Phase",
+      "merging": "Warte, bis der Merge abgeschlossen ist, bevor du diese Aufgabe verschiebst.",
+      "forkedParent": "Diese A/B-Elternaufgabe kann nicht verschoben werden; ihre Varianten laufen eigenständig."
+    },
+    "phase": {
+      "running": "Läuft",
+      "preparing": "Wird vorbereitet",
+      "queued": "In Warteschlange",
+      "stalled": "Hängt",
+      "stalledHint": "Durch Leerlauf-Timeout beendet (keine Agent-Ausgabe)",
+      "error": "Letzter Lauf fehlgeschlagen"
+    },
+    "stop": "Stoppen",
+    "queueHint": "Einreihen → {{stage}}",
+    "moreActions": "Aufgabenaktionen"
+  },
+  "navigation": {
+    "openPrevious": "Vorherige Aufgabe öffnen: {{title}}",
+    "previous": "Vorherige: {{title}} (Alt+← oder [)",
+    "noPrevious": "Keine vorherige Aufgabe in dieser Phase (Alt+← oder [)",
+    "openNext": "Nächste Aufgabe öffnen: {{title}}",
+    "next": "Nächste: {{title}} (Alt+→ oder ])",
+    "noNext": "Keine nächste Aufgabe in dieser Phase (Alt+→ oder ])"
+  },
+  "fields": {
+    "taskTitle": "Aufgabentitel",
+    "title": "Titel",
+    "priority": "Priorität",
+    "priorityNext": "Als Nächstes",
+    "priorityTop": "Höchste Priorität",
+    "executeInStage": "In Phase ausführen"
+  },
+  "properties": {
+    "label": "Aufgabeneigenschaften",
+    "toggleShow": "Eigenschaftenbereich anzeigen",
+    "toggleHide": "Eigenschaftenbereich ausblenden",
+    "execution": "Ausführung",
+    "dependencies": "Abhängigkeiten",
+    "pipelineOverrides": "Pipeline-Überschreibungen",
+    "info": "Info & Nutzung"
+  },
+  "dependencies": {
+    "count": "Abhängig von {{number}}",
+    "placeholder": "Abhängig von…",
+    "projectTasks": "Projektaufgaben",
+    "showingCurrent": "Nur aktuelle Aufgaben werden angezeigt",
+    "showingAll": "Alle Aufgaben werden angezeigt",
+    "search": "Aufgaben durchsuchen...",
+    "clearSelection": "Auswahl aufheben",
+    "noMatches": "Keine Aufgaben gefunden für „{{query}}“",
+    "tryDisablingFilter": "Versuche, den Filter „Nur aktuelle“ zu deaktivieren",
+    "label": "Abhängig von:",
+    "blocks": "Blockiert:",
+    "remove": "Abhängigkeit {{title}} entfernen",
+    "open": "Aufgabe öffnen: {{title}}",
+    "openStage": "Aufgabe öffnen: {{title}} ({{stage}})"
+  },
+  "skipStages": {
+    "count": "{{number}} überspringen",
+    "placeholder": "Phasen überspringen…",
+    "title": "Beim automatischen Weiterschalten überspringen",
+    "clearAll": "Alle aufheben",
+    "hint": "Diese Phasen werden beim automatischen Weiterschalten übersprungen. Manuelle Verschiebungen und Phasenwechsel per Agent-update_task funktionieren weiterhin normal.",
+    "label": "Beim automatischen Weiterschalten überspringen:",
+    "remove": "Von der Überspringen-Liste entfernen",
+    "removeNamed": "{{title}} von der Überspringen-Liste entfernen"
+  },
+  "usage": {
+    "outputTitle": "Ausgabe: {{tokens}}",
+    "out": "{{tokens}} Ausgabe",
+    "cacheWrite": "Cache-Schreiben: {{tokens}}",
+    "cacheRead": "Cache-Lesen: {{tokens}}",
+    "cacheActiveTitle": "Anthropic-Prompt-Cache — die cache_control-Markierungen des Boards sind für diesen Lauf aktiv",
+    "cacheUnderlyingTitle": "Cache-Statistiken des zugrunde liegenden API-Aufrufs. Bei CLI-Läufen nicht von den cache_control-Markierungen des Boards gesteuert.",
+    "cacheHitBoardTitle": "{{pct}} % der cachefähigen Eingabe kamen in diesem Lauf aus dem Anthropic-Cache (vom Board gesteuert)",
+    "cacheHitUnderlyingTitle": "{{pct}} % Cache-Treffer bei einem {{path}}-Lauf — diese Statistiken stammen vom zugrunde liegenden API-Aufruf, nicht von den cache_control-Markierungen des Boards",
+    "cachePct": "{{pct}} % Cache",
+    "approxTokens_one": "~{{tokens}} Token",
+    "approxTokens_other": "~{{tokens}} Tokens",
+    "calls_one": "{{count}} Aufruf",
+    "calls_other": "{{count}} Aufrufe",
+    "total": "{{cost}} gesamt",
+    "estimatedTitle": "Geschätzte Tokens aller Nachrichten insgesamt",
+    "inputTitle": "Eingabe: {{tokens}}",
+    "runCacheHitBoardTitle": "{{pct}} % Cache-Treffer (vom Board gesteuert — Anthropic cache_control aktiv)",
+    "runCacheHitUnderlyingTitle": "{{pct}} % Cache-Treffer bei einem {{path}}-Lauf — die Statistiken stammen vom zugrunde liegenden API-Aufruf, nicht von den cache_control-Markierungen des Boards",
+    "contextSnapshot_one": "Momentaufnahme des Kontextfensters: {{tokens}} Token",
+    "contextSnapshot_other": "Momentaufnahme des Kontextfensters: {{tokens}} Tokens",
+    "olderEstimateTitle": "Ältere Schätzung — Aufschlüsselung nicht verfügbar",
+    "toolCallsTitle": "Ausgeführte Tool-Aufrufe",
+    "details": "Nutzungsdetails",
+    "detailsTitle": "Nutzung des Laufs",
+    "labels": {
+      "output": "Ausgabe-Tokens",
+      "cumulativeInput": "Eingabe-Tokens (kumuliert)",
+      "cacheWrite": "Cache-Schreiben ↑",
+      "cacheRead": "Cache-Lesen ↓",
+      "cacheHit": "Cache-Treffer",
+      "context": "Aktiver Kontext",
+      "toolCalls": "Tool-Aufrufe",
+      "totalCost": "Gesamtkosten",
+      "estimate": "Geschätzte Tokens"
+    }
+  },
+  "archiveTask": {
+    "message": "Der Worktree und alle nicht committeten Änderungen darin werden entfernt.",
+    "title": "Diese Aufgabe archivieren?",
+    "confirm": "Archivieren",
+    "restore": "Wiederherstellen"
+  },
+  "moveTask": {
+    "button": "In Projekt verschieben",
+    "dialogTitle": "Aufgabe in ein anderes Projekt verschieben",
+    "description": "Nur Aufgaben in einer Backlog-/Warteschlangen-Phase können verschoben werden. Der Chat-Verlauf der Aufgabe beginnt hier leer — das ursprüngliche Transkript bleibt im Speicher des Quellprojekts erhalten. Abhängigkeiten, die im Zielprojekt nicht existieren, werden entfernt.",
+    "pickerLabel": "Aufgabe in Projekt verschieben"
+  },
+  "abVariant": "Variante {{label}}",
+  "meta": {
+    "branch": "Branch:",
+    "copyBranch": "Branch-Namen kopieren",
+    "owner": "Besitzer",
+    "ownerName": "Besitzer: {{name}}",
+    "ownerUnavailable": "Besitzer nicht verfügbar",
+    "unknown": "Unbekannt",
+    "triggeredBy": "Ausgelöst von",
+    "triggeredByName": "Ausgelöst von: {{name}}",
+    "automation": "Automatisierung",
+    "created": "Erstellt {{time}}",
+    "lastRun": "Letzter Lauf {{time}}",
+    "executionDuration": "Ausführungsdauer"
+  },
+  "tabs": {
+    "label": "Aufgabenbereiche",
+    "details": "Details",
+    "chat": "Chat",
+    "history": "Verlauf",
+    "runHistory": "Lauf-Verlauf",
+    "changes": "Änderungen",
+    "recordings": "Aufnahmen",
+    "live": "Aufgabe läuft"
+  },
+  "chat": {
+    "loadOlder": "Nach oben scrollen, um ältere Nachrichten zu laden",
+    "preparingWorktree": "Worktree wird vorbereitet… Der Agent startet, sobald er bereit ist.",
+    "waitingInQueue": "Wartet in der Warteschlange…",
+    "agentRunning": "Agent läuft…",
+    "loadingMessages": "Nachrichten werden geladen…",
+    "empty": "Noch keine Nachrichten. Schreibe unten einen Prompt, um diese Aufgabe einzureihen."
+  },
+  "history": {
+    "loadError": "Lauf-Verlauf konnte nicht geladen werden",
+    "unknownError": "Unbekannter Fehler",
+    "loading": "Lauf-Verlauf wird geladen…",
+    "stageNotes": "Dauerhafte Phasennotizen",
+    "addNote": "Notiz hinzufügen",
+    "noStageNotes": "Noch keine dauerhaften Phasennotizen.",
+    "noLogs": "Für diese Aufgabe gibt es noch keine Ausführungsprotokolle.",
+    "pastExecutions": "Frühere Ausführungen",
+    "stageNotRecorded": "Die Phase wurde für diesen Lauf nicht aufgezeichnet",
+    "runId": "Lauf-ID: {{id}}",
+    "session": "Sitzung: {{id}}"
+  },
+  "fork": {
+    "forking": "Unterhaltung ab hier verzweigen:",
+    "placeholder": "Was soll der Fork anders machen?",
+    "label": "Fork"
+  },
+  "composer": {
+    "followUp": "Folgenachricht…",
+    "describeTask": "Beschreibe die Aufgabe… (Screenshots mit Strg+V einfügen)",
+    "extraInstructions": "Optionale zusätzliche Hinweise … (leer lassen, um die Beschreibung auszuführen)",
+    "attachFiles": "Dateien anhängen",
+    "hintQueue": "Queue → {{queue}}. Backlog → {{backlog}}. ↵ zum Ausführen · ⇧↵ für Zeilenumbruch",
+    "hintSend": "Senden fügt eine Nachricht hinzu. ↵ zum Ausführen · ⇧↵ für Zeilenumbruch",
+    "stageBacklog": "Backlog",
+    "stageActive": "aktiv",
+    "backlog": "Backlog",
+    "queue": "Queue",
+    "rerun": "Wiederholen",
+    "continue": "Fortsetzen",
+    "continueHint": "Chat-Verlauf behalten, neuen Lauf anhängen",
+    "freshSession": "In neuer Sitzung fortsetzen",
+    "freshSessionHint": "Worktree behalten, gesamten Aufgabenkontext erneut senden",
+    "startOver": "Neu beginnen",
+    "startOverHint": "Verlauf löschen, Worktree zurücksetzen und einreihen",
+    "stop": "Stoppen",
+    "send": "Senden"
+  },
+  "actionCannotBeUndone": "Diese Aktion kann nicht rückgängig gemacht werden.",
+  "aiDescription": {
+    "title": "Beschreibung mit KI bearbeiten",
+    "openInChat": "Im Chat öffnen",
+    "openInChatTitle": "Neuen Chat mit dieser Aufgabe als Kontext öffnen",
+    "closeTitleSaving": "Entwurf wird gespeichert",
+    "closeTitleDiscard": "Verwerfen und schließen",
+    "closeLabel": "KI-Bearbeitung schließen",
+    "generating": "Entwurf wird erstellt…",
+    "generateFailed": "Entwurf konnte nicht erstellt werden",
+    "saveFailed": "Entwurf konnte nicht gespeichert werden",
+    "retry": "Erneut versuchen",
+    "retryGenerateTitle": "Mit derselben Anweisung erneut versuchen",
+    "retrySaveTitle": "Speichern dieses Entwurfs erneut versuchen",
+    "proposedHeading": "Vorgeschlagene Beschreibung (noch nicht gespeichert)",
+    "currentHeading": "Aktuelle Beschreibung",
+    "noDescription": "Noch keine Beschreibung.",
+    "discard": "Verwerfen",
+    "applyTitle": {
+      "running": "Beschreibungsänderungen sind gesperrt, solange ein Lauf aktiv ist",
+      "updatePending": "Warte, bis die andere Aufgabenänderung abgeschlossen ist",
+      "ready": "Diesen Entwurf als Aufgabenbeschreibung speichern"
+    },
+    "apply": "Übernehmen",
+    "applying": "Wird gespeichert…",
+    "placeholder": {
+      "idle": "z. B. Akzeptanzkriterien ergänzen, Umfang eingrenzen",
+      "refine": "Entwurf verfeinern, z. B. kürzer fassen"
+    },
+    "instructionLabel": "Anweisung",
+    "refineInstructionLabel": "Anweisung zum Verfeinern",
+    "sendTitle": {
+      "saving": "Aktueller Entwurf wird gespeichert",
+      "refine": "Entwurf verfeinern",
+      "generate": "Entwurf erstellen"
+    },
+    "send": "Senden",
+    "refine": "Verfeinern"
+  },
+  "runHistoryEntry": {
+    "status": {
+      "success": "erfolgreich",
+      "error": "Fehler",
+      "stopped": "gestoppt",
+      "running": "läuft",
+      "finalizing": "wird abgeschlossen",
+      "completed": "abgeschlossen",
+      "timeout": "Zeitüberschreitung",
+      "stalled": "hängt",
+      "passed": "bestanden",
+      "failed": "fehlgeschlagen",
+      "blocked": "blockiert"
+    },
+    "model": "Modell:",
+    "tokens_one": "~{{tokens}} Token",
+    "tokens_other": "~{{tokens}} Tokens",
+    "runIdTitle": "Lauf-ID: {{id}}",
+    "costTitle": "Gemessene Kosten für diesen Lauf",
+    "jumpTitle": "Zu diesem Lauf im Chat springen",
+    "reviewScoreTitle": "Review-Bewertung"
+  },
+  "stageDuration": {
+    "heading": "Zeit pro Phase",
+    "empty": "Noch keine messbare Laufzeit.",
+    "unknownLabel": "Unbekannt",
+    "unknownStageTitle": "Unbekannte Phase"
+  },
+  "reviewTesting": {
+    "heading": "Review & Testing",
+    "openInChat": "Im Chat öffnen",
+    "verdict": {
+      "review": {
+        "approved": "Review genehmigt",
+        "rejected": "Review abgelehnt",
+        "passed": "Review bestanden",
+        "failed": "Review fehlgeschlagen",
+        "blocked": "Review blockiert"
+      },
+      "testing": {
+        "approved": "Testing genehmigt",
+        "rejected": "Testing abgelehnt",
+        "passed": "Testing bestanden",
+        "failed": "Testing fehlgeschlagen",
+        "blocked": "Testing blockiert"
+      }
+    },
+    "rejectionRound": "Ablehnung {{round}}",
+    "moreIssues_one": "+{{count}} weitere im Chat",
+    "moreIssues_other": "+{{count}} weitere im Chat",
+    "showFewer": "Weniger anzeigen",
+    "showEarlier_one": "{{count}} frühere anzeigen",
+    "showEarlier_other": "{{count}} frühere anzeigen",
+    "scoreTitle": "Review-Bewertung",
+    "rejections_one": "Ablehnung",
+    "rejections_other": "Ablehnungen"
+  },
+  "runtimeScope": {
+    "label": "Überschreibung anwenden auf",
+    "allStages": "Alle Phasen",
+    "missingStage": "{{stage}} (Phase existiert nicht mehr)",
+    "hint": "Andere Phasen verwenden ihre konfigurierte Laufzeitumgebung."
+  }
+}

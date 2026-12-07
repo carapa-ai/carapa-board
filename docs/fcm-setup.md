@@ -139,7 +139,7 @@ Interpretation:
 | `FCM_PROJECT_ID`           | yes (for push) | Firebase project ID, used in the v1 endpoint URL.               |
 | `FCM_SERVICE_ACCOUNT_PATH` | yes (for push) | Absolute path inside the container to the service-account JSON. |
 
-If either is unset, the `notify_user` tool returns the note "push notifications are disabled on this server" rather than crashing.
+If either is unset, Android push is off. When Web Push (`WEB_PUSH_SUBJECT`, see [web-push.md](web-push.md)) is not configured either, the `notify_user` tool returns the note "push notifications are disabled on this server" rather than crashing.
 
 ---
 
@@ -165,10 +165,22 @@ If either is unset, the `notify_user` tool returns the note "push notifications 
 
 ### `notify_user` recipients and `skipped`
 
+MCP confirmations use the same form recipient rule without a triggering user, so they go to the enabled project owner.
+
 - Without `username`, a text notification goes to the entity owner (else the project owner) and the user who triggered the run.
 - `username` is **exclusive**: only that user is notified. The owner and the triggerer get nothing unless one of them is that user. Forms ignore this and always go to the triggerer (or the owner).
-- The result lists `skipped: [{ username, reason }]` for every recipient who got no push. `reason` is `not_opted_in` (the member has not enabled push for this project), `not_member`, or `no_device` (no push device registered). The in-app payload is still stored for them. If every recipient is skipped, `note` says so; `push_warning` is kept for the `no_device` case. When push is not configured on the server (no FCM credentials), nobody is pushed and `note` says "push notifications are disabled on this server"; this is not a per-recipient `skipped` reason.
+- The result lists `skipped: [{ username, reason }]` for every recipient who got no push. `reason` is `not_opted_in` (the member has not enabled push for this project), `not_member`, or `no_device` (no push device registered, or none that is active, approved and not expired). The in-app payload is still stored for them. If every recipient is skipped, `note` says so; `push_warning` is kept for the `no_device` case. A browser subscription (Web Push, see [web-push.md](web-push.md)) counts as a push device. When push is not configured on the server (neither Firebase credentials nor `WEB_PUSH_SUBJECT`), nobody is pushed and `note` says "push notifications are disabled on this server"; this is not a per-recipient `skipped` reason.
 - A member receives push from a non-main project only after enabling **Receive push notifications from this project** (Project settings → Preferences). Members of a main project are opted in by default.
+
+### Quiet hours
+
+A user can opt in to a quiet window in Account → Devices → Quiet hours, or through the API: `quietHours: { start: "HH:MM", end: "HH:MM", timeZone: "<IANA zone>", allowUrgent: true }` in `GET`/`PUT /api/account/preferences` (`null` turns it off, the default). An unknown zone or `start == end` is a 400. The window may cross midnight; `end` itself is outside it. Only the phone/web push changes: the bell entry and the WebSocket event are the same.
+
+- **Inside the window** a push (agent notification, task event, MCP confirmation or form) is not sent. The payload keeps `push_deferred_until` (the next window end in the user's zone) and `push_group_folder`, and `[push] dispatch` logs `outcome=deferred deferred_until=…`. `notify_user` lists the recipient under `deferred: [{ username, until }]`; this is not a `skipped` reason.
+- **Active users are not held back.** A user is active when one of their clients views a conversation now, or they made a write (not GET/HEAD/OPTIONS) request with their own login in the last 15 minutes. The push is sent as usual and the log line carries `quiet_hours_bypass=active`. Activity is kept in memory, so after a board restart nobody is active until their next request.
+- **Urgent pushes.** `notify_user` takes an optional `urgent: true` for alerts that must wake people (production errors, outages). It is honoured only when the project setting `allowUrgentPush` is on (Project settings → Agents → "Agents may send urgent pushes during users' quiet hours"; off by default, changeable by the project owner or a board admin) and the recipient's `quietHours.allowUrgent` is true (the default; Account → Devices → Quiet hours → "Let urgent notifications through"). A honoured urgent push is sent at once inside the window and the log line carries `quiet_hours_bypass=urgent`. If the project does not allow it, `urgent` is ignored: the push is deferred as usual and the result carries `urgent_ignored: true`. If the user turned `allowUrgent` off, the push is deferred without `urgent_ignored` (that field reports project refusal only). System notifications and MCP confirmations never carry urgency and stay deferrable.
+- **Flush:** the 60 s sweep claims payloads whose `push_deferred_until` has passed, per user in one `UPDATE … RETURNING`, so none is sent twice. Acknowledged, expired and no-longer-eligible payloads are dropped; if the user's window now covers the current time (they changed it) the rest is deferred again. One remaining payload gets its own push; two or more get one digest push ("N notifications", up to 20 summaries and "and K more"), a payload hidden from the bell (`quiet-digest:<userId>:<windowEndISO>`). The sent line carries `deferred_count`; `outcome=deferred_dropped` means nothing was left.
+- Not covered: live TTS pings and `ack_dismiss` pings. A window end inside a DST gap can be up to 1 h off. A crash between the claim and the push loses that push (the bell entry stays). While a user is active inside the window, the JS fallback in `ui/src/lib/push.ts` may show deferred payloads on another ping.
 
 ### When the app re-registers its token
 

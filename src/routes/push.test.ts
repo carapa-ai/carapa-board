@@ -427,7 +427,7 @@ describe('signed push token route', () => {
         'content-type': 'application/json',
         'x-carapa-device-id': deviceId,
       },
-      body: JSON.stringify({ token: 't', platform: 'web' }),
+      body: JSON.stringify({ token: 't', platform: 'android' }),
     });
 
   beforeAll(async () => {

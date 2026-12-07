@@ -17,7 +17,12 @@ import type { TaskBranchMergeResult } from '../../../lib/git-ops.js';
 import { COMMIT_SHA_PATTERN } from '../../../lib/git-commit.js';
 import type { StageEntryEventRef, Task, TaskMessage } from '../types.js';
 import type { ActiveRun } from '../execution/types.js';
-import { getAllTasks, getTask, updateTask } from '../../../db.js';
+import {
+  getAllTasks,
+  getTask,
+  getTaskMergeRequest,
+  updateTask,
+} from '../../../db.js';
 import {
   getActiveRunForTask,
   getRunsForTask,
@@ -27,7 +32,7 @@ import {
   appendTaskMessage,
   readTaskMessages,
 } from '../../transcripts/transcript-store.js';
-import { broadcast } from '../../objectives/ws-events.js';
+import { broadcast } from '../../../ws-events.js';
 import {
   parseGitPathList,
   runGitInRepo,
@@ -47,9 +52,17 @@ import {
   findMergePending,
 } from '../tools.js';
 import { mergeTaskBranchWithResolution } from './merge-conflict-resolution.js';
+import { settleMergeRequestEntryHooks } from './merge-request.js';
 import { approvalRequiredNotice } from './merge-risk-gate.js';
-import { drainProjectQueue } from './pipeline.js';
-import { completeApprovedMerge } from './review.js';
+import {
+  claimTaskExecution,
+  drainProjectQueue,
+  releaseTaskExecutionClaim,
+} from './pipeline.js';
+import {
+  completeApprovedMerge,
+  type ApprovedMergeCompletionDependencies,
+} from './review.js';
 
 const MAX_MERGE_RETRIES_PER_CARD = 3;
 const MAX_MERGE_RETRIES_PER_PASS = 5;
@@ -82,9 +95,20 @@ export interface MergeRetryDependencies {
   readMessages: (projectId: string, taskId: string) => TaskMessage[];
   getRuns: (taskId: string) => Promise<ActiveRun[]>;
   branchExists: (task: Task, group: RegisteredGroup) => Promise<boolean>;
+  /** The card's recorded merge request (PR/MR mode); an open one is not retried. */
+  getMergeRequest?: typeof getTaskMergeRequest;
+  /** Drops the unstarted entry hook of a card parked for its merge request. */
+  settleEntryHooks?: typeof settleMergeRequestEntryHooks;
   /** Fresh re-read: the card is still parked unmerged in the initial stage
    * with no active run (a user may have moved it while git calls ran). */
   stillParked: (task: Task, group: RegisteredGroup) => Promise<boolean>;
+  /** Takes the card's in-process execution claim; null when another execution
+   * holds it. Held for the whole merge attempt so a user move during it is
+   * rejected by the stage-move claim guard (and never admitted as a run)
+   * instead of racing the merge. */
+  claimExecution: (task: Task) => AbortController | null;
+  /** Releases a claim taken by `claimExecution`. */
+  releaseExecution: (task: Task, claim: AbortController) => void;
   sharedCheckoutIsSafe: typeof sharedCheckoutIsSafe;
   /** Files changed on the default branch since the task branch diverged,
    * and files changed by the task branch itself. */
@@ -119,7 +143,7 @@ async function branchExists(
 }
 
 /** The card as stored now, if it is still idle in the initial stage. */
-async function currentIdleParkedTask(
+export async function currentIdleParkedTask(
   task: Task,
   group: RegisteredGroup,
 ): Promise<Task | undefined> {
@@ -185,20 +209,19 @@ async function inspectDrift(
   }
 }
 
-export const defaultMergeRetryDependencies: MergeRetryDependencies = {
-  isEnabled: () => isMergeRetrySweepEnabled(),
-  listTasks: getAllTasks,
-  getGroup: getGroupByFolder,
-  readMessages: readTaskMessages,
-  getRuns: (taskId) => getRunsForTask(taskId, 50),
-  branchExists,
-  stillParked,
-  sharedCheckoutIsSafe,
-  inspectDrift,
-  mergeTaskBranchWithResolution,
-  completeApprovedMerge: async (task, group, approveStageId) => {
-    const stageEntryEventRef: StageEntryEventRef = {};
-    return completeApprovedMerge({
+/**
+ * Move a parked card to `approveStageId` with the approval's completion events,
+ * unless it is no longer idle in the initial stage. Resolves false when refused.
+ */
+export async function completeParkedCard(
+  task: Task,
+  group: RegisteredGroup,
+  approveStageId: string,
+  dependencies?: ApprovedMergeCompletionDependencies,
+): Promise<boolean> {
+  const stageEntryEventRef: StageEntryEventRef = {};
+  return completeApprovedMerge(
+    {
       task,
       group,
       stages: getGroupStages(group),
@@ -212,8 +235,31 @@ export const defaultMergeRetryDependencies: MergeRetryDependencies = {
         stageEntryEventRef.id = event?.id;
         return true;
       },
-    });
-  },
+    },
+    dependencies,
+  );
+}
+
+export const defaultMergeRetryDependencies: MergeRetryDependencies = {
+  isEnabled: () => isMergeRetrySweepEnabled(),
+  listTasks: getAllTasks,
+  getGroup: getGroupByFolder,
+  readMessages: readTaskMessages,
+  getRuns: (taskId) => getRunsForTask(taskId, 50),
+  branchExists,
+  getMergeRequest: getTaskMergeRequest,
+  settleEntryHooks: settleMergeRequestEntryHooks,
+  stillParked,
+  claimExecution: (task) =>
+    claimTaskExecution(task.id, task.project_id, false, {
+      protectStageMoves: true,
+    }),
+  releaseExecution: (task, claim) => releaseTaskExecutionClaim(task.id, claim),
+  sharedCheckoutIsSafe,
+  inspectDrift,
+  mergeTaskBranchWithResolution,
+  completeApprovedMerge: (task, group, approveStageId) =>
+    completeParkedCard(task, group, approveStageId),
   drainProjectQueue,
   appendNotice: (task, content) => {
     const message = appendTaskMessage(task.project_id, {
@@ -281,8 +327,10 @@ function truncate(output: string): string {
 
 export type ParkedMergeOutcome =
   | 'merged'
+  | 'moved'
   | 'transition_refused'
   | 'approval_required'
+  | 'merge_request'
   | 'conflict'
   | 'environment'
   | 'error';
@@ -291,7 +339,8 @@ export type ParkedMergeOutcome =
  * One merge attempt for a review-approved parked card: merge, then complete it
  * into the stage after review. Every failure leaves the matching notice on the
  * card (a person's approval, a conflict, an environment error) and never
- * throws. Shared by the retry sweep and the merge approval decision.
+ * throws; a card moved during the attempt resolves `moved` without merging.
+ * Shared by the retry sweep and the merge approval decision.
  */
 export async function attemptParkedMerge(
   task: Task,
@@ -314,12 +363,45 @@ export async function attemptParkedMerge(
   const context = { task_id: task.id, project_id: task.project_id };
   const skip = (reason: string) =>
     deps.logger.debug({ ...context, reason }, 'merge_retry_skipped');
+  const startedAt = new Date().toISOString();
   try {
+    // PR/MR mode: the card waits for the open request on the host, whichever
+    // caller (retry sweep or approval resume) got here.
+    const openRequest = await deps.getMergeRequest?.(task.id);
+    if (openRequest?.state === 'open') {
+      skip('merge_request_open');
+      // Receipts older than the request belong to the visit it parked.
+      await deps.settleEntryHooks?.(task, group, openRequest.createdAt);
+      return 'merge_request';
+    }
+    // The execution claim held by the caller keeps a concurrent move from
+    // starting a run, but its status write can still land while the git calls
+    // await (e.g. the shared-checkout lease). Re-read the parked state at the
+    // last moment before the sandbox merge, so the attempt sees the move and
+    // does not merge into the default branch.
+    let cardMoved = false;
     const merge = await deps.mergeTaskBranchWithResolution(
       task,
       group,
       'recovery',
+      undefined,
+      {
+        beforeMergeCheck: async () => {
+          if (await deps.stillParked(task, group)) return undefined;
+          cardMoved = true;
+          return {
+            mergeOk: false,
+            failureKind: 'environment',
+            output:
+              '[env] the card was moved while the merge was being prepared; nothing was merged',
+          };
+        },
+      },
     );
+    if (cardMoved) {
+      skip('state_changed');
+      return 'moved';
+    }
     if (merge.mergeOk) {
       const completed = await deps.completeApprovedMerge(
         task,
@@ -330,17 +412,8 @@ export async function attemptParkedMerge(
         { ...context, reason: completed ? 'merged' : 'transition_refused' },
         'merge_retry_merged',
       );
-      // No run is active and done stages have no entry event, so nothing else
-      // would start the dependents this merge released.
-      if (completed) {
-        void (async () =>
-          deps.drainProjectQueue(task.project_id, group))().catch((err) =>
-          deps.logger.warn(
-            { ...context, error: String(err) },
-            'merge_retry_drain_failed',
-          ),
-        );
-      }
+      // The caller's finally drains the project queue after releasing the
+      // execution claim, so the dependents this merge released start then.
       return completed ? 'merged' : 'transition_refused';
     }
     if (merge.failureKind === 'approval_required') {
@@ -352,6 +425,14 @@ export async function attemptParkedMerge(
         await approvalRequiredNotice(task, group, merge, { resume: true }),
       );
       return 'approval_required';
+    }
+    if (merge.failureKind === 'merge_request') {
+      // PR/MR mode: the branch was pushed instead of merged; the output is
+      // the notice (waiting for the host merge, or the cause of the failure).
+      skip('merge_request');
+      deps.appendNotice(task, merge.output);
+      await deps.settleEntryHooks?.(task, group, startedAt);
+      return 'merge_request';
     }
     if (merge.failureKind === 'conflict') {
       skip('merge_conflict');
@@ -401,6 +482,14 @@ export async function sweepParkedApprovedMerges(
     if (!group) continue;
     const stages = getGroupStages(group);
     if (getInitialStage(stages)?.id !== task.status) continue;
+    // Waiting for a person to merge the open request on the host.
+    const openRequest = await deps.getMergeRequest?.(task.id);
+    if (openRequest?.state === 'open') {
+      // Clean up after a restart that came between the request and its
+      // receipt cleanup; the drain also refuses these receipts.
+      await deps.settleEntryHooks?.(task, group, openRequest.createdAt);
+      continue;
+    }
 
     const messages = deps.readMessages(task.project_id, task.id);
     const runs = await deps.getRuns(task.id);
@@ -454,17 +543,44 @@ export async function sweepParkedApprovedMerges(
       continue;
     }
 
-    if (!(await deps.stillParked(task, group))) {
-      skip('state_changed');
+    // Hold the card's execution claim for the whole attempt: a move during it
+    // cannot be admitted as a run (admission's claimTaskExecution fails like
+    // for any running card) and is rejected by the stage-move claim guard, so
+    // it cannot race the merge or lose its worktree to it. Released when the
+    // attempt settles, whatever the outcome.
+    const claim = deps.claimExecution(task);
+    if (!claim) {
+      skip('execution_claimed');
       continue;
     }
+    try {
+      if (!(await deps.stillParked(task, group))) {
+        skip('state_changed');
+        continue;
+      }
 
-    result.attempted += 1;
-    doneProjects.add(task.project_id);
-    deps.logger.info({ ...context, reason: 'parked' }, 'merge_retry_attempted');
-    const outcome = await attemptParkedMerge(task, group, runs, deps);
-    if (outcome === 'merged' || outcome === 'transition_refused') {
-      result.merged += 1;
+      result.attempted += 1;
+      doneProjects.add(task.project_id);
+      deps.logger.info(
+        { ...context, reason: 'parked' },
+        'merge_retry_attempted',
+      );
+      const outcome = await attemptParkedMerge(task, group, runs, deps);
+      if (outcome === 'merged' || outcome === 'transition_refused') {
+        result.merged += 1;
+      }
+    } finally {
+      deps.releaseExecution(task, claim);
+      // The claim held an execution slot for the whole attempt, so a queued
+      // card may have been waiting behind it (its own move's drain could not
+      // admit it while the claim was held); wake the queue once released.
+      void (async () => deps.drainProjectQueue(task.project_id, group))().catch(
+        (err) =>
+          deps.logger.warn(
+            { ...context, error: String(err) },
+            'merge_retry_drain_failed',
+          ),
+      );
     }
   }
   return result;

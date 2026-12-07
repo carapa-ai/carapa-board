@@ -1,3 +1,4 @@
+import i18next from 'i18next';
 import { toast } from 'sonner';
 import type { PendingAttachment } from '@/hooks/use-paste-attachments';
 
@@ -10,13 +11,20 @@ export function describeFailedUploads(
   totalCount: number,
 ): string {
   if (!failures.some((failure) => failure.message)) {
-    return `${failures.length} of ${totalCount} uploads failed`;
+    return i18next.t('notices:attachments.someFailed', {
+      count: failures.length,
+      total: totalCount,
+    });
   }
   const listed = failures
     .slice(0, MAX_LISTED_FAILED_UPLOADS)
     .map(({ name, message }) => (message ? `${name}: ${message}` : name));
   const hidden = failures.length - listed.length;
-  if (hidden > 0) listed.push(`and ${hidden} more`);
+  if (hidden > 0) {
+    listed.push(
+      i18next.t('knowledge:documents.uploadResult.andMore', { count: hidden }),
+    );
+  }
   return listed.join('; ');
 }
 
@@ -58,7 +66,7 @@ export async function appendUploadedAttachments(
     const description = failures.some((failure) => failure.message)
       ? describeFailedUploads(failures, pending.length)
       : failures.map((failure) => failure.name).join(', ');
-    toast.error(`Could not upload: ${description}. Nothing was sent.`);
+    toast.error(i18next.t('notices:attachments.uploadFailed', { description }));
     return null;
   }
   const attachSection =

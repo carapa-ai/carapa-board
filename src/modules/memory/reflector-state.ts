@@ -237,6 +237,7 @@ export async function checkpointReflectorRun(
       nextChunkIndex,
       // Progress ends a failure streak: dead-lettering counts consecutive failures.
       failureCount: 0,
+      firstTransientFailureAt: null,
       status: complete ? 'completed' : 'processing',
       leaseToken: complete ? null : leaseToken,
       leaseExpiresAt: complete
@@ -260,19 +261,26 @@ export async function failReflectorRun(
   runId: string,
   leaseToken: string,
   error: string,
-  options: { countFailure?: boolean } = {},
+  options: { countFailure?: boolean; transient?: boolean } = {},
 ): Promise<boolean> {
+  const now = new Date().toISOString();
   const changed = await drizzleDbRef.current
     .update(memoryReflectorRuns)
     .set({
       status: 'error',
       error: error.slice(0, 2000),
+      // Keep the first outage failure so the age cap survives retries and restarts.
+      ...(options.transient
+        ? {
+            firstTransientFailureAt: sql`coalesce(${memoryReflectorRuns.firstTransientFailureAt}, ${now})`,
+          }
+        : {}),
       ...(options.countFailure === false
         ? {}
         : { failureCount: sql`${memoryReflectorRuns.failureCount} + 1` }),
       leaseToken: null,
       leaseExpiresAt: null,
-      updatedAt: new Date().toISOString(),
+      updatedAt: now,
     })
     .where(
       and(

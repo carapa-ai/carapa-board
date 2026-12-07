@@ -66,14 +66,15 @@ export interface DirectoryEntry {
   path: string;
   /** Byte size; present on file entries once sized by `addFileSizes`. */
   sizeBytes?: number;
-  /** ISO mtime; only present when listed with `sort: 'modified'`. */
+  /** ISO mtime of the entry itself; absent when it could not be stat'ed. */
   modifiedAt?: string;
 }
 
 /**
- * Sets `sizeBytes` on file entries that do not have one yet. `entry.path` is
- * relative to the pinned `dir`; links are never followed. Entries that
- * vanish, are not regular files or cannot be stat'ed stay unsized.
+ * Sets `sizeBytes` on file entries and `modifiedAt` on all entries that do
+ * not have one yet. `entry.path` is relative to the pinned `dir`; links are
+ * never followed. Entries that vanish or cannot be stat'ed stay without
+ * either, and files that are no longer regular files stay unsized.
  */
 export async function addFileSizesAt(
   dir: PinnedDir,
@@ -81,12 +82,16 @@ export async function addFileSizesAt(
 ): Promise<void> {
   await Promise.all(
     entries.map(async (entry) => {
-      if (entry.kind !== 'file' || entry.sizeBytes !== undefined) return;
+      const needsSize = entry.kind === 'file' && entry.sizeBytes === undefined;
+      if (!needsSize && entry.modifiedAt !== undefined) return;
       try {
         const stat = await lstatAt(dir, entry.path);
-        if (stat?.isFile()) entry.sizeBytes = stat.size;
+        if (!stat) return;
+        if (entry.modifiedAt === undefined)
+          entry.modifiedAt = stat.mtime.toISOString();
+        if (needsSize && stat.isFile()) entry.sizeBytes = stat.size;
       } catch {
-        // Entry vanished or is unreadable: list it without a size.
+        // Entry vanished or is unreadable: list it without a size or date.
       }
     }),
   );

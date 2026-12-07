@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import type { TFunction } from 'i18next';
+import { Trans, useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -34,42 +36,58 @@ const SERVER_PLACEHOLDER: Record<string, string> = {
   gitlab: 'https://gitlab.example.com',
   github: 'https://github.com',
 };
-const ISSUES_TARGET: Record<string, string> = {
-  gitlab: 'Project ID, e.g. 99',
-  github: 'owner/repository',
-};
-const PLACEMENT_LABELS: Record<TokenPlacement, string> = {
-  bearer: 'Authorization: Bearer',
-  header: 'A header of its own',
-  basic: 'Basic (user name + token)',
-  query: 'Query parameter',
-};
+const PLACEMENT_TYPES: TokenPlacement[] = [
+  'bearer',
+  'header',
+  'basic',
+  'query',
+];
+
+type InfraT = TFunction<'project-infra'>;
 
 /** The relay route an integration answers on. */
 const routeOf = (a: Integration) => a.route ?? a.provider;
 
-function placementText(auth: ProjectTokenAuth | undefined): string {
-  if (!auth || auth.type === 'bearer') return 'Authorization: Bearer';
-  if (auth.type === 'header') return `Header ${auth.name}`;
-  if (auth.type === 'basic') return `Basic, user ${auth.username}`;
-  return `Query parameter ${auth.name}`;
+function placementText(auth: ProjectTokenAuth | undefined, t: InfraT): string {
+  if (!auth || auth.type === 'bearer') {
+    return t('integrations.codeAccess.placementText.bearer');
+  }
+  if (auth.type === 'header') {
+    return t('integrations.codeAccess.placementText.header', {
+      name: auth.name,
+    });
+  }
+  if (auth.type === 'basic') {
+    return t('integrations.codeAccess.placementText.basic', {
+      username: auth.username,
+    });
+  }
+  return t('integrations.codeAccess.placementText.query', { name: auth.name });
 }
 
 const rulesText = (rules: ProjectKeyRule[] = []) =>
   rules.map((rule) => `${rule.method} ${rule.path}`).join('\n');
 
 /** One `METHOD /path` per line; returns the first unreadable line instead. */
-function parseRules(text: string): ProjectKeyRule[] | string {
+function parseRules(
+  text: string,
+  t: InfraT,
+  allowEmpty = false,
+): ProjectKeyRule[] | string {
   const rules: ProjectKeyRule[] = [];
   for (const [index, raw] of text.split('\n').entries()) {
     const line = raw.trim();
     if (!line) continue;
     const match = /^([A-Za-z]+)\s+(\/\S*)$/.exec(line);
     if (!match)
-      return `Line ${index + 1}: write a method and a path, like POST /api/v4/projects/99/issues`;
+      return t('integrations.codeAccess.rules.invalidLine', {
+        line: index + 1,
+      });
     rules.push({ method: match[1].toUpperCase(), path: match[2] });
   }
-  return rules.length ? rules : 'Add at least one allowed call';
+  return rules.length || allowEmpty
+    ? rules
+    : t('integrations.codeAccess.rules.none');
 }
 
 /** The API call that creates issues in one GitLab project or GitHub repository. */
@@ -95,13 +113,18 @@ function RulesEditor({
   onChange: (value: string) => void;
   idPrefix: string;
 }) {
+  const { t } = useTranslation('project-infra');
   const [target, setTarget] = useState('');
   const preset = service === 'gitlab' || service === 'github';
   const rule = createIssuesRule(service, target);
+  const issuesTarget =
+    service === 'gitlab'
+      ? t('integrations.codeAccess.rules.issuesTargetGitlab')
+      : 'owner/repository';
   return (
     <div className="space-y-2">
       <label className="text-sm font-medium" htmlFor={`${idPrefix}-rules`}>
-        Allowed calls
+        {t('integrations.codeAccess.rules.label')}
       </label>
       <Textarea
         id={`${idPrefix}-rules`}
@@ -120,9 +143,9 @@ function RulesEditor({
       {preset && (
         <FieldRow compact className="flex-wrap">
           <Input
-            aria-label={ISSUES_TARGET[service]}
+            aria-label={issuesTarget}
             className="w-48"
-            placeholder={ISSUES_TARGET[service]}
+            placeholder={issuesTarget}
             value={target}
             onChange={(e) => setTarget(e.target.value)}
           />
@@ -136,16 +159,21 @@ function RulesEditor({
               setTarget('');
             }}
           >
-            Add: create issues
+            {t('integrations.codeAccess.rules.addCreateIssues')}
           </Button>
         </FieldRow>
       )}
       <p className="text-xs text-muted-foreground">
-        One call per line: a method and a path after the base URL.{' '}
-        <code>*</code> stands for one path segment.{' '}
-        {preset
-          ? "Any other call keeps the sandbox's ordinary key."
-          : 'Any other call is refused.'}
+        <Trans
+          i18nKey="integrations.codeAccess.rules.hint"
+          ns="project-infra"
+          values={{
+            other: preset
+              ? t('integrations.codeAccess.rules.otherKept')
+              : t('integrations.codeAccess.rules.otherRefused'),
+          }}
+          components={{ code: <code /> }}
+        />
       </p>
     </div>
   );
@@ -160,6 +188,7 @@ function IntegrationRow({
   integration: Integration;
   onChanged: (view: ProjectCodeAccessChange) => void;
 }) {
+  const { t } = useTranslation('project-infra');
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(rulesText(integration.allow));
   const [error, setError] = useState<string | null>(null);
@@ -197,16 +226,19 @@ function IntegrationRow({
             className={`text-xs ${rejected ? 'text-destructive' : 'text-muted-foreground'}`}
           >
             {rejected
-              ? 'The server rejected this token: save a new one'
+              ? t('integrations.codeAccess.row.rejected')
               : integration.state === 'connected'
                 ? [
-                    'Token saved',
-                    !preset && placementText(integration.auth),
-                    integration.expiresAt && `expires ${integration.expiresAt}`,
+                    t('integrations.codeAccess.row.tokenSaved'),
+                    !preset && placementText(integration.auth, t),
+                    integration.expiresAt &&
+                      t('integrations.codeAccess.row.expires', {
+                        date: integration.expiresAt,
+                      }),
                   ]
                     .filter(Boolean)
                     .join(' · ')
-                : 'Token missing: save it again'}
+                : t('integrations.codeAccess.row.tokenMissing')}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -219,7 +251,7 @@ function IntegrationRow({
               setEditing(!editing);
             }}
           >
-            Edit calls
+            {t('integrations.codeAccess.row.editCalls')}
           </Button>
           <Button
             size="sm"
@@ -229,11 +261,13 @@ function IntegrationRow({
             onClick={async () => {
               const confirmed = await confirmAction(
                 preset
-                  ? 'The sandbox goes back to its ordinary key for these calls. The token stays valid on the server until you revoke it there.'
-                  : `The sandbox can no longer call /${route}. The token stays valid at the service until you revoke it there.`,
+                  ? t('integrations.codeAccess.row.removePresetBody')
+                  : t('integrations.codeAccess.row.removeBody', { route }),
                 {
-                  title: `Remove the /${route} integration?`,
-                  confirmLabel: 'Remove',
+                  title: t('integrations.codeAccess.row.removeTitle', {
+                    route,
+                  }),
+                  confirmLabel: t('integrations.codeAccess.row.remove'),
                   destructive: true,
                 },
               );
@@ -243,11 +277,24 @@ function IntegrationRow({
             {remove.isPending ? (
               <Loader2 className="size-3.5 animate-spin" />
             ) : (
-              'Remove'
+              t('integrations.codeAccess.row.remove')
             )}
           </Button>
         </div>
       </div>
+      {integration.mcpPath && (
+        <p
+          data-ui="project-integration-mcp"
+          className="break-all text-xs text-muted-foreground"
+        >
+          <Trans
+            i18nKey="integrations.codeAccess.row.mcpEndpoint"
+            ns="project-infra"
+            values={{ path: `/${route}${integration.mcpPath}` }}
+            components={{ code: <code className="font-mono" /> }}
+          />
+        </p>
+      )}
       {editing ? (
         <div className="space-y-2">
           <RulesEditor
@@ -260,27 +307,32 @@ function IntegrationRow({
             size="sm"
             disabled={update.isPending}
             onClick={() => {
-              const rules = parseRules(text);
+              const rules = parseRules(text, t, Boolean(integration.mcpPath));
               if (typeof rules === 'string') return setError(rules);
               setError(null);
               update.mutate(rules);
             }}
           >
             {update.isPending && <Loader2 className="size-3.5 animate-spin" />}
-            Save calls
+            {t('integrations.codeAccess.row.saveCalls')}
           </Button>
         </div>
       ) : (
-        <ul className="space-y-0.5 font-mono text-xs">
-          {integration.allow?.map((rule) => (
-            <li key={`${rule.method} ${rule.path}`} className="break-all">
-              {rule.method} {rule.path}
-            </li>
-          ))}
-        </ul>
+        integration.allow &&
+        integration.allow.length > 0 && (
+          <ul className="space-y-0.5 font-mono text-xs">
+            {integration.allow.map((rule) => (
+              <li key={`${rule.method} ${rule.path}`} className="break-all">
+                {rule.method} {rule.path}
+              </li>
+            ))}
+          </ul>
+        )
       )}
       <p className="break-words text-xs text-muted-foreground">
-        Containers: {integration.containers?.join(', ')}
+        {t('integrations.codeAccess.row.containers', {
+          list: integration.containers?.join(', '),
+        })}
       </p>
       {error && <p className="text-xs text-destructive">{error}</p>}
     </div>
@@ -296,6 +348,7 @@ export function ProjectIntegrationsSection({
 }: {
   projectId: string;
 }) {
+  const { t } = useTranslation('project-infra');
   const queryClient = useQueryClient();
   const queryKey = ['project-integrations', projectId];
   const query = useQuery({
@@ -307,6 +360,7 @@ export function ProjectIntegrationsSection({
   const [host, setHost] = useState('');
   const [route, setRoute] = useState('');
   const [baseUrl, setBaseUrl] = useState('');
+  const [mcpPath, setMcpPath] = useState('');
   const [placement, setPlacement] = useState<TokenPlacement>('bearer');
   const [placementName, setPlacementName] = useState('');
   const [apiKey, setApiKey] = useState('');
@@ -323,6 +377,7 @@ export function ProjectIntegrationsSection({
       onChanged(view);
       setApiKey('');
       setRules('');
+      setMcpPath('');
       setError(null);
     },
     onError: (err) => setError(err.message),
@@ -332,7 +387,8 @@ export function ProjectIntegrationsSection({
   const existing = query.data?.accounts.find((a) => routeOf(a) === routeName);
 
   const submit = () => {
-    const allow = parseRules(rules);
+    const trimmedMcpPath = custom ? mcpPath.trim() : '';
+    const allow = parseRules(rules, t, Boolean(trimmedMcpPath));
     if (typeof allow === 'string') return setError(allow);
     setError(null);
     const apiKeyValue = apiKey.trim();
@@ -362,6 +418,7 @@ export function ProjectIntegrationsSection({
       auth,
       apiKey: apiKeyValue,
       allow,
+      ...(trimmedMcpPath ? { mcpPath: trimmedMcpPath } : {}),
     });
   };
 
@@ -372,16 +429,18 @@ export function ProjectIntegrationsSection({
   return (
     <SettingsSection
       name="project-integrations"
-      title="Service integrations"
+      title={t('integrations.codeAccess.title')}
+      appliesImmediately
       description={
-        <>
-          Tokens this project's sandbox containers may use for other services,
-          only for the API calls you list (for example, creating issues from the
-          application). CarapaBox keeps each token and the api-relay adds it to
-          those calls; it never enters the sandbox. The application calls{' '}
-          <code>http://api-relay:8080/&lt;name&gt;/…</code>, for example{' '}
-          <code>/gitlab</code>.
-        </>
+        <Trans
+          i18nKey="integrations.codeAccess.description"
+          ns="project-infra"
+          values={{
+            relayUrl: 'http://api-relay:8080/<name>/…',
+            example: '/gitlab',
+          }}
+          components={{ code: <code /> }}
+        />
       }
     >
       {load.phase === 'loading' ? (
@@ -389,7 +448,7 @@ export function ProjectIntegrationsSection({
       ) : load.phase === 'error' ? (
         <QueryErrorState
           compact
-          title="Integrations unavailable"
+          title={t('integrations.codeAccess.unavailable')}
           error={load.error}
           onRetry={load.retry}
           isRetrying={load.isRetrying}
@@ -397,8 +456,10 @@ export function ProjectIntegrationsSection({
       ) : (
         <div className="space-y-4" data-ui="project-integrations">
           <p className="text-xs text-muted-foreground">
-            Sandbox instance: {query.data?.sandbox.stack}/
-            {query.data?.sandbox.instance}
+            {t('integrations.codeAccess.sandboxInstance', {
+              stack: query.data?.sandbox.stack,
+              instance: query.data?.sandbox.instance,
+            })}
           </p>
           {query.data?.accounts.map((integration) => (
             <IntegrationRow
@@ -414,8 +475,10 @@ export function ProjectIntegrationsSection({
           >
             <p className="text-sm font-medium">
               {existing
-                ? `Replace the /${routeName} token`
-                : 'Add an integration'}
+                ? t('integrations.codeAccess.form.replace', {
+                    route: routeName,
+                  })
+                : t('integrations.codeAccess.form.add')}
             </p>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="space-y-2">
@@ -423,7 +486,7 @@ export function ProjectIntegrationsSection({
                   className="text-sm font-medium"
                   htmlFor="project-integration-service"
                 >
-                  Service
+                  {t('integrations.codeAccess.form.service')}
                 </label>
                 <Select
                   id="project-integration-service"
@@ -433,7 +496,9 @@ export function ProjectIntegrationsSection({
                 >
                   <SelectItem value="gitlab">GitLab</SelectItem>
                   <SelectItem value="github">GitHub</SelectItem>
-                  <SelectItem value="custom">Other service</SelectItem>
+                  <SelectItem value="custom">
+                    {t('integrations.codeAccess.form.otherService')}
+                  </SelectItem>
                 </Select>
               </div>
               {custom ? (
@@ -442,7 +507,7 @@ export function ProjectIntegrationsSection({
                     className="text-sm font-medium"
                     htmlFor="project-integration-route"
                   >
-                    Name
+                    {t('integrations.codeAccess.form.name')}
                   </label>
                   <Input
                     id="project-integration-route"
@@ -457,7 +522,7 @@ export function ProjectIntegrationsSection({
                     className="text-sm font-medium"
                     htmlFor="project-integration-host"
                   >
-                    Server
+                    {t('integrations.codeAccess.form.server')}
                   </label>
                   <Input
                     id="project-integration-host"
@@ -479,7 +544,7 @@ export function ProjectIntegrationsSection({
                     className="text-sm font-medium"
                     htmlFor="project-integration-base-url"
                   >
-                    Base URL
+                    {t('integrations.codeAccess.form.baseUrl')}
                   </label>
                   <Input
                     id="project-integration-base-url"
@@ -488,11 +553,14 @@ export function ProjectIntegrationsSection({
                     onChange={(e) => setBaseUrl(e.target.value)}
                   />
                   <p className="text-xs text-muted-foreground">
-                    The application calls{' '}
-                    <code>
-                      http://api-relay:8080/{route.trim() || 'name'}/…
-                    </code>{' '}
-                    and the relay sends it to this address. HTTPS only.
+                    <Trans
+                      i18nKey="integrations.codeAccess.form.baseUrlHint"
+                      ns="project-infra"
+                      values={{
+                        relayUrl: `http://api-relay:8080/${route.trim() || 'name'}/…`,
+                      }}
+                      components={{ code: <code /> }}
+                    />
                   </p>
                 </div>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -501,7 +569,7 @@ export function ProjectIntegrationsSection({
                       className="text-sm font-medium"
                       htmlFor="project-integration-placement"
                     >
-                      Token sent as
+                      {t('integrations.codeAccess.form.tokenSentAs')}
                     </label>
                     <Select
                       id="project-integration-placement"
@@ -511,13 +579,11 @@ export function ProjectIntegrationsSection({
                         setPlacement(value as TokenPlacement)
                       }
                     >
-                      {(Object.keys(PLACEMENT_LABELS) as TokenPlacement[]).map(
-                        (key) => (
-                          <SelectItem key={key} value={key}>
-                            {PLACEMENT_LABELS[key]}
-                          </SelectItem>
-                        ),
-                      )}
+                      {PLACEMENT_TYPES.map((key) => (
+                        <SelectItem key={key} value={key}>
+                          {t(`integrations.codeAccess.placements.${key}`)}
+                        </SelectItem>
+                      ))}
                     </Select>
                   </div>
                   {placement !== 'bearer' && (
@@ -527,10 +593,10 @@ export function ProjectIntegrationsSection({
                         htmlFor="project-integration-placement-name"
                       >
                         {placement === 'header'
-                          ? 'Header name'
+                          ? t('integrations.codeAccess.form.headerName')
                           : placement === 'basic'
-                            ? 'User name'
-                            : 'Parameter name'}
+                            ? t('integrations.codeAccess.form.userName')
+                            : t('integrations.codeAccess.form.paramName')}
                       </label>
                       <Input
                         id="project-integration-placement-name"
@@ -547,6 +613,27 @@ export function ProjectIntegrationsSection({
                     </div>
                   )}
                 </div>
+                <div className="space-y-2">
+                  <label
+                    className="text-sm font-medium"
+                    htmlFor="project-integration-mcp-path"
+                  >
+                    {t('integrations.codeAccess.form.mcpPath')}
+                  </label>
+                  <Input
+                    id="project-integration-mcp-path"
+                    className="font-mono"
+                    placeholder={t(
+                      'integrations.codeAccess.form.mcpPathPlaceholder',
+                    )}
+                    maxLength={200}
+                    value={mcpPath}
+                    onChange={(e) => setMcpPath(e.target.value)}
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    {t('integrations.codeAccess.form.mcpPathHint')}
+                  </p>
+                </div>
               </>
             )}
             <div className="space-y-2">
@@ -554,7 +641,7 @@ export function ProjectIntegrationsSection({
                 className="text-sm font-medium"
                 htmlFor="project-integration-token"
               >
-                Access token
+                {t('integrations.codeAccess.form.accessToken')}
               </label>
               <Input
                 id="project-integration-token"
@@ -562,10 +649,10 @@ export function ProjectIntegrationsSection({
                 autoComplete="off"
                 placeholder={
                   service === 'gitlab'
-                    ? 'Project access token (Reporter, api scope)'
+                    ? t('integrations.codeAccess.form.tokenPlaceholderGitlab')
                     : service === 'github'
-                      ? 'Fine-grained token for this repository (Issues: write)'
-                      : 'The service API token'
+                      ? t('integrations.codeAccess.form.tokenPlaceholderGithub')
+                      : t('integrations.codeAccess.form.tokenPlaceholderCustom')
                 }
                 value={apiKey}
                 onChange={(e) => setApiKey(e.target.value)}
@@ -583,7 +670,7 @@ export function ProjectIntegrationsSection({
               onClick={submit}
             >
               {save.isPending && <Loader2 className="size-3.5 animate-spin" />}
-              Save integration
+              {t('integrations.codeAccess.form.save')}
             </Button>
             {error && <p className="text-xs text-destructive">{error}</p>}
           </div>

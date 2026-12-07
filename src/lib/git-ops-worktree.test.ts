@@ -46,6 +46,7 @@ import {
   registeredGroups,
 } from '../state-manager.js';
 import { taskFixture, truncateTestDb } from '../test-helpers.js';
+import { readTaskMessages } from '../modules/transcripts/transcript-store.js';
 
 const PROJ = 'wt-remove-proj';
 
@@ -253,6 +254,134 @@ describe('removeWorktreeForTask (real DB)', () => {
         branch_name: null,
         merge_commit: 'b'.repeat(40),
       });
+    } finally {
+      sandboxClient.sandboxBranch = previous;
+    }
+  });
+
+  test('stores the mergeCommit reported by sandbox_branch instead of the base branch head', async () => {
+    const task = await createTask(
+      taskFixture({ project_id: PROJ, branch_name: 'merge-sha-branch' }),
+    );
+    await updateTask(task.id, {
+      worktree_path: `/workspace/${PROJ}/.worktrees/merge-sha-branch`,
+    });
+    const previous = sandboxClient.sandboxBranch;
+    sandboxClient.sandboxBranch = async () => ({
+      stdout: JSON.stringify({ merged: true, mergeCommit: 'c'.repeat(40) }),
+      isError: false,
+    });
+    try {
+      const result = await mergeTaskBranchToDefault((await getTask(task.id))!, {
+        folder: PROJ,
+        settings: { taskCheckoutMode: 'worktree' },
+      } as RegisteredGroup);
+
+      expect(result.mergeOk).toBe(true);
+      expect((await getTask(task.id))?.merge_commit).toBe('c'.repeat(40));
+    } finally {
+      sandboxClient.sandboxBranch = previous;
+    }
+  });
+
+  test('stores the pre-merge base head when sandbox_branch reports mergeCommit: null', async () => {
+    const task = await createTask(
+      taskFixture({ project_id: PROJ, branch_name: 'linked-only-branch' }),
+    );
+    await updateTask(task.id, {
+      worktree_path: `/workspace/${PROJ}/.worktrees/linked-only-branch`,
+    });
+    const previousBranch = sandboxClient.sandboxBranch;
+    const previousGit = sandboxClient.sandboxGit;
+    let mergeCalled = false;
+    // The base head moves only via the after-merge hook: rev-parse answers A
+    // before the merge call and B after it.
+    sandboxClient.sandboxGit = async (_stack: string, command: string) => ({
+      stdout: command.startsWith('rev-parse')
+        ? mergeCalled
+          ? 'b'.repeat(40)
+          : 'a'.repeat(40)
+        : 'a'.repeat(40),
+      isError: false,
+    });
+    sandboxClient.sandboxBranch = async () => {
+      mergeCalled = true;
+      return {
+        stdout: JSON.stringify({ merged: true, mergeCommit: null }),
+        isError: false,
+      };
+    };
+    try {
+      const result = await mergeTaskBranchToDefault((await getTask(task.id))!, {
+        folder: PROJ,
+        settings: { taskCheckoutMode: 'worktree' },
+      } as RegisteredGroup);
+
+      expect(result.mergeOk).toBe(true);
+      expect((await getTask(task.id))?.merge_commit).toBe('a'.repeat(40));
+    } finally {
+      sandboxClient.sandboxBranch = previousBranch;
+      sandboxClient.sandboxGit = previousGit;
+    }
+  });
+
+  test('posts an after-merge notice only when the hook result has ok:false', async () => {
+    const previous = sandboxClient.sandboxBranch;
+    const merge = async (
+      branch: string,
+      stdout: Record<string, unknown>,
+      isError = false,
+    ) => {
+      const task = await createTask(
+        taskFixture({ project_id: PROJ, branch_name: branch }),
+      );
+      await updateTask(task.id, {
+        worktree_path: `/workspace/${PROJ}/.worktrees/${branch}`,
+      });
+      sandboxClient.sandboxBranch = async () => ({
+        stdout: JSON.stringify({ merged: true, ...stdout }),
+        isError,
+      });
+      const result = await mergeTaskBranchToDefault((await getTask(task.id))!, {
+        folder: PROJ,
+        settings: { taskCheckoutMode: 'worktree' },
+      } as RegisteredGroup);
+      const notices = readTaskMessages(PROJ, task.id)
+        .filter((m) => m.entry_type === 'system_notice')
+        .map((m) => String(m.content));
+      return { result, notices };
+    };
+    try {
+      const failed = await merge('after-merge-fail', {
+        afterMerge: { present: true, ok: false, output: 'boom ```` x' },
+      });
+      expect(failed.result.mergeOk).toBe(true);
+      expect(failed.notices).toHaveLength(1);
+      expect(failed.notices[0]).toContain('`.agent/after-merge.sh` failed');
+      expect(failed.notices[0]).toContain('`````\nboom ```` x\n`````');
+
+      for (const [branch, afterMerge] of [
+        ['after-merge-ok', { present: true, ok: true, output: '' }],
+        ['after-merge-absent', { present: false, ok: true, output: '' }],
+        ['after-merge-old-box', undefined],
+      ] as const) {
+        const quiet = await merge(branch, { afterMerge });
+        expect(quiet.result.mergeOk).toBe(true);
+        expect(quiet.notices).toEqual([]);
+      }
+
+      const both = await merge(
+        'after-merge-both',
+        {
+          output: 'Merged, but task worktree cleanup failed: boom',
+          afterMerge: { present: true, ok: false, output: 'boom' },
+        },
+        true,
+      );
+      expect(both.result.mergeOk).toBe(true);
+      expect(both.notices).toHaveLength(2);
+      expect(both.notices[0]).toContain('worktree cleanup failed');
+      expect(both.notices[1]).toContain('after-merge.sh');
     } finally {
       sandboxClient.sandboxBranch = previous;
     }

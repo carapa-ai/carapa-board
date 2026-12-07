@@ -1,3 +1,4 @@
+import i18next from 'i18next';
 import type { ScheduledTask } from '@/types';
 
 const INTERVAL_PARTS = [
@@ -8,7 +9,9 @@ const INTERVAL_PARTS = [
 ] as const;
 
 function pluralize(value: number, unit: string): string {
-  return `${value} ${unit}${value === 1 ? '' : 's'}`;
+  return i18next.t(`board-automations:scheduled.cadence.${unit}`, {
+    count: value,
+  });
 }
 
 function formatIntervalMilliseconds(scheduleValue: string): string {
@@ -37,11 +40,16 @@ export function formatScheduledTaskCadence(
 ): string {
   const { scheduleType, scheduleValue } = task;
   if (scheduleType === 'interval') {
-    return `every ${formatIntervalMilliseconds(scheduleValue)}`;
+    return i18next.t('board-automations:scheduled.cadence.every', {
+      interval: formatIntervalMilliseconds(scheduleValue),
+    });
   }
-  if (scheduleType === 'once') return `once ${scheduleValue}`;
-  return `cron ${scheduleValue}`;
+  if (scheduleType === 'once') {
+    return i18next.t('board-automations:scheduled.cadence.once', {
+      value: scheduleValue,
+    });
+  }
+  return i18next.t('board-automations:scheduled.cadence.cron', {
+    value: scheduleValue,
+  });
 }
-
-export const FRESH_CONTEXT_DESCRIPTION =
-  'Each run starts without inheriting the conversation history from the chat that created it.';

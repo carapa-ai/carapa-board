@@ -1,0 +1,322 @@
+{
+  "stageEditor": {
+    "title": "Stages",
+    "reset": "Reset",
+    "untitled": "(untitled)",
+    "inactive": "Inactive",
+    "mainPersona": "Main persona",
+    "noPersona": "No persona",
+    "addStage": "Add Stage",
+    "colourOf": "Colour of stage {{name}}",
+    "moveUp": "Move {{name}} up",
+    "moveDown": "Move {{name}} down",
+    "removeStage": "Remove stage {{name}}",
+    "types": {
+      "queue": {
+        "label": "Queue",
+        "description": "Manual / waiting"
+      },
+      "active": {
+        "label": "Active",
+        "description": "Triggers execution"
+      },
+      "testing": {
+        "label": "Testing",
+        "description": "Read-only validation with programmatic transitions"
+      },
+      "review": {
+        "label": "Review",
+        "description": "QA review — runs agent, tracks quality score and rejections"
+      },
+      "done": {
+        "label": "Done",
+        "description": "Terminal"
+      }
+    },
+    "typeBadge": {
+      "queue": "queue",
+      "active": "active",
+      "testing": "testing",
+      "review": "review",
+      "done": "done"
+    },
+    "occupancy": {
+      "loading": "Checking stage card usage…",
+      "error": "Could not check stage card usage. Stage removal is disabled until occupancy can be checked."
+    },
+    "fields": {
+      "title": "Title",
+      "titlePlaceholder": "Stage title",
+      "id": "ID (slug)",
+      "idInvalid": "Stage ID is required: start with a letter, then lowercase letters, digits or underscores",
+      "idDuplicate": "Stage ID already used",
+      "type": "Type"
+    },
+    "idLocked": {
+      "checking": "Checking cards...",
+      "cards_one": "{{count}} card is in this stage; move them before renaming its id.",
+      "cards_other": "{{count}} cards are in this stage; move them before renaming its id."
+    },
+    "config": {
+      "review": "Review Configuration",
+      "testing": "Testing Configuration",
+      "worker": "Worker Configuration",
+      "entry": "Entry Agent Configuration",
+      "reviewHint": "Write your review criteria below. The system automatically appends the required JSON output format and MCP tool instructions.",
+      "testingHint": "Testing runs are read-only. The system parses pass/fail/blocked verdicts and owns every stage transition."
+    },
+    "persistSession": {
+      "label": "Persist agent session",
+      "hint": "Resume this stage’s compatible agent session when the task returns here. Disable for fresh-eyes testing or review."
+    },
+    "runOnEntry": {
+      "label": "Run one-shot agent on entry",
+      "hintExecutable": "Adds a one-shot entry run without changing this stage’s normal execution. A stage prompt alone does not enable entry automation.",
+      "hintQueue": "When enabled, entering this stage starts one agent run. A stage prompt alone does not enable entry automation.",
+      "handoff": "The agent should leave a concise resolution or handoff, then move resolved work to an Active, Testing, or Review stage."
+    },
+    "prompt": {
+      "reviewLabel": "Review Criteria (Worker Prompt)",
+      "entryLabel": "Entry Prompt",
+      "workerLabel": "Worker Prompt",
+      "reviewPlaceholder": "Describe the review criteria (e.g. correctness, scope, style). The output format is appended automatically.",
+      "entryPlaceholder": "Instructions for the one-shot entry agent (does not enable automation)",
+      "workerPlaceholder": "Stage-specific worker prompt (falls back to project default)"
+    },
+    "recordSession": {
+      "label": "Record session",
+      "hint": "Capture a Playwright video of the agent's browser session for tasks in this stage."
+    },
+    "removal": {
+      "title": "Move cards before removing stage",
+      "usageFallback": "Cards use this stage.",
+      "usage_one": "{{count}} card uses {{name}} ({{active}} active, {{archived}} archived). Choose where they should go.",
+      "usage_other": "{{count}} cards use {{name}} ({{active}} active, {{archived}} archived). Choose where they should go.",
+      "destination": "Destination stage",
+      "choose": "Choose a destination stage",
+      "chooseError": "Choose a destination stage.",
+      "confirm": "Move cards and remove"
+    }
+  },
+  "stageAlternatives": {
+    "baseHint": "The base stage's settings are edited in the stage row above.",
+    "invalidSuffix": "Invalid suffix",
+    "remove": "Remove alternative",
+    "removeNamed": "Remove alternative {{id}}",
+    "overrides": "Overrides run settings only; anything left empty inherits from {{name}}.",
+    "variantSuffix": "Variant suffix",
+    "suffixError": {
+      "format": "Use 1–8 lowercase letters or digits, starting with a letter.",
+      "reserved": "\"a\" is reserved for the base stage.",
+      "exists": "{{variant}} already exists for this stage."
+    },
+    "suffixFix": "Fix it, or leave the field to revert.",
+    "inheritFromBase": "Inherit from base stage",
+    "sandbox": "Sandbox",
+    "stallTimeout": "Stall timeout (seconds)",
+    "stallGrace": "Stall grace (seconds)",
+    "inherit": "Inherit",
+    "record": "Record",
+    "doNotRecord": "Do not record",
+    "stagePrompt": "Stage prompt",
+    "promptPlaceholder": "Saved as stage-{{id}}.md; empty uses the {{name}} prompt",
+    "add": "Add alternative",
+    "default": "Default",
+    "defaultBadge": "Default: {{variant}}"
+  },
+  "notifications": {
+    "title": "Notification",
+    "bellTitle": "Notifications",
+    "bellCount_one": "Notifications: {{count}} items",
+    "bellCount_other": "Notifications: {{count}} items",
+    "loadingDetails": "Loading notification details",
+    "details": "Notification details",
+    "unavailable": "Notification unavailable",
+    "loading": "Loading notification…",
+    "notFound": "Notification not found or expired.",
+    "message": "Message",
+    "dismiss": "Dismiss",
+    "reply": "Reply",
+    "open": "Open",
+    "formUnavailable": "This form could not be displayed.",
+    "needsAnswer": "Needs your answer",
+    "update": "Update",
+    "expired": "This form has expired",
+    "alreadyAnswered": "Already answered",
+    "answerSent": "Answer sent",
+    "ackFailed": "Could not acknowledge notification",
+    "ackFailedError": "Notification acknowledgement failed",
+    "submitFailed": "Submit failed",
+    "submitFailedStatus": "Submit failed ({{status}})",
+    "openFailed": "Open failed",
+    "replyFailed": "Reply failed",
+    "answersNotAccepted": "Some answers were not accepted. Fix the marked fields and send again.",
+    "invalidValue": "Invalid value",
+    "required": "Required",
+    "select": "Select…",
+    "submitting": "Submitting…",
+    "submit": "Submit",
+    "dismissFailed": "Failed to dismiss notifications: {{error}}",
+    "unknownError": "unknown error",
+    "dismissing": "Dismissing…",
+    "dismissAll": "Dismiss all",
+    "loadingList": "Loading notifications…",
+    "loadError": "Could not load notifications",
+    "empty": "No notifications need your attention",
+    "needsYou": "Needs you",
+    "updates": "Updates",
+    "confirmationTitle": "Confirmation requested",
+    "confirmationService": "MCP service {{service}} · tool {{tool}}",
+    "confirm": "Confirm",
+    "decline": "Decline"
+  },
+  "whatsapp": {
+    "connectTitle": "Connect WhatsApp Group",
+    "connectDescription": "Select a WhatsApp group to link as a project.",
+    "loadingGroups": "Loading groups…",
+    "unavailable": "WhatsApp service unavailable. Check that the messaging service is running.",
+    "noGroups": "No WhatsApp groups found. Make sure the bot has joined a group.",
+    "alreadyConnected": "(already connected)",
+    "projectName": "Project name",
+    "projectNamePlaceholder": "My Group",
+    "triggerWord": "Trigger word",
+    "connect": "Connect",
+    "linkTitle": "Link to WhatsApp",
+    "linkDescription": "Select a WhatsApp group to link to this project.",
+    "unknownGroup": "(Unknown)",
+    "disconnect": "Disconnect",
+    "selected": "Selected",
+    "link": "Link",
+    "disconnectConfirm": {
+      "title": "Disconnect this group?",
+      "message": "The project will stop receiving messages from this group."
+    }
+  },
+  "addProject": {
+    "title": "New Project",
+    "description": "Create a new project to track tasks.",
+    "name": "Name",
+    "namePlaceholder": "My Project",
+    "folder": "Folder slug (optional)",
+    "folderPlaceholder": "auto-derived from name",
+    "folderInvalid": "Only lowercase letters, numbers and hyphens are allowed.",
+    "folderEmpty": "Choose a name that produces a folder slug, or enter one manually.",
+    "codeProject": "Code project",
+    "codeProjectHint": "On when this project works with a code repository; off for chat-only projects.",
+    "parent": "Parent project",
+    "parentNone": "— None —",
+    "create": "Create"
+  },
+  "noModes": {
+    "title": "No modes are enabled",
+    "projectDisabled": "This project has no mode enabled. Enable Kanban, Chat, or Objectives in the project settings.",
+    "openSettings": "Open project settings",
+    "serverDisabled": "Kanban, Chat, and Objectives are all disabled at the server. Ask the administrator to enable at least one of <code>ENABLE_KANBAN</code>, <code>ENABLE_CHAT</code>, or <code>ENABLE_OBJECTIVES</code>."
+  },
+  "projectNotFound": {
+    "title": "Project not found",
+    "body": "There is no project named <code>{{projectId}}</code>. It may have been deleted or renamed.",
+    "back": "Back to projects"
+  },
+  "projectPicker": {
+    "select": "Select project",
+    "empty": "No projects available"
+  },
+  "oauth": {
+    "unavailable": "Sign-in request unavailable",
+    "returnToApp": "Return to the application that sent you here and start the connection again.",
+    "expiredOrDecided": "This request expired or was already decided.",
+    "connectTitle": "Connect an MCP client",
+    "client": "Client",
+    "identifiedBy": "Identified by {{host}}",
+    "selfDeclared": "(self-declared name)",
+    "returnsTo": "Returns to (after your decision)",
+    "endpoint": "MCP endpoint",
+    "allowAccess": "Allow access to",
+    "duration": "Duration",
+    "deny": "Deny",
+    "approve": "Approve",
+    "approveNote": "Approving asks this device to confirm with a fresh signature. You can revoke access or change its projects any time under Account → MCP clients.",
+    "missingRequest": "The sign-in link is missing its request.",
+    "loading": "Loading sign-in request…",
+    "expiredOrMissing": "This request expired or does not exist.",
+    "loadFailed": "The request could not be loaded.",
+    "accessFor": "Access for {{name}}",
+    "selectedCount_one": "{{selected}} of {{count}} selected",
+    "selectedCount_other": "{{selected}} of {{count}} selected",
+    "mainReachNote": "The main workspace also covers every project you can reach, including projects you gain access to later, at the access chosen for it. A project listed separately uses its own access instead.",
+    "mainWorkspace": "Main workspace ({{name}})",
+    "accessRead": "Read-only",
+    "accessWrite": "Read & write",
+    "days_one": "{{count}} day",
+    "days_other": "{{count}} days"
+  },
+  "home": {
+    "configError": "Could not load configuration",
+    "projectsError": "Could not load projects",
+    "loading": "Loading projects...",
+    "empty": "No projects found",
+    "serverChangeFailed": "The server change could not be finished."
+  },
+  "ota": {
+    "applyFailed": "Could not apply Android update: {{error}}",
+    "requiredTitle": "Android app update required",
+    "readyTitle": "CarapaBoard update ready",
+    "requiredBody": "This update needs a newer version of the Android app (native shell {{required}}; this device has {{installed}}). Update the app, then apply web updates.",
+    "readyBody": "The signed update has been downloaded and verified. Restart CarapaBoard to use it.",
+    "download": "Download the new app",
+    "linkCopied": "Link copied",
+    "copyFailed": "Could not copy the link",
+    "copyLink": "Copy link",
+    "later": "Later",
+    "restarting": "Restarting…",
+    "restartNow": "Restart now"
+  },
+  "serverLink": {
+    "intro": "A link asks this app to connect to:",
+    "home": "Home / LAN",
+    "remote": "Remote",
+    "warning": "Saved logins are removed. Only continue if you trust this server.",
+    "invalid": "Invalid server link: {{error}}",
+    "signOutFirst": "The server can only be changed after signing out.",
+    "confirmTitle": "Use this server?",
+    "confirmLabel": "Use this server",
+    "credentialsFailed": "Could not remove the saved device credentials, so the server was not changed. Try again or restart the app."
+  },
+  "backgroundTasks": {
+    "underMinute": "under 1 min",
+    "minutes": "{{minutes}} min",
+    "hoursMinutes": "{{hours}} h {{minutes}} min",
+    "stopFailed": "Could not stop that task",
+    "waiting_one": "Waiting for {{count}} background task",
+    "waiting_other": "Waiting for {{count}} background tasks",
+    "stop": "Stop"
+  },
+  "buildLog": {
+    "title": "Build log",
+    "description": "Tail of the failed build output.",
+    "copied": "Copied",
+    "copy": "Copy"
+  },
+  "mergeApproval": {
+    "title": "Approve and merge?",
+    "description_one": "The merge risk rules hold this commit. Approving covers exactly the commit shown, then the merge is repeated.",
+    "description_other": "The merge risk rules hold these commits. Approving covers exactly the commit shown, then the merge is repeated.",
+    "commit": "Commit <code>{{sha}}</code>",
+    "approvalStatus": "approval {{status}}",
+    "approve": "Approve and merge"
+  },
+  "media": {
+    "image": "Image",
+    "audioRecording": "Audio recording",
+    "audioRecordingLower": "audio recording",
+    "attachment": "attachment",
+    "remove": "Remove",
+    "removeNamed": "Remove {{name}}"
+  },
+  "knowledgeReader": {
+    "reading": "Reading {{name}}",
+    "back": "Back to documents",
+    "download": "Download"
+  }
+}

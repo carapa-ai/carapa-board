@@ -9,6 +9,7 @@
  */
 
 import { useEffect, useState } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
 import {
   Dialog,
   DialogContent,
@@ -103,6 +104,7 @@ export function SandboxInfoDialog({
   /** Stopping interrupts running work: owners (and admins) only. */
   canStop: boolean;
 }) {
+  const { t } = useTranslation('project-infra');
   const { data: projects } = useProjects();
   const project = projects?.find((p) => p.id === projectId);
   const group_folder = project?.folder;
@@ -201,25 +203,24 @@ export function SandboxInfoDialog({
     // merged === false  → unmerged commits would be lost: hard warning.
     // merged === undefined → status unknown (check failed): cautious warning.
     // merged === true  → safe: plain confirm.
-    const resumeNote =
-      'Conversations using it will start a fresh session and recreate the worktree when resumed.';
+    const resumeNote = t('sandboxInfo.worktrees.resumeNote');
     const [title, message, confirmLabel] =
       merged === false
         ? [
-            `Delete "${branch}" anyway?`,
-            `⚠️ "${branch}" is NOT merged into the base branch. Removing it will permanently discard its unmerged commits. ${resumeNote} This cannot be undone.`,
-            'Delete anyway',
+            t('sandboxInfo.worktrees.unmergedTitle', { branch }),
+            t('sandboxInfo.worktrees.unmergedBody', { branch, resumeNote }),
+            t('sandboxInfo.worktrees.unmergedConfirm'),
           ]
         : merged === undefined
           ? [
-              'Remove this worktree?',
-              `Could not verify whether "${branch}" is merged. If it has unmerged commits they will be lost permanently. ${resumeNote}`,
-              'Remove',
+              t('sandboxInfo.worktrees.unknownTitle'),
+              t('sandboxInfo.worktrees.unknownBody', { branch, resumeNote }),
+              t('sandboxInfo.worktrees.remove'),
             ]
           : [
-              `Remove worktree "${branch}"?`,
-              `It's merged into the base branch, so no commits will be lost, and its preview (if any) is removed too. ${resumeNote}`,
-              'Remove',
+              t('sandboxInfo.worktrees.mergedTitle', { branch }),
+              t('sandboxInfo.worktrees.mergedBody', { resumeNote }),
+              t('sandboxInfo.worktrees.remove'),
             ];
     if (
       !(await confirmAction(message, {
@@ -234,16 +235,19 @@ export function SandboxInfoDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-4xl max-h-[85vh] overflow-y-auto">
+      <DialogContent
+        className="sm:max-w-4xl max-h-[85vh] overflow-y-auto"
+        closeLabel={t('common:close')}
+      >
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 flex-wrap">
             <span
               className={cn(
                 'size-2.5 rounded-full',
                 statusLoading
-                  ? 'bg-yellow-700 dark:bg-yellow-500 animate-pulse'
+                  ? 'bg-yellow-700 dark:bg-yellow-500'
                   : isDegraded
-                    ? 'bg-amber-600 dark:bg-amber-500 animate-pulse'
+                    ? 'bg-amber-600 dark:bg-amber-500'
                     : isRunning
                       ? 'bg-green-600 dark:bg-green-500'
                       : stateText === 'error'
@@ -251,33 +255,36 @@ export function SandboxInfoDialog({
                         : 'bg-red-600 dark:bg-red-500',
               )}
             />
-            <span>Sandbox</span>
+            <span>{t('sandboxInfo.title')}</span>
             <code className="text-xs font-mono bg-muted px-1.5 py-0.5 rounded">
               {currentInstance?.name ??
                 (group_folder ? `${stack}-${group_folder}` : '—')}
             </code>
             {versionStatus === 'up-to-date' && (
-              <span title="All images up to date" className="ml-1">
+              <span title={t('sandboxInfo.versions.upToDate')} className="ml-1">
                 <Check className="size-3.5 text-green-700 dark:text-green-500" />
               </span>
             )}
             {versionStatus === 'outdated' && (
-              <span title="Newer images available" className="ml-1">
+              <span title={t('sandboxInfo.versions.outdated')} className="ml-1">
                 <AlertCircle className="size-3.5 text-amber-700 dark:text-amber-500" />
               </span>
             )}
             {versionStatus === 'unknown' && (
-              <span title="Image version unknown" className="ml-1">
+              <span title={t('sandboxInfo.versions.unknown')} className="ml-1">
                 <HelpCircle className="size-3.5 text-muted-foreground/60" />
               </span>
             )}
           </DialogTitle>
           <DialogDescription>
-            Status: <span className="font-medium">{stateText}</span>
+            {t('sandboxInfo.statusLabel')}{' '}
+            <span className="font-medium">
+              {t(`sandboxInfo.state.${stateText}`, { defaultValue: stateText })}
+            </span>
             {group_folder && (
               <>
                 {' · '}
-                Project:{' '}
+                {t('sandboxInfo.projectLabel')}{' '}
                 <span className="font-medium">
                   {project?.name ?? group_folder}
                 </span>
@@ -289,7 +296,7 @@ export function SandboxInfoDialog({
         {(currentInstance?.urls?.length || currentInstance?.url) && (
           <section className="space-y-2">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              Sandbox URLs
+              {t('sandboxInfo.urls.title')}
             </h3>
             <div className="flex flex-col items-start gap-1">
               {(currentInstance.urls?.length
@@ -304,10 +311,12 @@ export function SandboxInfoDialog({
                   target="_blank"
                   rel="noreferrer"
                   className="inline-flex max-w-full items-center gap-1 text-sm font-mono text-cyan-700 dark:text-cyan-400 hover:underline"
-                  title={`Open ${url}`}
+                  title={t('sandboxInfo.urls.open', { url })}
                 >
                   <span className="shrink-0 text-xs font-sans text-muted-foreground">
-                    {index === 0 ? 'Primary' : 'Additional'}:
+                    {index === 0
+                      ? t('sandboxInfo.urls.primary')
+                      : t('sandboxInfo.urls.additional')}
                   </span>
                   <span className="truncate">{url}</span>
                   <ExternalLink className="size-3 shrink-0" />
@@ -320,28 +329,38 @@ export function SandboxInfoDialog({
         {/* Section: Per-service details */}
         <section className="space-y-2">
           <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-            Services
+            {t('sandboxInfo.services.title')}
           </h3>
           {services.length === 0 ? (
             <p className="text-sm text-muted-foreground italic">
               {isRunning
-                ? 'No services reported.'
-                : 'Sandbox is not running. Start it to see services.'}
+                ? t('sandboxInfo.services.none')
+                : t('sandboxInfo.services.notRunning')}
             </p>
           ) : (
             <div className="border border-border rounded-md overflow-hidden">
               <table className="w-full text-sm">
                 <thead className="bg-muted/40 text-xs text-muted-foreground">
                   <tr>
-                    <th className="px-3 py-2 text-left font-medium">Service</th>
                     <th className="px-3 py-2 text-left font-medium">
-                      Hostname
+                      {t('sandboxInfo.services.service')}
+                    </th>
+                    <th className="px-3 py-2 text-left font-medium">
+                      {t('sandboxInfo.services.hostname')}
                     </th>
                     <th className="px-3 py-2 text-left font-medium">IP</th>
-                    <th className="px-3 py-2 text-left font-medium">Status</th>
-                    <th className="px-3 py-2 text-left font-medium">Uptime</th>
-                    <th className="px-3 py-2 text-left font-medium">Image</th>
-                    <th className="px-3 py-2 text-left font-medium">Ports</th>
+                    <th className="px-3 py-2 text-left font-medium">
+                      {t('sandboxInfo.services.status')}
+                    </th>
+                    <th className="px-3 py-2 text-left font-medium">
+                      {t('sandboxInfo.services.uptime')}
+                    </th>
+                    <th className="px-3 py-2 text-left font-medium">
+                      {t('sandboxInfo.services.image')}
+                    </th>
+                    <th className="px-3 py-2 text-left font-medium">
+                      {t('sandboxInfo.services.ports')}
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
@@ -392,32 +411,36 @@ export function SandboxInfoDialog({
                             <span
                               title={
                                 cv.imageId
-                                  ? `Up to date · ${shortImageId(cv.imageId)}`
-                                  : 'Up to date'
+                                  ? t('sandboxInfo.services.upToDateTitleId', {
+                                      id: shortImageId(cv.imageId),
+                                    })
+                                  : t('sandboxInfo.services.upToDateTitle')
                               }
                               className="inline-flex items-center gap-1 text-xs text-green-700 dark:text-green-400"
                             >
                               <Check className="size-3" />
-                              up-to-date
+                              {t('sandboxInfo.services.upToDate')}
                             </span>
                           )}
                           {cv?.upToDate === false && (
                             <span
                               title={
                                 cv.imageId
-                                  ? `Newer image available · running ${shortImageId(cv.imageId)}`
-                                  : 'Newer image available'
+                                  ? t('sandboxInfo.services.outdatedTitleId', {
+                                      id: shortImageId(cv.imageId),
+                                    })
+                                  : t('sandboxInfo.services.outdatedTitle')
                               }
                               className="inline-flex items-center gap-1 text-xs text-amber-700 dark:text-amber-400"
                             >
                               <AlertCircle className="size-3" />
-                              outdated
+                              {t('sandboxInfo.services.outdated')}
                             </span>
                           )}
                           {(!cv || cv.upToDate === null) && (
                             <span
                               className="text-xs text-muted-foreground/60"
-                              title="Not versionable"
+                              title={t('sandboxInfo.services.notVersionable')}
                             >
                               —
                             </span>
@@ -444,11 +467,11 @@ export function SandboxInfoDialog({
         {(worktrees.length > 0 || worktreesLoading) && (
           <section className="space-y-2">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              Worktrees
+              {t('sandboxInfo.worktrees.title')}
             </h3>
             {worktreesLoading && worktrees.length === 0 ? (
               <p className="text-sm text-muted-foreground italic">
-                Loading worktrees…
+                {t('sandboxInfo.worktrees.loading')}
               </p>
             ) : (
               <div className="border border-border rounded-md divide-y divide-border">
@@ -471,14 +494,14 @@ export function SandboxInfoDialog({
                         <span
                           // Translucent amber fill reads on both themes; only the text tone is theme-swapped.
                           className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-amber-700 dark:text-amber-400"
-                          title="This branch is not merged into the base branch — deleting it discards its commits"
+                          title={t('sandboxInfo.worktrees.unmergedBadgeTitle')}
                         >
-                          unmerged
+                          {t('sandboxInfo.worktrees.unmerged')}
                         </span>
                       )}
                       {wt.port == null ? (
                         <span className="text-xs text-muted-foreground/60 shrink-0">
-                          no preview
+                          {t('sandboxInfo.worktrees.noPreview')}
                         </span>
                       ) : (
                         <SandboxWorktreePreview
@@ -492,8 +515,12 @@ export function SandboxInfoDialog({
                         }
                         disabled={removeWorktree.isPending}
                         className="shrink-0 text-muted-foreground hover:text-red-600 dark:hover:text-red-400 disabled:opacity-50 disabled:cursor-not-allowed"
-                        title={`Remove worktree ${wt.branch}`}
-                        aria-label={`Remove worktree ${wt.branch}`}
+                        title={t('sandboxInfo.worktrees.removeLabel', {
+                          branch: wt.branch,
+                        })}
+                        aria-label={t('sandboxInfo.worktrees.removeLabel', {
+                          branch: wt.branch,
+                        })}
                       >
                         {isRemoving ? (
                           <Loader2 className="size-3.5 animate-spin" />
@@ -512,58 +539,73 @@ export function SandboxInfoDialog({
         {/* Section: Project sandbox config */}
         <section className="space-y-2">
           <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-            Project sandbox config
+            {t('sandboxInfo.config.title')}
           </h3>
           <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1.5 text-sm">
-            <dt className="text-muted-foreground">Host</dt>
+            <dt className="text-muted-foreground">
+              {t('sandboxInfo.config.host')}
+            </dt>
             <dd className="text-xs" data-ui="sandbox-host">
               {remoteBoxId ? (
                 <>
                   <span className="font-mono">{remoteBoxId}</span>{' '}
                   <span className="text-muted-foreground">
-                    (remote CarapaBox)
+                    {t('sandboxInfo.config.remote')}
                   </span>
                 </>
               ) : (
                 <span className="text-muted-foreground">
-                  This server (local CarapaBox)
+                  {t('sandboxInfo.config.local')}
                 </span>
               )}
             </dd>
-            <dt className="text-muted-foreground">Stack</dt>
+            <dt className="text-muted-foreground">
+              {t('sandboxInfo.config.stack')}
+            </dt>
             <dd className="font-mono text-xs">{stack}</dd>
-            <dt className="text-muted-foreground">Instance</dt>
+            <dt className="text-muted-foreground">
+              {t('sandboxInfo.config.instance')}
+            </dt>
             <dd className="font-mono text-xs">
               {effectiveInstance || (
                 <span className="text-muted-foreground/60">—</span>
               )}
             </dd>
-            <dt className="text-muted-foreground">Service</dt>
+            <dt className="text-muted-foreground">
+              {t('sandboxInfo.config.service')}
+            </dt>
             <dd className="font-mono text-xs">
               {effectiveSandbox?.service || (
                 <span className="text-muted-foreground/60">—</span>
               )}
             </dd>
-            <dt className="text-muted-foreground">Workspace path</dt>
+            <dt className="text-muted-foreground">
+              {t('sandboxInfo.config.workspacePath')}
+            </dt>
             <dd className="font-mono text-xs">
               {effectiveSandbox?.workspaceRoot || (
                 <span className="text-muted-foreground/60">—</span>
               )}
             </dd>
-            <dt className="text-muted-foreground">Owner</dt>
+            <dt className="text-muted-foreground">
+              {t('sandboxInfo.config.owner')}
+            </dt>
             <dd className="font-mono text-xs">
               {effectiveSandbox?.ownerProjectId || project?.folder || (
                 <span className="text-muted-foreground/60">—</span>
               )}
             </dd>
-            <dt className="text-muted-foreground">Auto-start</dt>
+            <dt className="text-muted-foreground">
+              {t('sandboxInfo.config.autoStart')}
+            </dt>
             <dd className="text-xs">
-              {effectiveSandbox?.autoStart !== false ? 'on' : 'off'}
+              {effectiveSandbox?.autoStart !== false
+                ? t('sandboxInfo.config.on')
+                : t('sandboxInfo.config.off')}
             </dd>
           </dl>
           <p className="text-xs text-muted-foreground italic pt-1">
-            Edit these in Project Settings → Sandbox; the host in CarapaBox
-            hosts.
+            {t('sandboxInfo.config.editHint')}
           </p>
         </section>
 
@@ -579,13 +621,15 @@ export function SandboxInfoDialog({
               ) : (
                 <Power className="size-4" />
               )}
-              {stopSandbox.isPending ? 'Shutting down...' : 'Shut down stack'}
+              {stopSandbox.isPending
+                ? t('sandboxInfo.shutdown.pending')
+                : t('sandboxInfo.shutdown.button')}
             </Button>
           ) : (
             <span />
           )}
           <Button variant="outline" onClick={() => onOpenChange(false)}>
-            Close
+            {t('common:close')}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -601,19 +645,22 @@ export function SandboxInfoDialog({
         <DialogContent
           className="sm:max-w-md"
           data-ui="sandbox-shutdown-confirmation-dialog"
+          closeLabel={t('common:close')}
         >
           <DialogHeader>
-            <DialogTitle>Shut down stack?</DialogTitle>
+            <DialogTitle>{t('sandboxInfo.shutdown.title')}</DialogTitle>
             <DialogDescription>
-              Shut down stack{' '}
-              <code className="font-mono font-medium text-foreground">
-                {stack}
-              </code>{' '}
-              for project{' '}
-              <span className="font-medium text-foreground">
-                {project?.name ?? group_folder}
-              </span>
-              ? Any work currently running in this sandbox will be interrupted.
+              <Trans
+                i18nKey="sandboxInfo.shutdown.confirm"
+                ns="project-infra"
+                values={{ stack, project: project?.name ?? group_folder }}
+                components={{
+                  stack: (
+                    <code className="font-mono font-medium text-foreground" />
+                  ),
+                  project: <span className="font-medium text-foreground" />,
+                }}
+              />
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -623,7 +670,7 @@ export function SandboxInfoDialog({
               onClick={() => setStopConfirmationOpen(false)}
               disabled={stopSandbox.isPending}
             >
-              Cancel
+              {t('common:cancel')}
             </Button>
             <Button
               type="button"
@@ -634,7 +681,9 @@ export function SandboxInfoDialog({
               {stopSandbox.isPending && (
                 <Loader2 className="size-4 animate-spin" />
               )}
-              {stopSandbox.isPending ? 'Shutting down...' : 'Shut down stack'}
+              {stopSandbox.isPending
+                ? t('sandboxInfo.shutdown.pending')
+                : t('sandboxInfo.shutdown.button')}
             </Button>
           </DialogFooter>
         </DialogContent>

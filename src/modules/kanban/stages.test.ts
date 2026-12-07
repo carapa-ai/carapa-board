@@ -18,6 +18,10 @@ import {
   getStageAlternatives,
   listVariantSuffixes,
   resolveStageForTask,
+  resolveTaskStageVariant,
+  resolveCoStages,
+  validateStageVariant,
+  stagePersistsSession,
   isActiveStage,
   isReviewStage,
   isTestingStage,
@@ -51,6 +55,30 @@ const WITH_TESTING: StageDefinition[] = [
   { id: 'review', title: 'Review', type: 'review', color: '#f80' },
   { id: 'done', title: 'Done', type: 'done', color: '#3f3' },
 ];
+
+describe('stage session policy', () => {
+  const stage = (
+    type: StageDefinition['type'],
+    persistSession?: boolean,
+  ): StageDefinition => ({
+    id: 'x',
+    title: 'X',
+    type,
+    color: '#fff',
+    ...(persistSession === undefined ? {} : { persistSession }),
+  });
+
+  test('defaults active stages to persistent and testing/review to fresh', () => {
+    expect(stagePersistsSession(stage('active'))).toBe(true);
+    expect(stagePersistsSession(stage('testing'))).toBe(false);
+    expect(stagePersistsSession(stage('review'))).toBe(false);
+  });
+
+  test('honors an explicit override for any executable stage', () => {
+    expect(stagePersistsSession(stage('review', true))).toBe(true);
+    expect(stagePersistsSession(stage('active', false))).toBe(false);
+  });
+});
 
 // ─── DEFAULT_STAGES ───────────────────────────────────────────────────────────
 
@@ -567,6 +595,53 @@ describe('stage alternatives', () => {
     trigger: '@Capa',
     added_at: 'now',
     settings: { stages },
+  });
+
+  test('resolves project defaults, card choices, inheritance and co-stage deduplication', () => {
+    const stages: StageDefinition[] = [
+      ...BASE_STAGES,
+      codingB,
+      { id: 'review', title: 'Review', type: 'review', color: '#a4f' },
+      { id: 'review.b', title: 'Review B', type: 'review', color: '#a4f' },
+      { id: 'review.c', title: 'Review C', type: 'review', color: '#a4f' },
+    ];
+    const parent = {
+      ...group(stages),
+      settings: { stages, stageVariantDefaults: { review: 'b' } },
+    };
+    const child = {
+      ...group([]),
+      parentId: 'project',
+      settings: {
+        stages: [] as StageDefinition[],
+        stageVariantDefaults: {} as Record<string, string>,
+      },
+    };
+    const lookup = () => parent;
+    expect(resolveTaskStageVariant(parent, 'review', null)).toBe('b');
+    expect(resolveTaskStageVariant(parent, 'review', 'a')).toBeNull();
+    expect(resolveTaskStageVariant(parent, 'review', 'c')).toBe('c');
+    expect(resolveTaskStageVariant(parent, 'review', 'missing')).toBe('b');
+    expect(resolveTaskStageVariant(child, 'review', null, lookup)).toBe('b');
+    child.settings.stageVariantDefaults.review = 'a';
+    expect(resolveTaskStageVariant(child, 'review', null, lookup)).toBeNull();
+    child.settings.stageVariantDefaults.review = 'stale';
+    expect(resolveTaskStageVariant(child, 'review', null, lookup)).toBeNull();
+    child.settings.stages = stages;
+    child.settings.stageVariantDefaults = {};
+    expect(resolveTaskStageVariant(child, 'review', null, lookup)).toBeNull();
+    expect(
+      resolveCoStages(
+        parent,
+        { coStages: ['review.b', 'review.c'], stageVariant: null },
+        'review',
+        'review',
+      ),
+    ).toEqual(['review.c']);
+    expect(validateStageVariant(parent, 'a')).toEqual({
+      valid: true,
+      variant: 'a',
+    });
   });
 
   test('validateStages accepts an alternative of an active, testing or review base', () => {

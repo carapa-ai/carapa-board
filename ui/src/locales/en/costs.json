@@ -1,0 +1,83 @@
+{
+  "title": "API Cost Report",
+  "denied": "Administrator access is required.",
+  "heading": "Daily run costs",
+  "intro": "API-equivalent cost of all recorded runs, grouped in your local timezone.",
+  "filters": {
+    "project": "Project",
+    "projectLabel": "Filter by project",
+    "allProjects": "All projects",
+    "type": "Type",
+    "allTypes": "All types",
+    "chat": "Chat",
+    "task": "Task",
+    "event": "Event processing",
+    "days_one": "{{count}} day",
+    "days_other": "{{count}} days",
+    "year": "1 year"
+  },
+  "error": "Failed to load cost report",
+  "summary": {
+    "cost": "API-equivalent cost",
+    "runs": "Costed runs"
+  },
+  "table": {
+    "day": "Day",
+    "other": "Other",
+    "total": "Total",
+    "runs": "Runs",
+    "runCount_one": "{{count}} run",
+    "runCount_other": "{{count}} runs",
+    "pricedOnly_one": "{{count}} priced",
+    "pricedOnly_other": "{{count}} priced",
+    "pricedAndUnpriced_one": "$t(costs:table.pricedOnly, {\"count\": {{priced}}}), {{count}} without cost telemetry",
+    "pricedAndUnpriced_other": "$t(costs:table.pricedOnly, {\"count\": {{priced}}}), {{count}} without cost telemetry",
+    "unpriced_one": "{{count}} unpriced",
+    "unpriced_other": "{{count}} unpriced",
+    "empty": "No costed runs in this period."
+  },
+  "unpriced": {
+    "title": "Unpriced runs",
+    "source": "Source",
+    "agentModel": "Agent / model",
+    "stage": "Stage",
+    "status": "Status",
+    "reason": "Reason",
+    "examples": "Examples",
+    "noModel": "no model"
+  },
+  "source": {
+    "chat": "chat",
+    "task": "task",
+    "event": "event",
+    "brain": "brain",
+    "external": "external"
+  },
+  "stage": {
+    "backlog": "backlog",
+    "question": "question",
+    "in_progress": "in_progress",
+    "testing": "testing",
+    "review": "review",
+    "completed": "completed",
+    "failed": "failed"
+  },
+  "status": {
+    "running": "running",
+    "success": "success",
+    "error": "error",
+    "completed": "completed",
+    "failed": "failed",
+    "stopped": "stopped",
+    "cancelled": "cancelled"
+  },
+  "reason": {
+    "running": "Still running",
+    "no_model": "No model recorded",
+    "pricing_file_missing": "Pricing file missing or not USD",
+    "model_not_priced": "Model not in pricing file",
+    "no_usage_telemetry": "No token usage recorded (run stalled/errored)",
+    "other": "Other (tokens recorded but no cost)"
+  },
+  "footnote": "Cost totals include only runs with recorded pricing. Empty days are shown; unpriced runs are flagged separately and listed above with the reason they could not be priced (largest 50 groups). Selecting a parent includes all descendants. Models whose name contains \"gemini\" are attributed to Gemini."
+}

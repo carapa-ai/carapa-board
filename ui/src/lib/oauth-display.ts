@@ -1,19 +1,24 @@
+import i18next from 'i18next';
 import type { OAuthAccess, OAuthGrantTarget } from '@/lib/api';
 
 export function describeOAuthTarget(
   target: OAuthGrantTarget,
   name?: string,
+  mainLabel: (label: string) => string = (name) =>
+    i18next.t('misc:oauth.mainWorkspace', { name }),
 ): string {
   const label = name || target.folder;
-  return target.kind === 'main' ? `Main workspace (${label})` : label;
+  return target.kind === 'main' ? mainLabel(label) : label;
 }
 
 export function describeOAuthAccess(access: OAuthAccess): string {
-  return access === 'write' ? 'Read & write' : 'Read-only';
+  return i18next.t(
+    access === 'write' ? 'misc:oauth.accessWrite' : 'misc:oauth.accessRead',
+  );
 }
 
 export function describeOAuthDays(days: number): string {
-  return days === 1 ? '1 day' : `${days} days`;
+  return i18next.t('misc:oauth.days', { count: days });
 }
 
 /** Path of an MCP endpoint URL (`/mcp/carapa-board`), falling back to the input. */

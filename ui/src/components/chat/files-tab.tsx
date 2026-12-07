@@ -44,7 +44,12 @@ import {
   type FileExplorerSource,
 } from './file-explorer';
 import { MoveFileDialog, type MoveRequest } from './move-file-dialog';
-import { useGroupFileOps, type GroupFileOps } from './use-group-file-ops';
+import {
+  plural,
+  useGroupFileOps,
+  type BulkItem,
+  type GroupFileOps,
+} from './use-group-file-ops';
 import { useFileFavorites, type FileFavorites } from './use-file-favorites';
 import { useAppConfig } from '@/hooks/use-app-config';
 
@@ -274,6 +279,18 @@ function createGroupSource({
       })),
     };
   };
+  const bulkItems = (entries: FileExplorerEntry[]): BulkItem[] =>
+    entries.map((entry) => ({
+      path: full(entry.path),
+      name: entry.name,
+      isFolder: entry.kind === 'directory',
+    }));
+  /** Maps a batch's processed group paths back to the entries' own paths. */
+  const doneEntries = (entries: FileExplorerEntry[]) => (done: string[]) => ({
+    done: entries
+      .filter((entry) => done.includes(full(entry.path)))
+      .map((entry) => entry.path),
+  });
   return {
     id,
     label,
@@ -309,7 +326,7 @@ function createGroupSource({
         move: (entry) =>
           onMove({
             name: entry.name,
-            path: full(entry.path),
+            paths: [full(entry.path)],
             move: async (destination) => {
               const restoreFocus = focusAfterChange(id, entry.path);
               const moved = await ops.move(full(entry.path), destination);
@@ -336,6 +353,24 @@ function createGroupSource({
             entry.kind === 'directory',
           );
           if (removed) restoreFocus();
+        },
+        moveMany: (entries, track) =>
+          onMove({
+            name: plural(entries.length, 'item'),
+            paths: entries.map((entry) => full(entry.path)),
+            move: async (destination) => {
+              const batch = ops
+                .moveMany(bulkItems(entries), destination)
+                .then(doneEntries(entries));
+              track(batch);
+              await batch;
+              return true;
+            },
+          }),
+        removeMany: async (entries, track) => {
+          const items = bulkItems(entries);
+          if (!(await ops.confirmRemoveMany(items))) return;
+          track(ops.removeMany(items).then(doneEntries(entries)));
         },
       },
     },

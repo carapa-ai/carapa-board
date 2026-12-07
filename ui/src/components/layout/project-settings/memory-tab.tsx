@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { Checkbox } from '@/components/ui/checkbox';
 import { TabsContent } from '@/components/ui/tabs';
 import type { Project } from '@/types';
@@ -16,6 +17,7 @@ export function MemoryTab({
   project,
   memorySourceOptions,
 }: MemoryTabProps) {
+  const { t } = useTranslation('project-settings');
   return (
     <TabsContent
       value="memory"
@@ -28,19 +30,20 @@ export function MemoryTab({
             className="rounded-md border bg-muted/20 p-3"
             data-ui="main-project-memory-sources-info"
           >
-            <p className="text-sm font-medium">Shared memories</p>
+            <p className="text-sm font-medium">{t('memory.shared.title')}</p>
             <p className="mt-1 text-xs text-muted-foreground">
-              In Deep memory mode, this main project automatically searches
-              structured memories from all projects you can access.
+              {t('memory.shared.description')}
             </p>
           </div>
         ) : (
           <div className="min-w-0 space-y-2" data-ui="memory-source-projects">
-            <label className="text-sm font-medium">Memory Sources</label>
+            <label className="text-sm font-medium">
+              {t('memory.sources.label')}
+            </label>
             <ProjectTreeMultiSelect
               options={memorySourceOptions}
               selectedIds={form.memorySourceProjects ?? []}
-              emptyLabel="No linked projects"
+              emptyLabel={t('memory.sources.empty')}
               onToggle={(candidate, checked) => {
                 const current = form.memorySourceProjects ?? [];
                 setForm({
@@ -57,8 +60,7 @@ export function MemoryTab({
               }}
             />
             <p className="text-xs text-muted-foreground">
-              Select the exact projects whose memories this project can recall.
-              Child projects are included only when selected separately.
+              {t('memory.sources.hint')}
             </p>
           </div>
         )}
@@ -76,10 +78,10 @@ export function MemoryTab({
               htmlFor="settings-disable-observations"
               className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70"
             >
-              Disable Memory Observations
+              {t('memory.disableObservations.label')}
             </label>
             <p className="text-xs text-muted-foreground mt-1">
-              Stop extracting decisions and facts from chats for this project.
+              {t('memory.disableObservations.hint')}
             </p>
           </div>
         </div>

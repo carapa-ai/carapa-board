@@ -8,7 +8,7 @@ import { assertExtractedTreeRegular } from './archive-safety.js';
 import { eraseTranscriptFiles } from './chat-transcript-erase.js';
 import {
   PinnedArchive,
-  assertPinnedArchiveRegular,
+  assertPinnedArchiveExtractable,
   extractPinnedArchive,
   makeBoardTranscriptTempDir,
   runTar,
@@ -47,6 +47,7 @@ import {
   formatToolResult,
   formatToolUse,
   isCursorStreamEvent,
+  isOutputlessToolResult,
   mergeCodexCommandOutput,
   normalizeAgentEvent,
   processCursorDisplayFragments,
@@ -54,6 +55,7 @@ import {
 } from '../../stream/agent-display.js';
 import { TaskMessage } from '../kanban/types.js';
 import { isRecord } from '../../lib/type-guards.js';
+import { resolveMcpToolTarget } from '../../lib/mcp-app-view.js';
 import { logger } from '../../logger.js';
 import {
   type FileRead,
@@ -79,6 +81,10 @@ import {
   appendOpenFileContext,
   openFileContextsByMessageId,
 } from '../../lib/open-file-context.js';
+import {
+  appendWorkspaceViewContext,
+  workspaceViewContextsByMessageId,
+} from '../../lib/workspace-view-context.js';
 import type { HistoricalTaskMilestoneTranscriptEntry } from '../../types.js';
 import {
   readChatTranscript,
@@ -1477,7 +1483,23 @@ export function mergeLateAudioTranscripts<T>(entries: T[]): T[] {
   });
 }
 
-export function formatTranscriptEntries(entries: unknown[]): unknown[] {
+/**
+ * Rendering options for the UI/API projection. `mcpAppServices` is the set of
+ * OAuth MCP services connected for the project's sandbox instance: result
+ * markers of completed tool calls whose name resolves against it carry the
+ * `mcp-app="1"` attribute. The attribute is added only after steering
+ * boundaries are applied, because steering receipts store offsets measured
+ * against live markdown, which never carries the attribute. Callers without
+ * the list (live streaming, exports) simply render plain markers.
+ */
+export interface FormatTranscriptOptions {
+  mcpAppServices?: Set<string>;
+}
+
+export function formatTranscriptEntries(
+  entries: unknown[],
+  options?: FormatTranscriptOptions,
+): unknown[] {
   entries = mergeLateAudioTranscripts(entries);
   const withdrawnMessageIds = withdrawnQueuedMessageIds(entries);
   const toolNames = new Map<string, string>();
@@ -1501,6 +1523,9 @@ export function formatTranscriptEntries(entries: unknown[]): unknown[] {
   const cursorToolTrack = createCursorToolTrackState();
   const codexMcpToolCalls = new Set<string>();
   const codexCompletedMcpToolCalls = new Set<string>();
+  // Completed tool calls whose name resolves to a connected OAuth MCP service;
+  // their result markers get `mcp-app="1"` after chronology reconstruction.
+  const mcpAppToolIds = new Set<string>();
   // Codex persists command_execution twice: item.started contains the command
   // and item.completed repeats it with the result. Keep the rendered entry for
   // the started event so replay emits one Bash block, not two headers.
@@ -1914,6 +1939,7 @@ export function formatTranscriptEntries(entries: unknown[]): unknown[] {
           undefined,
           undefined,
           toolIdentity,
+          typeof e.category === 'string' ? e.category : undefined,
         );
         if (content) {
           emittedAssistantText = true;
@@ -1930,12 +1956,35 @@ export function formatTranscriptEntries(entries: unknown[]): unknown[] {
       if (e.status === 'in_progress') continue;
 
       const result = normalizeToolResultContent(e.output ?? e.error?.message);
-      const content = formatToolResult(
-        result,
-        e.status === 'failed',
-        toolIdentity,
-      );
       carapaRunTools.delete(toolKey);
+      // An outputless terminal event without a request has nothing to update.
+      if (!prior && isOutputlessToolResult(result)) continue;
+      // A terminal event without a started one (OpenCode reports tools only
+      // once finished) carries the request: show its header, as streaming does.
+      const header =
+        !prior && typeof e.name === 'string' && e.name
+          ? formatToolUse(
+              name,
+              input,
+              undefined,
+              undefined,
+              toolIdentity,
+              typeof e.category === 'string' ? e.category : undefined,
+            )
+          : '';
+      // Record the call instead of marking it now: the `mcp-app="1"` attribute
+      // is added after applySteeringBoundaries so steering offsets, measured
+      // against live markdown without the attribute, keep their coordinates.
+      if (
+        e.status === 'completed' &&
+        toolIdentity &&
+        options?.mcpAppServices !== undefined &&
+        resolveMcpToolTarget(name, options.mcpAppServices, input) !== null
+      ) {
+        mcpAppToolIds.add(toolIdentity);
+      }
+      const content =
+        header + formatToolResult(result, e.status === 'failed', toolIdentity);
       if (content) {
         emittedAssistantText = true;
         transformed.push({
@@ -2763,7 +2812,11 @@ export function formatTranscriptEntries(entries: unknown[]): unknown[] {
         return left.index - right.index;
       return leftTime - rightTime || left.index - right.index;
     });
-  if (milestones.length === 0) return applySteeringBoundaries(final, entries);
+  if (milestones.length === 0)
+    return markMcpAppToolResults(
+      applySteeringBoundaries(final, entries),
+      mcpAppToolIds,
+    );
 
   const timeline = final.filter((entry) => !isMilestone(entry));
   for (const { entry: milestone } of milestones) {
@@ -2782,13 +2835,48 @@ export function formatTranscriptEntries(entries: unknown[]): unknown[] {
     );
   }
 
-  return applySteeringBoundaries(timeline, entries);
+  return markMcpAppToolResults(
+    applySteeringBoundaries(timeline, entries),
+    mcpAppToolIds,
+  );
 }
 
 export function formatPrivateUiTranscriptEntries(
   entries: unknown[],
+  options?: FormatTranscriptOptions,
 ): unknown[] {
-  return formatTranscriptEntries(entries);
+  return formatTranscriptEntries(entries, options);
+}
+
+/**
+ * Add the `mcp-app="1"` attribute to the result markers of the given tool ids.
+ * Runs after `applySteeringBoundaries`, so the offset coordinates stored in
+ * steering receipts (measured against live markdown, which never carries the
+ * attribute) are resolved before the markers grow by the attribute.
+ */
+function markMcpAppToolResults(
+  formattedEntries: unknown[],
+  toolIds: Set<string>,
+): unknown[] {
+  if (toolIds.size === 0) return formattedEntries;
+  return formattedEntries.map((entry) => {
+    if (!isRecord(entry) || typeof entry.content !== 'string') return entry;
+    const content = entry.content.replace(
+      /<!--\s*carapa-tool:result\s+tool-id="([^"]*)"\s*-->/g,
+      (marker, rawId: string) => {
+        let id: string;
+        try {
+          id = decodeURIComponent(rawId);
+        } catch {
+          return marker;
+        }
+        return toolIds.has(id)
+          ? marker.replace(/\s*-->$/, ' mcp-app="1" -->')
+          : marker;
+      },
+    );
+    return content === entry.content ? entry : { ...entry, content };
+  });
 }
 
 interface RenderedToolActivityBlock {
@@ -2803,7 +2891,7 @@ function renderedToolActivityBlocks(
   content: string,
 ): RenderedToolActivityBlock[] {
   const markerPattern =
-    /<!--\s*carapa-tool:(request|result|error)(?:\s+tool-id="([^"]+)")?\s*-->/g;
+    /<!--\s*carapa-tool:(request|result|error)(?:\s+tool-id="([^"]+)")?(?:\s+mcp-app="1")?\s*-->/g;
   const blocks: RenderedToolActivityBlock[] = [];
   let match: RegExpExecArray | null;
   while ((match = markerPattern.exec(content)) !== null) {
@@ -3377,12 +3465,12 @@ async function archiveDateBundle(
         // Rebuild from the existing bundle: the previous one may be the only
         // copy of earlier members and is replaced atomically, never truncated.
         // It is agent-writable: it must be a plain file in the pinned archive
-        // dir holding only regular members, or it is refused (never unpacked,
-        // re-packed or merged).
+        // dir holding only regular members within the extraction size caps,
+        // or it is refused (never unpacked, re-packed or merged).
         const existing = await PinnedArchive.open(aDir, bundleName);
         if (existing) {
           try {
-            await assertPinnedArchiveRegular(existing);
+            await assertPinnedArchiveExtractable(existing);
             await extractPinnedArchive(existing, members);
           } finally {
             await existing.close();
@@ -3726,28 +3814,49 @@ export interface ConversationMessage {
   tool_calls?: any[];
 }
 
+/** The text of a content block, or null for non-text blocks. */
+function contentBlockText(part: unknown): string | null {
+  if (typeof part === 'string') return part;
+  if (
+    part &&
+    typeof part === 'object' &&
+    'text' in (part as Record<string, unknown>)
+  ) {
+    return String((part as Record<string, unknown>).text || '');
+  }
+  return null;
+}
+
+/** Render MCP content blocks the way a bare array of blocks is rendered. */
+function renderContentBlocks(parts: unknown[]): string {
+  return parts
+    .map((part) => contentBlockText(part) ?? JSON.stringify(part))
+    .join('\n');
+}
+
 function normalizeToolResultContent(value: unknown): string {
   if (typeof value === 'string') return value;
   if (Array.isArray(value)) {
-    return value
-      .map((part) => {
-        if (typeof part === 'string') return part;
-        if (
-          part &&
-          typeof part === 'object' &&
-          'text' in (part as Record<string, unknown>)
-        ) {
-          return String((part as Record<string, unknown>).text || '');
-        }
-        return JSON.stringify(part);
-      })
-      .join('\n');
+    return renderContentBlocks(value);
   }
   if (value && typeof value === 'object') {
     const obj = value as Record<string, unknown>;
     const stdout = typeof obj.stdout === 'string' ? obj.stdout : '';
     const stderr = typeof obj.stderr === 'string' ? obj.stderr : '';
     if (stdout || stderr) return [stdout, stderr].filter(Boolean).join('\n');
+    // A stored MCP result object (`{ content, structuredContent?, _meta? }`)
+    // previews from its content blocks like a bare array, not as raw JSON;
+    // with no actual text in `content` (e.g. image-only blocks) it falls back
+    // to the structured content. Bare arrays keep the renderContentBlocks
+    // behavior, JSON-stringifying non-text blocks.
+    if (Array.isArray(obj.content)) {
+      const text = obj.content
+        .map((part) => contentBlockText(part) ?? '')
+        .join('\n');
+      if (text.trim()) return renderContentBlocks(obj.content);
+      if (isRecord(obj.structuredContent))
+        return JSON.stringify(obj.structuredContent);
+    }
     return JSON.stringify(obj);
   }
   return '';
@@ -4325,6 +4434,7 @@ export function getAgentContextGap(
   entries: unknown[] = readChatTranscript(group_folder, conversation_id),
 ): string | null {
   const openFileContexts = openFileContextsByMessageId(entries);
+  const workspaceViewContexts = workspaceViewContextsByMessageId(entries);
   const withdrawnMessageIds = withdrawnQueuedMessageIds(entries);
   const gapMessages: string[] = [];
   // A real handoff always contains prior assistant output to catch up on. A gap
@@ -4376,9 +4486,19 @@ export function getAgentContextGap(
       e.type === 'message' && typeof e.id === 'string'
         ? openFileContexts.get(e.id)
         : undefined;
+    const viewContext =
+      e.type === 'message' && typeof e.id === 'string'
+        ? workspaceViewContexts.get(e.id)
+        : undefined;
     const normalized = extractHandoffMessages(
-      context && typeof e.content === 'string'
-        ? { ...e, content: appendOpenFileContext(e.content, context) }
+      (context || viewContext) && typeof e.content === 'string'
+        ? {
+            ...e,
+            content: appendWorkspaceViewContext(
+              appendOpenFileContext(e.content, context),
+              viewContext,
+            ),
+          }
         : e,
     );
     for (let j = normalized.length - 1; j >= 0; j--) {

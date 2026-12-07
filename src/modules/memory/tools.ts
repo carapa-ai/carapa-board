@@ -36,6 +36,9 @@ import {
   ReflectorValidationError,
   resolveEffectivePreviewMemory,
 } from './execution-context.js';
+import { recordRecallToolEvent } from '../../lib/telemetry/index.js';
+import { getConversationObjectiveId } from '../chat/db-chats.js';
+import { getActiveRunById } from '../../db/active-runs.js';
 import {
   abandonReflectorOperation,
   beginReflectorOperation,
@@ -572,6 +575,21 @@ const MEMORIZE_MEMORY_TYPES = [
 
 const MEMORY_CONTENT_MAX_LENGTH = 400;
 
+/**
+ * Advertised as `array of string` only (a string|array union is dropped by
+ * some MCP harnesses). A JSON-array or comma-separated string is still
+ * accepted and converted to an array before validation.
+ */
+const tagsInputSchema = z.preprocess(
+  (value) =>
+    typeof value === 'string'
+      ? value === ''
+        ? undefined
+        : parseTagsInput(value)
+      : value,
+  z.array(z.string()).optional(),
+);
+
 export const memorizeTool: ToolDefinition = {
   name: 'memorize',
   description:
@@ -603,25 +621,24 @@ export const memorizeTool: ToolDefinition = {
       .describe(
         'Optional objective ID to scope this memory. null = project-wide; omitted = inferred from evidence. Reflector: null is allowed only when creating identity, preference or contact memories; other agents treat null as omitted.',
       ),
-    tags: z
-      .union([z.string(), z.array(z.string())])
+    tags: tagsInputSchema
       .optional()
-      .describe(
-        'Tags as an array, a JSON array string, or a compatibility comma-separated string',
-      ),
+      .describe('Array of short search tags (strings)'),
     sourceRef: z
       .string()
       .optional()
       .describe('Source identifier (e.g. "conversation", "task-123")'),
-    validFrom: isoTimestampSchema
+    validFrom: z
+      .string()
       .optional()
       .describe(
-        'ISO timestamp at which this fact became effective. Defaults to now for agent writes. For reflector writes, use an explicit date supported by the evidence, or omit it to use the earliest cited message timestamp.',
+        'ISO 8601 timestamp (e.g. 2026-01-31T12:00:00Z) at which this fact became effective. Defaults to now for agent writes. For reflector writes, use an explicit date supported by the evidence, or omit it to use the earliest cited message timestamp.',
       ),
-    effectiveAt: isoTimestampSchema
+    effectiveAt: z
+      .string()
       .optional()
       .describe(
-        'ISO timestamp at which an invalidated fact stopped being true. Defaults to now for agent writes. For reflector writes, omit it only when the cited evidence gives no earlier cessation time; the earliest cited message timestamp is then used.',
+        'ISO 8601 timestamp at which an invalidated fact stopped being true. Defaults to now for agent writes. For reflector writes, omit it only when the cited evidence gives no earlier cessation time; the earliest cited message timestamp is then used.',
       ),
     memory_id: z
       .string()
@@ -823,6 +840,32 @@ export const memorizeTool: ToolDefinition = {
             args.operation_key,
           )
         : (requestedObjectiveId ?? undefined);
+      if (execution) {
+        const evidenceObjectiveIds = references.map(
+          (reference) =>
+            execution.evidence.get(reference.message_id)!.objectiveId,
+        );
+        logger.info(
+          {
+            operation: resolvedOperation,
+            memoryType: mType,
+            mode: execution.mode,
+            requestedScope:
+              requestedObjectiveId === undefined
+                ? 'omitted'
+                : requestedObjectiveId === null
+                  ? 'null'
+                  : 'objective',
+            evidenceScope: evidenceObjectiveIds.some((id) => id === undefined)
+              ? 'unknown'
+              : evidenceObjectiveIds.every((id) => id === null)
+                ? 'project-wide'
+                : 'objective',
+            resolvedScope: objectiveId ? 'objective' : 'project-wide',
+          },
+          'Reflector memorize scope resolved',
+        );
+      }
       const hasAuthoritativeObjectiveScope =
         !!execution &&
         references.every(
@@ -1578,144 +1621,236 @@ export const recallTool: ToolDefinition = {
       ),
   },
   requiredPermissions: ['memories:read'],
-  handler: async (args, deps, context) => {
-    const { query, memory_type, limit } = args;
-    let objective_id: string | undefined = args.objective_id;
-    if (!objective_id) {
-      const evidenceObjectiveId = singleEvidenceObjectiveId(
-        context.memoryExecution,
-      );
-      if (evidenceObjectiveId) {
-        objective_id = evidenceObjectiveId;
-        logger.debug(
-          { objectiveId: evidenceObjectiveId },
-          'Reflector recall defaulted objective_id to the chunk evidence scope',
-        );
-      }
-    }
-    const asOf = validateIsoTimestamp(args.asOf, 'asOf');
-    const { permissions } = context;
-    const resultLimit = limit ?? 10;
-    const preview = context.memoryExecution?.preview;
-    const stagedMemoryIds = new Set<string>();
-    if (context.memoryExecution?.mode === 'preview' && preview) {
-      for (const operation of preview.operations.values()) {
-        if (operation.memoryId) stagedMemoryIds.add(operation.memoryId);
-        if (operation.resultMemoryId)
-          stagedMemoryIds.add(operation.resultMemoryId);
-      }
-    }
+  handler: (args, deps, context) => runRecallWithTelemetry(args, deps, context),
+};
 
-    const groupFolders = applyPrivacyRecallScope(
-      resolveRecallGroupFolders(permissions),
-      context.group_folder,
-      Object.values(registeredGroups).map((g) => g.folder),
+type RecallToolContext = Parameters<ToolDefinition['handler']>[2];
+
+type RecallCallerKind =
+  | 'chat'
+  | 'task'
+  | 'objective'
+  | 'reflector'
+  | 'brain'
+  | 'agent'
+  | 'external'
+  | 'unknown';
+
+/**
+ * Classify the recall caller from what the tool context already exposes. An
+ * objective run is a conversation turn in an objective conversation, so a
+ * conversation id is resolved to that conversation's objective.
+ */
+async function deriveRecallCallerKind(
+  context: RecallToolContext,
+): Promise<RecallCallerKind> {
+  if (context.memoryExecution) return 'reflector';
+  if (context.task_id) return 'task';
+  const conversationId =
+    context.conversation_id ??
+    (context.run_id
+      ? (await getActiveRunById(context.run_id).catch(() => undefined))
+          ?.conversation_id
+      : undefined);
+  if (conversationId) {
+    const objectiveId = await getConversationObjectiveId(conversationId).catch(
+      () => null,
     );
-    if (!groupFolders) return { memories: [] };
-    const backend = getMemoryBackend();
-    let { memories, related: relatedFacts } = await backend.recall({
-      groupFolders,
-      query,
-      memory_type,
-      // A staged invalidation, supersession, or erasure can remove a ranked
-      // live result. Fetch enough of the live baseline to refill the requested
-      // window after applying the preview overlay.
-      limit: resultLimit + stagedMemoryIds.size,
-      objective_id: objective_id || null,
-      asOf,
-      skipTouch: context.memoryExecution?.mode === 'preview',
-    });
+    return objectiveId ? 'objective' : 'chat';
+  }
+  if (context.mcp_client_name === 'carapa-brain') return 'brain';
+  if (context.kind === 'oauth') return 'external';
+  if (context.kind === 'agent') return 'agent';
+  return 'unknown';
+}
 
-    if (context.memoryExecution?.mode === 'preview' && preview) {
-      const queryText = typeof query === 'string' ? query.toLowerCase() : '';
-      // Rows the backend returned keep its ranking; only server-staged rows,
-      // which it cannot rank, need the lexical query predicate.
-      const backendRankedIds = new Set(memories.map((memory) => memory.id));
-      const matchesQuery = (memory: (typeof memories)[number]) =>
-        !queryText ||
-        memory.content.toLowerCase().includes(queryText) ||
-        wordOverlap(memory.content, queryText) > 0.2 ||
-        !!memory.tags?.some((tag) => tag.toLowerCase().includes(queryText));
-      const isValid = (memory: (typeof memories)[number]) =>
-        asOf
-          ? (!memory.valid_from || memory.valid_from <= asOf) &&
-            (!memory.valid_to || memory.valid_to > asOf)
-          : !memory.valid_to && !memory.superseded_by;
-      const effective = effectivePreviewMemories(
-        preview,
-        memories,
-        (memory) =>
-          isValid(memory) &&
-          groupFolders.includes(memory.group_folder) &&
-          (!memory_type || memory.memory_type === memory_type) &&
-          (objective_id
-            ? memory.objective_id === objective_id || !memory.objective_id
-            : !memory.objective_id) &&
-          (stagedMemoryIds.has(memory.id)
-            ? matchesQuery(memory)
-            : backendRankedIds.has(memory.id)),
-      );
-      // The backend cannot rank server-staged rows that do not exist in live
-      // storage. Put matching staged mutations into the bounded result window,
-      // then preserve the backend order for the remaining live rows.
-      memories = [
-        ...effective.filter((memory) => stagedMemoryIds.has(memory.id)),
-        ...effective.filter((memory) => !stagedMemoryIds.has(memory.id)),
-      ].slice(0, resultLimit);
-      const effectiveMemoryIds = new Set(
-        effectivePreviewMemories(preview, [], (memory) => isValid(memory)).map(
-          (memory) => memory.id,
+/**
+ * Records one content-free recall event per non-preview call. Never throws and
+ * never changes the tool result, so telemetry cannot fail or delay a call.
+ */
+async function runRecallWithTelemetry(
+  args: any,
+  deps: Parameters<ToolDefinition['handler']>[1],
+  context: RecallToolContext,
+): Promise<any> {
+  const startedAt = Date.now();
+  const isPreview = context.memoryExecution?.mode === 'preview';
+  const callerKind = isPreview
+    ? undefined
+    : await deriveRecallCallerKind(context).catch(() => 'unknown' as const);
+  try {
+    const result = await runRecall(args, deps, context);
+    if (!isPreview) {
+      recordRecallToolEvent({
+        caller_kind: callerKind,
+        results: Array.isArray(result?.memories) ? result.memories.length : 0,
+        objective_scoped: !!(
+          args?.objective_id ||
+          singleEvidenceObjectiveId(context.memoryExecution)
         ),
-      );
-      relatedFacts = relatedFacts?.filter((fact) => {
-        if (!fact.sourceMemoryId) return true;
-        return (
-          !preview.memories.has(fact.sourceMemoryId) ||
-          effectiveMemoryIds.has(fact.sourceMemoryId)
-        );
+        duration_ms: Date.now() - startedAt,
+        outcome: 'ok',
       });
     }
+    return result;
+  } catch (error) {
+    if (!isPreview) {
+      recordRecallToolEvent({
+        caller_kind: callerKind,
+        results: 0,
+        objective_scoped: !!(
+          args?.objective_id ||
+          singleEvidenceObjectiveId(context.memoryExecution)
+        ),
+        duration_ms: Date.now() - startedAt,
+        outcome: 'error',
+      });
+    }
+    throw error;
+  }
+}
 
-    const formatted = memories.map((m) => ({
-      id: m.id,
-      type: m.memory_type,
-      content: m.content,
-      importance: m.importance,
-      tags: Array.isArray(m.tags) ? m.tags : m.tags ? [m.tags] : [],
-      group: m.group_folder,
-      objective_id: m.objective_id ?? null,
-      validFrom: m.valid_from ?? null,
-      validTo: m.valid_to ?? null,
-      source: m.source,
-      sourceRef: m.sourceRef ?? null,
-      updated: m.updated_at,
-    }));
+async function runRecall(
+  args: any,
+  deps: Parameters<ToolDefinition['handler']>[1],
+  context: RecallToolContext,
+): Promise<any> {
+  const { query, memory_type, limit } = args;
+  let objective_id: string | undefined = args.objective_id;
+  if (!objective_id) {
+    const evidenceObjectiveId = singleEvidenceObjectiveId(
+      context.memoryExecution,
+    );
+    if (evidenceObjectiveId) {
+      objective_id = evidenceObjectiveId;
+      logger.debug(
+        { objectiveId: evidenceObjectiveId },
+        'Reflector recall defaulted objective_id to the chunk evidence scope',
+      );
+    }
+  }
+  const asOf = validateIsoTimestamp(args.asOf, 'asOf');
+  const { permissions } = context;
+  const resultLimit = limit ?? 10;
+  const preview = context.memoryExecution?.preview;
+  const stagedMemoryIds = new Set<string>();
+  if (context.memoryExecution?.mode === 'preview' && preview) {
+    for (const operation of preview.operations.values()) {
+      if (operation.memoryId) stagedMemoryIds.add(operation.memoryId);
+      if (operation.resultMemoryId)
+        stagedMemoryIds.add(operation.resultMemoryId);
+    }
+  }
 
-    const related = (relatedFacts ?? []).map((f) => ({
-      subject: f.subject,
-      relation: f.relation,
-      object: f.object,
-      ...(f.rawLabel ? { rawLabel: f.rawLabel } : {}),
-      ...(f.sourceMemoryId ? { sourceMemoryId: f.sourceMemoryId } : {}),
-    }));
+  const groupFolders = applyPrivacyRecallScope(
+    resolveRecallGroupFolders(permissions),
+    context.group_folder,
+    Object.values(registeredGroups).map((g) => g.folder),
+  );
+  if (!groupFolders) return { memories: [] };
+  const backend = getMemoryBackend();
+  let { memories, related: relatedFacts } = await backend.recall({
+    groupFolders,
+    query,
+    memory_type,
+    // A staged invalidation, supersession, or erasure can remove a ranked
+    // live result. Fetch enough of the live baseline to refill the requested
+    // window after applying the preview overlay.
+    limit: resultLimit + stagedMemoryIds.size,
+    objective_id: objective_id || null,
+    asOf,
+    skipTouch: context.memoryExecution?.mode === 'preview',
+  });
 
-    const hiddenScopedCount =
-      !objective_id && context.memoryExecution?.mode !== 'preview'
-        ? await countObjectiveScopedMemories({
-            groupFolders,
-            query,
-            memory_type,
-            asOf,
-          })
-        : 0;
+  if (context.memoryExecution?.mode === 'preview' && preview) {
+    const queryText = typeof query === 'string' ? query.toLowerCase() : '';
+    // Rows the backend returned keep its ranking; only server-staged rows,
+    // which it cannot rank, need the lexical query predicate.
+    const backendRankedIds = new Set(memories.map((memory) => memory.id));
+    const matchesQuery = (memory: (typeof memories)[number]) =>
+      !queryText ||
+      memory.content.toLowerCase().includes(queryText) ||
+      wordOverlap(memory.content, queryText) > 0.2 ||
+      !!memory.tags?.some((tag) => tag.toLowerCase().includes(queryText));
+    const isValid = (memory: (typeof memories)[number]) =>
+      asOf
+        ? (!memory.valid_from || memory.valid_from <= asOf) &&
+          (!memory.valid_to || memory.valid_to > asOf)
+        : !memory.valid_to && !memory.superseded_by;
+    const effective = effectivePreviewMemories(
+      preview,
+      memories,
+      (memory) =>
+        isValid(memory) &&
+        groupFolders.includes(memory.group_folder) &&
+        (!memory_type || memory.memory_type === memory_type) &&
+        (objective_id
+          ? memory.objective_id === objective_id || !memory.objective_id
+          : !memory.objective_id) &&
+        (stagedMemoryIds.has(memory.id)
+          ? matchesQuery(memory)
+          : backendRankedIds.has(memory.id)),
+    );
+    // The backend cannot rank server-staged rows that do not exist in live
+    // storage. Put matching staged mutations into the bounded result window,
+    // then preserve the backend order for the remaining live rows.
+    memories = [
+      ...effective.filter((memory) => stagedMemoryIds.has(memory.id)),
+      ...effective.filter((memory) => !stagedMemoryIds.has(memory.id)),
+    ].slice(0, resultLimit);
+    const effectiveMemoryIds = new Set(
+      effectivePreviewMemories(preview, [], (memory) => isValid(memory)).map(
+        (memory) => memory.id,
+      ),
+    );
+    relatedFacts = relatedFacts?.filter((fact) => {
+      if (!fact.sourceMemoryId) return true;
+      return (
+        !preview.memories.has(fact.sourceMemoryId) ||
+        effectiveMemoryIds.has(fact.sourceMemoryId)
+      );
+    });
+  }
 
-    return {
-      memories: formatted,
-      ...(related.length > 0 ? { related } : {}),
-      ...(hiddenScopedCount > 0 ? { hiddenScopedCount } : {}),
-    };
-  },
-};
+  const formatted = memories.map((m) => ({
+    id: m.id,
+    type: m.memory_type,
+    content: m.content,
+    importance: m.importance,
+    tags: Array.isArray(m.tags) ? m.tags : m.tags ? [m.tags] : [],
+    group: m.group_folder,
+    objective_id: m.objective_id ?? null,
+    validFrom: m.valid_from ?? null,
+    validTo: m.valid_to ?? null,
+    source: m.source,
+    sourceRef: m.sourceRef ?? null,
+    updated: m.updated_at,
+  }));
+
+  const related = (relatedFacts ?? []).map((f) => ({
+    subject: f.subject,
+    relation: f.relation,
+    object: f.object,
+    ...(f.rawLabel ? { rawLabel: f.rawLabel } : {}),
+    ...(f.sourceMemoryId ? { sourceMemoryId: f.sourceMemoryId } : {}),
+  }));
+
+  const hiddenScopedCount =
+    !objective_id && context.memoryExecution?.mode !== 'preview'
+      ? await countObjectiveScopedMemories({
+          groupFolders,
+          query,
+          memory_type,
+          asOf,
+        })
+      : 0;
+
+  return {
+    memories: formatted,
+    ...(related.length > 0 ? { related } : {}),
+    ...(hiddenScopedCount > 0 ? { hiddenScopedCount } : {}),
+  };
+}
 
 export const forgetTool: ToolDefinition = {
   name: 'forget',

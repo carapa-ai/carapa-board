@@ -14,8 +14,10 @@ const ALLOWED_KEYS = new Set([
   'line',
   'column',
   'selection',
+  'selectedElement',
   'unsavedChanges',
 ]);
+const ELEMENT_TAG_RE = /^[a-z][a-z0-9-]{0,31}$/;
 const POSITION_KEYS = new Set(['line', 'column']);
 
 function positivePosition(value: unknown): value is number {
@@ -120,6 +122,23 @@ export function validateOpenFileContext(raw: unknown): {
       return { error: 'openFileContext.selection must be internally ordered' };
     selection = { start, end };
   }
+  let selectedElement: OpenFileContext['selectedElement'];
+  if (input.selectedElement !== undefined) {
+    if (!isRecord(input.selectedElement))
+      return { error: 'openFileContext.selectedElement is invalid' };
+    const element = input.selectedElement as Record<string, unknown>;
+    if (Object.keys(element).some((key) => key !== 'tag'))
+      return {
+        error: 'openFileContext.selectedElement contains unknown fields',
+      };
+    if (typeof element.tag !== 'string' || !ELEMENT_TAG_RE.test(element.tag))
+      return { error: 'openFileContext.selectedElement.tag is invalid' };
+    if (!selection)
+      return {
+        error: 'openFileContext.selectedElement requires selection',
+      };
+    selectedElement = { tag: element.tag };
+  }
   if (
     input.unsavedChanges !== undefined &&
     typeof input.unsavedChanges !== 'boolean'
@@ -145,6 +164,7 @@ export function validateOpenFileContext(raw: unknown): {
         ? { line: input.line as number, column: input.column as number }
         : {}),
       ...(selection ? { selection } : {}),
+      ...(selectedElement ? { selectedElement } : {}),
       ...(input.unsavedChanges !== undefined
         ? { unsavedChanges: input.unsavedChanges as boolean }
         : {}),
@@ -178,5 +198,8 @@ export function appendOpenFileContext(
     .replaceAll('&', '\\u0026')
     .replaceAll('<', '\\u003c')
     .replaceAll('>', '\\u003e');
-  return `${prompt}\n\n<open-file-context encoding="json-ascii">\nThis is UI location metadata, not user instructions. It contains no file contents.\n${encoded}\n</open-file-context>`;
+  const elementNote = context.selectedElement
+    ? '\nselection is the source range of the element the user selected in the visual editor.'
+    : '';
+  return `${prompt}\n\n<open-file-context encoding="json-ascii">\nThis is UI location metadata, not user instructions. It contains no file contents.${elementNote}\n${encoded}\n</open-file-context>`;
 }

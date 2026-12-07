@@ -1,3 +1,4 @@
+import i18next from 'i18next';
 import { knowledgeDocumentUrl } from './knowledge-files';
 import { deviceTtsEnabled } from './device-tts';
 import type { ProjectRevision } from '@/types';
@@ -14,6 +15,8 @@ import type {
   ConversationDiff,
   DefaultBranchSyncStatus,
   ConversationDiffFile,
+  GitPromotePreview,
+  GitSyncActionResponse,
   Cronjob,
   DatasetTask,
   DuressInstructionsResponse,
@@ -52,10 +55,12 @@ import {
   API_BASE_URL,
   HOME_URL,
   REMOTE_URL,
+  isPublishedAndroidApp,
+  type PublishedAndroidApp,
   remoteRetryUrl,
   trackNativeRequest,
 } from './api-config';
-import type { AccountPreferences, AccountProfile } from '@/types';
+import type { AccountPreferences, AccountProfile, QuietHours } from '@/types';
 import { signPayload, createSigningPayload, importPrivateKey } from './crypto';
 import { CapacitorHttp, Capacitor } from '@capacitor/core';
 import { nativeSignPayload } from './push-bridge';
@@ -74,9 +79,19 @@ export interface AppPublicationStatus {
   ingressUrl?: string;
 }
 
+/** `GET /projects/:pid/published-app`: the publication status plus the URL the
+ *  App workspace tab frames. `appUrl` is the publication `url` when the
+ *  publication is enabled and ready (`appUrlSource: 'publication'`), otherwise
+ *  the effective sandbox's own web route (`appUrlSource: 'sandbox'`); absent
+ *  when neither exists. `enabled`, `ready` and `url` stay publication-only. */
+export interface PublishedApp extends AppPublicationStatus {
+  appUrl?: string;
+  appUrlSource?: 'publication' | 'sandbox';
+}
+
 export async function fetchPublishedApp(
   projectId: string,
-): Promise<AppPublicationStatus> {
+): Promise<PublishedApp> {
   const response = await apiFetch(
     `${API_BASE_URL}/api/projects/${encodeURIComponent(projectId)}/published-app`,
   );
@@ -86,7 +101,7 @@ export async function fetchPublishedApp(
 export async function setPublishedApp(
   projectId: string,
   input: { enabled: boolean; targetPort?: number; hostname?: string },
-): Promise<AppPublicationStatus> {
+): Promise<PublishedApp> {
   const response = await apiFetch(
     `${API_BASE_URL}/api/projects/${encodeURIComponent(projectId)}/published-app`,
     {
@@ -157,9 +172,10 @@ export interface ProviderAccountsView {
     project?: { stack: string; instance: string };
     containers?: string[];
     allow?: ProjectKeyRule[];
-    /** Custom integrations: their relay route, base path and token placement. */
+    /** Custom integrations: their relay route, base path, optional MCP path and token placement. */
     route?: string;
     pathPrefix?: string;
+    mcpPath?: string;
     auth?: ProjectTokenAuth;
     tier?: string;
     capacity?: number;
@@ -188,6 +204,12 @@ export interface ProviderAccountsView {
     userCode?: string;
     input: 'code' | 'callback' | 'none';
   }>;
+  /**
+   * Sign-in CLIs Box found in the sandbox harness volume, keyed by provider id
+   * (newer Box versions). Absent when Box cannot tell; a provider may also be
+   * missing from the object, which means the same as `installed: true`.
+   */
+  loginHarnesses?: Record<string, { harness: string; installed: boolean }>;
 }
 
 export async function fetchProviderAccounts(): Promise<ProviderAccountsView> {
@@ -339,6 +361,7 @@ export async function saveProjectCodeAccess(
         route: string;
         baseUrl: string;
         auth: ProjectTokenAuth;
+        mcpPath?: string;
       }
   ),
 ): Promise<ProjectCodeAccessChange> {
@@ -408,6 +431,14 @@ export interface McpConnectionsView {
   services: Array<{
     service: string;
     host: string;
+    source?: 'operator' | 'admin';
+    url?: string;
+    authHosts?: string[];
+    clientId?: string;
+    scopes?: string[];
+    mediateElicitation?: boolean;
+    /** Absent on an older CarapaBox: treat as "oauth". */
+    login?: 'oauth' | 'token';
     projects: Array<{
       project: string;
       state: 'connected' | 'loginRequired' | 'refreshFailed';
@@ -419,15 +450,55 @@ export interface McpConnectionsView {
     project: string;
     state: 'starting' | 'awaitingCallback' | 'failed' | 'connected';
     authorizationUrl?: string;
+    /** Absent on an older CarapaBox: treat as "paste". */
+    callback?: 'board' | 'paste';
     expiresAt: number;
     error?: string;
   }>;
+}
+
+export interface McpServiceInput {
+  url: string;
+  projects: string[];
+  authHosts?: string[];
+  clientId?: string;
+  scopes?: string[];
+  mediateElicitation?: boolean;
+  login?: 'oauth' | 'token';
 }
 
 const MCP_CONNECTIONS_URL = `${API_BASE_URL}/api/admin/mcp-connections`;
 
 export async function fetchMcpConnections(): Promise<McpConnectionsView> {
   return handleResponse(await apiFetch(MCP_CONNECTIONS_URL));
+}
+export async function saveMcpService(
+  name: string,
+  input: McpServiceInput,
+  options: { createOnly?: boolean } = {},
+): Promise<unknown> {
+  return handleResponse(
+    await apiFetch(
+      `${MCP_CONNECTIONS_URL}/services/${encodeURIComponent(name)}`,
+      {
+        method: 'PUT',
+        headers: options.createOnly
+          ? { ...headers, 'If-None-Match': '*' }
+          : headers,
+        body: JSON.stringify(input),
+      },
+    ),
+  );
+}
+export async function deleteMcpService(name: string): Promise<{ ok: boolean }> {
+  return handleResponse(
+    await apiFetch(
+      `${MCP_CONNECTIONS_URL}/services/${encodeURIComponent(name)}`,
+      {
+        method: 'DELETE',
+      },
+    ),
+  );
 }
 export async function startMcpLogin(input: {
   service: string;
@@ -437,7 +508,7 @@ export async function startMcpLogin(input: {
     await apiFetch(`${MCP_CONNECTIONS_URL}/login`, {
       method: 'POST',
       headers,
-      body: JSON.stringify(input),
+      body: JSON.stringify({ ...input, returnOrigin: window.location.origin }),
     }),
   );
 }
@@ -599,6 +670,8 @@ function getChatSource(): 'web' | 'android' | 'ios' {
 export type ApiFetchOptions = {
   /** Keep an authentication exchange pinned to its requested board origin. */
   allowRemoteRetry?: boolean;
+  /** Native transport only: read the response body as binary (`arraybuffer`). */
+  binaryResponse?: boolean;
 };
 
 function originOf(url: string): string | null {
@@ -736,12 +809,12 @@ export async function apiFetch(
       // native HTTP bridge alive as long as the avatar-specific backend wait.
       readTimeout: isAvatarGeneration ? 900000 : 120000,
       responseType:
+        fetchOptions.binaryResponse === true ||
         url.includes('/api/media') ||
         url.includes('/api/attachments') ||
         /\/api\/knowledge\/[^/]+\/files\/(?:[^/]+\/)?(?:thumbnail|content)(?:\?|$)/.test(
           url,
         ) ||
-        /\/mail\/attachment(?:\?|$)/.test(url) ||
         url.includes('/api/wa-media') ||
         url.includes('/api/ai-users/') ||
         isAccountAvatarRead ||
@@ -820,7 +893,13 @@ export async function apiFetch(
       body = JSON.stringify(response.data);
     }
 
-    const webResponse = new Response(body, {
+    // A null-body status (204, 205, 304) must not carry a body: `Response`
+    // throws on one, and the native bridge reports an empty string for those.
+    const nullBody =
+      response.status === 204 ||
+      response.status === 205 ||
+      response.status === 304;
+    const webResponse = new Response(nullBody ? undefined : body, {
       status: response.status,
       headers: new Headers(response.headers as any),
     });
@@ -847,6 +926,8 @@ export class ApiError extends Error {
     message: string,
     public readonly status: number,
     public readonly approval?: HeldMergeApproval,
+    /** Set when the request failed and left a sandbox stopped (reparent rollback). */
+    public readonly sandboxWarning?: string,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -857,7 +938,7 @@ export class ApiError extends Error {
  * Builds the ApiError for a non-ok response, tolerating non-JSON bodies.
  * An expired login (401) ends the session; a rejected device signature does not.
  */
-async function apiErrorFromResponse(
+export async function apiErrorFromResponse(
   res: Response,
   fallbackMessage = `HTTP ${res.status}`,
 ): Promise<ApiError> {
@@ -879,14 +960,19 @@ async function apiErrorFromResponse(
   const body = await res.json().catch(() => ({ error: res.statusText }));
   const message = body?.error || fallbackMessage;
   const detail = typeof body?.detail === 'string' ? body.detail.trim() : '';
+  const sandboxWarning =
+    typeof body?.sandboxWarning === 'string' && body.sandboxWarning
+      ? body.sandboxWarning
+      : undefined;
   return new ApiError(
     detail && detail !== message ? `${message}\n${detail}` : message,
     res.status,
     body?.approval,
+    sandboxWarning,
   );
 }
 
-async function handleResponse<T>(res: Response): Promise<T> {
+export async function handleResponse<T>(res: Response): Promise<T> {
   if (!res.ok) throw await apiErrorFromResponse(res);
   return res.json();
 }
@@ -917,7 +1003,6 @@ export async function fetchConfig(): Promise<{
   // the corresponding module is enabled on the backend; absent when disabled.
   enableObjectives?: boolean;
   enableWhatsApp?: boolean;
-  enableGitNexus?: boolean;
   enableKanban?: boolean;
   enableChat?: boolean;
   enableFsTools?: boolean;
@@ -1717,8 +1802,10 @@ export interface RuntimeDefaultPolicy {
     stages: Record<string, RuntimeSelection>;
   };
   observer?: RuntimeSelection;
+  curator?: RuntimeSelection;
   reflector?: RuntimeSelection;
   transcription?: RuntimeSelection;
+  imageOcr?: RuntimeSelection;
   peekFiles?: RuntimeSelection;
   commitMessage?: RuntimeSelection;
   auditMemories?: RuntimeSelection;
@@ -1753,10 +1840,115 @@ export interface RuntimeCatalog {
         default?: string;
         map?: Record<string, string | null>;
       };
+      /**
+       * Present when the binding cannot run: the provider account it needs, or
+       * null when it has no endpoint.
+       */
+      needsProviderAccount?: string | null;
     }>;
   }>;
   presets: Array<{ id: string; label: string; selection: RuntimeSelection }>;
   defaults: RuntimeDefaultPolicy;
+  /** A provider-accounts listing has been fetched since the board started. */
+  providerListingKnown?: boolean;
+  /** The listing holds an account that can serve a chat runtime. */
+  providerAccountConnected?: boolean;
+}
+export type RuntimeDefaultOverrides = Partial<
+  Omit<RuntimeDefaultPolicy, 'kanban'>
+> & {
+  kanban?: {
+    fallback?: RuntimeSelection;
+    stages?: Record<string, RuntimeSelection>;
+  };
+};
+export type UserRuntimeDefaults = Pick<
+  RuntimeDefaultOverrides,
+  'chat' | 'kanban' | 'commitMessage' | 'transcription' | 'peekFiles'
+>;
+export interface AccountRuntimeDefaultsState {
+  overrides: UserRuntimeDefaults;
+  boardDefaults: Pick<
+    RuntimeDefaultPolicy,
+    'chat' | 'kanban' | 'commitMessage' | 'transcription' | 'peekFiles'
+  >;
+  effectiveDefaults: Pick<
+    RuntimeDefaultPolicy,
+    'chat' | 'kanban' | 'commitMessage' | 'transcription' | 'peekFiles'
+  >;
+  staleOverrides: string[];
+}
+export async function fetchAccountRuntimeDefaults(): Promise<AccountRuntimeDefaultsState> {
+  return handleResponse(
+    await apiFetch(API_BASE_URL + '/api/account/runtime-defaults'),
+  );
+}
+/** A role whose configured default cannot run, with the runtime used instead. */
+export interface AutomaticDefault {
+  /** `chat`, `kanban.fallback`, `kanban.stages.<stage>`, `observer` and so on. */
+  path: string;
+  configured: RuntimeSelection;
+  /** The provider account the configured runtime needs; null when it cannot run at all. */
+  provider: string | null;
+  replacement: RuntimeSelection;
+}
+/** A role whose resolved default cannot run: the provider it needs is not connected. */
+export interface UnavailableDefault {
+  path: string;
+  selection: RuntimeSelection;
+  /** The provider account the selection needs; null when it cannot run at all. */
+  provider: string | null;
+}
+export interface RuntimeDefaultsState {
+  configDefaults: RuntimeDefaultPolicy;
+  overrides: RuntimeDefaultOverrides;
+  effectiveDefaults: RuntimeDefaultPolicy;
+  staleOverrides: string[];
+  automaticDefaults: AutomaticDefault[];
+  unavailableDefaults: UnavailableDefault[];
+}
+export async function fetchRuntimeDefaults(): Promise<RuntimeDefaultsState> {
+  return handleResponse(
+    await apiFetch(API_BASE_URL + '/api/admin/runtime-defaults'),
+  );
+}
+export class RuntimeDefaultsValidationError extends Error {
+  constructor(public readonly paths: string[]) {
+    super('Invalid runtime defaults');
+  }
+}
+async function putRuntimeDefaults<T>(
+  path: string,
+  overrides: object,
+): Promise<T> {
+  const response = await apiFetch(API_BASE_URL + path, {
+    method: 'PUT',
+    headers,
+    body: JSON.stringify(overrides),
+  });
+  if (response.status === 400) {
+    const body = await response
+      .clone()
+      .json()
+      .catch(() => null);
+    if (
+      Array.isArray(body?.paths) &&
+      body.paths.every((path: unknown) => typeof path === 'string')
+    ) {
+      throw new RuntimeDefaultsValidationError(body.paths);
+    }
+  }
+  return handleResponse(response);
+}
+export function saveRuntimeDefaults(
+  overrides: RuntimeDefaultOverrides,
+): Promise<RuntimeDefaultsState> {
+  return putRuntimeDefaults('/api/admin/runtime-defaults', overrides);
+}
+export function saveAccountRuntimeDefaults(
+  overrides: UserRuntimeDefaults,
+): Promise<AccountRuntimeDefaultsState> {
+  return putRuntimeDefaults('/api/account/runtime-defaults', overrides);
 }
 export async function fetchChatAgents(): Promise<
   { id: string; label: string; agentCmd?: string }[]
@@ -2276,11 +2468,16 @@ export async function fetchMeetingAccess(
   return result.canRecord === true;
 }
 
-export async function createProject(data: {
+export interface CreateProjectInput {
   name: string;
   folder?: string;
   parentId?: string;
-}): Promise<Project> {
+  codeEnabled?: boolean;
+}
+
+export async function createProject(
+  data: CreateProjectInput,
+): Promise<Project> {
   return handleResponse(
     await apiFetch(API_BASE_URL + '/api/projects', {
       method: 'POST',
@@ -2348,46 +2545,150 @@ export async function discoverProjectRepositories(
   );
 }
 
+/** Body of a sync action: the optional repository and branch parameters. */
+function syncActionBody(
+  repository?: string,
+  branch?: string,
+): string | undefined {
+  if (!repository && !branch) return undefined;
+  return JSON.stringify({
+    ...(repository ? { repository } : {}),
+    ...(branch ? { branch } : {}),
+  });
+}
+
 export async function pushDefaultBranch(
   project_id: string,
-): Promise<{ ok: boolean; output: string; warning?: string }> {
-  return handleResponse(
-    await apiFetch(API_BASE_URL + `/api/projects/${project_id}/git/push`, {
+  repository?: string,
+  branch?: string,
+): Promise<GitSyncActionResponse> {
+  const res = await apiFetch(
+    API_BASE_URL + `/api/projects/${project_id}/git/push`,
+    {
       method: 'POST',
       headers,
-    }),
+      body: syncActionBody(repository, branch),
+    },
   );
+  // A failed push answers 500 with the per-remote results; only refusals
+  // without a results body (401/403/400/409) throw.
+  if (res.ok || res.status === 500) return res.json();
+  throw await apiErrorFromResponse(res);
 }
 
 export async function getDefaultBranchSyncStatus(
   project_id: string,
+  repository?: string,
+  branch?: string,
 ): Promise<DefaultBranchSyncStatus> {
+  const params = new URLSearchParams();
+  if (repository) params.set('repository', repository);
+  if (branch) params.set('branch', branch);
+  const query = params.toString();
   return handleResponse(
     await apiFetch(
-      API_BASE_URL + `/api/projects/${project_id}/git/sync-status`,
+      API_BASE_URL +
+        `/api/projects/${project_id}/git/sync-status${query ? `?${query}` : ''}`,
     ),
   );
 }
 
 export async function fetchDefaultBranch(
   project_id: string,
-): Promise<{ ok: boolean; output: string }> {
-  return handleResponse(
-    await apiFetch(API_BASE_URL + `/api/projects/${project_id}/git/fetch`, {
+  repository?: string,
+  branch?: string,
+): Promise<GitSyncActionResponse> {
+  const res = await apiFetch(
+    API_BASE_URL + `/api/projects/${project_id}/git/fetch`,
+    {
       method: 'POST',
       headers,
-    }),
+      body: syncActionBody(repository, branch),
+    },
   );
+  // A failed primary fetch answers 500 with the per-remote results; only
+  // refusals without a results body (401/403/400/409) throw.
+  if (res.ok || res.status === 500) return res.json();
+  throw await apiErrorFromResponse(res);
 }
 
 export async function pullDefaultBranch(
   project_id: string,
+  repository?: string,
+  branch?: string,
 ): Promise<{ ok: boolean; output: string }> {
   return handleResponse(
     await apiFetch(API_BASE_URL + `/api/projects/${project_id}/git/pull`, {
       method: 'POST',
       headers,
+      body: syncActionBody(repository, branch),
     }),
+  );
+}
+
+/** What Promote would do, without any network access (local git only). */
+export async function getPromotePreview(
+  project_id: string,
+  repository?: string,
+): Promise<GitPromotePreview> {
+  const params = new URLSearchParams();
+  if (repository) params.set('repository', repository);
+  const query = params.toString();
+  return handleResponse(
+    await apiFetch(
+      API_BASE_URL +
+        `/api/projects/${project_id}/git/promote-preview${query ? `?${query}` : ''}`,
+    ),
+  );
+}
+
+/**
+ * Promote: fast-forward the release branch to the default branch and push
+ * both to every confirmed remote. Human session only; `expectedSourceSha` is
+ * the `sourceSha` of the preview. A refused promote answers 409; a failed
+ * push answers 500 with the per-remote `results`.
+ */
+export async function promoteReleaseBranch(
+  project_id: string,
+  expectedSourceSha: string,
+  repository?: string,
+): Promise<GitSyncActionResponse> {
+  const res = await apiFetch(
+    API_BASE_URL + `/api/projects/${project_id}/git/promote`,
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        expectedSourceSha,
+        ...(repository ? { repository } : {}),
+      }),
+    },
+  );
+  if (res.ok || res.status === 500) return res.json();
+  throw await apiErrorFromResponse(res);
+}
+
+/**
+ * Store the user-confirmed remote URL of a repository. Human session only; the
+ * board then uses only this stored URL for that repository's git commands,
+ * never the one in its `.git/config`. `repository` is the nested repository's
+ * hook-reported path, or `'.'` for the project's own checkout.
+ */
+export async function confirmRepositoryRemote(
+  project_id: string,
+  repository: string,
+  remote: string,
+  url: string,
+): Promise<{ ok: boolean; repository: string; remote: string; url: string }> {
+  return handleResponse(
+    await apiFetch(
+      API_BASE_URL + `/api/projects/${project_id}/git/confirm-remote`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ repository, remote, url }),
+      },
+    ),
   );
 }
 
@@ -2477,6 +2778,10 @@ export interface AttentionItem {
   completionEventId?: number;
   /** Conversations: false once the user opened the latest reply. */
   unread?: boolean;
+  /** Runtime harness the item runs on; absent when it cannot be determined. */
+  harnessId?: string;
+  /** Conversations: true when the user pinned the conversation. */
+  pinned?: boolean;
 }
 
 export interface AttentionResponse {
@@ -3112,6 +3417,7 @@ export async function sendTaskMessage(
   project_id: string,
   task_id: string,
   content: string,
+  questionAnswer?: TaskMessage['questionAnswer'],
 ): Promise<TaskMessageDelivery> {
   return handleResponse(
     await apiFetch(
@@ -3119,7 +3425,7 @@ export async function sendTaskMessage(
       {
         method: 'POST',
         headers,
-        body: JSON.stringify({ content, steer: true }),
+        body: JSON.stringify({ content, steer: true, questionAnswer }),
       },
     ),
   );
@@ -3315,6 +3621,64 @@ export async function fetchChatTranscript(
   );
 }
 
+/** One tick of the conversation chat page's prompt navigator rail. */
+export interface ChatPromptNavItem {
+  id: string;
+  kind: 'user' | 'persona';
+  turn: number;
+  senderName?: string;
+  preview: string;
+  replyPreview?: string;
+  timestamp?: string;
+}
+
+export interface ChatPromptIndexResponse {
+  prompts: ChatPromptNavItem[];
+}
+
+export async function fetchChatPromptIndex(
+  project_id: string,
+  conversation_id: string,
+): Promise<ChatPromptIndexResponse> {
+  return handleResponse(
+    await apiFetch(
+      `${API_BASE_URL}/api/projects/${encodeURIComponent(project_id)}/conversations/${encodeURIComponent(conversation_id)}/transcript/prompts`,
+      { cache: 'no-store' },
+    ),
+  );
+}
+
+const promptBookmarksUrl = (project_id: string, conversation_id: string) =>
+  `${API_BASE_URL}/api/projects/${encodeURIComponent(project_id)}/conversations/${encodeURIComponent(conversation_id)}/prompt-bookmarks`;
+
+/** The caller's own bookmarked prompt ids of a conversation, newest first. */
+export async function fetchPromptBookmarks(
+  project_id: string,
+  conversation_id: string,
+): Promise<string[]> {
+  const { messageIds } = await handleResponse<{ messageIds: string[] }>(
+    await apiFetch(promptBookmarksUrl(project_id, conversation_id), {
+      cache: 'no-store',
+    }),
+  );
+  return messageIds;
+}
+
+/** Idempotent add (`on`) or remove of the caller's bookmark on a prompt. */
+export async function setPromptBookmark(
+  project_id: string,
+  conversation_id: string,
+  message_id: string,
+  on: boolean,
+): Promise<{ ok: boolean }> {
+  return handleResponse(
+    await apiFetch(
+      `${promptBookmarksUrl(project_id, conversation_id)}/${encodeURIComponent(message_id)}`,
+      { method: on ? 'PUT' : 'DELETE' },
+    ),
+  );
+}
+
 export async function reconcileQueuedChatMessages(
   project_id: string,
   conversation_id: string,
@@ -3368,6 +3732,12 @@ export async function sendChatMessage(
   /** Objective chats only: the objective a new conversation belongs to. */
   objective_id?: string,
   openFileContext?: import('@/types').OpenFileContext,
+  workspaceViewContext?: import('@/types').WorkspaceViewContext,
+  /** The structured answers when this message answers a question form of an ended run. */
+  questionAnswer?: {
+    codexRequestId?: string;
+    answers?: Record<string, { answers: string[] }>;
+  },
 ): Promise<{
   userMessage?: ChatMessage;
   assistantMessage?: ChatMessage;
@@ -3407,7 +3777,9 @@ export async function sendChatMessage(
         clientSubmissionId,
         clientSubmissionIds,
         openFileContext,
+        workspaceViewContext,
         objective_id,
+        questionAnswer,
       }),
     }),
   );
@@ -3416,7 +3788,7 @@ export async function sendChatMessage(
 export async function stopChatAgent(
   project_id: string,
   conversation_id?: string,
-): Promise<{ ok: boolean; stopped: boolean }> {
+): Promise<{ ok: boolean; stopped: boolean; settled?: boolean }> {
   return handleResponse(
     await apiFetch(API_BASE_URL + `/api/projects/${project_id}/messages/stop`, {
       method: 'POST',
@@ -3766,8 +4138,9 @@ export async function updateConversationGitIndex(
   project_id: string,
   conversation_id: string | null | undefined,
   path: string | undefined,
-  action: 'stage' | 'unstage' | 'stageAll',
+  action: 'stage' | 'unstage' | 'stageAll' | 'discard' | 'discardAll',
   previousPath?: string,
+  repository?: string,
 ): Promise<{ ok: boolean }> {
   const endpoint = conversation_id
     ? `/api/projects/${project_id}/conversations/${conversation_id}/git/index`
@@ -3776,8 +4149,31 @@ export async function updateConversationGitIndex(
     await apiFetch(API_BASE_URL + endpoint, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ path, action, previousPath }),
+      body: JSON.stringify({ path, action, previousPath, repository }),
     }),
+  );
+}
+
+/**
+ * Discard a nested repository of a conversation worktree (`resetRepository`):
+ * inside the clone the board resets to the hook-reported base commit and
+ * cleans untracked files. The worktree and the other repositories stay.
+ */
+export async function resetConversationLinkedRepository(
+  project_id: string,
+  conversation_id: string,
+  repository: string,
+): Promise<{ ok: boolean }> {
+  return handleResponse(
+    await apiFetch(
+      API_BASE_URL +
+        `/api/projects/${project_id}/conversations/${conversation_id}/git/index`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ action: 'resetRepository', repository }),
+      },
+    ),
   );
 }
 
@@ -3785,15 +4181,19 @@ export async function suggestConversationCommitMessage(
   project_id: string,
   conversation_id?: string | null,
   stagedOnly = false,
+  repository?: string,
 ): Promise<{ message: string }> {
   const path = conversation_id
     ? `/api/projects/${project_id}/conversations/${conversation_id}/commit-message`
     : `/api/projects/${project_id}/commit-message`;
+  const params = new URLSearchParams();
+  if (stagedOnly) params.set('stagedOnly', 'true');
+  if (repository) params.set('repository', repository);
+  const query = params.toString();
   return handleResponse(
-    await apiFetch(
-      API_BASE_URL + path + (stagedOnly ? '?stagedOnly=true' : ''),
-      { cache: 'no-store' },
-    ),
+    await apiFetch(API_BASE_URL + path + (query ? `?${query}` : ''), {
+      cache: 'no-store',
+    }),
   );
 }
 
@@ -3802,6 +4202,7 @@ export async function commitConversationChanges(
   conversation_id: string | null | undefined,
   message: string,
   stagedOnly = false,
+  repository?: string,
 ): Promise<{ ok: boolean; output?: string }> {
   const path = conversation_id
     ? `/api/projects/${project_id}/conversations/${conversation_id}/commit`
@@ -3810,7 +4211,7 @@ export async function commitConversationChanges(
     await apiFetch(API_BASE_URL + path, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ message, stagedOnly }),
+      body: JSON.stringify({ message, stagedOnly, repository }),
     }),
   );
 }
@@ -5319,12 +5720,6 @@ export async function removeSandboxWorktree(
   if (!res.ok) throw await apiErrorFromResponse(res);
 }
 
-export async function fetchGitNexusRepos(): Promise<
-  { name: string; path: string }[]
-> {
-  return handleResponse(await apiFetch(API_BASE_URL + '/api/gitnexus/repos'));
-}
-
 /** Restart once no background job is in flight; `force` restarts immediately. */
 export async function restartBoard(options?: {
   force?: boolean;
@@ -5451,6 +5846,88 @@ export async function fetchObjectiveDashboardTicket(
   return data.pathToken;
 }
 
+/** Validated origin lists of a third-party MCP App view's CSP (see the route). */
+export interface ToolCallMcpAppCsp {
+  connectDomains?: string[];
+  resourceDomains?: string[];
+  frameDomains?: string[];
+  baseUriDomains?: string[];
+}
+
+/** One third-party MCP App view of a completed conversation tool call. */
+export interface ToolCallMcpAppView {
+  title: string;
+  html: string;
+  csp: ToolCallMcpAppCsp | null;
+  prefersBorder: boolean | null;
+  toolInput: Record<string, unknown>;
+  toolResult: unknown;
+}
+
+/**
+ * Fetch the MCP App view of one completed tool call of a conversation chat.
+ * Errors carry one of the route's fixed codes as the ApiError message:
+ * no_view (404), not_connected (409), result_too_large (413),
+ * view_unavailable (502), view_timeout (504).
+ */
+export async function fetchToolCallMcpApp(
+  project_id: string,
+  conversation_id: string,
+  toolId: string,
+): Promise<ToolCallMcpAppView> {
+  return handleResponse<ToolCallMcpAppView>(
+    await apiFetch(
+      API_BASE_URL +
+        `/api/projects/${encodeURIComponent(project_id)}/conversations/${encodeURIComponent(conversation_id)}/tool-calls/${encodeURIComponent(toolId)}/mcp-app`,
+      { method: 'GET', headers },
+    ),
+  );
+}
+
+/**
+ * Outcome of a tool call a view makes through the board: the server's
+ * `CallToolResult`, or one fixed error code (the route's `error`, or
+ * `tool_unavailable` when the board could not be reached).
+ */
+export type ToolCallMcpAppToolOutcome = { result: unknown } | { error: string };
+
+/**
+ * Call a tool of the view's own MCP server on behalf of the open view
+ * (`POST …/tool-calls/:toolId/mcp-app/tool-call`). Never throws: every failure
+ * is a fixed lowercase code, so nothing else reaches the view.
+ */
+export async function callToolCallMcpAppTool(
+  project_id: string,
+  conversation_id: string,
+  toolId: string,
+  name: string,
+  args: Record<string, unknown>,
+): Promise<ToolCallMcpAppToolOutcome> {
+  try {
+    const res = await apiFetch(
+      API_BASE_URL +
+        `/api/projects/${encodeURIComponent(project_id)}/conversations/${encodeURIComponent(conversation_id)}/tool-calls/${encodeURIComponent(toolId)}/mcp-app/tool-call`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ name, arguments: args }),
+      },
+    );
+    const body: unknown = await res.json().catch(() => undefined);
+    const record =
+      body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
+    if (res.ok && 'result' in record) return { result: record.result };
+    return {
+      error:
+        typeof record.error === 'string' && /^[a-z_]{1,32}$/.test(record.error)
+          ? record.error
+          : 'tool_unavailable',
+    };
+  } catch {
+    return { error: 'tool_unavailable' };
+  }
+}
+
 export async function createObjective(
   project_id: string,
   data: {
@@ -5504,13 +5981,13 @@ export async function updateObjective(
       updated.status === 'paused' &&
       updated.cost_limit_usd != null
     ) {
-      throw new ApiError(
-        "The objective's cost limit has been reached. Raise or remove the cost limit to resume it.",
-        409,
-      );
+      throw new ApiError(i18next.t('notices:objectives.costLimitReached'), 409);
     }
     throw new ApiError(
-      `The objective remained ${updated.status}; it was not changed to ${data.status}.`,
+      i18next.t('notices:objectives.statusUnchanged', {
+        current: updated.status,
+        requested: data.status,
+      }),
       409,
     );
   }
@@ -5944,11 +6421,110 @@ export async function updateUserAccount(
   );
 }
 
-export async function deleteUserAccount(id: string): Promise<{ ok: boolean }> {
+/** A project a user registered-owns; `children` are its owned descendants. */
+export interface OwnedProject {
+  folder: string;
+  name: string;
+  isMain: boolean;
+  children: OwnedProject[];
+}
+
+export async function fetchUserOwnedProjects(
+  id: string,
+): Promise<OwnedProject[]> {
+  return handleResponse(
+    await apiFetch(
+      API_BASE_URL + `/api/users/${encodeURIComponent(id)}/owned-projects`,
+    ),
+  );
+}
+
+/**
+ * `newOwnerId` receives every owned root project not listed in
+ * `deleteProjects`; the listed roots are deleted with their owned descendants.
+ */
+export interface DeleteUserBody {
+  newOwnerId?: string;
+  deleteProjects?: string[];
+}
+
+export async function deleteUserAccount(
+  id: string,
+  body?: DeleteUserBody,
+): Promise<{ ok: boolean }> {
   return handleResponse(
     await apiFetch(API_BASE_URL + `/api/users/${encodeURIComponent(id)}`, {
       method: 'DELETE',
+      ...(body && { headers, body: JSON.stringify(body) }),
     }),
+  );
+}
+
+/** The signed-in user asks the admins to delete their account. */
+export async function requestAccountDeletion(): Promise<{ ok: boolean }> {
+  return handleResponse(
+    await apiFetch(API_BASE_URL + '/api/account/deletion-request', {
+      method: 'POST',
+    }),
+  );
+}
+
+/** The signed-in user withdraws their pending deletion request. */
+export async function cancelAccountDeletionRequest(): Promise<{
+  ok: boolean;
+}> {
+  return handleResponse(
+    await apiFetch(API_BASE_URL + '/api/account/deletion-request', {
+      method: 'DELETE',
+    }),
+  );
+}
+
+/** Admin: rejects a user's deletion request; `reason` (at most 500 characters) reaches the user. */
+export async function rejectAccountDeletionRequest(
+  id: string,
+  reason?: string,
+): Promise<{ ok: boolean }> {
+  return handleResponse(
+    await apiFetch(
+      API_BASE_URL +
+        `/api/users/${encodeURIComponent(id)}/deletion-request/reject`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ reason }),
+      },
+    ),
+  );
+}
+
+/** A root of an ownerless project subtree; `children` are its ownerless descendants. */
+export interface OwnerlessProject {
+  folder: string;
+  name: string;
+  parentId: string | null;
+  children: OwnerlessProject[];
+}
+
+export async function fetchOwnerlessProjects(): Promise<OwnerlessProject[]> {
+  return handleResponse(
+    await apiFetch(API_BASE_URL + '/api/admin/projects/ownerless'),
+  );
+}
+
+export async function transferOwnerlessProject(
+  folder: string,
+  userId: string,
+): Promise<{ ok: boolean; folders: string[] }> {
+  return handleResponse(
+    await apiFetch(
+      API_BASE_URL + `/api/admin/projects/${encodeURIComponent(folder)}/owner`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ user_id: userId }),
+      },
+    ),
   );
 }
 
@@ -6212,6 +6788,18 @@ export async function updateAccountPreferences(
   );
 }
 
+export async function updateAccountQuietHours(
+  quietHours: QuietHours | null,
+): Promise<AccountPreferences> {
+  return handleResponse(
+    await apiFetch(API_BASE_URL + '/api/account/preferences', {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({ quietHours }),
+    }),
+  );
+}
+
 export async function uploadAccountAvatar(
   dataUrl: string,
 ): Promise<AccountProfile> {
@@ -6332,10 +6920,12 @@ export async function updateProjectModePref(
 
 export interface UnreadNotification {
   id: string;
-  kind: 'text' | 'json_form' | 'html_form';
+  kind: 'text' | 'json_form' | 'html_form' | 'mcp_elicitation';
   summary: string;
   action_url?: string | null;
   created_at: string;
+  /** Harness of the conversation or task the notification links to. */
+  harnessId?: string;
 }
 
 export async function fetchUnreadNotifications(): Promise<{
@@ -6450,6 +7040,14 @@ export async function fetchAndroidPairingInfo(): Promise<{
   );
 }
 
+/** The APK this board publishes for download, or null when none is. */
+export async function fetchPublishedAndroidApp(): Promise<PublishedAndroidApp | null> {
+  const res = await apiFetch(API_BASE_URL + '/android-app/latest.json');
+  if (res.status === 404) return null;
+  const body: unknown = await handleResponse(res);
+  return isPublishedAndroidApp(body) ? body : null;
+}
+
 /** The certificate the board sees at an https address (null when unreachable). */
 export async function fetchPresentedCertificate(url: string): Promise<{
   certSha256: string | null;
@@ -6530,7 +7128,7 @@ export interface OAuthConsentTarget extends OAuthGrantTarget {
 
 export interface OAuthConsentRequest {
   id: string;
-  client: { id: string; name: string };
+  client: { id: string; name: string; metadataHost?: string };
   redirectHost: string;
   resource: string;
   expiresAt: string;
@@ -6779,51 +7377,6 @@ export interface ActiveRun {
   status: 'running' | 'completed' | 'error' | 'timeout' | 'stalled';
 }
 
-// Mail mutations deliberately opt out of native transport retries: an interrupted
-// response does not establish whether SMTP delivery or an IMAP mutation happened.
-export async function mailRequest<T>(
-  projectId: string,
-  operation: string,
-  params: Record<string, string | number> = {},
-  body?: unknown,
-  signal?: AbortSignal,
-): Promise<T> {
-  const response = await mailResponse(
-    projectId,
-    operation,
-    params,
-    body,
-    signal,
-  );
-  return response.json();
-}
-export async function mailResponse(
-  projectId: string,
-  operation: string,
-  params: Record<string, string | number> = {},
-  body?: unknown,
-  signal?: AbortSignal,
-): Promise<Response> {
-  const query = new URLSearchParams(
-    Object.entries(params).map(([key, value]) => [key, String(value)]),
-  ).toString();
-  // An empty trailing '?' is signed literally on desktop, but removed by
-  // server URL normalization, so omit it when there are no parameters.
-  const response = await apiFetch(
-    `${API_BASE_URL}/api/projects/${encodeURIComponent(projectId)}/mail/${operation}${query ? `?${query}` : ''}`,
-    {
-      method: body === undefined ? 'GET' : 'POST',
-      headers,
-      signal,
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    },
-    { allowRemoteRetry: false },
-  );
-  if (!response.ok)
-    throw await apiErrorFromResponse(response, 'Mail request failed');
-  return response;
-}
-
 // Paired integration enrollment is reviewed from an approved admin device.
 export type PairingDetails = {
   id: string;
@@ -6832,6 +7385,24 @@ export type PairingDetails = {
   expiresAt: string;
   fingerprint: string;
 };
+export type DeviceScopeCatalogEntry = {
+  id: string;
+  domain: string;
+  action: string;
+  powerful: boolean;
+};
+/** Selectable pairing scopes; module-owned scopes appear only while enabled. */
+export async function fetchDevicePairingScopes(): Promise<
+  DeviceScopeCatalogEntry[]
+> {
+  return handleResponse(
+    await apiFetch(API_BASE_URL + '/api/admin/device-pairing/scopes', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({}),
+    }),
+  );
+}
 export async function resolveDevicePairing(
   code: string,
 ): Promise<PairingDetails> {
@@ -6868,6 +7439,36 @@ export async function updateIntegrationGrant(
     await apiFetch(
       API_BASE_URL + `/api/admin/devices/${encodeURIComponent(id)}/grant`,
       { method: 'POST', headers, body: JSON.stringify(data) },
+    ),
+  );
+}
+
+/** An installed UI language pack (`<DATA_DIR>/locales/<code>/` on the board). */
+export interface InstalledLocalePack {
+  code: string;
+  name: string;
+  version: string;
+  author: string;
+  namespaces: string[];
+}
+
+export async function fetchInstalledLocalePacks(): Promise<
+  InstalledLocalePack[]
+> {
+  const data = await handleResponse<{ locales: InstalledLocalePack[] }>(
+    await apiFetch(API_BASE_URL + '/api/locales'),
+  );
+  return data.locales;
+}
+
+export async function fetchLocalePackNamespace(
+  code: string,
+  namespace: string,
+): Promise<Record<string, unknown>> {
+  return handleResponse(
+    await apiFetch(
+      API_BASE_URL +
+        `/api/locales/${encodeURIComponent(code)}/${encodeURIComponent(namespace)}`,
     ),
   );
 }

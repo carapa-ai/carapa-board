@@ -104,6 +104,13 @@ browser('Project Settings narrow viewport behavior', () => {
       `async page => {
       await page.getByRole('tab', { name: 'Deploy & publishing', exact: true }).click();
       const section = page.locator('#settings-app-publishing');
+      // The sidebar lists published apps only while its Sandboxes section is
+      // expanded; the open dialog covers the toggle, so click it in the DOM.
+      const sandboxes = page.locator('[data-ui="sidebar-sandboxes-section"]');
+      if (await sandboxes.getAttribute('data-expanded') !== 'true') {
+        await page.locator('[data-ui="sidebar-sandboxes-toggle"]').evaluate(el => el.click());
+        await page.locator('[data-ui="sidebar-sandboxes-section"][data-expanded="true"]').waitFor({ state: 'attached' });
+      }
       for (const width of [1280, 360]) {
         await page.setViewportSize({ width, height: 900 });
         await section.getByRole('status').filter({ hasText: 'External access is disabled.' }).waitFor();
@@ -135,6 +142,8 @@ browser('Project Settings narrow viewport behavior', () => {
         await page.getByRole('tab', { name: 'General', exact: true }).click();
         const absentFromGeneral = await page.locator('#settings-expand-tool-activity').count();
         await page.getByRole('tab', { name: 'My preferences', exact: true }).click();
+        const absentFromPreferences = await page.locator('#settings-expand-tool-activity').count();
+        await page.getByRole('tab', { name: 'Agents', exact: true }).click();
         const checkbox = page.locator('#settings-expand-tool-activity');
         await checkbox.scrollIntoViewIfNeeded();
         const initiallyChecked = await checkbox.getAttribute('data-state');
@@ -146,7 +155,7 @@ browser('Project Settings narrow viewport behavior', () => {
         await page.locator('[data-ui="project-title-menu-trigger"]:visible').first().click();
         await page.getByRole('menuitem', { name: 'Project settings' }).click();
         await page.locator('[data-ui="project-settings-dialog"]').waitFor();
-        await page.getByRole('tab', { name: 'My preferences', exact: true }).click();
+        await page.getByRole('tab', { name: 'Agents', exact: true }).click();
         const reopened = page.locator('#settings-expand-tool-activity');
         await reopened.scrollIntoViewIfNeeded();
         const persistedState = await reopened.getAttribute('data-state');
@@ -159,6 +168,7 @@ browser('Project Settings narrow viewport behavior', () => {
         await page.locator('[data-ui="project-settings-dialog"]').waitFor();
         return {
           absentFromGeneral,
+          absentFromPreferences,
           initiallyChecked,
           expandedValue: expandedPayload.settings.toolCallDisplay,
           persistedState,
@@ -169,6 +179,7 @@ browser('Project Settings narrow viewport behavior', () => {
     const result = JSON.parse(output.match(/### Result\n(.*)\n/)![1]);
     expect(result).toEqual({
       absentFromGeneral: 0,
+      absentFromPreferences: 0,
       initiallyChecked: 'unchecked',
       expandedValue: 'expanded',
       persistedState: 'checked',

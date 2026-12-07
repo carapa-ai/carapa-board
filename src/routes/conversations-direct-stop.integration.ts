@@ -24,7 +24,7 @@ import {
   createWsTicket,
   getActiveStreamKeyForConv,
   setSessionVerifier,
-} from '../modules/objectives/ws-events.js';
+} from '../ws-events.js';
 import { chatAbortKey, chatRunAbortControllers } from '../sandbox/process.js';
 import {
   applyGroupUpdateInMemory,
@@ -359,8 +359,15 @@ describe('Direct-LLM conversation stop lifecycle', () => {
           body: stopBody,
         }),
       ]);
-      expect(await firstStop.json()).toEqual({ ok: true, stopped: true });
-      expect(await repeatedStop.json()).toEqual({ ok: true, stopped: true });
+      // Whichever request arrives before the terminal event is published
+      // omits `settled`; one that arrives after it reports `settled`. Both
+      // replies are acknowledgements and the terminal event is published once.
+      for (const reply of await Promise.all([
+        firstStop.json(),
+        repeatedStop.json(),
+      ])) {
+        expect(reply).toMatchObject({ ok: true, stopped: true });
+      }
 
       await Promise.all([
         control.aborted,
@@ -547,13 +554,21 @@ describe('Direct-LLM conversation stop lifecycle', () => {
       );
       control.complete('Natural provider answer.');
       const stopped = await stopRequest;
-      expect(await stopped.json()).toEqual({ ok: true, stopped: true });
+      // Either side may win the race. A Stop that arrives after the natural
+      // completion was claimed stops nothing: it reports `settled` and leaves
+      // the natural outcome unlabelled.
+      const reply = (await stopped.json()) as Record<string, unknown>;
+      expect(reply.ok).toBe(true);
       await waitForEventBoundary(
         () => terminalEvents(conversation.id).length === 1,
       );
-      await waitForEventBoundary(
-        () => stoppedActivityEvents(conversation.id).length >= 1,
-      );
+      if (reply.stopped === true) {
+        await waitForEventBoundary(
+          () => stoppedActivityEvents(conversation.id).length >= 1,
+        );
+      } else {
+        expect(reply.settled).toBe(true);
+      }
 
       expect(terminalEvents(conversation.id)).toHaveLength(1);
       expect(getActiveStreamKeyForConv(conversation.id)).toBeUndefined();

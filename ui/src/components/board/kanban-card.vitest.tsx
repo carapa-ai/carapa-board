@@ -108,6 +108,7 @@ vi.mock('@/hooks/use-task-mutations', () => ({
   }),
   useStopTask: () => ({ mutate: vi.fn(), isPending: testState.stopPending }),
   useUpdateTask: () => ({ mutate: vi.fn(), isPending: false }),
+  useMoveTask: () => ({ moveTask: vi.fn(), bulkMoveTasks: vi.fn() }),
 }));
 
 afterEach(() => {

@@ -4,7 +4,7 @@
  * hooks, dependency installs), and the task has no active run yet, so the UI
  * needs this separate signal to show progress on the card and in the dialog.
  */
-import { broadcast } from '../../objectives/ws-events.js';
+import { broadcast } from '../../../ws-events.js';
 
 const preparingTasks = new Set<string>();
 

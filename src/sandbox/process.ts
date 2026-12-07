@@ -51,30 +51,42 @@ import {
   STALL_WRITE_DEBOUNCE_MS,
 } from '../config.js';
 import { getAgentPermissionsResolved } from '../mcp/auth.js';
+import { MAX_UPLOAD_SERVE_BYTES } from '../lib/file-content.js';
 import { logger } from '../logger.js';
 import { admitLaunch, holdInstances } from './idle-restart.js';
 import { admitRun } from './run-admission.js';
 import { getObjective } from '../modules/objectives/db-objectives.js';
 import { outputTranscriptPath, chatTranscriptPath } from '../group-dir.js';
 import {
+  GroupFsError,
   type PinnedDir,
+  appendFileAtSync,
+  lstatAtSync,
   lstatGroupPathSync,
+  mkdirAtSync,
   openFileAtSync,
   openGroupDirSync,
   openTrustedDirSync,
+  readFileAtSync,
   writeFileAtSync,
 } from '../lib/group-fs.js';
 import {
+  createIpcDirSync,
+  existsIpcEntrySync,
   isNumericPid,
   openIpcDirOrNullSync,
+  openIpcDirRefusingSync,
   openIpcDirSync,
   forEachIpcLineSync,
+  ipcRoot,
+  readIpcFileSync,
   readIpcTextSync,
   removeIpcDirSync,
   removeIpcTreeSync,
   writeIpcFileSync,
 } from '../lib/ipc-fs.js';
 import { getSandboxClient, SandboxClient } from '../lib/mcp-client.js';
+import { peekConnectedMcpServices } from '../lib/mcp-app-view.js';
 import {
   effectiveMaxParallel,
   RegisteredGroup,
@@ -94,6 +106,8 @@ import {
   getGroupStages,
   findStage,
   resolveStageForTask,
+  resolveTaskStageVariant,
+  isAbExperimentParent,
 } from '../modules/kanban/stages.js';
 import {
   insertActiveRun,
@@ -133,7 +147,7 @@ import {
   moveTranscriptSync,
   withTranscriptLockHeld,
 } from '../modules/transcripts/transcript-append-service.js';
-import { broadcast } from '../modules/objectives/ws-events.js';
+import { broadcast } from '../ws-events.js';
 import { ReviewDeferredError } from '../modules/kanban/task/testing.js';
 import { withTaskWorktreePreparation } from '../modules/kanban/task/worktree-preparation.js';
 import { firePushNotification } from '../modules/tools/push-tools.js';
@@ -195,6 +209,11 @@ import {
   recoverExistingWorktreePath,
 } from './direct-checkout.js';
 import { sleep } from '../lib/async.js';
+import { isPathInside } from '../lib/path-containment.js';
+import {
+  describeSandboxDeath,
+  type LostSandboxTarget,
+} from './sandbox-death.js';
 
 /** Signals an idle-timeout kill, distinct from the wall-clock hard timeout. */
 export class StalledError extends Error {
@@ -293,6 +312,7 @@ export function buildPidAliveProbe(
 async function resolveStallConfig(
   group: RegisteredGroup,
   task_id: string | undefined,
+  extraChainRun?: boolean,
 ): Promise<{ stallMs: number; graceMs: number }> {
   let stallMs = STALL_TIMEOUT_MS;
   let graceMs = STALL_GRACE_MS;
@@ -303,7 +323,13 @@ async function resolveStallConfig(
         const stage = resolveStageForTask(
           group,
           task.status,
-          task.stageVariant,
+          extraChainRun
+            ? task.stageVariant
+            : resolveTaskStageVariant(
+                group,
+                task.status,
+                isAbExperimentParent(task) ? null : task.stageVariant,
+              ),
         );
         if (stage?.inactive) return { stallMs, graceMs };
         if (stage?.stallTimeoutMs && stage.stallTimeoutMs > 0) {
@@ -423,6 +449,8 @@ export interface ContainerInput {
   scheduled_task_id?: string;
   task_id?: string;
   stage_id?: string;
+  /** Extra chain runs retain their prior task-variant lookup for sandbox settings. */
+  extraChainRun?: boolean;
   /** Exact stale active run intentionally replaced by boot recovery. */
   restartRecoveryRunId?: string;
   /** Durable restart-continuation row inserted before asynchronous setup. */
@@ -480,6 +508,8 @@ export interface ContainerInput {
   main_persona_generation?: number;
   /** Instruction revision of a persona-scoped warm session. */
   persona_session_revision?: string;
+  /** Compactions completed in the conversation; each starts a fresh warm session. */
+  compaction_epoch?: number;
   /** Conversation owning the checkout, independent of transcript ownership. */
   checkoutConversationId?: string;
   /** Branch to checkout/create in the sandbox before running the agent. */
@@ -622,6 +652,8 @@ export function resolveDirectReasoningEffort(
 export interface ContainerOutput {
   status: 'success' | 'error';
   result: string | null;
+  /** The run completed on a question the user has not answered yet. */
+  awaitingUserAnswer?: boolean;
   stoppedByUser?: boolean;
   newSessionId?: string;
   error?: string;
@@ -699,6 +731,34 @@ export function tryClaimChatRunAbortController(
   if (chatRunAbortControllers.has(key)) return false;
   chatRunAbortControllers.set(key, controller);
   return true;
+}
+
+// A run hands its slot from the admission claim to its own controller. Record
+// that hand-off so a Stop that captured the claim still reaches the same run.
+const chatControllerSuccessors = new WeakMap<
+  AbortController,
+  AbortController
+>();
+
+/** Install a run's controller over the one that admitted it. */
+export function replaceChatRunAbortController(
+  key: string,
+  next: AbortController,
+): void {
+  const prev = chatRunAbortControllers.get(key);
+  if (prev && prev !== next) chatControllerSuccessors.set(prev, next);
+  chatRunAbortControllers.set(key, next);
+}
+
+/** True when `current` is `captured` or the controller that took over its run. */
+export function isSameChatRunController(
+  captured: AbortController | undefined,
+  current: AbortController | undefined,
+): boolean {
+  for (let c = captured; c; c = chatControllerSuccessors.get(c)) {
+    if (c === current) return true;
+  }
+  return false;
 }
 
 /** Build a conversation-scoped key for the abort controller map. */
@@ -818,6 +878,7 @@ export function resolvePersistentSessionScope(input: {
   env?: Record<string, string>;
   mainPersonaGeneration?: number;
   personaSessionRevision?: string;
+  compactionEpoch?: number;
 }): { eligible: boolean; key?: string } {
   if (!input.enabled) return { eligible: false };
 
@@ -857,6 +918,10 @@ export function resolvePersistentSessionScope(input: {
         // instructions change without a main-persona generation (invited
         // participants) get a distinct process per instruction revision.
         input.personaSessionRevision ? `p${input.personaSessionRevision}` : '',
+        // Compaction clears the board's session id, but the runtime resumes the
+        // saved session of an unchanged key. A new key per compaction gives the
+        // next turn an empty session directory, hence a fresh provider session.
+        input.compactionEpoch ? `c${input.compactionEpoch}` : '',
         variant,
       ]
         .filter(Boolean)
@@ -992,6 +1057,77 @@ export function resolveRunAttachmentCopy(
   };
 }
 
+/**
+ * Copy each attachment named in `prompt` (`- name: /workspace/ipc/uploads/...`)
+ * from the IPC upload dir into the run dir and rewrite its path to the run-local
+ * copy. The agent can plant links, FIFOs and hard links below the IPC dir, so
+ * sources are read through pinned descriptors (no link followed, no blocking,
+ * at most `maxBytes`). A refused source or dir is skipped like a missing file:
+ * its prompt line keeps the original path and the other attachments still copy.
+ */
+export function stageRunAttachments(
+  prompt: string,
+  hostDir: string,
+  ipcDir: string,
+  sandboxRunDir: string,
+  maxBytes = MAX_UPLOAD_SERVE_BYTES,
+): { prompt: string; hasAttachments: boolean } {
+  const attachedRe = /^- .+?: (\/workspace\/ipc\/uploads\/(\S+))$/gm;
+  const matches = [...prompt.matchAll(attachedRe)];
+  if (matches.length === 0) return { prompt, hasAttachments: false };
+  const runDir = openIpcDirOrNullSync(hostDir);
+  if (!runDir) return { prompt, hasAttachments: false };
+  let finalPrompt = prompt;
+  let hasAttachments = false;
+  try {
+    for (const match of matches) {
+      const containerPath = match[1];
+      // Shared uploads include the project namespace (`child/file.ext`). Keep
+      // that relative path for the host lookup, but flatten the run-local copy
+      // so no uncreated subdirectory makes attachment copying silently fail.
+      const copy = resolveRunAttachmentCopy(hostDir, ipcDir, match[2]);
+      if (!copy) continue;
+      try {
+        const srcDir = openIpcDirRefusingSync(path.dirname(copy.srcFile));
+        if (!srcDir) continue;
+        let data: Buffer | null;
+        try {
+          data = readIpcFileSync(
+            srcDir,
+            path.basename(copy.srcFile),
+            maxBytes,
+            {
+              rejectHardLinks: true,
+            },
+          );
+        } finally {
+          srcDir.closeSync();
+        }
+        if (!data) continue;
+        writeIpcFileSync(runDir, copy.filename, data);
+      } catch (err) {
+        // Best-effort: a refused dir or a failed copy is a missing attachment.
+        if (!(err instanceof GroupFsError)) {
+          logger.warn({ err, containerPath }, 'Run attachment copy failed');
+        }
+        continue;
+      }
+      finalPrompt = finalPrompt.replace(
+        containerPath,
+        `${sandboxRunDir}/${copy.filename}`,
+      );
+      hasAttachments = true;
+    }
+  } finally {
+    runDir.closeSync();
+  }
+  if (hasAttachments) {
+    finalPrompt +=
+      '\n\nIMPORTANT: The attached files listed above are available at the given paths. If any are images/screenshots, read them with your Read tool to view their contents before proceeding.';
+  }
+  return { prompt: finalPrompt, hasAttachments };
+}
+
 // ─── Sandbox pool reconciliation ────────────────────────────────────────────
 
 /**
@@ -1032,7 +1168,7 @@ export async function reconcileSandboxPool(
       null,
     );
 
-    const env = { ...buildEnv(), CARAPA_BOARD_API_TOKEN: token };
+    const env = { ...(await buildEnv()), CARAPA_BOARD_API_TOKEN: token };
     const startResult = await client.sandboxStart(
       stack,
       env,
@@ -1178,7 +1314,7 @@ export async function reconcileSandboxMounts(
         null,
       );
       const env = {
-        ...buildSandboxEnv(owner, stack),
+        ...(await buildSandboxEnv(owner, stack)),
         CARAPA_BOARD_API_TOKEN: token,
       };
       const result = await client.sandboxStart(stack, env, instance, service);
@@ -1233,29 +1369,34 @@ export async function reconcileSandboxMounts(
 /** Largest tail of a run's event or stderr file materialized in the board. */
 const MAX_CAPTURE_BYTES = 16 * 1024 * 1024;
 
-/** Last `maxBytes` of a file as text; '' when it is missing or empty. */
-function readFileTail(filePath: string, maxBytes: number): string {
+/**
+ * Last `MAX_CAPTURE_BYTES` of the agent-writable run file `name` in `runDir`
+ * as text. '' when it is missing, empty or refused (link, FIFO/device, hard
+ * link): the read is pinned and never follows a link or blocks.
+ */
+function readRunFileTail(runDir: string, name: string): string {
+  const dir = openRunDirPinned(runDir);
+  if (!dir) return '';
   try {
-    const stat = fs.statSync(filePath);
-    const start = Math.max(0, stat.size - maxBytes);
-    const length = stat.size - start;
-    if (length <= 0) return '';
-    const fd = fs.openSync(filePath, 'r');
-    try {
-      const buf = Buffer.allocUnsafe(length);
-      fs.readSync(fd, buf, 0, length, start);
-      return buf.toString('utf-8');
-    } finally {
-      fs.closeSync(fd);
-    }
+    return (
+      readIpcTextSync(dir, name, MAX_CAPTURE_BYTES, {
+        tail: true,
+        rejectHardLinks: true,
+      }) ?? ''
+    );
   } catch {
     return '';
+  } finally {
+    dir.closeSync();
   }
 }
 
 /** Tail of a run directory's Run V1 event stream; '' when it has none. */
 export function readRunV1EventsTail(runDir: string): string {
-  return readFileTail(carapaRunV1Paths(runDir).events, MAX_CAPTURE_BYTES);
+  return readRunFileTail(
+    runDir,
+    path.basename(carapaRunV1Paths(runDir).events),
+  );
 }
 
 /**
@@ -1276,6 +1417,14 @@ export async function waitForRun(
     input: Record<string, unknown>,
     toolId?: string,
   ) => void,
+  /** Lets a vanished run directory name the sandbox death that took it. */
+  lostSandbox?: LostSandboxTarget,
+  /**
+   * Sandbox instance whose connected OAuth MCP services flag completed tool
+   * calls with `mcp-app="1"` in the live stream. Set for conversation chat
+   * runs only, like the transcript route that serves the reloaded markers.
+   */
+  mcpAppInstance?: string,
 ): Promise<{
   /** Tail of the run's V1 event stream (`output.v1.jsonl`); '' when absent. */
   events: string;
@@ -1326,7 +1475,12 @@ export async function waitForRun(
   // IDs are only unique within one run, and replay projects this same prefix.
   const v1StreamState = createCarapaRunV1StreamState(
     consumeRunV1 ? initializeTranscriptSpoolSync(v1Paths.events) : '',
+    consumeRunV1 && mcpAppInstance
+      ? () => peekConnectedMcpServices(mcpAppInstance)
+      : undefined,
   );
+  // Warm the cached list so the first completed call can already be flagged.
+  v1StreamState.mcpAppServices?.();
 
   return new Promise<{
     events: string;
@@ -1377,6 +1531,8 @@ export async function waitForRun(
     let backgroundPauseTimer: ReturnType<typeof setTimeout> | null = null;
     let stallWarningActive = false;
     let userInputRequestHandled = false;
+    // Set once the run directory is gone: the cause lookup runs only once.
+    let runDirLost = false;
     let userInputInterruptConfirmation: Promise<boolean> | undefined;
 
     const armStall = () => {
@@ -1611,7 +1767,7 @@ export async function waitForRun(
       if (settled) return;
       settled = true;
       cleanup();
-      const events = readFileTail(v1Paths.events, MAX_CAPTURE_BYTES);
+      const events = readRunFileTail(hostDir, path.basename(v1Paths.events));
       void (async () => {
         const intentionalUserInputInterrupt =
           userInputRequestHandled &&
@@ -1673,9 +1829,20 @@ export async function waitForRun(
       // A run dir swapped for a link is treated the same way.
       const runDir = openRunDirPinned(hostDir);
       if (!runDir) {
-        fail(
-          new Error('Run directory disappeared (sandbox may have restarted)'),
-        );
+        if (runDirLost) return;
+        runDirLost = true;
+        // Ask Box once why the sandbox went away. The lookup is bounded and
+        // never throws, so the run fails with the generic text at worst.
+        void (async () => {
+          const cause = lostSandbox
+            ? await describeSandboxDeath(getSandboxClient(), lostSandbox)
+            : null;
+          fail(
+            new Error(
+              cause ?? 'Run directory disappeared (sandbox may have restarted)',
+            ),
+          );
+        })();
         return;
       }
 
@@ -1745,7 +1912,7 @@ export async function waitForRun(
             );
           }
         }
-        const stderr = readFileTail(stderrPath, MAX_CAPTURE_BYTES);
+        const stderr = readRunFileTail(hostDir, path.basename(stderrPath));
         finish({ stderr, isError: exitCode !== 0 });
       } catch (err) {
         fail(
@@ -1986,7 +2153,7 @@ export async function waitForRun(
       if (rawExit !== undefined) {
         try {
           const exitCode = parseInt(rawExit, 10);
-          const stderr = readFileTail(stderrPath, MAX_CAPTURE_BYTES);
+          const stderr = readRunFileTail(hostDir, path.basename(stderrPath));
           // The exit_code file existing means the agent self-terminated
           // (run-agent.sh only writes it on its own completion path), so
           // this is a late abort racing a finished run, not a mid-run
@@ -2197,104 +2364,72 @@ async function launchBackground(
     },
     'Writing args.json to run directory',
   );
-  fs.writeFileSync(path.join(hostDir, 'args.json'), JSON.stringify(argsJson));
+  // Pin the run dir once: the agent can plant links in it, so each launch file
+  // is written atomically through the descriptor (a leaf link is replaced).
+  const runDir = openIpcDirSync(hostDir);
+  if (!runDir) throw new Error(`Run directory missing: ${hostDir}`);
+  try {
+    writeIpcFileSync(runDir, 'args.json', JSON.stringify(argsJson));
 
-  // Inject agent context on bootstrap turns only (Skip for opencode and .sh
-  // agents as they might not support this header).
-  let contextBlock = '';
-  if (
-    injectContext &&
-    argsJson.agentCmd !== 'opencode' &&
-    !argsJson.agentCmd.endsWith('.sh')
-  ) {
-    const parts = [
-      `group_folder=${group_folder}`,
-      `group_dir=${argsJson.groupDir}`,
-    ];
-    if (args.chat_mode) parts.push(`chat_mode=${args.chat_mode}`);
-    if (args.task_id) parts.push(`task_id=${args.task_id}`);
-    // A chat agent needs its own conversation id to name it as the reply
-    // destination of ask_project_agent; the relay token does not carry it.
-    else if (args.conversation_id) {
-      parts.push(`conversation_id=${args.conversation_id}`);
-    }
-    if (args.stages) parts.push(`stages=${args.stages}`);
-    if (args.custom_values && args.custom_values.length > 0) {
-      const valDefs = args.custom_values
-        .map((v) => `${v.key}(${v.type || 'text'})`)
-        .join(',');
-      parts.push(`custom_values=${valDefs}`);
-    }
-    contextBlock = `[AGENT_CONTEXT: ${parts.join(' ')}]\n\n`;
-    if (args.chat_mode) {
-      const modeInstruction =
-        CHAT_MODE_CONTEXT_INSTRUCTIONS[args.chat_mode] ||
-        'Follow the project-specific instructions for the selected chat mode.';
-      contextBlock +=
-        `[CHAT_MODE: ${args.chat_mode}]\n` +
-        `[INSTRUCTION: ${modeInstruction}]\n\n`;
-    }
-  }
-  // Copy attached files into the run directory so they're accessible regardless of
-  // which sandbox slot runs the agent.  Rewrite container paths in the prompt to point
-  // to the run-local copies.
-  let finalPrompt = args.prompt;
-  const attachedRe = /^- .+?: (\/workspace\/ipc\/uploads\/(\S+))$/gm;
-  let hasAttachments = false;
-  const rewrites: Array<{ from: string; to: string; hostFile: string }> = [];
-  let match: RegExpExecArray | null;
-  while ((match = attachedRe.exec(args.prompt)) !== null) {
-    const containerPath = match[1];
-    // Shared uploads include the project namespace (`child/file.ext`). Keep
-    // that relative path for the host lookup, but flatten the run-local copy
-    // so no uncreated subdirectory makes attachment copying silently fail.
-    const uploadRelativePath = match[2];
-    const copy = resolveRunAttachmentCopy(
-      hostDir,
-      hostIpcDir(group_folder, args.instance, stack),
-      uploadRelativePath,
-    );
-    if (!copy) continue;
-    const { srcFile, dstFile, filename } = copy;
-    if (fs.existsSync(srcFile)) {
-      try {
-        fs.copyFileSync(srcFile, dstFile);
-        const runContainerPath = `${sboxDir}/${filename}`;
-        rewrites.push({
-          from: containerPath,
-          to: runContainerPath,
-          hostFile: filename,
-        });
-        hasAttachments = true;
-      } catch {
-        /* best-effort */
+    // Inject agent context on bootstrap turns only (Skip for opencode and .sh
+    // agents as they might not support this header).
+    let contextBlock = '';
+    if (
+      injectContext &&
+      argsJson.agentCmd !== 'opencode' &&
+      !argsJson.agentCmd.endsWith('.sh')
+    ) {
+      const parts = [
+        `group_folder=${group_folder}`,
+        `group_dir=${argsJson.groupDir}`,
+      ];
+      if (args.chat_mode) parts.push(`chat_mode=${args.chat_mode}`);
+      if (args.task_id) parts.push(`task_id=${args.task_id}`);
+      // A chat agent needs its own conversation id to name it as the reply
+      // destination of ask_project_agent; the relay token does not carry it.
+      else if (args.conversation_id) {
+        parts.push(`conversation_id=${args.conversation_id}`);
+      }
+      if (args.stages) parts.push(`stages=${args.stages}`);
+      if (args.custom_values && args.custom_values.length > 0) {
+        const valDefs = args.custom_values
+          .map((v) => `${v.key}(${v.type || 'text'})`)
+          .join(',');
+        parts.push(`custom_values=${valDefs}`);
+      }
+      contextBlock = `[AGENT_CONTEXT: ${parts.join(' ')}]\n\n`;
+      if (args.chat_mode) {
+        const modeInstruction =
+          CHAT_MODE_CONTEXT_INSTRUCTIONS[args.chat_mode] ||
+          'Follow the project-specific instructions for the selected chat mode.';
+        contextBlock +=
+          `[CHAT_MODE: ${args.chat_mode}]\n` +
+          `[INSTRUCTION: ${modeInstruction}]\n\n`;
       }
     }
-  }
-  for (const rw of rewrites) {
-    finalPrompt = finalPrompt.replace(rw.from, rw.to);
-  }
-  if (hasAttachments) {
-    finalPrompt +=
-      '\n\nIMPORTANT: The attached files listed above are available at the given paths. If any are images/screenshots, read them with your Read tool to view their contents before proceeding.';
-  }
-  fs.writeFileSync(
-    path.join(hostDir, 'prompt.txt'),
-    contextBlock + finalPrompt,
-  );
-  if (args.userCommand) {
-    fs.writeFileSync(path.join(hostDir, 'user-command.txt'), args.userCommand);
-  }
-  // Persist the exact system prompt args.json carries, so a replay can reuse
-  // it byte-for-byte. Nothing else from args.json (env, model, ...) is copied.
-  if (
-    ENABLE_RUN_SYSTEM_PROMPT_TRANSCRIPTS &&
-    argsJson.systemPrompt.length > 0
-  ) {
-    fs.writeFileSync(
-      path.join(hostDir, 'system-prompt.txt'),
-      argsJson.systemPrompt,
+    // Copy attached files into the run directory so they're accessible regardless of
+    // which sandbox slot runs the agent.  Rewrite container paths in the prompt to point
+    // to the run-local copies.
+    const { prompt: finalPrompt } = stageRunAttachments(
+      args.prompt,
+      hostDir,
+      hostIpcDir(group_folder, args.instance, stack),
+      sboxDir,
     );
+    writeIpcFileSync(runDir, 'prompt.txt', contextBlock + finalPrompt);
+    if (args.userCommand) {
+      writeIpcFileSync(runDir, 'user-command.txt', args.userCommand);
+    }
+    // Persist the exact system prompt args.json carries, so a replay can reuse
+    // it byte-for-byte. Nothing else from args.json (env, model, ...) is copied.
+    if (
+      ENABLE_RUN_SYSTEM_PROMPT_TRANSCRIPTS &&
+      argsJson.systemPrompt.length > 0
+    ) {
+      writeIpcFileSync(runDir, 'system-prompt.txt', argsJson.systemPrompt);
+    }
+  } finally {
+    runDir.closeSync();
   }
 
   // Sync .mcp.json from project root to group dir (always overwrite so updates propagate)
@@ -2624,62 +2759,33 @@ export function persistPerRunTranscript(
   groupDir = getGroupDir(groupFolder),
 ): boolean {
   const targetDir = path.join(groupDir, 'session-transcripts');
-  const promptSource = path.join(runDir, 'prompt.txt');
-  const systemPromptSource = path.join(runDir, 'system-prompt.txt');
-  const v1EventSource = path.join(runDir, 'output.v1.jsonl');
-  const v1ManifestSource = path.join(runDir, 'output.v1.meta.json');
-  const hasV1Events = fs.existsSync(v1EventSource);
-  const hasV1Manifest = fs.existsSync(v1ManifestSource);
-  const incompleteV1Pair = hasV1Events !== hasV1Manifest;
-  const runSidecarSources = [
-    {
-      source: path.join(runDir, 'agy-sdk.raw.jsonl'),
-      target: path.join(targetDir, `${runId}.agy-sdk.raw.jsonl`),
-    },
-    {
-      source: path.join(runDir, 'acp.raw.jsonl'),
-      target: path.join(targetDir, `${runId}.acp.raw.jsonl`),
-    },
-    {
-      source: path.join(runDir, 'codex.raw.jsonl'),
-      target: path.join(targetDir, `${runId}.codex.raw.jsonl`),
-    },
-    {
-      source: path.join(runDir, 'omp.raw.jsonl'),
-      target: path.join(targetDir, `${runId}.omp.raw.jsonl`),
-    },
-    {
-      source: path.join(runDir, 'opencode.raw.jsonl'),
-      target: path.join(targetDir, `${runId}.opencode.raw.jsonl`),
-    },
-    {
-      source: path.join(runDir, 'pi.raw.jsonl'),
-      target: path.join(targetDir, `${runId}.pi.raw.jsonl`),
-    },
-    ...(hasV1Events && hasV1Manifest
-      ? [
-          {
-            source: v1EventSource,
-            target: path.join(targetDir, `${runId}.v1.jsonl`),
-          },
-          {
-            source: v1ManifestSource,
-            target: path.join(targetDir, `${runId}.v1.meta.json`),
-          },
-        ]
-      : []),
-  ];
+
+  // The run dir is agent-writable: pin it once (no link followed) and read
+  // every artifact through that descriptor. Dirs outside the IPC root (tests,
+  // board-owned) are trusted anchors; only their leaf reads are pinned.
+  let pinnedRun: PinnedDir | null;
+  try {
+    pinnedRun = isPathInside(ipcRoot(), runDir, { allowRoot: false })
+      ? openIpcDirSync(runDir)
+      : openTrustedDirSync(runDir);
+  } catch (err) {
+    logger.warn(
+      { err, groupFolder, runId, runDir },
+      'Failed to preserve per-run transcript',
+    );
+    return false;
+  }
+  // A missing run dir holds nothing to persist.
+  if (!pinnedRun) return true;
+  const run = pinnedRun;
+
   // "Nothing to persist" counts as success: a run dir without these artifacts
   // holds no user-visible run history, so callers may safely delete it.
   // Only an actual copy failure (an artifact existed but could not be saved)
   // returns false and makes the caller preserve the directory.
-  let copiedPrompt = !fs.existsSync(promptSource);
-  // Runs without a system prompt (older runs, injectContext false) have no file.
-  let copiedSystemPrompt = !fs.existsSync(systemPromptSource);
-  const pendingRunSidecarSources = runSidecarSources.filter(({ source }) =>
-    fs.existsSync(source),
-  );
-  let copiedRunSidecars = pendingRunSidecarSources.length === 0;
+  let preserved = true;
+  let hasV1Events = false;
+  let hasV1Manifest = false;
 
   // The target directory is agent-writable: pin it, so a swapped
   // `session-transcripts` link cannot redirect the copies. Callers that name a
@@ -2695,26 +2801,32 @@ export function persistPerRunTranscript(
     return openTrustedDirSync(targetDir);
   };
 
-  const copyDurably = (source: string, target: string) => {
-    if (!pinnedTarget) throw new Error('Run transcript directory unavailable');
-    const name = path.basename(target);
-    // Run sidecars are agent-writable: never follow a planted symlink and
-    // copy from the validated descriptor, not the path.
-    const sourceDescriptor = fs.openSync(
-      source,
-      fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK,
-    );
-    let data: Buffer;
+  // Run artifacts are agent-writable: never follow a planted symlink, never
+  // block on a FIFO, and never read past `maxBytes`. An oversized artifact is
+  // skipped (null); any other refusal throws and fails the whole copy.
+  const readArtifact = (name: string, maxBytes: number): Buffer | null => {
     try {
-      if (!fs.fstatSync(sourceDescriptor).isFile()) {
-        throw new Error(
-          `Refusing to copy run artifact that is not a regular file: ${source}`,
-        );
-      }
-      data = fs.readFileSync(sourceDescriptor);
-    } finally {
-      fs.closeSync(sourceDescriptor);
+      const file = readFileAtSync(run, name, { maxBytes });
+      if (!file) throw new Error(`Run artifact disappeared: ${name}`);
+      return file.data;
+    } catch (err) {
+      if (!(err instanceof GroupFsError && err.code === 'too_large')) throw err;
+      logger.warn(
+        {
+          groupFolder,
+          runId,
+          name,
+          size: lstatAtSync(run, name)?.size,
+          maxBytes,
+        },
+        'Skipping oversized run artifact for Run History',
+      );
+      return null;
     }
+  };
+
+  const writeDurably = (name: string, data: Buffer) => {
+    if (!pinnedTarget) throw new Error('Run transcript directory unavailable');
     writeFileAtSync(pinnedTarget, name, data, { mode: 0o600 });
     // Flush the file, then the directory entry, so a crash keeps the copy.
     const written = openFileAtSync(pinnedTarget, name);
@@ -2732,46 +2844,79 @@ export function persistPerRunTranscript(
     }
   };
 
+  const copyArtifact = (name: string, targetName: string, maxBytes: number) => {
+    const data = readArtifact(name, maxBytes);
+    if (data) writeDurably(targetName, data);
+  };
+
   try {
-    if (!copiedPrompt || !copiedSystemPrompt || !copiedRunSidecars) {
+    hasV1Events = existsIpcEntrySync(run, 'output.v1.jsonl');
+    hasV1Manifest = existsIpcEntrySync(run, 'output.v1.meta.json');
+    // Runs without a system prompt (older runs, injectContext false) have no file.
+    const small = ['prompt.txt', 'system-prompt.txt']
+      .filter((name) => existsIpcEntrySync(run, name))
+      .map((name) => ({
+        name,
+        targetName: `${runId}.${name === 'prompt.txt' ? 'prompt.txt' : 'system.txt'}`,
+      }));
+    const raw = RUN_RAW_SIDECAR_NAMES.filter((name) =>
+      existsIpcEntrySync(run, name),
+    );
+    const hasV1Pair = hasV1Events && hasV1Manifest;
+    if (small.length > 0 || raw.length > 0 || hasV1Pair) {
       // Only create the target when there is actually an artifact to store.
       pinnedTarget = openTarget();
-      if (!copiedPrompt) {
-        const promptTarget = path.join(targetDir, `${runId}.prompt.txt`);
-        copyDurably(promptSource, promptTarget);
-        copiedPrompt = true;
+      for (const { name, targetName } of small) {
+        copyArtifact(name, targetName, RUN_SIDECAR_MAX_BYTES);
       }
-      if (!copiedSystemPrompt) {
-        const systemPromptTarget = path.join(targetDir, `${runId}.system.txt`);
-        copyDurably(systemPromptSource, systemPromptTarget);
-        copiedSystemPrompt = true;
+      for (const name of raw) {
+        copyArtifact(name, `${runId}.${name}`, RUN_RAW_SIDECAR_MAX_BYTES);
       }
-      if (!copiedRunSidecars) {
-        for (const { source, target } of pendingRunSidecarSources) {
-          copyDurably(source, target);
+      if (hasV1Pair) {
+        // Both files or neither: read both before writing either.
+        const events = readArtifact('output.v1.jsonl', RUN_SIDECAR_MAX_BYTES);
+        const manifest = events
+          ? readArtifact('output.v1.meta.json', RUN_SIDECAR_MAX_BYTES)
+          : null;
+        if (events && manifest) {
+          writeDurably(`${runId}.v1.jsonl`, events);
+          writeDurably(`${runId}.v1.meta.json`, manifest);
         }
-        copiedRunSidecars = true;
       }
     }
   } catch (err) {
+    preserved = false;
     logger.warn(
       { err, groupFolder, runId, runDir },
       'Failed to preserve per-run transcript',
     );
   } finally {
     pinnedTarget?.closeSync();
+    run.closeSync();
   }
 
+  const incompleteV1Pair = hasV1Events !== hasV1Manifest;
   if (incompleteV1Pair) {
     logger.warn(
       { groupFolder, runId, runDir, hasV1Events, hasV1Manifest },
       'Refusing to discard run with an incomplete V1 transcript pair',
     );
   }
-  return (
-    copiedPrompt && copiedSystemPrompt && copiedRunSidecars && !incompleteV1Pair
-  );
+  return preserved && !incompleteV1Pair;
 }
+
+/** Native provider streams copied into Run History next to the prompts. */
+const RUN_RAW_SIDECAR_NAMES = [
+  'agy-sdk.raw.jsonl',
+  'acp.raw.jsonl',
+  'codex.raw.jsonl',
+  'omp.raw.jsonl',
+  'opencode.raw.jsonl',
+  'pi.raw.jsonl',
+];
+
+/** About 3x the largest observed raw sidecar; equals the 128 MiB transcript viewer cap. */
+const RUN_RAW_SIDECAR_MAX_BYTES = 128 * 1024 * 1024;
 
 const IGNORED_ERROR_LINE_SUBSTRINGS = [
   'hasTrustDialogAccepted',
@@ -3017,6 +3162,20 @@ export function shouldRetryUnresumableSession(args: {
   );
 }
 
+/**
+ * Runs whose unanswered question is a successful turn: they belong to a
+ * conversation, so the user can answer. Detached (agent_query), kanban task
+ * and scheduled runs have no one to answer and keep requiring a result. Live
+ * execution and restart recovery share this rule.
+ */
+export function acceptsPendingQuestion(run: {
+  conversation_id?: string | null;
+  task_id?: string | null;
+  isScheduledTask?: boolean | number | null;
+}): boolean {
+  return !!run.conversation_id && !run.task_id && !run.isScheduledTask;
+}
+
 export function buildOutput(
   result: {
     /** Run V1 event text of the run; '' when it wrote none. */
@@ -3031,12 +3190,15 @@ export function buildOutput(
     hasAssistantText: boolean;
     agentSuccess?: boolean;
     agentTerminalFailure?: boolean;
+    pendingQuestion?: string;
     session_id?: string;
     uuid?: string;
   },
   groupFolder: string,
   duration?: number,
   stoppedByUser = false,
+  /** Run eligible for the question rule: see {@link acceptsPendingQuestion}. */
+  acceptPendingQuestion = false,
 ): ContainerOutput {
   const responseTiming = {
     inputTokenSemantics: agentResult.inputTokenSemantics,
@@ -3138,8 +3300,18 @@ export function buildOutput(
     );
   }
 
+  // A turn that completed on a question still waiting for its answer is
+  // successful: the question form is its result. Ineligible runs keep
+  // requiring a result.
+  const awaitingUserAnswer =
+    acceptPendingQuestion && !stoppedByUser && !!agentResult.pendingQuestion;
+  const resultText =
+    agentResult.result ||
+    (awaitingUserAnswer ? agentResult.pendingQuestion : null) ||
+    null;
+
   if (
-    !agentResult.result &&
+    !resultText &&
     !benignWrapperTermination &&
     (!result.intentionalUserInputInterrupt || stoppedByUser)
   ) {
@@ -3174,7 +3346,8 @@ export function buildOutput(
 
   return {
     status: 'success',
-    result: agentResult.result,
+    result: resultText,
+    awaitingUserAnswer: awaitingUserAnswer || undefined,
     stoppedByUser: stoppedByUser || undefined,
     newSessionId: agentResult.session_id,
     uuid: agentResult.uuid,
@@ -3265,7 +3438,7 @@ const MAX_V1_EVENT_BYTES = 16 * 1024 * 1024;
  * IPC tree. `args.json` carries the launch pricing catalog, so a small cap
  * would hide the harness of a run with a large catalog.
  */
-const RUN_SIDECAR_MAX_BYTES = 64 * 1024 * 1024;
+export const RUN_SIDECAR_MAX_BYTES = 64 * 1024 * 1024;
 
 /** `agentCmd` from the pinned run directory's `args.json`; undefined when unreadable. */
 function runAgentCommandAt(dir: PinnedDir): string | undefined {
@@ -3624,7 +3797,18 @@ async function runAdmittedContainerAgent(
     // that pass task_id without stage_id.
     const recordStages = getGroupStages(group);
     const recordEnabled = (id?: string | null) =>
-      !!id && !!resolveStageForTask(group, id, task?.stageVariant)?.record;
+      !!id &&
+      !!resolveStageForTask(
+        group,
+        id,
+        input.extraChainRun
+          ? task?.stageVariant
+          : resolveTaskStageVariant(
+              group,
+              id,
+              task && !isAbExperimentParent(task) ? task.stageVariant : null,
+            ),
+      )?.record;
     const isRecordingStage =
       recordEnabled(input.stage_id) || recordEnabled(task?.status);
 
@@ -3684,6 +3868,11 @@ async function runAdmittedContainerAgent(
       (effectiveSandbox.owner.settings?.sandboxOwnership === 'shared'
         ? effectiveSandbox.instance
         : sandboxInstanceName(input.group_folder, slotIndex));
+    // Same instance the conversation routes list connected MCP services for.
+    const mcpAppInstance =
+      input.conversation_id && !input.task_id
+        ? effectiveSandbox.instance
+        : undefined;
     // Crash-recovery adoption: if we find a running active_run on this instance that
     // was NOT created by the current process, adopt it (it's a leftover from a
     // previous process that crashed/restarted). Runs created by this process are
@@ -3956,8 +4145,18 @@ async function runAdmittedContainerAgent(
         // tool name, in call order.
         const directPendingToolIds = new Map<string, string[]>();
         const writeDirectV1Event = (event: CarapaRunV1Event) => {
-          if (directV1) {
-            fs.appendFileSync(directV1.events, `${JSON.stringify(event)}\n`);
+          if (!directRunDir || !directV1) return;
+          // Re-open per append: the agent can swap the dir or its events file.
+          const dir = openIpcDirSync(directRunDir);
+          if (!dir) throw new Error(`Run directory missing: ${directRunDir}`);
+          try {
+            appendFileAtSync(
+              dir,
+              path.basename(directV1.events),
+              `${JSON.stringify(event)}\n`,
+            );
+          } finally {
+            dir.closeSync();
           }
         };
         const writeDirectV1Entry = (entry: any) => {
@@ -4031,21 +4230,27 @@ async function runAdmittedContainerAgent(
           if (directV1) writeDirectV1Entry(entry);
         };
         if (directRunDir && directV1) {
-          fs.mkdirSync(directRunDir, { recursive: true });
-          fs.writeFileSync(path.join(directRunDir, 'prompt.txt'), input.prompt);
-          fs.writeFileSync(
-            directV1.manifest,
-            JSON.stringify({
-              format: 'carapa-run',
-              version: 1,
-              harness: input.agent_cmd!,
-              requestedModel: modelId,
-            }),
-          );
-          fs.writeFileSync(
-            directV1.events,
-            `${JSON.stringify({ type: 'run', status: 'started' })}\n`,
-          );
+          const dir = createIpcDirSync(directRunDir);
+          try {
+            writeIpcFileSync(dir, 'prompt.txt', input.prompt);
+            writeIpcFileSync(
+              dir,
+              path.basename(directV1.manifest),
+              JSON.stringify({
+                format: 'carapa-run',
+                version: 1,
+                harness: input.agent_cmd!,
+                requestedModel: modelId,
+              }),
+            );
+            writeIpcFileSync(
+              dir,
+              path.basename(directV1.events),
+              `${JSON.stringify({ type: 'run', status: 'started' })}\n`,
+            );
+          } finally {
+            dir.closeSync();
+          }
           appendDirectTranscriptEntry({
             type: 'message',
             role: 'user',
@@ -4307,7 +4512,11 @@ async function runAdmittedContainerAgent(
           intentionalUserInputInterrupt: boolean;
           metrics?: RunMetrics | null;
         };
-        const adoptStallCfg = await resolveStallConfig(group, input.task_id);
+        const adoptStallCfg = await resolveStallConfig(
+          group,
+          input.task_id,
+          input.extraChainRun,
+        );
         const adoptStallOpts = buildStallOpts(
           existingRun.id,
           input.group_folder,
@@ -4330,6 +4539,13 @@ async function runAdmittedContainerAgent(
             input.signal,
             adoptStallOpts,
             onToolUse,
+            {
+              stack: existingRun.sandbox_stack,
+              service: existingRun.sandbox_service,
+              instance: existingRun.sandbox_instance ?? instance,
+              runStartedAt: Date.parse(existingRun.started_at),
+            },
+            mcpAppInstance,
           );
           const existingTarget = input.ephemeral
             ? undefined
@@ -4371,7 +4587,14 @@ async function runAdmittedContainerAgent(
             input.ephemeral,
             input.isScheduledTask,
           );
-          const output = buildOutput(result, agentResult, input.group_folder);
+          const output = buildOutput(
+            result,
+            agentResult,
+            input.group_folder,
+            undefined,
+            false,
+            acceptsPendingQuestion(input),
+          );
           await canonicalCompletion.persist(
             completionStatusForRun(result, output),
             agentResult.session_id || input.session_id || undefined,
@@ -4489,10 +4712,10 @@ async function runAdmittedContainerAgent(
         }
         return freshAgentToken
           ? {
-              ...buildSandboxEnv(credentialGroup, stack),
+              ...(await buildSandboxEnv(credentialGroup, stack)),
               CARAPA_BOARD_API_TOKEN: freshAgentToken,
             }
-          : buildSandboxEnv(credentialGroup, stack);
+          : await buildSandboxEnv(credentialGroup, stack);
       };
 
       const groupIpcBase = hostIpcDir(input.group_folder, instance, stack);
@@ -5091,7 +5314,7 @@ async function runAdmittedContainerAgent(
       const hostDir = hostRunDir(input.group_folder, runId, instance, stack);
 
       // Create host-side run directory
-      fs.mkdirSync(hostDir, { recursive: true });
+      createIpcDirSync(hostDir).closeSync();
 
       logger.debug(
         {
@@ -5156,6 +5379,7 @@ async function runAdmittedContainerAgent(
         env: input.env,
         mainPersonaGeneration: input.main_persona_generation,
         personaSessionRevision: input.persona_session_revision,
+        compactionEpoch: input.compaction_epoch,
       });
       const persistentEligible = persistentScope.eligible;
 
@@ -5219,7 +5443,7 @@ async function runAdmittedContainerAgent(
         prompt:
           previewNote +
           (conversationBrowser
-            ? `[Shared browser: an unviewed preview may expire while this conversation is idle. Run \`browser-open ${conversationBrowser.id} start\` to start or resume the project preview before using playwright-cli. Keep the managed session; do not launch a duplicate server.]\n\n`
+            ? `[Shared browser: an unviewed preview may expire while this conversation is idle. If you use playwright-cli, first run \`browser-open ${conversationBrowser.id} start\` to start or resume the project preview; keep the managed session and do not launch a duplicate server. The user sees this browser only in the Browser tab, not in the App tab.]\n\n`
             : '') +
           input.prompt,
         session_id: input.session_id,
@@ -5493,8 +5717,10 @@ async function runAdmittedContainerAgent(
       }
 
       // For chat runs (no task_id), register an AbortController so killChatAgentProcess
-      // can immediately cancel waitForRun when the stop endpoint is hit.
-      if (!input.task_id) {
+      // can immediately cancel waitForRun when the stop endpoint is hit. A caller
+      // already stopped while launching keeps its aborted signal and leaves the
+      // slot, which may already serve a successor, untouched.
+      if (!input.task_id && !input.signal?.aborted) {
         chatAbortController = new AbortController();
         // Abort any previous chat run's host-side waitForRun listener before
         // registering the new one.  This serialises host-side stream processing so
@@ -5514,7 +5740,7 @@ async function runAdmittedContainerAgent(
         if (prevChatController && prevChatController.signal !== input.signal) {
           prevChatController.abort();
         }
-        chatRunAbortControllers.set(abortKey, chatAbortController);
+        replaceChatRunAbortController(abortKey, chatAbortController);
 
         // Chain the caller's signal (e.g. parent chat's abort controller passed
         // down by agent_query) into our own controller. Without this, the parent
@@ -5543,7 +5769,11 @@ async function runAdmittedContainerAgent(
         intentionalUserInputInterrupt: boolean;
         metrics?: RunMetrics | null;
       };
-      const mainStallCfg = await resolveStallConfig(group, input.task_id);
+      const mainStallCfg = await resolveStallConfig(
+        group,
+        input.task_id,
+        input.extraChainRun,
+      );
       const mainStallOpts = buildStallOpts(
         runId,
         input.group_folder,
@@ -5570,6 +5800,8 @@ async function runAdmittedContainerAgent(
           runSignal,
           mainStallOpts,
           onToolUse,
+          { stack, service, instance, runStartedAt: startTime },
+          mcpAppInstance,
         );
         // If waitForRun bailed out because of an abort (e.g. user pressed Stop
         // while a sub-agent invoked via agent_query was running), the agent
@@ -5799,7 +6031,7 @@ async function runAdmittedContainerAgent(
           instance,
           stack,
         );
-        fs.mkdirSync(retryHostDir, { recursive: true });
+        createIpcDirSync(retryHostDir).closeSync();
 
         await insertActiveRun({
           agent_ask_id: input.agent_ask_id,
@@ -5846,7 +6078,11 @@ async function runAdmittedContainerAgent(
         });
         await input.onActiveRunCreated?.(retryRunId);
 
-        const retryStallCfg = await resolveStallConfig(group, input.task_id);
+        const retryStallCfg = await resolveStallConfig(
+          group,
+          input.task_id,
+          input.extraChainRun,
+        );
         const retryStallOpts = buildStallOpts(
           retryRunId,
           input.group_folder,
@@ -5892,6 +6128,7 @@ async function runAdmittedContainerAgent(
               sandbox_instance: instance,
             };
           }
+          const retryStartedAt = Date.now();
           await launchBackground(
             client,
             stack,
@@ -5957,6 +6194,8 @@ async function runAdmittedContainerAgent(
             runSignal,
             retryStallOpts,
             onToolUse,
+            { stack, service, instance, runStartedAt: retryStartedAt },
+            mcpAppInstance,
           );
           if (isStopAbort(runSignal))
             await killRunAfterAbort(runSignal, retryRunId);
@@ -5972,6 +6211,7 @@ async function runAdmittedContainerAgent(
             input.group_folder,
             result.metrics?.durationMs ?? duration,
             isStopAbort(runSignal),
+            acceptsPendingQuestion(input),
           );
 
           const runStatus = completionStatusForRun(result, output);
@@ -6085,6 +6325,7 @@ async function runAdmittedContainerAgent(
           input.group_folder,
           result.metrics?.durationMs ?? duration,
           isStopAbort(runSignal),
+          acceptsPendingQuestion(input),
         );
 
         const runStatus = completionStatusForRun(result, output);
@@ -6273,6 +6514,75 @@ export function parseCodexRunControlResponse(raw: string): boolean | undefined {
   }
 }
 
+/** The runners write `{ ok, action, error? }`; anything larger is not a response. */
+const CONTROL_RESPONSE_MAX_BYTES = 64 * 1024;
+
+/**
+ * Write the control request `id` through pinned run-dir descriptors (the agent
+ * controls every entry below `hostDir`). False when the run dir has no
+ * `agent-control.json` or a link / non-directory is planted where
+ * `control-requests` or `control-responses` should be. An existing request is
+ * not rewritten.
+ */
+function writeRunControlRequest(
+  hostDir: string,
+  id: string,
+  request: Record<string, unknown>,
+): boolean {
+  const runDir = openRunDirPinned(hostDir);
+  if (!runDir) return false;
+  try {
+    if (!existsIpcEntrySync(runDir, 'agent-control.json')) return false;
+    let requestsDir: PinnedDir | undefined;
+    let responsesDir: PinnedDir | undefined;
+    try {
+      requestsDir = mkdirAtSync(runDir, 'control-requests');
+      responsesDir = mkdirAtSync(runDir, 'control-responses');
+      if (!existsIpcEntrySync(requestsDir, `${id}.json`)) {
+        writeIpcFileSync(requestsDir, `${id}.json`, JSON.stringify(request));
+      }
+      return true;
+    } catch (err) {
+      if (!(err instanceof GroupFsError)) throw err;
+      logger.warn(
+        { hostDir, code: err.code },
+        'Refusing unsafe run control directory',
+      );
+      return false;
+    } finally {
+      requestsDir?.closeSync();
+      responsesDir?.closeSync();
+    }
+  } finally {
+    runDir.closeSync();
+  }
+}
+
+/**
+ * Read the control response `id` of the run at `hostDir` through a pinned
+ * `control-responses` directory. Undefined when it is missing, refused (link,
+ * FIFO, device, oversized, swapped directory) or not yet parseable.
+ */
+function readRunControlResponse(
+  hostDir: string,
+  id: string,
+): boolean | undefined {
+  const responsesDir = openIpcDirOrNullSync(
+    path.join(hostDir, 'control-responses'),
+  );
+  if (!responsesDir) return undefined;
+  try {
+    const text = readIpcTextSync(
+      responsesDir,
+      `${id}.json`,
+      CONTROL_RESPONSE_MAX_BYTES,
+    );
+    return text === null ? undefined : parseCodexRunControlResponse(text);
+  } finally {
+    responsesDir.closeSync();
+  }
+}
+
 async function sendAgentRunControl(
   run: ActiveRun,
   action: 'steer' | 'interrupt' | 'answerUserInput' | 'stopTask',
@@ -6286,45 +6596,35 @@ async function sendAgentRunControl(
 ): Promise<boolean> {
   const hostDir = resolveHostRunDir(run);
   if (hostDir) await ipcReplica.pollPath(hostDir);
-  if (!hostDir || !fs.existsSync(path.join(hostDir, 'agent-control.json'))) {
+  if (!hostDir) return false;
+  const id = options.requestId ?? crypto.randomUUID();
+  if (!writeRunControlRequest(hostDir, id, { id, action, ...payload })) {
     return false;
   }
-  const id = options.requestId ?? crypto.randomUUID();
-  const requestsDir = path.join(hostDir, 'control-requests');
-  const responsesDir = path.join(hostDir, 'control-responses');
-  fs.mkdirSync(requestsDir, { recursive: true });
-  fs.mkdirSync(responsesDir, { recursive: true });
-  const target = path.join(requestsDir, `${id}.json`);
-  const tmp = `${target}.tmp`;
-  if (!fs.existsSync(target)) {
-    fs.writeFileSync(tmp, JSON.stringify({ id, action, ...payload }));
-    fs.renameSync(tmp, target);
-  }
-  await ipcReplica.flushPath(target);
-  const responsePath = path.join(responsesDir, `${id}.json`);
+  await ipcReplica.flushPath(
+    path.join(hostDir, 'control-requests', `${id}.json`),
+  );
   const deadline = Date.now() + 5_000;
   while (Date.now() < deadline) {
     await ipcReplica.pollPath(hostDir);
-    if (fs.existsSync(responsePath)) {
-      try {
-        const accepted = parseCodexRunControlResponse(
-          fs.readFileSync(responsePath, 'utf8'),
-        );
-        if (accepted === undefined) {
-          await sleep(50);
-          continue;
-        }
+    try {
+      // The sandbox writes responses directly, so the file can be observed
+      // before writeFile() has finished populating it, and the agent can plant
+      // a link or FIFO there. A missing, partial or refused response is
+      // pending, not a rejected steer that the agent actually accepted.
+      const accepted = readRunControlResponse(hostDir, id);
+      if (accepted !== undefined) {
         if (!options.retainResponse || accepted === false) {
-          fs.unlinkSync(responsePath);
+          removeIpcTreeSync(
+            path.join(hostDir, 'control-responses'),
+            `${id}.json`,
+          );
           void ipcReplica.flushPath(hostDir);
         }
         return accepted;
-      } catch {
-        // The sandbox writes responses directly, so existsSync() can observe
-        // the file before writeFile() has finished populating it. Treat an
-        // unreadable/partial response as pending instead of reporting a
-        // rejected steer that the agent actually accepted.
       }
+    } catch {
+      // Unreadable response: keep waiting until the deadline.
     }
     await sleep(50);
   }
@@ -6359,15 +6659,8 @@ export async function readAgentRunControlResponse(
   const hostDir = resolveHostRunDir(run);
   if (!hostDir) return undefined;
   await ipcReplica.pollPath(hostDir);
-  const responsePath = path.join(
-    hostDir,
-    'control-responses',
-    `${requestId}.json`,
-  );
   try {
-    return parseCodexRunControlResponse(
-      await fs.promises.readFile(responsePath, 'utf8'),
-    );
+    return readRunControlResponse(hostDir, requestId);
   } catch {
     return undefined;
   }
@@ -6441,6 +6734,28 @@ export async function steerChatAgentProcess(
     conversation_id,
   );
   const run = runs.find((candidate) => candidate.status === 'running');
+  return run ? sendAgentRunControl(run, 'steer', { text }) : false;
+}
+
+/**
+ * Steer only the running chat turn that executes `ask_id` (an agent ask's own
+ * turn). A running turn of any other kind — e.g. a human's — is never steered
+ * into; returns false when no such run is live or the harness refuses.
+ */
+export async function steerChatAgentAskProcess(
+  group_folder: string,
+  conversation_id: string,
+  ask_id: string,
+  text: string,
+): Promise<boolean> {
+  const runs = await getActiveChatRunsForConversation(
+    group_folder,
+    conversation_id,
+  );
+  const run = runs.find(
+    (candidate) =>
+      candidate.status === 'running' && candidate.agent_ask_id === ask_id,
+  );
   return run ? sendAgentRunControl(run, 'steer', { text }) : false;
 }
 
@@ -6727,6 +7042,10 @@ export async function killChatAgentProcess(
   group_folder: string,
   chat_jid?: string,
   conversation_id?: string,
+  /** Run state seen when the Stop request arrived. When given, only that
+   * controller and those active-run rows are stopped, never a turn admitted
+   * while the stop was awaiting. */
+  arrival?: { controller?: AbortController; runIds: ReadonlySet<string> },
 ): Promise<boolean> {
   // Abort any in-progress waitForRun FIRST — before any DB/filesystem lookups.
   // This immediately unblocks the HTTP handler even if the active_runs row isn't
@@ -6739,7 +7058,10 @@ export async function killChatAgentProcess(
     // Abort only the specific conversation's run.
     const key = chatAbortKey(group_folder, conversation_id, chat_jid);
     const abortCtrl = chatRunAbortControllers.get(key);
-    if (abortCtrl) {
+    if (
+      abortCtrl &&
+      (!arrival || isSameChatRunController(arrival.controller, abortCtrl))
+    ) {
       // Register before aborting so the run's abort handler finds it.
       stopKey = key;
       userStop = new Promise<Set<string>>((resolve) => {
@@ -6766,7 +7088,9 @@ export async function killChatAgentProcess(
   let totalKilled = 0;
   try {
     const runs = conversation_id
-      ? await getActiveChatRunsForConversation(group_folder, conversation_id)
+      ? (
+          await getActiveChatRunsForConversation(group_folder, conversation_id)
+        ).filter((run) => !arrival || arrival.runIds.has(run.id))
       : await getActiveChatRunsForGroup(group_folder, chat_jid);
 
     for (const run of runs) {

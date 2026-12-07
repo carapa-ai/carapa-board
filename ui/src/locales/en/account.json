@@ -1,0 +1,35 @@
+{
+  "title": "Account",
+  "signedInAs": "Signed in as {{username}}",
+  "nav": {
+    "groups": {
+      "account": "Account",
+      "access": "Access & Devices"
+    },
+    "tabs": {
+      "general": "General",
+      "chat": "Chat preferences",
+      "models": "Default models",
+      "security": "Security",
+      "devices": "Devices",
+      "mcpClients": "MCP clients",
+      "danger": "Danger"
+    },
+    "unsaved": "Unsaved changes in this tab",
+    "dangerPending": "Account deletion request pending"
+  },
+  "appearance": {
+    "title": "Appearance",
+    "description": "Choose how CarapaBoard looks on this device. System follows your OS setting and updates live.",
+    "deviceOnly": "This device only",
+    "system": "System",
+    "theme": {
+      "label": "Theme",
+      "light": "Light",
+      "dark": "Dark"
+    },
+    "language": {
+      "label": "Language"
+    }
+  }
+}

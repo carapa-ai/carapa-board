@@ -122,6 +122,14 @@ describe('initObjectiveFolder', () => {
         });
         await ensureObjectiveFolderInitialised(projectId, objective, group);
         expect(fetchSpy).toHaveBeenCalledTimes(1);
+        expect(fetchSpy.mock.calls[0]?.[1]).toBe('/init-objective');
+        expect(fetchSpy.mock.calls[0]?.[2]?.method).toBe('POST');
+        expect(
+          JSON.parse(String(fetchSpy.mock.calls[0]?.[2]?.body)),
+        ).toMatchObject({
+          objective_id: objective.id,
+          project_id: projectId,
+        });
 
         fs.writeFileSync(path.join(dir, 'state.json'), '{}');
         await ensureObjectiveFolderInitialised(projectId, objective, group);

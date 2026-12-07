@@ -1,6 +1,7 @@
 import { useContext, useMemo, type ComponentProps } from 'react';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { Link } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { fetchSharedKnowledgeBases, fetchKnowledgeFiles } from '@/lib/api';
 import { useProject } from '@/hooks/use-projects';
 import { knowledgeKeys } from '@/hooks/use-knowledge';
@@ -22,16 +23,24 @@ import {
   DialogTitle,
   DialogDescription,
 } from '@/components/ui/dialog';
+import {
+  MarkdownMcpAppViewContext,
+  type MarkdownMcpAppViewContextValue,
+} from '@/components/markdown-content';
 
 export function KnowledgeComposer({
   value,
+  mcpAppViewContext,
   ...props
 }: ComponentProps<'div'> & {
   value: NonNullable<React.ContextType<typeof KnowledgeComposerContext>>;
+  mcpAppViewContext?: MarkdownMcpAppViewContextValue | null;
 }) {
   return (
     <KnowledgeComposerContext.Provider value={value}>
-      <div {...props} />
+      <MarkdownMcpAppViewContext.Provider value={mcpAppViewContext ?? null}>
+        <div {...props} />
+      </MarkdownMcpAppViewContext.Provider>
     </KnowledgeComposerContext.Provider>
   );
 }
@@ -43,6 +52,7 @@ export function KnowledgeInsertButton({
   reference: KnowledgeReference;
   className?: string;
 }) {
+  const { t } = useTranslation('chat-parts');
   const composer = useContext(KnowledgeComposerContext);
   if (!composer) return null;
   return (
@@ -54,12 +64,14 @@ export function KnowledgeInsertButton({
       data-ui="knowledge-insert-link"
       data-kb-id={reference.kbId}
       data-filename={reference.filename}
-      title={`Insert link to ${reference.filename}`}
-      aria-label={`Insert link to ${reference.filename}`}
+      title={t('knowledge.insertLinkTo', { filename: reference.filename })}
+      aria-label={t('knowledge.insertLinkTo', { filename: reference.filename })}
       onClick={() => composer.insert(reference)}
     >
       <Link className="size-4" />
-      <span className={className ? 'sr-only' : undefined}>Insert link</span>
+      <span className={className ? 'sr-only' : undefined}>
+        {t('knowledge.insertLink')}
+      </span>
     </Button>
   );
 }
@@ -122,11 +134,12 @@ export function useKnowledgeSource(
   /** Adds Add to / Remove from favorites to the document rows. */
   favorites?: FileFavorites,
 ): FileExplorerSource {
+  const { t } = useTranslation('chat-parts');
   const client = useQueryClient();
   const { data: project } = useProject(projectId);
   return useMemo(() => {
     const bases = async () => {
-      if (!project) throw new Error('Project is not available');
+      if (!project) throw new Error(t('knowledge.projectUnavailable'));
       return fetchSharedBases(client, project.folder);
     };
     const files = (kbId: string) =>
@@ -153,10 +166,13 @@ export function useKnowledgeSource(
         kind: 'file' as const,
         name: file.name,
         path: `${kbId}/${file.name}`,
+        modifiedAt: Number.isFinite(file.mtime)
+          ? new Date(file.mtime).toISOString()
+          : undefined,
       }));
     return {
       id: `${projectId}:knowledge:${project?.folder ?? 'loading'}`,
-      label: 'Knowledge',
+      label: t('knowledge.label'),
       refresh: () =>
         client.invalidateQueries({
           queryKey: knowledgeKeys.all,
@@ -173,7 +189,7 @@ export function useKnowledgeSource(
             })),
           };
         if (!allowed.some((kb) => kb.id === path))
-          throw new Error('Knowledge base is unavailable');
+          throw new Error(t('knowledge.baseUnavailable'));
         return { entries: await entries(path) };
       },
       search: async (query) => {
@@ -216,7 +232,7 @@ export function useKnowledgeSource(
         },
       },
     };
-  }, [client, projectId, project, onOpen, favorites]);
+  }, [client, projectId, project, onOpen, favorites, t]);
 }
 
 export function KnowledgePicker({
@@ -230,6 +246,7 @@ export function KnowledgePicker({
   onOpenChange: (open: boolean) => void;
   onPreview: () => void;
 }) {
+  const { t } = useTranslation('chat-parts');
   const source = useKnowledgeSource(projectId, onPreview);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -238,17 +255,16 @@ export function KnowledgePicker({
         onCloseAutoFocus={(event) => event.preventDefault()}
       >
         <DialogHeader>
-          <DialogTitle>Add knowledge document</DialogTitle>
+          <DialogTitle>{t('knowledge.pickerTitle')}</DialogTitle>
           <DialogDescription>
-            Browse documents shared with this project. Open a document to
-            preview it, or insert its link.
+            {t('knowledge.pickerDescription')}
           </DialogDescription>
         </DialogHeader>
         <FileExplorer
           sources={[source]}
           storageKey="knowledge-picker-mode"
           defaultMode="list"
-          searchPlaceholder="Search knowledge documents"
+          searchPlaceholder={t('knowledge.search')}
         />
       </DialogContent>
     </Dialog>

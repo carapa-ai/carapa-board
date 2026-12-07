@@ -59,3 +59,7 @@ server_cert.crt
 /.agent/objectives/
 __pycache__/
 *.py[cod]
+
+# Plugins are installed per deployment; only the README is tracked
+/plugins/*
+!/plugins/README.md

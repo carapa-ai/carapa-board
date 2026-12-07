@@ -83,6 +83,7 @@ import {
 } from './mcp/mcp-runner.js';
 import {
   killRun,
+  acceptsPendingQuestion,
   buildOutput,
   readRunV1EventsTail,
   runV1ErrorText,
@@ -99,6 +100,7 @@ import {
   removeRunDirPreservingControlResponses,
   TASK_PERSISTENT_RUNTIME_CONTRACT,
   RESTART_RECOVERY_DISPATCH_RECEIPT,
+  RUN_SIDECAR_MAX_BYTES,
 } from './sandbox/process.js';
 import { resolveEffectiveSandbox } from './sandbox/effective-settings.js';
 import {
@@ -131,6 +133,7 @@ import {
   buildFirstRejectionComparison,
 } from './modules/kanban/review.js';
 import { handleReviewDecision } from './modules/kanban/task/review.js';
+import { writeBackImportedIssue } from './modules/kanban/issue-write-back.js';
 import { createVerdictBackgroundTaskStopper } from './modules/kanban/task/verdict-background-stop.js';
 import {
   PENDING_REVIEW_REVIEWERS_KEY,
@@ -153,6 +156,7 @@ import {
   parseTestingDecision,
 } from './modules/kanban/testing.js';
 import {
+  appendTestingPassKeptNotice,
   handleTestingBlocked,
   handleTestingDecision,
   persistTestingAssistantResponse,
@@ -161,6 +165,7 @@ import {
 } from './modules/kanban/task/testing.js';
 import {
   isTaskCheckoutClean,
+  readDefaultBranchAdvanceOnly,
   readTaskGitContentIdentity,
 } from './modules/kanban/task/review-preparation.js';
 import {
@@ -194,10 +199,7 @@ import {
   sessions,
 } from './state-manager.js';
 import { sendMessage } from './modules/messaging/send-message.js';
-import {
-  broadcast,
-  getActiveStreamKeyForConv,
-} from './modules/objectives/ws-events.js';
+import { broadcast, getActiveStreamKeyForConv } from './ws-events.js';
 import { settleAgentAsksAfterTurn } from './modules/agent-asks/delivery.js';
 import { hasPendingChatCallerAsk } from './modules/agent-asks/db-agent-asks.js';
 import { chatEventScope } from './modules/chat/conversation-scope.js';
@@ -239,6 +241,7 @@ import {
   reconcileTaskSteeringReceipts,
   getPendingTaskStageHandoff,
   finalizeTaskStageHandoff,
+  handoffPublishesObjectiveEvent,
   appendTaskStageHandoffDelivery,
   clearRecoveryTransition,
   closeTaskSteeringAdmissionWindow,
@@ -427,9 +430,12 @@ function readIpcFile(
   dirAbs: string,
   name: string,
   maxBytes: number,
+  opts?: { tail?: boolean; rejectHardLinks?: boolean },
 ): string | null {
   try {
-    return withIpcDir(dirAbs, (dir) => readIpcTextSync(dir, name, maxBytes));
+    return withIpcDir(dirAbs, (dir) =>
+      readIpcTextSync(dir, name, maxBytes, opts),
+    );
   } catch {
     return null;
   }
@@ -559,6 +565,17 @@ function translateAcpWarmTurn(
     return 'tool';
   };
 
+  // Run V1 renders an `execute` call with `CommandLine` as a shell card and a
+  // legacy `other` call whose name is its command the same way, so recovered
+  // calls keep their ACP kind; a missing or unknown kind is `other`.
+  const acpToolCategory = (kind: unknown) =>
+    kind === 'execute' ||
+    kind === 'read' ||
+    kind === 'edit' ||
+    kind === 'search'
+      ? kind
+      : 'other';
+
   for (const line of lines) {
     const event = parsedJsonLine(line);
     const update =
@@ -592,6 +609,7 @@ function translateAcpWarmTurn(
         id: toolId,
         status: 'started',
         name: toolName(update),
+        category: acpToolCategory(update.kind),
         ...(update.rawInput !== undefined ? { input: update.rawInput } : {}),
       });
       continue;
@@ -1138,7 +1156,7 @@ async function failUnclaimedRestartRecovery(
 async function scheduleRestartRecoveryContinuation(
   run: ActiveRun,
   dependencies: TaskRecoveryDependencies,
-  admissionOwnerToken: string | undefined,
+  admissionSnapshot: TaskAdmissionSnapshot,
 ): Promise<RestartRecoveryScheduleResult> {
   if (
     !run.task_id ||
@@ -1147,6 +1165,13 @@ async function scheduleRestartRecoveryContinuation(
     !run.runtime_variant?.trim()
   )
     return 'ineligible';
+  // Continuations pass this token to the executor, which also releases the
+  // admission. An uncaptured owner must not match a legacy tokenless record.
+  const admissionOwners = admissionSnapshot.get(run.group_folder);
+  const admissionOwnerToken =
+    run.task_id && admissionOwners?.has(run.task_id)
+      ? admissionOwners.get(run.task_id)
+      : `uncaptured:${randomUUID()}`;
   const timeoutAt = new Date(run.timeout_at).getTime();
   if (
     !Number.isFinite(timeoutAt) ||
@@ -1297,6 +1322,10 @@ async function scheduleRestartRecoveryContinuation(
     interruptedRunId = run.id;
   }
   markCurrentProcessRun(continuationRun.id);
+  // The executor now owns this admission. Drop the handed-off task from the
+  // boot snapshot so the reattach sweep does not delete the admission while
+  // the continuation is still finalizing a row that is already non-running.
+  admissionSnapshot.get(run.group_folder)?.delete(task.id);
 
   const executor = dependencies.executeTask ?? executeTask;
   void executor(task, group, {
@@ -1371,6 +1400,7 @@ async function notifyRecoveredTaskLifecycle(
   if (!run.task_id) return;
   const task = await getTask(run.task_id);
   if (!task) return;
+  if (event === 'completed') void writeBackImportedIssue(run.task_id);
   await notifyEntityLifecycle({
     group_folder: run.group_folder,
     task_id: run.task_id,
@@ -1471,7 +1501,15 @@ async function recoverAutomaticStageEntryRunOutcome(
             false,
           ),
         },
-        { recoveryRunId: run.id, mergeCustomValues: true },
+        {
+          recoveryRunId: run.id,
+          mergeCustomValues: true,
+          // finalizeTaskStageHandoff publishes the brain event next.
+          awaitObjectiveEvent: handoffPublishesObjectiveEvent(
+            getGroupStages(group),
+            handoff,
+          ),
+        },
       );
       await finalizeTaskStageHandoff(task, handoff, run.id, entryEvent?.id);
       await clearRecoveryTransition(task.id, run.id);
@@ -1529,7 +1567,7 @@ export async function recoverTerminalAutomaticStageEntryRuns(): Promise<void> {
 async function notifyRecoveredChatLifecycle(
   run: { id: string; group_folder: string; agent_ask_id?: string | null },
   conversationId: string | null | undefined,
-  event: 'completed' | 'failed',
+  event: 'completed' | 'failed' | 'needs_input',
   answer?: string | null,
 ): Promise<void> {
   if (!conversationId) return;
@@ -1567,7 +1605,9 @@ async function notifyRecoveredChatLifecycle(
     title:
       event === 'completed'
         ? `Conversation completed: ${conversation?.title || 'Conversation'}`
-        : `Conversation failed: ${conversation?.title || 'Conversation'}`,
+        : event === 'needs_input'
+          ? `Conversation needs input: ${conversation?.title || 'Conversation'}`
+          : `Conversation failed: ${conversation?.title || 'Conversation'}`,
   });
 }
 
@@ -2105,7 +2145,15 @@ async function finalizeCompletedAdmittedTaskRun(
                   : {}),
                 custom_values: ownTransitionValues(targetStage),
               },
-              { mergeCustomValues: true, recoveryRunId: run.id },
+              {
+                mergeCustomValues: true,
+                recoveryRunId: run.id,
+                // finalizeTaskStageHandoff publishes the brain event next.
+                awaitObjectiveEvent:
+                  !!recoveredHandoff &&
+                  recoveredHandoff.toStage === targetStage &&
+                  handoffPublishesObjectiveEvent(stages, recoveredHandoff),
+              },
             );
             if (recoveredHandoff) {
               await finalizeTaskStageHandoff(
@@ -2983,7 +3031,27 @@ export async function recoverTestingRun(
       );
     } else if (inspected.treeSha !== finalIdentity.treeSha) {
       persistTestingAssistantResponse({ ...context, decision });
-      await retryTestingAfterGitStateChange(lifecycleTask, recoveredStage);
+      // Same exception as the live executor: only the default branch moved.
+      const advancePaths = await readDefaultBranchAdvanceOnly(
+        latestTask,
+        group,
+        inspected,
+        finalIdentity,
+        runGit,
+      );
+      if (advancePaths) {
+        appendTestingPassKeptNotice(lifecycleTask, advancePaths);
+        await handleTestingDecision(decision, {
+          ...context,
+          assistantResponsePersisted: true,
+          testingHeadSha: inspected.headSha,
+          testingTreeSha: inspected.treeSha,
+          validatedHeadSha: finalIdentity.headSha,
+          validatedTreeSha: finalIdentity.treeSha,
+        });
+      } else {
+        await retryTestingAfterGitStateChange(lifecycleTask, recoveredStage);
+      }
     } else {
       await handleTestingDecision(decision, {
         ...context,
@@ -3596,7 +3664,7 @@ export async function recoverStalledRuns(
           const scheduleResult = await scheduleRestartRecoveryContinuation(
             run,
             dependencies,
-            admissionOwnerToken,
+            admissionSnapshot,
           );
           if (restartRecoveryHandled(scheduleResult)) {
             if (restartRecoveryScheduled(scheduleResult)) {
@@ -3613,7 +3681,7 @@ export async function recoverStalledRuns(
           ? await scheduleRestartRecoveryContinuation(
               run,
               dependencies,
-              admissionOwnerToken,
+              admissionSnapshot,
             )
           : 'ineligible';
         if (restartRecoveryHandled(scheduleResult)) {
@@ -3637,7 +3705,7 @@ export async function recoverStalledRuns(
           const scheduleResult = await scheduleRestartRecoveryContinuation(
             run,
             dependencies,
-            admissionOwnerToken,
+            admissionSnapshot,
           );
           if (restartRecoveryHandled(scheduleResult)) {
             if (
@@ -3792,7 +3860,8 @@ export async function recoverStalledRuns(
     if (fs.existsSync(exitCodePath)) {
       let exitCode = 1;
       try {
-        exitCode = parseInt(fs.readFileSync(exitCodePath, 'utf-8').trim(), 10);
+        const rawExit = readIpcFile(hostDir, 'exit_code', 64);
+        if (rawExit !== null) exitCode = parseInt(rawExit.trim(), 10);
       } catch (err) {
         logger.warn(
           { runId: run.id, err: String(err) },
@@ -3804,15 +3873,12 @@ export async function recoverStalledRuns(
       // Read after the result: completing a non-terminal pair appends its
       // interrupted terminal event.
       const rawEvents = readRunV1EventsTail(hostDir);
-      let rawStderr = '';
-      try {
-        rawStderr = fs.readFileSync(
-          path.join(hostDir, 'agent-stderr.log'),
-          'utf-8',
-        );
-      } catch {
-        // stderr is optional
-      }
+      // stderr is optional: missing or refused (link, FIFO) reads as empty.
+      const rawStderr =
+        readIpcFile(hostDir, 'agent-stderr.log', MAX_DAEMON_OUTPUT_BYTES, {
+          tail: true,
+          rejectHardLinks: true,
+        }) ?? '';
       const recoveredOutput = buildOutput(
         {
           events: rawEvents,
@@ -3822,6 +3888,8 @@ export async function recoverStalledRuns(
         parsed,
         run.group_folder,
         runMetrics?.durationMs ?? undefined,
+        false,
+        acceptsPendingQuestion(run),
       );
       let isError = recoveredOutput.status === 'error';
       const status = isError ? ('error' as const) : ('completed' as const);
@@ -4164,11 +4232,14 @@ export async function recoverStalledRuns(
                   recoveredDeployDispatchValue(recoveredAt),
               };
             }
-            const entryEvent = await updateTask(
-              run.task_id,
-              taskUpdate,
-              willDispatchDeploy ? { mergeCustomValues: true } : undefined,
-            );
+            const entryEvent = await updateTask(run.task_id, taskUpdate, {
+              ...(willDispatchDeploy ? { mergeCustomValues: true } : {}),
+              // finalizeTaskStageHandoff publishes the brain event next.
+              awaitObjectiveEvent:
+                !!recoveredHandoff &&
+                taskUpdate.status === recoveredHandoff.toStage &&
+                handoffPublishesObjectiveEvent(stages, recoveredHandoff),
+            });
             if (entryEvent) stageEntryEventId = entryEvent.id;
             if (task && recoveredHandoff) {
               await finalizeTaskStageHandoff(
@@ -4283,7 +4354,8 @@ export async function recoverStalledRuns(
           // Web chat run recovery
           const conversation_id = await resolveWebChatConversationId(run);
           const content =
-            parsed.result || '⚠️ Agent response was lost during a restart.';
+            recoveredOutput.result ||
+            '⚠️ Agent response was lost during a restart.';
 
           // Archive the native event stream before announcing completion. The
           // transcript endpoint refetches immediately on chat_completed, so
@@ -4307,6 +4379,7 @@ export async function recoverStalledRuns(
             conversation_id: conversation_id,
             telemetry: recoveredRunTelemetry(run, recoveredOutput),
             failed: isError,
+            pending: !isError && recoveredOutput.awaitingUserAnswer === true,
             skipTranscript: true,
           });
           broadcast({
@@ -4316,8 +4389,12 @@ export async function recoverStalledRuns(
           await notifyRecoveredChatLifecycle(
             run,
             conversation_id,
-            isError ? 'failed' : 'completed',
-            parsed.result,
+            isError
+              ? 'failed'
+              : recoveredOutput.awaitingUserAnswer
+                ? 'needs_input'
+                : 'completed',
+            recoveredOutput.result,
           );
           const releasedQueuedMessageIds = conversation_id
             ? await releaseUnconsumedQueuedChatMessages(
@@ -4331,6 +4408,7 @@ export async function recoverStalledRuns(
               folder: run.group_folder,
               conversation_id,
               failed: isError,
+              pending: !isError && recoveredOutput.awaitingUserAnswer === true,
               releasedQueuedMessageIds,
             },
           });
@@ -4572,11 +4650,12 @@ function groupFoldersOwningIpcDir(ipcDirName: string): string[] {
 }
 
 /** The untrusted args.json groupFolder (truncated) for rejection logging. */
-function readRejectedArgsGroupFolder(runPath: string): string | undefined {
+function readRejectedArgsGroupFolder(
+  argsText: string | null,
+): string | undefined {
   try {
-    const args = JSON.parse(
-      fs.readFileSync(path.join(runPath, 'args.json'), 'utf-8'),
-    ) as Record<string, unknown>;
+    if (argsText === null) return undefined;
+    const args = JSON.parse(argsText) as Record<string, unknown>;
     return typeof args.groupFolder === 'string'
       ? args.groupFolder.slice(0, 80)
       : undefined;
@@ -4616,8 +4695,15 @@ export async function sweepOrphanedIpcDirs(): Promise<void> {
       // The V1 append is checkpointed, so a dir whose pair was already
       // archived (only the final deletion was missed) appends nothing twice.
       const hasOutput = hasRunV1Files(runPath);
+      // args.json is agent-writable: read it once, pinned and bounded, only
+      // for a run without a DB row.
+      const argsText = !dbRun
+        ? readIpcFile(runPath, 'args.json', RUN_SIDECAR_MAX_BYTES, {
+            rejectHardLinks: true,
+          })
+        : null;
       const orphanMetadata = !dbRun
-        ? resolveOrphanedRunMetadata(runPath, ipcDir, allowedGroupFolders)
+        ? resolveOrphanedRunMetadata(argsText, ipcDir, allowedGroupFolders)
         : undefined;
 
       // Scheduled cleanup deliberately retains the entire IPC directory when
@@ -4701,7 +4787,7 @@ export async function sweepOrphanedIpcDirs(): Promise<void> {
             runPath,
             hasTranscriptTarget: !!transcriptTarget,
             ...(!dbRun && !orphanMetadata?.groupFolder
-              ? { rejectedGroupFolder: readRejectedArgsGroupFolder(runPath) }
+              ? { rejectedGroupFolder: readRejectedArgsGroupFolder(argsText) }
               : {}),
           },
           'Preserving orphaned IPC run directory because output was not archived',
@@ -4728,7 +4814,7 @@ export async function sweepOrphanedIpcDirs(): Promise<void> {
           {
             runId,
             runPath,
-            rejectedGroupFolder: readRejectedArgsGroupFolder(runPath),
+            rejectedGroupFolder: readRejectedArgsGroupFolder(argsText),
           },
           'Preserving orphaned IPC run directory because its group could not be resolved',
         );
@@ -5448,13 +5534,18 @@ export async function reattachOrphanedRuns(
               );
           }
           let recoveryOutputOffset = 0;
-          // A reattached testing or review run that already wrote its verdict
-          // gets the same background task stop as a live one. The re-stream
-          // from byte 0 rebuilds the text the verdict check reads. A run
-          // started by an automatic stage entry gives no verdict.
+          // A reattached testing or review run that already wrote its verdict,
+          // or coding run that already wrote its completion line, gets the
+          // same background task stop as a live one. The re-stream from byte
+          // 0 rebuilds the text the check reads. A run started by an automatic
+          // stage entry gives no verdict.
           const recoveredStages =
             run.task_id && run.stage
               ? getGroupStages(getGroupByFolder(run.group_folder))
+              : undefined;
+          const recoveredStageDefinition =
+            recoveredStages && run.stage
+              ? findStage(recoveredStages, run.stage)
               : undefined;
           const recoveredStageKind =
             recoveredStages && run.stage
@@ -5462,7 +5553,10 @@ export async function reattachOrphanedRuns(
                 ? 'testing'
                 : isReviewStage(recoveredStages, run.stage)
                   ? 'review'
-                  : undefined
+                  : recoveredStageDefinition?.type === 'active' &&
+                      !recoveredStageDefinition.inactive
+                    ? 'coding'
+                    : undefined
               : undefined;
           let recoveredText = '';
           const stopBackgroundTasksAfterVerdict =
@@ -5479,8 +5573,20 @@ export async function reattachOrphanedRuns(
                 })
               : undefined;
           const onChunk = (data: ChunkData) => {
-            if (stopBackgroundTasksAfterVerdict && data.type === 'text')
+            // A coding run's completion line counts only in assistant text.
+            if (
+              stopBackgroundTasksAfterVerdict &&
+              data.type === 'text' &&
+              !(
+                recoveredStageKind === 'coding' &&
+                (data.entryId?.startsWith('tool_call:') ?? false)
+              )
+            ) {
               recoveredText += data.content;
+              // The list is reported only when it changes; the verdict or
+              // completion line usually follows the last one.
+              stopBackgroundTasksAfterVerdict();
+            }
             if (data.type === 'background_tasks') {
               stopBackgroundTasksAfterVerdict?.(data.tasks);
               // The from-byte-0 re-stream replays every subagent list in
@@ -5580,6 +5686,19 @@ export async function reattachOrphanedRuns(
               ),
             ),
             onToolUse,
+            run.sandbox_instance
+              ? {
+                  stack: run.sandbox_stack,
+                  service: run.sandbox_service,
+                  instance: run.sandbox_instance,
+                  runStartedAt: Date.parse(run.started_at),
+                }
+              : undefined,
+            run.conversation_id &&
+              !run.task_id &&
+              getGroupByFolder(run.group_folder)
+              ? resolveEffectiveSandbox(run.group_folder).instance
+              : undefined,
           ).catch((err) => {
             if (
               !run.task_id ||
@@ -5651,7 +5770,7 @@ export async function reattachOrphanedRuns(
               const scheduleResult = await scheduleRestartRecoveryContinuation(
                 run,
                 dependencies,
-                admissionOwnerToken,
+                admissionSnapshot,
               );
               if (restartRecoveryHandled(scheduleResult)) {
                 admissionHandedOff = true;
@@ -5670,6 +5789,8 @@ export async function reattachOrphanedRuns(
             parsed,
             run.group_folder,
             result.metrics?.durationMs ?? undefined,
+            false,
+            acceptsPendingQuestion(run),
           );
           const effectiveIsError = recoveredOutput.status === 'error';
           if (!effectiveIsError && run.task_id) {
@@ -6005,11 +6126,14 @@ export async function reattachOrphanedRuns(
                   run.id,
                 );
               } else {
-                const entryEvent = await updateTask(
-                  run.task_id,
-                  taskUpdate,
-                  willDispatchDeploy ? { mergeCustomValues: true } : undefined,
-                );
+                const entryEvent = await updateTask(run.task_id, taskUpdate, {
+                  ...(willDispatchDeploy ? { mergeCustomValues: true } : {}),
+                  // finalizeTaskStageHandoff publishes the brain event next.
+                  awaitObjectiveEvent:
+                    !!recoveredHandoff &&
+                    taskUpdate.status === recoveredHandoff.toStage &&
+                    handoffPublishesObjectiveEvent(stages, recoveredHandoff),
+                });
                 if (entryEvent) stageEntryEventId = entryEvent.id;
               }
               if (!handoffSuperseded && task && recoveredHandoff) {
@@ -6153,7 +6277,8 @@ export async function reattachOrphanedRuns(
             const recoveryConvId =
               convId ?? (await resolveWebChatConversationId(run));
             const content =
-              parsed.result || '⚠️ Agent response was lost during a restart.';
+              recoveredOutput.result ||
+              '⚠️ Agent response was lost during a restart.';
             // Archive the native event stream first, as the boot-time web
             // recovery path does: the archived events already contain the
             // final reply, so writing it to JSONL as well would render it
@@ -6181,6 +6306,9 @@ export async function reattachOrphanedRuns(
               conversation_id: recoveryConvId,
               telemetry: recoveredRunTelemetry(run, recoveredOutput),
               failed: effectiveIsError,
+              pending:
+                !effectiveIsError &&
+                recoveredOutput.awaitingUserAnswer === true,
               skipTranscript: archived,
             });
             broadcast({
@@ -6203,14 +6331,21 @@ export async function reattachOrphanedRuns(
                 conversation_id: recoveryConvId,
                 streamKey,
                 failed: effectiveIsError,
+                pending:
+                  !effectiveIsError &&
+                  recoveredOutput.awaitingUserAnswer === true,
                 releasedQueuedMessageIds: handoff?.releasedMessageIds ?? [],
               },
             });
             await notifyRecoveredChatLifecycle(
               run,
               recoveryConvId,
-              effectiveIsError ? 'failed' : 'completed',
-              parsed.result,
+              effectiveIsError
+                ? 'failed'
+                : recoveredOutput.awaitingUserAnswer
+                  ? 'needs_input'
+                  : 'completed',
+              recoveredOutput.result,
             );
             for (const next of handoff?.claimed ?? [])
               scheduleClaimedDirectFollowup(next.runId);
@@ -6219,10 +6354,10 @@ export async function reattachOrphanedRuns(
             !run.chat_jid.includes('@kanban')
           ) {
             // WhatsApp message recovery
-            if (parsed.result) {
+            if (recoveredOutput.result) {
               await sendMessage(
                 run.chat_jid,
-                `${ASSISTANT_NAME}: ${parsed.result}`,
+                `${ASSISTANT_NAME}: ${recoveredOutput.result}`,
               );
             }
           }

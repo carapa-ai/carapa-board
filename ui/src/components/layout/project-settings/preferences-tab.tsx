@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Textarea } from '@/components/ui/textarea';
 import { TabsContent } from '@/components/ui/tabs';
@@ -13,14 +14,13 @@ interface PreferencesTabProps extends FormProps {
 
 /** Per-(user, project) preferences; stored outside the ProjectSettings blob. */
 export function PreferencesTab({
-  form,
-  setForm,
   memberPrefs,
   setMemberPrefs,
   pushPref,
   setPushPref,
   pushEffective,
 }: PreferencesTabProps) {
+  const { t } = useTranslation('project-settings');
   return (
     <TabsContent
       value="preferences"
@@ -33,53 +33,24 @@ export function PreferencesTab({
             className="text-sm font-medium"
             htmlFor="settings-member-prefs"
           >
-            Your Preferences for This Project
+            {t('preferences.mine.label')}
           </label>
           <Textarea
             id="settings-member-prefs"
-            placeholder="e.g. Always reply in English on this project. Prefer concise answers."
+            placeholder={t('preferences.mine.placeholder')}
             value={memberPrefs}
             onChange={(e) => setMemberPrefs(e.target.value)}
             rows={6}
           />
           <p className="text-xs text-muted-foreground">
-            Personal, per-project notes appended to the system prompt for every
-            chat you start here. Overrides your account-level preferences on
-            conflict. Other members of this project see their own version.
+            {t('preferences.mine.hint')}
           </p>
         </div>
 
-        <div
-          className="flex items-start space-x-2 border-t border-border pt-4"
-          data-ui="tool-activity-display-setting"
-        >
-          <Checkbox
-            id="settings-expand-tool-activity"
-            checked={form.toolCallDisplay === 'expanded'}
-            onCheckedChange={(checked) =>
-              setForm({
-                ...form,
-                toolCallDisplay: checked ? 'expanded' : 'compact',
-              })
-            }
-          />
-          <div>
-            <label
-              htmlFor="settings-expand-tool-activity"
-              className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70"
-            >
-              Expand tool activity by default
-            </label>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Show full tool requests and results when chat opens. Leave
-              unchecked for a compact summary that can still be expanded
-              manually.
-            </p>
-          </div>
-        </div>
-
         <div className="space-y-2 border-t border-border pt-4">
-          <div className="text-sm font-medium">Push Notifications</div>
+          <div className="text-sm font-medium">
+            {t('preferences.push.title')}
+          </div>
           <div className="flex items-start gap-3">
             <Checkbox
               id="settings-push-pref"
@@ -91,14 +62,13 @@ export function PreferencesTab({
                 htmlFor="settings-push-pref"
                 className="text-sm cursor-pointer"
               >
-                Receive push notifications from this project
+                {t('preferences.push.label')}
               </label>
               <p className="text-xs text-muted-foreground">
                 {pushEffective
-                  ? 'Currently receiving pushes from agents in this project.'
-                  : 'Not currently receiving pushes from this project.'}{' '}
-                Every project requires an explicit opt-in, including projects
-                you own. The main group is opted in by default for everyone.
+                  ? t('preferences.push.receiving')
+                  : t('preferences.push.notReceiving')}{' '}
+                {t('preferences.push.optIn')}
               </p>
               {pushPref !== null && (
                 <button
@@ -106,7 +76,7 @@ export function PreferencesTab({
                   onClick={() => setPushPref(null)}
                   className="text-xs text-muted-foreground underline hover:text-foreground"
                 >
-                  Use default
+                  {t('preferences.push.useDefault')}
                 </button>
               )}
             </div>

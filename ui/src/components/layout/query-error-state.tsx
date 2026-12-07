@@ -1,5 +1,6 @@
 import { Loader2 } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
@@ -20,6 +21,7 @@ export function QueryErrorState({
   compact?: boolean;
   children?: ReactNode;
 }) {
+  const { t } = useTranslation('common');
   const message = error instanceof Error ? error.message : 'Unknown error';
   return (
     <div
@@ -49,7 +51,7 @@ export function QueryErrorState({
             disabled={isRetrying}
           >
             {isRetrying && <Loader2 className="animate-spin" aria-hidden />}
-            Retry
+            {t('retry')}
           </Button>
         )}
         {children}

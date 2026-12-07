@@ -5,7 +5,7 @@ import { getGroupByFolder } from '../../state-manager.js';
 import { getLastActiveRunForTask } from '../../db/active-runs.js';
 import { appendTaskMessageDurableAsync } from '../transcripts/transcript-store.js';
 import { extractBuildFailureLines } from '../../lib/server-web-build-status.js';
-import { broadcast } from '../objectives/ws-events.js';
+import { broadcast } from '../../ws-events.js';
 import {
   createTask,
   getTask,

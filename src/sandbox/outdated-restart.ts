@@ -20,11 +20,18 @@ import {
   lifecycleSandboxInstance,
   resolveEffectiveSandbox,
 } from './effective-settings.js';
-import { isIdleRestartPending, requestIdleRestart } from './idle-restart.js';
+import {
+  getLastRestartAt,
+  isIdleRestartPending,
+  requestIdleRestart,
+} from './idle-restart.js';
 import { countSandboxRestartHolds } from './restart-holds.js';
 import type { SandboxRestartRequest } from './restart.js';
 
 const OUTDATED_CHECK_INTERVAL_MS = 60_000;
+/** Sweep pause after the first failed restart; doubles per consecutive failure. */
+const FAILURE_PAUSE_BASE_MS = 30 * 60_000;
+const FAILURE_PAUSE_MAX_MS = 4 * 60 * 60_000;
 
 type Target = NonNullable<SandboxRestartRequest['target']>;
 
@@ -44,6 +51,9 @@ interface OutdatedRestartDeps {
   countHolds: (sandbox: OutdatedSandbox) => Promise<number | null>;
   isRestartPending: (instance: string) => boolean;
   requestRestart: (sandbox: OutdatedSandbox) => Promise<unknown>;
+  /** ISO time the instance's last successful restart completed. */
+  lastRestartAt: (instance: string) => string | undefined;
+  now: () => number;
   schedule: (tick: () => void, intervalMs: number) => () => void;
 }
 
@@ -103,6 +113,8 @@ const defaultDeps: OutdatedRestartDeps = {
       reason: 'Newer image available',
       target: sandbox.target,
     }),
+  lastRestartAt: getLastRestartAt,
+  now: Date.now,
   schedule: (tick, intervalMs) => {
     const timer = setInterval(tick, intervalMs);
     timer.unref?.();
@@ -110,13 +122,47 @@ const defaultDeps: OutdatedRestartDeps = {
   },
 };
 
-function createOutdatedRestarter(overrides: Partial<OutdatedRestartDeps> = {}) {
+export function createOutdatedRestarter(
+  overrides: Partial<OutdatedRestartDeps> = {},
+) {
   const deps: OutdatedRestartDeps = { ...defaultDeps, ...overrides };
   /** Running images each instance was last restarted for. */
   const requestedFor = new Map<string, string>();
   /** The instance whose restart this restarter requested and is waiting on. */
   let active: string | undefined;
+  /** When the restart of `active` was requested. */
+  let activeRequestedAt = 0;
+  let activeStack = '';
+  let consecutiveFailures = 0;
+  /** The whole sweep is paused until this time (the host image is shared). */
+  let pausedUntil = 0;
   let running = false;
+
+  /**
+   * Settles the restart of `active` once it is no longer pending. A restart
+   * without a completion recorded after the request (failed start, or
+   * cancelled without completing) counts as a failure and pauses the sweep.
+   */
+  function settleActive(instance: string): void {
+    const completedAt = Date.parse(deps.lastRestartAt(instance) ?? '');
+    if (completedAt > activeRequestedAt) {
+      consecutiveFailures = 0;
+      pausedUntil = 0;
+      return;
+    }
+    // Retry the instance after the pause.
+    requestedFor.delete(instance);
+    const pauseMs = Math.min(
+      FAILURE_PAUSE_BASE_MS * 2 ** consecutiveFailures,
+      FAILURE_PAUSE_MAX_MS,
+    );
+    consecutiveFailures++;
+    pausedUntil = deps.now() + pauseMs;
+    logger.warn(
+      { stack: activeStack, instance, pauseMs },
+      'Outdated-image restart failed; pausing sweep',
+    );
+  }
 
   /** One pass: request at most one restart, and none while one is in flight. */
   async function check(): Promise<void> {
@@ -124,7 +170,12 @@ function createOutdatedRestarter(overrides: Partial<OutdatedRestartDeps> = {}) {
     running = true;
     try {
       if (active && deps.isRestartPending(active)) return;
-      active = undefined;
+      if (active) {
+        const settled = active;
+        active = undefined;
+        settleActive(settled);
+      }
+      if (deps.now() < pausedUntil) return;
       for (const sandbox of deps.listSandboxes()) {
         // A restart someone else requested already covers this sandbox.
         if (deps.isRestartPending(sandbox.instance)) continue;
@@ -149,6 +200,8 @@ function createOutdatedRestarter(overrides: Partial<OutdatedRestartDeps> = {}) {
         if (((await deps.countHolds(sandbox)) ?? 0) > 0) continue;
         requestedFor.set(sandbox.instance, key);
         active = sandbox.instance;
+        activeRequestedAt = deps.now();
+        activeStack = sandbox.stack;
         logger.info(
           { stack: sandbox.stack, instance: sandbox.instance },
           'Newer image available; restarting sandbox when idle',

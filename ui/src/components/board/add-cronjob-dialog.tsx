@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Dialog,
   DialogContent,
@@ -14,6 +15,7 @@ import { useStore } from '@/store';
 import { useCreateCronjob } from '@/hooks/use-cronjobs';
 import { validateCron } from '@/lib/utils';
 import { RuntimePicker } from '@/components/chat/runtime-picker';
+import { useRuntimePickerLabels } from '@/components/board/runtime-picker-labels';
 import { RuntimeStageScope } from '@/components/board/runtime-stage-scope';
 import { RuntimeCatalogLoadState } from '@/components/chat/runtime-catalog-load-state';
 import { fetchRuntimeCatalog } from '@/lib/api';
@@ -26,6 +28,8 @@ interface AddCronjobDialogProps {
 }
 
 export function AddCronjobDialog({ project_id }: AddCronjobDialogProps) {
+  const { t } = useTranslation('board-automations');
+  const runtimePickerLabels = useRuntimePickerLabels();
   const open = useStore((s) => s.addCronjobDialogOpen);
   const setOpen = useStore((s) => s.setAddCronjobDialogOpen);
   const createMutation = useCreateCronjob(project_id);
@@ -92,20 +96,18 @@ export function AddCronjobDialog({ project_id }: AddCronjobDialogProps) {
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="sm:max-w-[min(56rem,calc(100%-2rem))]">
         <DialogHeader>
-          <DialogTitle>Add Cronjob</DialogTitle>
-          <DialogDescription>
-            Create a recurring job that spawns task cards on a schedule.
-          </DialogDescription>
+          <DialogTitle>{t('cronjob.add.title')}</DialogTitle>
+          <DialogDescription>{t('cronjob.add.description')}</DialogDescription>
         </DialogHeader>
 
         <div className="space-y-4 py-2">
           <div className="space-y-2">
             <label className="text-sm font-medium" htmlFor="cron-title">
-              Title
+              {t('cronjob.form.title')}
             </label>
             <Input
               id="cron-title"
-              placeholder="Cronjob title"
+              placeholder={t('cronjob.form.titlePlaceholder')}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               autoFocus
@@ -114,11 +116,11 @@ export function AddCronjobDialog({ project_id }: AddCronjobDialogProps) {
 
           <div className="space-y-2">
             <label className="text-sm font-medium" htmlFor="cron-desc">
-              Description
+              {t('cronjob.form.description')}
             </label>
             <Textarea
               id="cron-desc"
-              placeholder="Describe what the agent should do each run..."
+              placeholder={t('cronjob.form.descriptionPlaceholder')}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               rows={3}
@@ -127,11 +129,11 @@ export function AddCronjobDialog({ project_id }: AddCronjobDialogProps) {
 
           <div className="space-y-2">
             <label className="text-sm font-medium" htmlFor="cron-expr">
-              Cron Expression
+              {t('cronjob.form.expression')}
             </label>
             <Input
               id="cron-expr"
-              placeholder="e.g. 0 9 * * *  (daily at 9am)"
+              placeholder={t('cronjob.form.expressionPlaceholder')}
               value={cron_expression}
               onChange={(e) => {
                 setCronExpression(e.target.value);
@@ -160,6 +162,7 @@ export function AddCronjobDialog({ project_id }: AddCronjobDialogProps) {
               dataUi="cronjob-runtime-catalog"
             />
             <RuntimePicker
+              {...runtimePickerLabels}
               projectId={project_id}
               catalog={runtimeCatalog}
               value={runtimeSelection}
@@ -179,7 +182,7 @@ export function AddCronjobDialog({ project_id }: AddCronjobDialogProps) {
 
           <div className="space-y-2">
             <label className="text-sm font-medium" id="cron-queue-mode-label">
-              Queue Mode
+              {t('cronjob.form.queueMode')}
             </label>
             <div
               role="radiogroup"
@@ -194,7 +197,7 @@ export function AddCronjobDialog({ project_id }: AddCronjobDialogProps) {
                 size="sm"
                 onClick={() => setQueueMode('always')}
               >
-                Always
+                {t('cronjob.form.queueAlways')}
               </Button>
               <Button
                 type="button"
@@ -204,13 +207,13 @@ export function AddCronjobDialog({ project_id }: AddCronjobDialogProps) {
                 size="sm"
                 onClick={() => setQueueMode('if_empty')}
               >
-                If queue empty
+                {t('cronjob.form.queueIfEmpty')}
               </Button>
             </div>
             <p className="text-xs text-muted-foreground">
               {queue_mode === 'always'
-                ? 'Queue a new task on every scheduled trigger.'
-                : 'Only queue if no tasks are pending in queue columns.'}
+                ? t('cronjob.form.queueAlwaysHint')
+                : t('cronjob.form.queueIfEmptyHint')}
             </p>
           </div>
         </div>
@@ -221,7 +224,7 @@ export function AddCronjobDialog({ project_id }: AddCronjobDialogProps) {
             onClick={() => handleOpenChange(false)}
             disabled={createMutation.isPending}
           >
-            Cancel
+            {t('common:cancel')}
           </Button>
           <Button
             onClick={handleCreate}
@@ -232,7 +235,7 @@ export function AddCronjobDialog({ project_id }: AddCronjobDialogProps) {
               createMutation.isPending
             }
           >
-            Create
+            {t('board:addDialog.create')}
           </Button>
         </DialogFooter>
       </DialogContent>

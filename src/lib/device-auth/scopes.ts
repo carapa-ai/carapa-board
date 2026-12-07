@@ -11,6 +11,7 @@ const domains = {
   datasets: ['read', 'write', 'delete', 'execute'],
   meetings: ['write', 'delete', 'execute'],
   mail: ['read', 'organize', 'send'],
+  whiteboard: ['read', 'write'],
   reports: ['read'],
   notifications: ['read', 'acknowledge'],
   sandboxes: ['read', 'control'],
@@ -28,6 +29,17 @@ export const DEVICE_SCOPES = Object.entries(domains).flatMap(
     })),
 );
 export const DEVICE_SCOPE_IDS = new Set(DEVICE_SCOPES.map((s) => s.id));
+/**
+ * Domains owned by a plugin module of the same name (the `mail` domain belongs
+ * to the `mail` plugin, `whiteboard` to the `whiteboard` plugin). Their ids
+ * stay in the static catalog so existing grants keep parsing, but a board only
+ * offers them for pairing while the module is enabled; see
+ * POST /admin/device-pairing/scopes.
+ */
+export const MODULE_OWNED_DOMAINS: ReadonlySet<string> = new Set([
+  'mail',
+  'whiteboard',
+]);
 export type PairingStarted = {
   id: string;
   deviceId: string;

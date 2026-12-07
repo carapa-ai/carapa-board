@@ -29,7 +29,7 @@ import {
   releaseScheduledTaskOccurrenceClaim,
 } from '../../../db.js';
 import { logger } from '../../../logger.js';
-import { broadcast } from '../../objectives/ws-events.js';
+import { broadcast } from '../../../ws-events.js';
 import { getGroupStages } from '../../kanban/stages.js';
 import { RegisteredGroup } from '../../../types.js';
 import { ScheduledTask } from './types.js';

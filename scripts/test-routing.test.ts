@@ -376,3 +376,101 @@ test('uses the real module', () => expect(value).toBe('real'));
     expect(execution.calls).toEqual([]);
   });
 });
+
+// Only static `import ... from '<relative>'` (including `import type`) and
+// dynamic `import('<relative>')` string literals are scanned. The clause class
+// cannot cross a quote or semicolon, so a match stays within its statement.
+const importSpecifierPatterns = [
+  /\bimport\s+(?:type\s+)?(?:[\w$*,{}\s/]+\s+from\s+)?['"]([^'"]+)['"]/g,
+  /\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g,
+];
+
+function relativeImportSpecifiers(source: string): string[] {
+  const specifiers: string[] = [];
+  for (const pattern of importSpecifierPatterns) {
+    for (const match of source.matchAll(pattern)) {
+      const specifier = match[1];
+      if (specifier.startsWith('./') || specifier.startsWith('../')) {
+        specifiers.push(specifier);
+      }
+    }
+  }
+  return specifiers;
+}
+
+async function listTestFiles(directory: string): Promise<string[]> {
+  const entries = await readdir(directory, { withFileTypes: true });
+  const files: string[] = [];
+  for (const entry of entries) {
+    if (entry.name === 'node_modules' || entry.name === '.git') continue;
+    const full = path.join(directory, entry.name);
+    if (entry.isDirectory()) {
+      files.push(...(await listTestFiles(full)));
+    } else if (entry.name.endsWith('.test.ts')) {
+      files.push(full);
+    }
+  }
+  return files.sort();
+}
+
+// The backend Docker stage copies no ui/ directory, so every suite it runs must
+// stay importable without one. The ui/android/contract groups are the sanctioned
+// exceptions; source them from scripts/test-file-groups.sh instead of
+// duplicating the lists here.
+async function uiImportExemptTestFiles(): Promise<Set<string>> {
+  const groupsScript = path.resolve('scripts/test-file-groups.sh');
+  const result = Bun.spawnSync(
+    [
+      '/bin/bash',
+      '-c',
+      [
+        'source "$0"',
+        'printf \'%s\\0\' "${ci_ui_isolated_test_files[@]}" "${ci_android_test_files[@]}" "${ci_contract_test_files[@]}"',
+      ].join('\n'),
+      groupsScript,
+    ],
+    { stdout: 'pipe', stderr: 'pipe' },
+  );
+  if (result.exitCode !== 0) {
+    throw new Error(
+      `could not read test file groups from ${groupsScript}: ${result.stderr.toString()}`,
+    );
+  }
+  return new Set(
+    result.stdout
+      .toString()
+      .split('\0')
+      .filter((entry) => entry.length > 0)
+      .map((entry) => entry.replace(/^\.\//, '')),
+  );
+}
+
+describe('backend test import boundary', () => {
+  test('suites the backend stage runs never import into ui/', async () => {
+    const uiRoot = path.resolve('ui');
+    const exempt = await uiImportExemptTestFiles();
+    const offenders: string[] = [];
+    for (const root of ['src', 'scripts']) {
+      for (const testFile of await listTestFiles(path.resolve(root))) {
+        const relative = path
+          .relative(process.cwd(), testFile)
+          .split(path.sep)
+          .join('/');
+        if (exempt.has(relative)) continue;
+        const source = await readFile(testFile, 'utf8');
+        for (const specifier of relativeImportSpecifiers(source)) {
+          const resolved = path.resolve(path.dirname(testFile), specifier);
+          if (
+            resolved === uiRoot ||
+            resolved.startsWith(`${uiRoot}${path.sep}`)
+          ) {
+            offenders.push(
+              `${relative} imports '${specifier}', which resolves into ui/; move it to ci_contract_test_files in scripts/test-file-groups.sh`,
+            );
+          }
+        }
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+});

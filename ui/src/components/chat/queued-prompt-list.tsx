@@ -1,4 +1,5 @@
 import { Trash2 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import {
   isDeletableQueuedPrompt,
@@ -23,6 +24,7 @@ export function QueuedPromptList({
   onDelete: (prompt: QueuedPrompt, index: number) => void;
   hiddenPromptIds?: ReadonlySet<string>;
 }) {
+  const { t } = useTranslation(['chat-parts', 'common']);
   const visiblePrompts = prompts.filter(
     (prompt) => !prompt.id || !hiddenPromptIds?.has(prompt.id),
   );
@@ -30,8 +32,7 @@ export function QueuedPromptList({
   return (
     <div data-ui="chat-steering-queue" className="space-y-1.5 px-2">
       <div className="text-xs text-muted-foreground">
-        {visiblePrompts.length} queued prompt
-        {visiblePrompts.length === 1 ? '' : 's'} will be sent next.
+        {t('queuedPrompts.summary', { count: visiblePrompts.length })}
       </div>
       <div className="max-h-40 space-y-1.5 overflow-y-auto">
         {visiblePrompts.map((prompt) => {
@@ -50,7 +51,9 @@ export function QueuedPromptList({
             >
               <p className="min-w-0 flex-1 truncate text-xs text-foreground">
                 {prompt.bubbleContent ||
-                  `${prompt.attachments?.length ?? 0} attachment(s)`}
+                  t('queuedPrompts.attachments', {
+                    count: prompt.attachments?.length ?? 0,
+                  })}
               </p>
               {(isAgentRunning || prompt.serverOwned) && actionsAvailable && (
                 <Button
@@ -60,9 +63,9 @@ export function QueuedPromptList({
                   className="h-7 shrink-0 px-2 text-xs text-blue-700 hover:bg-blue-500/10 dark:text-blue-300"
                   onClick={() => onSteer(prompt, index)}
                   disabled={!canSteer}
-                  title="Use this queued prompt to steer the running turn"
+                  title={t('queuedPrompts.sendNowTitle')}
                 >
-                  Send now
+                  {t('queuedPrompts.sendNow')}
                 </Button>
               )}
               {actionsAvailable && (
@@ -71,9 +74,9 @@ export function QueuedPromptList({
                   variant="ghost"
                   className="h-7 shrink-0 px-2 text-xs"
                   onClick={() => onEdit(prompt, index)}
-                  title="Edit this queued prompt"
+                  title={t('queuedPrompts.editTitle')}
                 >
-                  Edit
+                  {t('common:edit')}
                 </Button>
               )}
               {deleteAvailable && (
@@ -82,8 +85,8 @@ export function QueuedPromptList({
                   variant="ghost"
                   className="size-7 shrink-0 text-muted-foreground hover:text-destructive"
                   onClick={() => onDelete(prompt, index)}
-                  title="Delete queued prompt"
-                  aria-label="Delete queued prompt"
+                  title={t('queuedPrompts.delete')}
+                  aria-label={t('queuedPrompts.delete')}
                 >
                   <Trash2 className="size-3.5" />
                 </Button>

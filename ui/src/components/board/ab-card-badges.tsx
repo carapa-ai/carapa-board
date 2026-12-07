@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { CornerLeftUp, FlaskConical } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Tooltip } from '@/components/ui/tooltip';
@@ -30,6 +31,7 @@ export function AbCardBadges({
   stages,
   onOpenTask,
 }: AbCardBadgesProps) {
+  const { t } = useTranslation('board-automations');
   const parentId = taskAbParentId(task);
   if (parentId) {
     const parent = tasks.find((candidate) => candidate.id === parentId);
@@ -43,7 +45,7 @@ export function AbCardBadges({
         <Badge
           variant="outline"
           data-ui="task-ab-variant-badge"
-          title={`Variant ${label} of an A/B experiment`}
+          title={t('ab.badges.variantTitle', { label })}
           className="h-4 gap-1 border-primary/40 px-1 text-[10px] font-semibold text-primary"
         >
           <FlaskConical className="size-2.5" />
@@ -53,7 +55,11 @@ export function AbCardBadges({
           type="button"
           data-ui="task-ab-parent-link"
           data-parent-task-id={parentId}
-          title={parent ? `Open ${parent.title}` : 'Open the A/B parent'}
+          title={
+            parent
+              ? t('ab.badges.openParent', { title: parent.title })
+              : t('ab.badges.openParentFallback')
+          }
           className="inline-flex min-w-0 max-w-full items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground"
           onPointerDown={(event) => event.stopPropagation()}
           onKeyDown={(event) => event.stopPropagation()}
@@ -79,10 +85,7 @@ export function AbCardBadges({
         data-task-id={task.id}
         className="flex min-w-0 flex-wrap items-center gap-1.5 overflow-hidden"
       >
-        <Tooltip
-          content={`Runs on variant ${label} stage alternatives`}
-          redundant={false}
-        >
+        <Tooltip content={t('ab.badges.runsOn', { label })} redundant={false}>
           <Badge
             variant="outline"
             data-ui="task-stage-variant-badge"
@@ -112,10 +115,10 @@ export function AbCardBadges({
         variant="outline"
         data-ui="task-ab-progress-badge"
         className="h-4 gap-1 border-primary/40 px-1 text-[10px] text-primary"
-        title="Variant cards that reached done"
+        title={t('ab.badges.progressTitle')}
       >
         <FlaskConical className="size-2.5" />
-        A/B {done}/{total} done
+        {t('ab.badges.progress', { done, count: total })}
       </Badge>
     </div>
   );

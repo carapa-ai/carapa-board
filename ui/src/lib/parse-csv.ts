@@ -1,3 +1,5 @@
+import i18next from 'i18next';
+
 export type CsvParseResult =
   | { headers: string[]; rows: Record<string, string>[] }
   // `missingData` marks a file without a header plus at least one data row so
@@ -62,7 +64,10 @@ function readRecords(text: string): string[][] | { error: string } {
       field += ch;
     }
   }
-  if (inQuotes) return { error: 'CSV has an unterminated quoted field' };
+  if (inQuotes)
+    return {
+      error: i18next.t('board-automations:dataset.errors.csvUnterminated'),
+    };
   if (field !== '' || quoted || record.length > 0) endRecord();
 
   // Only blank lines around the data are dropped; an interior blank line is an
@@ -79,7 +84,7 @@ export function parseCsv(text: string): CsvParseResult {
   if ('error' in records) return records;
   if (records.length < 2) {
     return {
-      error: 'CSV must have a header row and at least one data row',
+      error: i18next.t('board-automations:dataset.errors.csvNoData'),
       missingData: true,
     };
   }
@@ -87,9 +92,20 @@ export function parseCsv(text: string): CsvParseResult {
   const headers = records[0];
   const seen = new Set<string>();
   for (const header of headers) {
-    if (!header) return { error: 'CSV header has an empty column name' };
+    if (!header) {
+      return {
+        error: i18next.t('board-automations:dataset.errors.csvEmptyHeader'),
+      };
+    }
     if (seen.has(header)) {
-      return { error: `CSV header has a duplicate column name "${header}"` };
+      return {
+        error: i18next.t(
+          'board-automations:dataset.errors.csvDuplicateHeader',
+          {
+            name: header,
+          },
+        ),
+      };
     }
     seen.add(header);
   }
@@ -99,7 +115,11 @@ export function parseCsv(text: string): CsvParseResult {
     const values = records[r];
     if (values.length !== headers.length) {
       return {
-        error: `Row ${r + 1} has ${values.length} fields, expected ${headers.length}`,
+        error: i18next.t('board-automations:dataset.errors.csvFieldCount', {
+          row: r + 1,
+          count: values.length,
+          expected: headers.length,
+        }),
       };
     }
     rows.push(Object.fromEntries(headers.map((h, i) => [h, values[i]])));

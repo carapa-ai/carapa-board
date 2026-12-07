@@ -16,6 +16,7 @@ import type { Server } from 'node:http';
 import * as db from '../db.js';
 import { drizzleDbRef } from '../db/drizzle-client.js';
 import * as groupDir from '../group-dir.js';
+import { ipcRoot } from '../lib/ipc-fs.js';
 import * as stateManager from '../state-manager.js';
 import * as effectiveSettings from '../sandbox/effective-settings.js';
 import publicConversationsRouter from './public-conversations.js';
@@ -27,6 +28,7 @@ describe('GET public share attachments containment', () => {
   let baseUrl = '';
   let token = '';
   let root = '';
+  let ipcSandboxDir = '';
   const urls: string[] = [];
 
   beforeAll(async () => {
@@ -34,7 +36,12 @@ describe('GET public share attachments containment', () => {
     // Artifacts are opened below GROUPS_DIR, so the group lives there for real.
     const groupRoot = groupDir.getGroupDir(FOLDER);
     fs.rmSync(groupRoot, { recursive: true, force: true });
-    const uploadRoot = path.join(root, 'uploads');
+    // Uploads are only read below the IPC anchor (ipcRoot()).
+    ipcSandboxDir = path.join(
+      ipcRoot(),
+      `public-attach-${path.basename(root)}`,
+    );
+    const uploadRoot = path.join(ipcSandboxDir, 'uploads');
     fs.mkdirSync(path.join(groupRoot, 'artifacts', 'docs'), {
       recursive: true,
     });
@@ -126,6 +133,7 @@ describe('GET public share attachments containment', () => {
     mock.restore();
     fs.rmSync(groupDir.getGroupDir(FOLDER), { recursive: true, force: true });
     fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(ipcSandboxDir, { recursive: true, force: true });
   });
 
   const fetchAttachment = (url: string) =>

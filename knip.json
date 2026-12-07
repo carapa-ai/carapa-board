@@ -8,6 +8,8 @@
         "src/modules/whatsapp/index.ts!",
         // Started by docker-compose.yml (`bun /app/browser-service/server.ts`), no importer.
         "src/modules/web/sidecar/server.ts!",
+        // The interface plugins under plugins/ import (see docs/MODULES.md); no importer in this repository needs to exist.
+        "src/modules/host/*.ts!",
         // Bundled by scripts/build-transcripts-skill.ts.
         "src/modules/transcripts/transcripts-main.ts",
         "scripts/**/*.{ts,js}",
@@ -42,7 +44,9 @@
         // Loaded by string import() from the *.browser.test.ts suites.
         "src/**/*-browser-harness.tsx",
         "src/test/setup.ts",
-        "scripts/*.{ts,mjs}"
+        "scripts/*.{ts,mjs}",
+        // The interface plugin UI under plugins/<name>/ui imports (see docs/MODULES.md, "Plugin UI"); no importer in this repository needs to exist.
+        "src/plugin-host/*.ts!"
       ],
       "project": ["src/**/*.{ts,tsx}!", "scripts/*.{ts,mjs}", "*.ts"],
       // tailwindcss is only referenced by `@import 'tailwindcss'` in src/global.css, which knip does not follow.

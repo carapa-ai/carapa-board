@@ -1,3 +1,4 @@
+import i18next from 'i18next';
 import { useEffect, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/query-keys';
@@ -7,6 +8,7 @@ import {
   fetchMeetingAccess,
   cachedProjects,
   createProject,
+  type CreateProjectInput,
   updateProjectSettings,
   inheritProjectStages,
   updateProjectsOrder,
@@ -17,6 +19,7 @@ import {
   unlinkWhatsAppGroup,
   fetchProjectsStatusSummary,
   updateProjectModePref,
+  ApiError,
 } from '@/lib/api';
 import type {
   Project,
@@ -152,9 +155,6 @@ export function useAcknowledgeVisibleKanbanCompletions(
   }, [acknowledgeVisibleCompletions, enabled, projectId, visibleTasks]);
 }
 
-export const PROJECTS_NOT_REORDERED_MESSAGE =
-  'Some projects were not reordered: you can only reorder projects you own or edit.';
-
 export function useUpdateProjectsOrder() {
   const qc = useQueryClient();
   return useMutation({
@@ -162,24 +162,28 @@ export function useUpdateProjectsOrder() {
     onSuccess: (data) => {
       qc.invalidateQueries({ queryKey: queryKeys.projects.all });
       if (data.skipped && data.skipped > 0) {
-        toast.info(PROJECTS_NOT_REORDERED_MESSAGE);
+        toast.info(i18next.t('layout:sidebar.projects.notReordered'));
       }
     },
     onError: (err) =>
-      toast.error(`Failed to update project order: ${err.message}`),
+      toast.error(
+        i18next.t('notices:projects.orderFailed', { error: err.message }),
+      ),
   });
 }
 
 export function useCreateProject() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (data: { name: string; folder?: string; parentId?: string }) =>
-      createProject(data),
+    mutationFn: (data: CreateProjectInput) => createProject(data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: queryKeys.projects.all });
-      toast.success('Project created');
+      toast.success(i18next.t('notices:projects.created'));
     },
-    onError: (err) => toast.error(`Failed to create project: ${err.message}`),
+    onError: (err) =>
+      toast.error(
+        i18next.t('notices:projects.createFailed', { error: err.message }),
+      ),
   });
 }
 
@@ -203,9 +207,25 @@ export function useUpdateProjectSettings(
       // projects sharing its sandbox) and the settings checklist.
       qc.invalidateQueries({ queryKey: ['project-commands'] });
       qc.invalidateQueries({ queryKey: ['project-skills'] });
-      if (!silent) toast.success('Settings saved');
+      if (!silent)
+        toast.success(i18next.t('project-settings:dialog.toast.saved'));
     },
-    onError: (err) => toast.error(`Failed to save settings: ${err.message}`),
+    onError: (err) => {
+      // A refused reparent whose rollback could not restart the sandbox adds
+      // the backend's warning to the toast instead of hiding the stopped sandbox.
+      const sandboxWarning =
+        err instanceof ApiError ? err.sandboxWarning : undefined;
+      toast.error(
+        sandboxWarning
+          ? i18next.t('notices:projects.settingsFailedSandboxWarning', {
+              error: err.message,
+              warning: sandboxWarning,
+            })
+          : i18next.t('notices:projects.settingsFailed', {
+              error: err.message,
+            }),
+      );
+    },
   });
 }
 
@@ -231,7 +251,10 @@ export function useStopProject(project_id: string) {
   return useMutation({
     mutationFn: () => stopProject(project_id),
     onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.projects.all }),
-    onError: (err) => toast.error(`Failed to stop project: ${err.message}`),
+    onError: (err) =>
+      toast.error(
+        i18next.t('notices:projects.stopFailed', { error: err.message }),
+      ),
   });
 }
 
@@ -241,9 +264,12 @@ export function useDeleteProject(project_id: string) {
     mutationFn: () => deleteProject(project_id),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: queryKeys.projects.all });
-      toast.success('Project deleted');
+      toast.success(i18next.t('notices:projects.deleted'));
     },
-    onError: (err) => toast.error(`Failed to delete project: ${err.message}`),
+    onError: (err) =>
+      toast.error(
+        i18next.t('notices:projects.deleteFailed', { error: err.message }),
+      ),
   });
 }
 
@@ -253,7 +279,10 @@ export function usePauseProject(project_id: string) {
     mutationFn: () =>
       updateProjectSettings(project_id, { settings: { status: 'paused' } }),
     onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.projects.all }),
-    onError: (err) => toast.error(`Failed to pause project: ${err.message}`),
+    onError: (err) =>
+      toast.error(
+        i18next.t('notices:projects.pauseFailed', { error: err.message }),
+      ),
   });
 }
 
@@ -263,7 +292,10 @@ export function useStartProject(project_id: string) {
     mutationFn: () =>
       updateProjectSettings(project_id, { settings: { status: 'running' } }),
     onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.projects.all }),
-    onError: (err) => toast.error(`Failed to start project: ${err.message}`),
+    onError: (err) =>
+      toast.error(
+        i18next.t('notices:projects.startFailed', { error: err.message }),
+      ),
   });
 }
 
@@ -274,7 +306,9 @@ export function useSetParallelism(project_id: string) {
       updateProjectSettings(project_id, { settings: { maxParallelWorktrees } }),
     onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.projects.all }),
     onError: (err) =>
-      toast.error(`Failed to update parallelism: ${err.message}`),
+      toast.error(
+        i18next.t('notices:projects.parallelismFailed', { error: err.message }),
+      ),
   });
 }
 
@@ -290,7 +324,10 @@ export function useUpdateProjectMode(project_id: string) {
         ?.find((candidate) => candidate.id === project_id);
       const projectName = project?.name.trim() || project_id;
       toast.error(
-        `Failed to change view for project "${projectName}": ${err.message}`,
+        i18next.t('notices:projects.modeFailed', {
+          name: projectName,
+          error: err.message,
+        }),
       );
     },
   });
@@ -323,9 +360,12 @@ export function useLinkProjectToWhatsApp() {
       qc.invalidateQueries({ queryKey: queryKeys.projects.all });
       qc.invalidateQueries({ queryKey: queryKeys.groups.available });
       qc.invalidateQueries({ queryKey: queryKeys.groups.selfChats });
-      toast.success('Project linked to WhatsApp group');
+      toast.success(i18next.t('notices:projects.whatsappLinked'));
     },
-    onError: (err) => toast.error(`Failed to link: ${err.message}`),
+    onError: (err) =>
+      toast.error(
+        i18next.t('notices:projects.linkFailed', { error: err.message }),
+      ),
   });
 }
 
@@ -337,8 +377,11 @@ export function useUnlinkWhatsAppGroup() {
       qc.invalidateQueries({ queryKey: queryKeys.projects.all });
       qc.invalidateQueries({ queryKey: queryKeys.groups.available });
       qc.invalidateQueries({ queryKey: queryKeys.groups.selfChats });
-      toast.success('WhatsApp group disconnected');
+      toast.success(i18next.t('notices:projects.whatsappUnlinked'));
     },
-    onError: (err) => toast.error(`Failed to disconnect: ${err.message}`),
+    onError: (err) =>
+      toast.error(
+        i18next.t('notices:projects.unlinkFailed', { error: err.message }),
+      ),
   });
 }

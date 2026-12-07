@@ -6,9 +6,11 @@ be removed once the repository has a canonical writer and no current caller.
 
 ## Compatibility intentionally retained
 
-- Project bootstrap keeps `CLAUDE.md` and `GEMINI.md` links to `AGENTS.md`, and
+- Project bootstrap keeps a `CLAUDE.md` link to `AGENTS.md`, and
   `.claude/rules` and `.gemini/rules` links to `.agent/rules`. Agent CLIs still
-  discover project instructions through those names.
+  discover project instructions through those names. The `GEMINI.md` link that
+  earlier versions created is removed: the agent runtime writes the shared rules
+  into that file for Antigravity runs.
 - Transcript lookup and archival keep dated, undated, and UUID-era filename
   support. These are read-only discovery paths for historical transcripts;
   current writes use canonical dated names.

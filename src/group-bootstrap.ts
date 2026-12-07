@@ -6,7 +6,7 @@
 import { buildSandboxEnv } from './sandbox/sandbox-env.js';
 import { getTasksByProject } from './db.js';
 import { getGroupStages } from './modules/kanban/stages.js';
-import { broadcast } from './modules/objectives/ws-events.js';
+import { broadcast } from './ws-events.js';
 import { refreshBrainPortCache } from './modules/objectives/brain-client.js';
 import { logger } from './logger.js';
 import { getSandboxClient } from './lib/mcp-client.js';
@@ -46,18 +46,25 @@ export async function ensureGroupSandboxes(): Promise<void> {
     const { stack, instance, service } = effective;
     const sandboxKey = `${stack}:${instance}`;
     const isChat = !group.settings?.mode || group.settings.mode === 'chat';
-    // Respect per-project autoStartStack setting (default: true)
-    if (!effective.autoStart || !effective.managed) {
+    // Fixed instances are started outside the board, which mints no
+    // sandbox-level token for them.
+    if (!effective.managed) {
       logger.debug(
         { instance },
-        'Skipping sandbox auto-start — disabled in project settings',
+        'Skipping sandbox bootstrap — fixed instance managed externally',
       );
       continue;
     }
+    if (visitedSandboxes.has(sandboxKey)) continue;
 
+    // autoStartStack (default: true) and pending work decide only whether a
+    // STOPPED sandbox is started. A running sandbox still needs its token
+    // refreshed below, whatever these say.
     let shouldStart = false;
 
-    if (!!group.is_main || isChat) {
+    if (!effective.autoStart) {
+      shouldStart = false;
+    } else if (!!group.is_main || isChat) {
       // Always-on groups: main orchestrator + chat-mode WhatsApp groups
       shouldStart = true;
     } else {
@@ -76,26 +83,30 @@ export async function ensureGroupSandboxes(): Promise<void> {
         } catch (err) {
           logger.error(
             { err, folder: group.folder },
-            'Failed to check project work for sandbox auto-start — skipping project',
+            'Failed to check project work for sandbox auto-start — not starting it',
           );
-          continue;
         }
       }
     }
 
-    if (!shouldStart) {
-      logger.debug(
-        { instance, mode: isChat ? 'chat' : 'kanban' },
-        'Skipping sandbox — no work',
-      );
-      continue;
-    }
-    if (visitedSandboxes.has(sandboxKey)) continue;
-    visitedSandboxes.add(sandboxKey);
-
     try {
       const status = await client.sandboxStatus(stack, instance);
       const running = isSandboxRunning(status);
+
+      if (!running && !shouldStart) {
+        // Not marked visited: another project sharing this sandbox may have
+        // work and start it.
+        logger.debug(
+          {
+            instance,
+            mode: isChat ? 'chat' : 'kanban',
+            autoStart: effective.autoStart,
+          },
+          'Skipping sandbox auto-start — disabled or no work',
+        );
+        continue;
+      }
+      visitedSandboxes.add(sandboxKey);
 
       if (running) {
         // The sandbox outlived this board process (only carapa-board bounced).
@@ -177,7 +188,7 @@ export async function ensureGroupSandboxes(): Promise<void> {
       const result = await client.sandboxStart(
         stack,
         {
-          ...buildSandboxEnv(effective.owner, stack),
+          ...(await buildSandboxEnv(effective.owner, stack)),
           CARAPA_BOARD_API_TOKEN: token,
         },
         instance,

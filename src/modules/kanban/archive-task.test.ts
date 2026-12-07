@@ -93,7 +93,7 @@ mock.module('../../state-manager.js', () => ({
   }),
 }));
 
-mock.module('../objectives/ws-events.js', () => ({
+mock.module('../../ws-events.js', () => ({
   broadcast: mock((event: { type: string; payload: any }) => {
     broadcastEvents.push(event);
   }),

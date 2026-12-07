@@ -15,7 +15,7 @@ import {
 import {
   filterLiveActivitiesForAccess,
   liveActivityProjectFolder,
-} from '../objectives/ws-events.js';
+} from '../../ws-events.js';
 
 afterEach(() => clearLiveActivitiesForTest());
 

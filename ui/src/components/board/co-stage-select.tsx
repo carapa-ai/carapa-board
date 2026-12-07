@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
 import type { Task } from '@/types';
@@ -33,6 +34,7 @@ export function CoStageSelect({
   onChange,
   disabled = false,
 }: CoStageSelectProps) {
+  const { t } = useTranslation('board-automations');
   if (options.length === 0) return null;
 
   const toggle = (id: string, checked: boolean) =>
@@ -49,7 +51,7 @@ export function CoStageSelect({
       className="space-y-1.5 rounded-md border border-border bg-muted/20 p-2"
     >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-        <span className="text-xs font-medium">Also run</span>
+        <span className="text-xs font-medium">{t('coStage.alsoRun')}</span>
         {options.map((id) => (
           <label
             key={id}
@@ -61,7 +63,7 @@ export function CoStageSelect({
               checked={selected.includes(id)}
               disabled={disabled}
               onCheckedChange={(checked) => toggle(id, checked === true)}
-              aria-label={`Also run ${id}`}
+              aria-label={t('coStage.alsoRunAria', { id })}
             />
             {id}
           </label>
@@ -72,8 +74,7 @@ export function CoStageSelect({
           data-ui="co-stage-select-reason"
           className="text-[11px] text-muted-foreground"
         >
-          Extra stages can&apos;t be changed while the task is running or
-          queued.
+          {t('coStage.locked')}
         </p>
       )}
     </div>
@@ -86,6 +87,7 @@ export function CoStageCardBadges({
 }: {
   task: Pick<Task, 'id' | 'coStages' | 'co_stages'>;
 }) {
+  const { t } = useTranslation('board-automations');
   const coStages = taskCoStages(task);
   if (coStages.length === 0) return null;
   return (
@@ -100,7 +102,7 @@ export function CoStageCardBadges({
           variant="outline"
           data-ui="task-co-stage-badge"
           data-stage-id={id}
-          title={`Also runs ${id}`}
+          title={t('coStage.alsoRuns', { id })}
           className="h-4 px-1 text-[10px] font-normal text-muted-foreground"
         >
           +{id}

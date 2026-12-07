@@ -1,3 +1,4 @@
+import i18next from 'i18next';
 import type { QueuedPrompt } from '@/store';
 
 /** Browser-owned prompts and confirmed persona-boundary queues can be changed
@@ -78,9 +79,9 @@ export function isConversationNotFoundError(error: unknown): boolean {
 
 export function missingConversationPromptNotice(queuedCount?: number): string {
   if (queuedCount === undefined) {
-    return 'Message not sent: the conversation no longer exists.';
+    return i18next.t('notices:connection.promptNotSent');
   }
-  return `Removed ${queuedCount} queued message${queuedCount === 1 ? '' : 's'}: the conversation no longer exists.`;
+  return i18next.t('notices:connection.queuedRemoved', { count: queuedCount });
 }
 
 /** Finish the provisional HTTP handoff and make the exact browser batch

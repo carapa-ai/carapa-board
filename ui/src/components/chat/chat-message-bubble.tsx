@@ -28,7 +28,15 @@ import {
 } from 'lucide-react';
 import { useStore } from '@/store';
 import { useParams } from '@tanstack/react-router';
-import { cn, formatRelativeTime, copyToClipboard } from '@/lib/utils';
+import { useTranslation } from 'react-i18next';
+import {
+  cn,
+  formatExactTime,
+  formatRelativeTime,
+  copyToClipboard,
+} from '@/lib/utils';
+import { useWallClockRefresh } from '@/hooks/use-wall-clock-refresh';
+import { Tooltip } from '@/components/ui/tooltip';
 import { cacheHitPercent } from '@/lib/cache-hit-rate';
 import {
   clipTaskOutputPageEntryToGap,
@@ -142,7 +150,9 @@ export interface ChatMessageBubbleProps {
     plan: import('@/components/markdown-content').PlanKanbanAction,
   ) => Promise<void>;
   onOpenArtifact?: MarkdownFileOpenHandler;
-  questionAnswer?: string;
+  questionAnswer?:
+    | string
+    | import('@/components/markdown-content').QuestionAnswerValue;
   // telemetry from direct LLM mode
   telemetry?: Record<string, unknown> | null;
   /** chat-page context: streaming indicator for active runs */
@@ -216,12 +226,14 @@ import { FileOpener } from '@capacitor-community/file-opener';
 import { Capacitor } from '@capacitor/core';
 import { toast } from 'sonner';
 import { useAppConfig } from '@/hooks/use-app-config';
+import { uiLocale } from '@/lib/i18n';
 
 function AttachmentRenderer({
   attachment,
 }: {
   attachment: ChatMessageAttachment;
 }) {
+  const { t } = useTranslation('chat-parts');
   const normalizedUrl = proxyMediaUrl(attachment.url);
   const {
     secureUrl,
@@ -285,7 +297,7 @@ function AttachmentRenderer({
       });
     } catch (err) {
       console.error('Native download failed:', err);
-      toast.error('Could not open file');
+      toast.error(t('bubble.attachment.openFailed'));
     } finally {
       setDownloading(false);
     }
@@ -312,7 +324,9 @@ function AttachmentRenderer({
         className="rounded bg-black/5 dark:bg-white/5 px-2 py-1.5 text-xs text-muted-foreground"
         data-ui="attachment-media-error"
       >
-        Could not load {attachment.type}.
+        {t('bubble.attachment.loadFailed', {
+          type: t(`bubble.attachment.type.${attachment.type}`),
+        })}
       </div>
     );
   }
@@ -337,10 +351,13 @@ function AttachmentRenderer({
           // media, not a dark-only patch.
           className="group/img relative block overflow-hidden rounded-lg border border-black/10 hover:border-black/20 dark:border-white/10 dark:hover:border-white/20 bg-black/20 transition-all duration-200"
         >
-          <ImageHoverPreview src={url} alt={attachment.filename || 'Image'}>
+          <ImageHoverPreview
+            src={url}
+            alt={attachment.filename || t('bubble.attachment.image')}
+          >
             <img
               src={url}
-              alt={attachment.filename || 'Image'}
+              alt={attachment.filename || t('bubble.attachment.image')}
               className="max-w-full max-h-80 rounded object-contain transition-transform duration-300 group-hover/img:scale-[1.02]"
               loading="lazy"
             />
@@ -349,7 +366,9 @@ function AttachmentRenderer({
               label keeps >= 4.5:1 over the image. */}
           <div className="pointer-events-none absolute inset-0 bg-black/40 opacity-0 group-hover/img:opacity-100 transition-opacity flex items-center justify-center">
             <span className="text-[10px] text-white font-medium bg-black/60 px-2 py-1 rounded-full backdrop-blur-sm border border-white/10">
-              {Capacitor.isNativePlatform() ? 'Open Image' : 'View Original'}
+              {Capacitor.isNativePlatform()
+                ? t('bubble.attachment.openImage')
+                : t('bubble.attachment.viewOriginal')}
             </span>
           </div>
         </a>
@@ -442,7 +461,11 @@ function AttachmentRenderer({
           type="button"
           onClick={toggleAudio}
           className="flex size-7 shrink-0 items-center justify-center rounded-full hover:bg-black/10 dark:hover:bg-white/10"
-          aria-label={audioPlaying ? 'Pause audio' : 'Play audio'}
+          aria-label={
+            audioPlaying
+              ? t('bubble.attachment.pauseAudio')
+              : t('bubble.attachment.playAudio')
+          }
         >
           {audioPlaying ? (
             <Square className="size-3.5" />
@@ -471,7 +494,7 @@ function AttachmentRenderer({
           }}
           disabled={!duration}
           className="h-1 min-w-24 flex-1 accent-primary"
-          aria-label="Audio progress"
+          aria-label={t('bubble.attachment.audioProgress')}
         />
         <span className="min-w-20 text-right text-xs tabular-nums text-muted-foreground">
           {formatAudioDuration(audioPosition)} /{' '}
@@ -489,7 +512,7 @@ function AttachmentRenderer({
     <a href={url} target="_blank" rel="noopener noreferrer" {...commonProps}>
       <FileText className="size-4 shrink-0 opacity-60" />
       <span className="text-xs truncate">
-        {attachment.filename || 'Document'}
+        {attachment.filename || t('bubble.attachment.document')}
       </span>
     </a>
   );
@@ -501,6 +524,7 @@ export function TelemetryBar({
 }: {
   telemetry: Record<string, unknown>;
 }) {
+  const { t } = useTranslation('chat-parts');
   const tokOut =
     typeof telemetry.tok_output === 'number' ? telemetry.tok_output : null;
   const tokIn =
@@ -575,7 +599,11 @@ export function TelemetryBar({
       contextWarning = 'text-amber-700 dark:text-amber-400 font-medium';
 
     parts.push(
-      `Ctx: ${tokCtx.toLocaleString()} / ${(context_size / 1000).toFixed(0)}k (${percentStr}%)`,
+      t('bubble.telemetry.context', {
+        used: tokCtx.toLocaleString(),
+        size: (context_size / 1000).toFixed(0),
+        percent: percentStr,
+      }),
     );
   } else if (context_size !== null && tokIn !== null && !tokInIsCumulative) {
     // Simple-chat estimate: per-turn input + output as a context approximation
@@ -589,7 +617,11 @@ export function TelemetryBar({
       contextWarning = 'text-amber-700 dark:text-amber-400 font-medium';
 
     parts.push(
-      `Ctx: ${currentUsage.toLocaleString()} / ${(context_size / 1000).toFixed(0)}k (${percentStr}%)`,
+      t('bubble.telemetry.context', {
+        used: currentUsage.toLocaleString(),
+        size: (context_size / 1000).toFixed(0),
+        percent: percentStr,
+      }),
     );
   } else if (total !== null && tokIn === null && tokOut === null) {
     parts.push(`${total.toLocaleString()} tok`);
@@ -601,7 +633,7 @@ export function TelemetryBar({
     const labeled = model !== null || context_size !== null;
     parts.push(
       labeled
-        ? `Total: ↑${displayedTokIn} ↓${tokOut}`
+        ? t('bubble.telemetry.total', { input: displayedTokIn, output: tokOut })
         : `↑${displayedTokIn} ↓${tokOut}`,
     );
   }
@@ -655,7 +687,9 @@ const ACTION_BUTTON_CLASS =
  *   bubble; assistant run metadata lives in the run divider and actions sit
  *   below the bubble.
  * - **chat-page mode** (`source` prop present): bubble-first layout with the
- *   timestamp inside the bubble and action buttons below it.
+ *   action buttons below it. Assistant bubbles carry their `HH:MM` stamp inside
+ *   the bubble; user prompts show a relative age ("just now", "5 minutes ago")
+ *   in the footer row, with the exact date and time as its tooltip.
  */
 export const ChatMessageBubble = memo(function ChatMessageBubble({
   id,
@@ -707,6 +741,7 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
   conversation_id,
   stream_key,
 }: ChatMessageBubbleProps) {
+  const { t } = useTranslation('chat-parts');
   const params = useParams({ strict: false }) as unknown as {
     projectId?: string;
   };
@@ -738,11 +773,11 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
   // Web is the default origin and gets no marker; agent authorship is
   // already shown by the header badge.
   const sourceLabel = isWhatsApp
-    ? 'Sent via WhatsApp'
+    ? t('bubble.sentWhatsApp')
     : source === 'android'
-      ? 'Sent from the Android app'
+      ? t('bubble.sentAndroid')
       : source === 'ios'
-        ? 'Sent from the iOS app'
+        ? t('bubble.sentIos')
         : null;
   const sourceIcon = sourceLabel ? (
     <Smartphone
@@ -753,6 +788,16 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
       <title>{sourceLabel}</title>
     </Smartphone>
   ) : null;
+  // Chat-page user prompts carry their age in the footer. Only prompts newer
+  // than a day need the once-a-minute re-render; assistant bubbles keep their
+  // static `HH:MM` stamp and task-detail mode has its own header label. An
+  // unparsable created_at yields NaN, which simply disables the timer.
+  const chatPageUserPrompt = source !== undefined && isUser;
+  useWallClockRefresh(
+    chatPageUserPrompt &&
+      created_at != null &&
+      Date.now() - new Date(created_at).getTime() < 24 * 60 * 60 * 1000,
+  );
   const [copied, setCopied] = useState(false);
   const [inspectionOpen, setInspectionOpen] = useState(false);
   const [renderChars, setRenderChars] = useState(
@@ -864,7 +909,7 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
         `${API_BASE_URL}/api/projects/${taskOutputContext.projectId}/tasks/${taskOutputContext.taskId}/output?${params}`,
       );
       if (!response.ok) {
-        throw new Error(`Request failed (${response.status})`);
+        throw new Error(t('bubble.requestFailed', { status: response.status }));
       }
       const page = (await response.json()) as {
         content: string;
@@ -918,14 +963,16 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
       if (requestId === outputRequestRef.current) {
         toast.error(
           error instanceof Error && error.message
-            ? `Could not load earlier output: ${error.message}`
-            : 'Could not load earlier output',
+            ? t('bubble.earlierOutputFailedWithReason', {
+                reason: error.message,
+              })
+            : t('bubble.earlierOutputFailed'),
         );
       }
     } finally {
       if (requestId === outputRequestRef.current) setLoadingOlder(false);
     }
-  }, [loadingOlder, taskOutputWindow, taskOutputContext]);
+  }, [loadingOlder, taskOutputWindow, taskOutputContext, t]);
   useEffect(() => {
     // Once the canonical transcript contains the released message, the
     // ephemeral presentation layer is no longer needed. Refreshes therefore
@@ -1007,7 +1054,9 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
         data-gap-end={taskOutputGaps[0]?.endOffset}
         className="mb-2 w-full rounded-lg border border-border/60 bg-muted/20 px-3 py-2 text-xs text-muted-foreground transition-colors hover:bg-muted/35 hover:text-foreground"
       >
-        {loadingOlder ? 'Loading earlier output…' : 'Load earlier output'}
+        {loadingOlder
+          ? t('bubble.loadingEarlierOutput')
+          : t('bubble.loadEarlierOutput')}
       </button>
     ) : null;
 
@@ -1271,8 +1320,8 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
       onPointerDown={(e) => e.stopPropagation()}
       onPointerUp={(e) => e.stopPropagation()}
       className={cn(ACTION_BUTTON_CLASS, 'hidden md:inline-flex')}
-      title="Copy to clipboard"
-      aria-label="Copy message"
+      title={t('bubble.copyTitle')}
+      aria-label={t('bubble.copyLabel')}
     >
       {copied ? (
         <Check className="size-3 text-green-700 dark:text-green-500" />
@@ -1338,17 +1387,17 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
         className={cn(ACTION_BUTTON_CLASS, 'inline-flex')}
         aria-label={
           ttsActive
-            ? 'Stop'
+            ? t('bubble.stop')
             : liveStatuses.length > 0
-              ? 'Replay Live narration'
-              : 'Play message aloud'
+              ? t('bubble.replayNarration')
+              : t('bubble.playLabel')
         }
         title={
           ttsActive
-            ? 'Stop'
+            ? t('bubble.stop')
             : liveStatuses.length > 0
-              ? 'Replay Live narration'
-              : 'Play (text-to-speech)'
+              ? t('bubble.replayNarration')
+              : t('bubble.playTitle')
         }
       >
         {ttsActive && tts.loading ? (
@@ -1367,8 +1416,8 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
       onPointerDown={(e) => e.stopPropagation()}
       onPointerUp={(e) => e.stopPropagation()}
       className={cn(ACTION_BUTTON_CLASS, 'hidden md:inline-flex')}
-      title="Fork from here"
-      aria-label="Fork conversation from this message"
+      title={t('bubble.forkTitle')}
+      aria-label={t('bubble.forkLabel')}
     >
       <GitFork className="size-3" />
     </button>
@@ -1385,8 +1434,8 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
       onPointerDown={(e) => e.stopPropagation()}
       onPointerUp={(e) => e.stopPropagation()}
       className={cn(ACTION_BUTTON_CLASS, 'hidden md:inline-flex')}
-      title="Save to Knowledge Base"
-      aria-label="Save message to Knowledge Base"
+      title={t('bubble.saveToKbTitle')}
+      aria-label={t('bubble.saveToKbLabel')}
     >
       <Notebook className="size-3" />
     </button>
@@ -1400,8 +1449,8 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
       onPointerDown={(e) => e.stopPropagation()}
       onPointerUp={(e) => e.stopPropagation()}
       className={cn(ACTION_BUTTON_CLASS, 'inline-flex')}
-      title="Inspect prompt and transcript"
-      aria-label="Inspect prompt and transcript"
+      title={t('bubble.inspect')}
+      aria-label={t('bubble.inspect')}
     >
       <FileSearch className="size-3" />
     </button>
@@ -1414,10 +1463,9 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
         className="flex max-h-[90dvh] flex-col overflow-hidden sm:max-w-4xl"
       >
         <DialogHeader>
-          <DialogTitle>Persona turn inspection</DialogTitle>
+          <DialogTitle>{t('bubble.inspection.title')}</DialogTitle>
           <DialogDescription>
-            The exact captured prompt, handoff metadata, and provider transcript
-            for this turn.
+            {t('bubble.inspection.description')}
           </DialogDescription>
         </DialogHeader>
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain pr-1">
@@ -1427,30 +1475,36 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
               role="status"
             >
               <Loader2 className="size-4 animate-spin" />
-              Loading turn details…
+              {t('bubble.inspection.loading')}
             </div>
           ) : personaInspection.error ? (
             <p className="text-sm text-destructive" role="alert">
               {personaInspection.error instanceof Error
                 ? personaInspection.error.message
-                : 'Could not load turn details.'}
+                : t('bubble.inspection.loadFailed')}
             </p>
           ) : personaInspection.data ? (
             <>
               <section data-ui="chat-persona-inspection-handoff">
-                <h3 className="mb-1 text-sm font-semibold">Handoff</h3>
+                <h3 className="mb-1 text-sm font-semibold">
+                  {t('bubble.inspection.handoff')}
+                </h3>
                 <pre className="max-h-64 overflow-auto rounded-md border bg-muted/40 p-3 text-xs whitespace-pre-wrap break-words">
                   {JSON.stringify(personaInspection.data.handoff, null, 2)}
                 </pre>
               </section>
               <section data-ui="chat-persona-inspection-system-prompt">
-                <h3 className="mb-1 text-sm font-semibold">System prompt</h3>
+                <h3 className="mb-1 text-sm font-semibold">
+                  {t('bubble.inspection.systemPrompt')}
+                </h3>
                 <pre className="max-h-96 overflow-auto rounded-md border bg-muted/40 p-3 text-xs whitespace-pre-wrap break-words">
                   {personaInspection.data.systemPrompt}
                 </pre>
               </section>
               <section data-ui="chat-persona-inspection-turn-prompt">
-                <h3 className="mb-1 text-sm font-semibold">Turn prompt</h3>
+                <h3 className="mb-1 text-sm font-semibold">
+                  {t('bubble.inspection.turnPrompt')}
+                </h3>
                 <pre className="max-h-96 overflow-auto rounded-md border bg-muted/40 p-3 text-xs whitespace-pre-wrap break-words">
                   {personaInspection.data.prompt}
                 </pre>
@@ -1459,7 +1513,7 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
                 personaInspection.data.history.length > 0 && (
                   <section data-ui="chat-persona-inspection-history">
                     <h3 className="mb-1 text-sm font-semibold">
-                      Conversation history supplied to the model
+                      {t('bubble.inspection.history')}
                     </h3>
                     <pre className="max-h-96 overflow-auto rounded-md border bg-muted/40 p-3 text-xs whitespace-pre-wrap break-words">
                       {JSON.stringify(personaInspection.data.history, null, 2)}
@@ -1468,11 +1522,11 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
                 )}
               <section data-ui="chat-persona-inspection-transcript">
                 <h3 className="mb-1 text-sm font-semibold">
-                  Run transcript (V1 events)
+                  {t('bubble.inspection.transcript')}
                 </h3>
                 <pre className="max-h-[50vh] overflow-auto rounded-md border bg-muted/40 p-3 text-xs whitespace-pre-wrap break-words">
                   {personaInspection.data.transcript ||
-                    'No provider transcript was emitted.'}
+                    t('bubble.inspection.noTranscript')}
                 </pre>
               </section>
             </>
@@ -1496,8 +1550,8 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
         });
       }}
       className="rounded-full border border-border/50 bg-muted/30 p-1.5 text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:hidden"
-      title="Message actions"
-      aria-label="Message actions"
+      title={t('bubble.actions')}
+      aria-label={t('bubble.actions')}
     >
       <MoreVertical className="size-4" />
     </button>
@@ -1506,7 +1560,7 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
   const deepLinksNav = deepLinks && deepLinks.length > 0 && (
     <nav
       data-ui="chat-message-deep-links"
-      aria-label="Message links"
+      aria-label={t('bubble.links')}
       className={cn(
         'flex flex-wrap items-center gap-2 px-2',
         isUser && 'justify-end',
@@ -1608,7 +1662,7 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
                       }
                       src={assistantAvatarUrl}
                       fallbackSrc={virtualSenderAvatarFallbackUrl ?? undefined}
-                      alt={`${assistantDisplayName} avatar`}
+                      alt={t('bubble.avatar', { name: assistantDisplayName })}
                       className="absolute inset-0 size-full rounded-full object-contain"
                     />
                   )}
@@ -1621,7 +1675,7 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
                   <img
                     data-ui="chat-default-assistant-avatar"
                     src={defaultAssistantAvatar}
-                    alt={`${assistantDisplayName} avatar`}
+                    alt={t('bubble.avatar', { name: assistantDisplayName })}
                     className="absolute inset-0 size-full rounded-full object-contain"
                   />
                 </span>
@@ -1654,6 +1708,7 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
             data-ui="chat-human-header"
             className="flex min-w-0 max-w-full items-center gap-2 px-2"
           >
+            {sourceIcon}
             <span
               data-ui="chat-human-avatar-slot"
               className="relative size-7 shrink-0 rounded-full bg-muted ring-1 ring-border/70"
@@ -1662,7 +1717,7 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
                 <SecureImage
                   data-ui="chat-human-avatar"
                   src={senderAvatarUrl}
-                  alt={`${sender_name} avatar`}
+                  alt={t('bubble.avatar', { name: sender_name })}
                   className="absolute inset-0 size-full rounded-full object-cover"
                 />
               ) : source === 'agent' ? (
@@ -1688,7 +1743,7 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
                 data-ui="chat-agent-author-badge"
                 className="shrink-0 rounded-full border border-border/70 px-1.5 text-[10px] font-medium leading-4 text-muted-foreground"
               >
-                Agent
+                {t('bubble.agent')}
               </span>
             )}
           </div>
@@ -1720,7 +1775,7 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
           {!isUser && thinking && (
             <details className="mb-2 text-xs text-muted-foreground">
               <summary className="cursor-pointer select-none font-medium text-muted-foreground">
-                Thinking…
+                {t('bubble.thinking')}
               </summary>
               <div className="mt-1.5 whitespace-pre-wrap border-l border-border/70 pl-2.5">
                 {thinking}
@@ -1802,7 +1857,9 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
               role="status"
             >
               <Loader2 className="size-3 animate-spin" />
-              {preparingMemory ? 'Preparing memory…' : 'Thinking…'}
+              {preparingMemory
+                ? t('bubble.preparingMemory')
+                : t('bubble.thinking')}
             </p>
           )}
           {livePersonaReveal &&
@@ -1818,14 +1875,14 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
                 <Loader2 className="size-4 animate-spin" />
                 <span>
                   {livePersonaReveal.phase === 'thinking'
-                    ? 'Thinking…'
+                    ? t('bubble.thinking')
                     : livePersonaReveal.phase === 'waiting'
-                      ? 'Waiting to speak…'
-                      : 'Preparing voice…'}
+                      ? t('bubble.waitingToSpeak')
+                      : t('bubble.preparingVoice')}
                 </span>
               </div>
             )}
-          {created_at && (
+          {created_at && !chatPageUserPrompt && (
             <div
               className={cn(
                 'mt-1.5 flex items-center gap-2 text-[11px] text-muted-foreground',
@@ -1835,11 +1892,11 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
               <time
                 data-ui="chat-message-time"
                 dateTime={created_at}
-                title={new Date(created_at).toLocaleString()}
+                title={new Date(created_at).toLocaleString(uiLocale())}
                 className="flex items-center gap-1"
               >
                 {sourceIcon}
-                {new Date(created_at).toLocaleTimeString([], {
+                {new Date(created_at).toLocaleTimeString(uiLocale(), {
                   hour: '2-digit',
                   minute: '2-digit',
                 })}
@@ -1862,15 +1919,46 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
           {!isUser && (isStreaming || isLiveVoicePending) && (
             <span
               data-ui="chat-message-activity"
-              className="inline-flex shrink-0 items-center text-[10px] text-amber-700/80 dark:text-amber-500/80"
-              title={isLiveVoicePending ? 'Speaking…' : 'Streaming…'}
-              aria-label={isLiveVoicePending ? 'Speaking' : 'Streaming'}
+              className="inline-flex shrink-0 items-center text-[10px] text-blue-600/80 dark:text-blue-500/80"
+              title={
+                isLiveVoicePending
+                  ? t('bubble.speakingTitle')
+                  : t('bubble.streamingTitle')
+              }
+              aria-label={
+                isLiveVoicePending
+                  ? t('bubble.speaking')
+                  : t('bubble.streaming')
+              }
             >
-              <span className="size-1.5 rounded-full bg-amber-600 dark:bg-amber-500 animate-pulse" />
+              <span className="size-1.5 rounded-full bg-blue-600 dark:bg-blue-500" />
             </span>
           )}
           {!isUser && telemetry && <TelemetryBar telemetry={telemetry} />}
           {steeringDeliveryStatus}
+          {/* User prompts have no in-bubble clock: the relative age goes here,
+              right before the actions. Without a header row (no sender name)
+              the source marker joins it so the origin is never lost. */}
+          {chatPageUserPrompt && (
+            <>
+              {!sender_name && sourceIcon}
+              {created_at && (
+                <Tooltip
+                  content={formatExactTime(created_at)}
+                  side="bottom"
+                  redundant={false}
+                >
+                  <time
+                    data-ui="chat-message-time"
+                    dateTime={created_at}
+                    className="shrink-0 whitespace-nowrap text-[11px] text-muted-foreground"
+                  >
+                    {formatRelativeTime(created_at, { justNow: true })}
+                  </time>
+                </Tooltip>
+              )}
+            </>
+          )}
           {!isStreaming && !isLiveVoicePending && (
             <>
               <div
@@ -1897,10 +1985,10 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
 
   // ─── task-detail mode (no source prop) ───────────────────────────────────
   const displayName = isSystem
-    ? 'Note'
+    ? t('bubble.note')
     : isUser
-      ? 'You'
-      : agent_name || fallbackAgentName || 'Agent';
+      ? t('bubble.you')
+      : agent_name || fallbackAgentName || t('bubble.agent');
   const headerLabel =
     displayName +
     (!isSystem && !isUser && model_name ? ` · ${model_name}` : '');
@@ -1958,7 +2046,7 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
         {!isUser && thinking && (
           <details className="mb-2 text-xs text-muted-foreground">
             <summary className="cursor-pointer select-none font-medium text-muted-foreground">
-              Thinking…
+              {t('bubble.thinking')}
             </summary>
             <div className="mt-1.5 whitespace-pre-wrap border-l border-border/70 pl-2.5">
               {thinking}

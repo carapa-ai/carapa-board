@@ -29,6 +29,10 @@ import { EventEmitter } from 'node:events';
 import path from 'node:path';
 
 import { DATA_DIR } from '../config.js';
+import {
+  createCarapaRunV1SummaryCollector,
+  summarizeCarapaRunV1,
+} from '../modules/transcripts/carapa-run-v1.js';
 import { initDatabase } from '../db.js';
 import { drizzleDbRef } from '../db/drizzle-client.js';
 import {
@@ -38,6 +42,7 @@ import {
   isUnresumableSessionError,
   readPersistentSessionDiagnostic,
   shouldRetryUnresumableSession,
+  acceptsPendingQuestion,
   buildOutput,
   completionStatusForRun,
   extractErrorSnippet,
@@ -281,6 +286,89 @@ describe('agent wrapper termination classification', () => {
     expect(
       completionStatusForRun({ isError: false }, { status: output.status }),
     ).toBe('error');
+  });
+
+  test('classifies a run that ends on an unanswered question by its V1 events', () => {
+    const question = { ...codexInputRequest, id: 'q-open' };
+    const classify = (events: object[], chat = true) => {
+      const collector = createCarapaRunV1SummaryCollector(
+        JSON.stringify({
+          format: 'carapa-run',
+          version: 1,
+          harness: 'codex',
+          requestedModel: null,
+        }),
+      );
+      for (const event of events) collector.push(JSON.stringify(event));
+      return buildOutput(
+        { events: v1Text(...events), stderr: '', isError: false },
+        summarizeCarapaRunV1(collector.finish()),
+        'test-group',
+        undefined,
+        false,
+        chat,
+      );
+    };
+
+    const waiting = classify([codexRunStarted, question, codexRunCompleted]);
+    expect(waiting.status).toBe('success');
+    expect(waiting.awaitingUserAnswer).toBe(true);
+    expect(waiting.result).toContain('```askuserquestion');
+    expect(waiting.result).toContain('"codexRequestId":"q-open"');
+
+    // Only conversation runs can be answered; detached, task and scheduled
+    // runs keep requiring a result.
+    expect(acceptsPendingQuestion({ conversation_id: 'conv-1' })).toBe(true);
+    expect(acceptsPendingQuestion({})).toBe(false);
+    expect(
+      acceptsPendingQuestion({ conversation_id: 'conv-1', task_id: 't-1' }),
+    ).toBe(false);
+    expect(
+      acceptsPendingQuestion({ conversation_id: 'conv-1', isScheduledTask: 1 }),
+    ).toBe(false);
+    expect(
+      classify([codexRunStarted, question, codexRunCompleted], false).status,
+    ).toBe('error');
+    expect(
+      classify([
+        codexRunStarted,
+        question,
+        { type: 'run', status: 'failed', error: { message: 'boom' } },
+      ]).status,
+    ).toBe('error');
+    expect(
+      classify([
+        codexRunStarted,
+        question,
+        { type: 'error', message: 'boom', fatal: true },
+        codexRunCompleted,
+      ]).status,
+    ).toBe('error');
+    // A fatal error fails the run with or without a question, open or closed.
+    const fatal = { type: 'error', message: 'boom', fatal: true };
+    expect(classify([codexRunStarted, fatal, codexRunCompleted]).status).toBe(
+      'error',
+    );
+    expect(
+      classify([
+        codexRunStarted,
+        question,
+        { type: 'interaction', id: 'q-open', status: 'answered' },
+        fatal,
+        codexRunCompleted,
+      ]).status,
+    ).toBe('error');
+    for (const status of ['answered', 'cancelled'] as const) {
+      expect(
+        classify([
+          codexRunStarted,
+          question,
+          { type: 'interaction', id: 'q-open', status },
+          codexRunCompleted,
+        ]),
+      ).toMatchObject({ status: 'error', error: '(No output from agent)' });
+    }
+    expect(classify([codexRunStarted, codexRunCompleted]).status).toBe('error');
   });
 
   test('keeps a completed review successful after a failed tool call', () => {

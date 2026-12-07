@@ -1,5 +1,6 @@
 import {
   getRuntimeCatalog,
+  directRuntimeBaseUrl,
   isDirectRuntime,
   resolveRuntimeSelection,
 } from '../../lib/chat-agents.js';
@@ -55,7 +56,7 @@ export async function getPublicPromptingEligibility(
     }
     try {
       const judge = resolveRuntimeSelection(judgeSelection);
-      if (!isDirectRuntime(judge) || !judge.baseUrl)
+      if (!isDirectRuntime(judge) || !directRuntimeBaseUrl(judge))
         throw new Error('not direct');
     } catch {
       return {
@@ -106,7 +107,7 @@ export async function getPublicPromptingEligibility(
     }
     try {
       const runtime = resolveRuntimeSelection(preset.selection);
-      if (!isDirectRuntime(runtime) || !runtime.baseUrl)
+      if (!isDirectRuntime(runtime) || !directRuntimeBaseUrl(runtime))
         throw new Error('not direct');
     } catch {
       return {

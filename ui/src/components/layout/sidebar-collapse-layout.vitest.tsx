@@ -41,6 +41,8 @@ vi.mock('@/lib/api', () => ({
   restartBoard: vi.fn(),
   fetchAttention: vi.fn(async () => ({ items: [], objectives: [] })),
   fetchUnreadNotifications: vi.fn(async () => ({ items: [], count: 0 })),
+  fetchRuntimeCatalog: vi.fn(async () => ({ harnesses: [] })),
+  fetchUsers: vi.fn(async () => []),
 }));
 vi.mock('@/hooks/use-sandbox', () => ({
   useSandboxStatus: () => ({ data: null }),

@@ -1,4 +1,12 @@
-import { afterAll, beforeAll, expect, spyOn, test } from 'bun:test';
+import {
+  afterAll,
+  beforeAll,
+  expect,
+  setSystemTime,
+  spyOn,
+  test,
+} from 'bun:test';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { eq } from 'drizzle-orm';
@@ -48,7 +56,7 @@ const listBrowserSessions = (
 ) =>
   listSessions(userId, projectId, conversationId, {
     sandboxExec: async (_stack, _service, command) => ({
-      stdout: command === 'pwd' ? `${serviceCwd}\n` : '[]',
+      stdout: command === 'fs-tool.sh cwd' ? `${serviceCwd}\n` : '[]',
       isError: false,
     }),
   });
@@ -192,6 +200,57 @@ test('default browsing needs no run; persistent conversations survive completion
     await authorizeBrowser(owner, first, conversation.sessionId),
   ).toBeNull();
 });
+
+// The run's args.json is agent-writable: a link or FIFO there must read as a
+// missing file (the run's browser is not listed) and must not block.
+test('a linked or FIFO args.json hides the run browser without blocking', async () => {
+  const runId = `${instance}-planted`;
+  const dir = path.join(ipc, 'runs', runId);
+  const real = path.join(ipc, 'real-args.json');
+  const file = path.join(dir, 'args.json');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(
+    real,
+    JSON.stringify({ env: { CARAPA_BROWSER_RUN_ID: runId } }),
+  );
+  await drizzleDbRef.current.insert(activeRuns).values({
+    id: runId,
+    group_folder: first,
+    chat_jid: `${first}@board`,
+    conversation_id: chat,
+    sandbox_stack: 'carapa-bot',
+    sandbox_service: 'agent',
+    sandbox_instance: instance,
+    started_at: new Date().toISOString(),
+    timeout_at: new Date().toISOString(),
+    status: 'running',
+  });
+  const listed = async () =>
+    (await listBrowserSessions(owner, first, chat))!.some(
+      (value) => value.runId === runId,
+    );
+  try {
+    fs.copyFileSync(real, file);
+    expect(await listed()).toBe(true); // control: a regular file is read
+    fs.unlinkSync(file);
+    fs.symlinkSync(real, file);
+    expect(await listed()).toBe(false);
+    fs.unlinkSync(file);
+    try {
+      execFileSync('mkfifo', [file]);
+    } catch {
+      return; // mkfifo unavailable
+    }
+    expect(await listed()).toBe(false);
+  } finally {
+    await drizzleDbRef.current
+      .update(activeRuns)
+      .set({ status: 'completed' })
+      .where(eq(activeRuns.id, runId));
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(real, { force: true });
+  }
+}, 5000);
 
 test('dedicated browsers use the service cwd and retain their ID when repairing an older descriptor', async () => {
   const main = (await listBrowserSessions(owner, custom))![0];
@@ -511,4 +570,145 @@ test('native-runner starts lease a hub browser and keep its token out of Board f
   await expect(control('start', true)).rejects.toThrow('runner disconnected');
   expect(sidecar.map((r) => r.method)).toEqual(['DELETE', 'POST', 'DELETE']);
   flush.mockRestore();
+});
+
+test('the open-browser probe is memoized for 10s, shared, never caches failures, and resets on control', async () => {
+  const start = new Date('2031-01-01T00:00:00Z');
+  setSystemTime(start);
+  const other = (await createConversation(second, { ownerUserId: owner })).id;
+  const otherInstance = `${instance}-alt`;
+  const alt = `${instance}-alt-project`;
+  await drizzleDbRef.current.insert(projects).values({
+    id: alt,
+    jid: `${alt}@board`,
+    name: alt,
+    folder: alt,
+    trigger: '!',
+    added_at: new Date().toISOString(),
+    user_id: owner,
+    settings: JSON.stringify({
+      defaultSandbox: 'carapa-bot',
+      defaultSandboxService: 'agent',
+      defaultSandboxInstance: otherInstance,
+      workspacePath: `/workspace/${alt}`,
+    }),
+  });
+  await upsertProjectMember(owner, alt, 'owner');
+  await loadState();
+  const altConversation = (
+    await createConversation(alt, { ownerUserId: owner })
+  ).id;
+  const probes: string[] = [];
+  let reply: () => Promise<{
+    stdout: string;
+    isError: boolean;
+  }> = async () => ({
+    stdout: '[]',
+    isError: false,
+  });
+  const client = {
+    sandboxExec: async (_stack: string, _service: string, command: string) => {
+      if (command === 'fs-tool.sh cwd')
+        return { stdout: `${serviceCwd}\n`, isError: false };
+      probes.push(command);
+      return reply();
+    },
+  };
+  try {
+    // No conversation selected: every conversation browser is "other".
+    const list = (projectId: string, conversationId?: string) =>
+      listSessions(owner, projectId, conversationId, client);
+    const ids: string[] = [];
+    for (const [projectId, id, inst] of [
+      [second, other, instance],
+      [alt, altConversation, otherInstance],
+    ] as const)
+      ids.push(
+        ensurePersistentBrowser({
+          projectId,
+          conversationId: id,
+          stack: 'carapa-bot',
+          service: 'agent',
+          instance: inst,
+          workDir: `/workspace/${projectId}`,
+          worktree: null,
+        }).id,
+      );
+    const conversationOf = async (projectId: string) =>
+      (await list(projectId))!.filter((s) => s.scope === 'conversation');
+
+    // Same key within the TTL probes once and keeps the result.
+    const open = ids[0];
+    reply = async () => ({ stdout: JSON.stringify([open]), isError: false });
+    setSystemTime(new Date(start.getTime() + 20_000));
+    await Promise.all([list(second), list(second)]);
+    expect(probes).toHaveLength(1);
+    expect((await conversationOf(second)).map((s) => s.sessionId)).toContain(
+      open,
+    );
+    expect(probes).toHaveLength(1);
+
+    // Another sandbox instance does not reuse the entry.
+    await list(alt);
+    expect(probes).toHaveLength(2);
+
+    // A different requested-ID set does not reuse it either.
+    const extra = createConversation(second, { ownerUserId: owner });
+    ensurePersistentBrowser({
+      projectId: second,
+      conversationId: (await extra).id,
+      stack: 'carapa-bot',
+      service: 'agent',
+      instance,
+      workDir: `/workspace/${second}`,
+      worktree: null,
+    });
+    await list(second);
+    expect(probes).toHaveLength(3);
+
+    // TTL expiry probes again.
+    setSystemTime(new Date(start.getTime() + 20_000 + 10_001));
+    await list(second);
+    expect(probes).toHaveLength(4);
+
+    // Control of a browser in that sandbox clears its entries at once.
+    const main = (await list(second))!.find((s) => s.scope === 'default')!;
+    await list(second);
+    expect(probes).toHaveLength(4);
+    await controlBrowser(
+      owner,
+      second,
+      main.sessionId,
+      'close',
+      undefined,
+      client,
+    );
+    await list(second);
+    expect(probes).toHaveLength(6);
+
+    // Failures (throw, isError, invalid JSON) are not cached and hide sessions.
+    for (const failing of [
+      async () => {
+        throw new Error('exec failed');
+      },
+      async () => ({ stdout: 'boom', isError: true }),
+      async () => ({ stdout: 'not json', isError: false }),
+    ]) {
+      setSystemTime(new Date(Date.now() + 10_001));
+      reply = failing;
+      const before = probes.length;
+      for (let call = 1; call <= 2; call++) {
+        expect(await conversationOf(second)).toHaveLength(0);
+        expect(probes).toHaveLength(before + call);
+      }
+    }
+  } finally {
+    setSystemTime();
+    fs.rmSync(path.join(DATA_DIR, 'ipc', `carapa-bot-${otherInstance}`), {
+      recursive: true,
+      force: true,
+    });
+    await drizzleDbRef.current.delete(projects).where(eq(projects.id, alt));
+    await loadState();
+  }
 });

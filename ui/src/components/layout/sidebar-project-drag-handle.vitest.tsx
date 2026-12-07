@@ -97,7 +97,9 @@ describe('sidebar project drag handle', () => {
     // It is only revealed with its row's actions, on hover and on focus
     // within the row, so keyboard focus makes it appear too.
     const actions = handle.closest('[data-ui="project-row-actions"]');
-    expect(actions?.className).toContain('group-focus-within:opacity-100');
+    expect(actions?.className).toContain(
+      'group-data-[kb-focus]:group-has-[:focus-visible]:opacity-100',
+    );
     expect(handle.className).toContain('focus-visible:ring-2');
     expect(handle.className).toContain('focus-visible:ring-ring');
   });

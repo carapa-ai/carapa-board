@@ -15,18 +15,18 @@
 ## What It Supports
 
 - **Chat** — Threaded project conversations with CLI harnesses (Claude Code, Codex, Pi, OpenCode, Cursor, Hermes, Muse Code, Grok Build, Mistral Vibe, OMP, Prime Agent, Antigravity) or direct LLM calls, with optional per-conversation worktrees.
-- **Kanban board** (optional) — Task cards that agents execute through a pipeline, for work that runs without you and is tested and reviewed. Turn it off per project under **Project Settings → General → Enabled Modes**, or for the whole installation with `ENABLE_KANBAN=false`.
+- **Kanban board** (optional) — Task cards that agents execute through a pipeline, for work that runs without you and is tested and reviewed. Turn it off per project under **Project Settings → General → Enabled Modes**, or for the whole installation with `ENABLE_KANBAN=false`. Imported GitLab or GitHub issues can get a comment, and optionally be closed, when their card is merged (Project Settings → Repository → Write back to issues).
 - **Agent stages** — Customizable pipeline per project (stage types `queue`, `active`, `testing`, `review`, `done`). Testing and Review stages run fresh agents that validate and review the change. Each stage can have its own harness, model, and prompt. A/B experiments run variants of a task against each other ([docs/AB-TESTING.md](docs/AB-TESTING.md)).
 - **Real-time streaming** — Agent output streams to the UI over WebSocket as it runs.
 - **Isolated sandboxes** — Each project runs agents in its own Docker container with only its folder mounted. Projects can't see each other. The sidebar greys out and marks projects whose host is offline or whose sandbox is not running.
 - **Per-project memory** — Each project has its own `AGENTS.md`, `.agent/rules/`, and structured memories.
-- **Worktrees** — Optional per-task worktrees (`taskCheckoutMode: worktree`) allow parallel tasks; the Changes tab stages and commits per file, shows the default branch's ahead/behind counts against its remote, and offers Fetch, Pull (fast-forward only) and Push; a conversation worktree can be updated from the default branch. The Changes tab appears only for projects with a repository configured.
+- **Worktrees** — Optional per-task worktrees (`taskCheckoutMode: worktree`) allow parallel tasks; the Changes tab stages and commits per file (unstaged changes can be discarded per file or all at once), shows the default branch's ahead/behind counts against its remote, and offers Fetch, Pull (fast-forward only) and Push; a conversation worktree can be updated from the default branch. The Changes tab appears only for projects with a repository configured. With `taskMergeMode: pull_request` a finished card's branch is pushed and a pull/merge request is opened for a person to merge on the host instead of merging locally; a change request from a non-bot user with repository write access (a line comment, a GitHub "changes requested" review, or a comment starting with `/rework`) sends the parked card back to coding, at most 5 times.
 - **Conversation export** — Download one chat as a zip of static HTML with its images and a shared stylesheet (`GET /api/projects/:pid/conversations/:cid/export`).
 - **Multi-user** — Accounts with project roles, device approval, AI personas, and share links.
 - **Task dependencies** — Set `depends_on` between cards so a task won't start until its dependencies are done. Enables coordinated multi-agent workflows.
 - **Scheduling** — Scheduled chat tasks (one-off or recurring agent runs that post their result in chat), cronjobs (a card per occurrence) and dataset tasks (a card per item of a list).
 - **Knowledge bases** — Shared across projects, with tags and document references in the chat composer ([docs/KNOWLEDGE_BASES.md](docs/KNOWLEDGE_BASES.md)).
-- **Project mail** — Per-project mailboxes through CarapaMail ([docs/PROJECT-MAIL.md](docs/PROJECT-MAIL.md)).
+- **Project mail** — Per-project mailboxes through CarapaMail; requires the [mail plugin](https://github.com/carapa-ai/carapa-mail-plugin) cloned as `plugins/mail` ([docs/PROJECT-MAIL.md](docs/PROJECT-MAIL.md)).
 - **Cost reporting** — Costs of chat and task runs, with an optional per-task limit.
 - **Voice** — Live Mode for hands-free conversations, text-to-speech and meeting transcription; needs speech services that you run yourself.
 - **Web access** — Agents can search and fetch content.
@@ -34,7 +34,11 @@
 
 ### Android app
 
-The Android app source is included in `ui/android`. A Google Play release is planned but not available yet, and there is no APK download. Until then, a build is a debug build installed over USB with `ui/android/install-apk.sh`, and it needs your own Firebase project (the build requires `ui/android/app/google-services.json`). See [docs/fcm-setup.md](docs/fcm-setup.md) for the Firebase setup, [docs/android-ota.md](docs/android-ota.md) for web-bundle updates and [docs/android-security.md](docs/android-security.md) for the security architecture. [docs/android-play-release.md](docs/android-play-release.md) lists what is still missing for a Play release.
+The Android app source is included in `ui/android`. There is no Google Play release: a central store build would not reach each self-hosted board, so every board builds and serves its own downloadable APK directly. You can build a release-signed APK with `ui/android/build-release.sh apk`, publish it into the board's store and let every team member download it from the board ([docs/android-app-install.md](docs/android-app-install.md)); a debug build can also be installed over USB with `ui/android/install-apk.sh`. Both need your own Firebase project (the build requires `ui/android/app/google-services.json`). See [docs/fcm-setup.md](docs/fcm-setup.md) for the Firebase setup, [docs/android-ota.md](docs/android-ota.md) for web-bundle updates and [docs/android-security.md](docs/android-security.md) for the security architecture.
+
+### Notifications in the browser and on iPhone
+
+With `WEB_PUSH_SUBJECT` set, a user can turn on "Notifications on this device" in Account → Devices and receive the board's notifications in the browser, also when the tab is closed. On iPhone and iPad (iOS 16.4 or newer) this works after adding the board to the Home Screen. No Firebase or Apple developer account is needed. See [docs/web-push.md](docs/web-push.md).
 
 ## Usage
 
@@ -45,7 +49,7 @@ Chat is all you need to use CarapaBoard. The kanban board is optional: use it wh
 ### 1. Chat
 
 1. Open a project and start a conversation.
-2. Pick the agent for the conversation. A CLI harness (Claude Code, Codex, Pi, …) runs inside the project's sandbox and can edit files, run commands and use Git. A Direct agent calls an LLM API without a sandbox process and reads the repository through read-only tools.
+2. Pick the agent for the conversation. A CLI harness (Claude Code, Codex, Pi, …) runs inside the project's sandbox and can edit files, run commands and use Git. A Direct agent calls an LLM API without a sandbox process and reads the repository through read-only tools. The picker lists only runtimes whose provider account is connected; until one is, the chat shows a welcome panel that links an administrator to **Provider accounts**.
 3. Pick a mode: **Ask**, **Plan**, **Code** or **Debug**. The modes and their prompts can be changed per project.
 4. Write what you want. The answer streams in while the agent works.
 
@@ -55,7 +59,7 @@ In a project with a repository, a new conversation can run in its own worktree (
 
 ### 2. Prepare a project for unattended work
 
-A new project has the stages Backlog, Question, In Progress, Completed and Failed: one agent runs a card, and nothing checks the result. Before you hand over work that should be verified, let an agent set the project up. In the project's chat, with a CLI agent:
+A new project has the stages Backlog, Question, In Progress, Completed and Failed: one agent runs a card, and nothing checks the result; the board shows its owner a notice about this until it is dismissed. Before you hand over work that should be verified, let an agent set the project up. In the project's chat, with a CLI agent:
 
 ```text
 Use the project-setup skill to set up this project.
@@ -113,9 +117,11 @@ See [docs/SECURITY.md](docs/SECURITY.md) for the full security model. To report 
 
 A working installation needs several parts to line up: CarapaBox and its egress
 relay, CarapaBoard, provider accounts, each agent harness's own configuration,
-and the agent catalog (`board_agents.jsonc`). A step that is skipped or done in
-the wrong order rarely fails loudly; an agent may simply not appear, or a chat may
-spin while the relay rejects it.
+and the agent catalog (`board_agents.jsonc`). The installer stops with an error
+when a required part fails, but the configuration after it (provider accounts,
+harness configuration, the catalog) is not checked by anything: a step that is
+skipped or done in the wrong order rarely fails loudly. An agent may simply not
+appear, or a chat may spin while the relay rejects it.
 
 The [setup skill](.agent/skills/setup/SKILL.md) walks through every step with
 you and checks each one, including setting up and testing every agent you
@@ -127,8 +133,10 @@ choose. Run it with a coding agent rather than following the manual steps:
 
 The agent asks before installing anything or making privileged changes, and it
 never asks you to paste credentials. Provider accounts are connected in
-Board's **Provider accounts** screen. The quick installer and the manual steps
-below remain available, and the skill uses them itself.
+Board's **Provider accounts** screen, which also says when a sign-in's CLI is
+not installed in the sandbox and shows the command to install it. The quick
+installer and the manual steps below remain available, and the skill uses them
+itself.
 
 ## Quick install
 
@@ -141,7 +149,15 @@ docker login dhi.io
 bash .agent/skills/setup/scripts/quick-install.sh
 ```
 
+This builds every image from source, the mode for developers. To pull the published CarapaBoard, CarapaBox and CarapaBot images from Docker Hub instead (no `dhi.io` login and no local build), add `--images prebuilt`; `--image-namespace <ns>` picks another namespace than `carapaai`. The tags come from the checkouts' `package.json` and `stacks/carapa-bot/VERSION`, so the installer stops before changing anything when they are not published (for example on an unreleased `main`). Published images are amd64 only. `--with-whatsapp`, `--with-brain` and `--with-mail` components are still built locally. A re-run keeps the previous mode unless you pass another; `CARAPA_IMAGES=prebuilt` does the same for the `curl | bash` form.
+
 The default installation directory is `~/carapa`. Add `--install-dir /absolute/path` to choose another directory, or `--agent-home /absolute/path` to select the directory mounted as `/home/ubuntu`. Use `--help` for all options. `--with-whatsapp` and `--with-brain` are not published yet: the installer exits with code 2 unless `--git-base` hosts those repositories.
+
+The installer exits with:
+
+- `0`: installed. Every warning raised during the run is repeated in the closing summary ("Carapa is up with N warning(s)").
+- `1`: a required part failed (prerequisites, CarapaBox, the sandbox image, CarapaBoard not answering). It names the failing step and, for CarapaBoard, prints the last 40 log lines.
+- `2`: a component requested with `--with-whatsapp`, `--with-brain` or `--with-mail` failed to build, start or become healthy. The remaining steps still ran; the summary names the component. An invalid flag, or a `--with-*` repository that is not reachable at `--git-base`, also exits `2` before anything is installed.
 
 Without a checkout, the [public bootstrap](bin/quick-install.sh) downloads the same installer:
 
@@ -155,7 +171,7 @@ For manual installation, follow the requirements and setup steps below.
 
 ## Requirements
 
-- Linux host with [Docker Engine](https://docs.docker.com/engine/install/) and `docker compose`
+- Linux host with [Docker Engine](https://docs.docker.com/engine/install/) and `docker compose`; Windows 11 is supported via WSL2 — see [docs/INSTALL-WSL.md](docs/INSTALL-WSL.md)
 - [Bun](https://bun.sh)
 - `docker login dhi.io`: the `Dockerfile` builds on `dhi.io/bun` base images, so any image build needs it, not only the quick install
 - [CarapaBox](https://github.com/carapa-ai/carapa-box) (sandbox server), installed and started before CarapaBoard:
@@ -214,6 +230,8 @@ CARAPA_BOX_URL=http://localhost:3100
 ```
 
 See `.env.example` for all available options.
+
+Optional anonymous memory-recall metrics (local by default, OTLP export opt-in, no content): see [docs/TELEMETRY.md](docs/TELEMETRY.md).
 
 > **Important:** `CARAPA_BOX_API_TOKEN` must be identical in CarapaBoard and CarapaBox. If you use file-based secrets, the same token file should be referenced by both services.
 
@@ -467,6 +485,7 @@ Each project has configurable settings accessible from the project settings dial
 | `defaultSandboxService`  | `agent`                       | Service name inside the Docker Compose stack where agents run. Override when the agent container has a different name |
 | `taskCheckoutMode`       | `shared`                      | Where tasks run: `shared` checkout, dedicated `branch`, or isolated `worktree`                                        |
 | `maxParallelWorktrees`   | `1`                           | Concurrent task slots (1–10); only effective with `taskCheckoutMode: worktree`                                        |
+| `taskMergeMode`          | `local`                       | `pull_request`: push a finished card's branch and open a PR/MR instead of merging (see SPEC "PR/MR mode")             |
 | `kanbanRuntimeSelection` | _(inherit)_                   | Structured harness, model, and optional reasoning override for Kanban tasks                                           |
 | `kanbanTaskCostLimitUsd` | _(none)_                      | Per-task USD limit; once a card's run cost reaches it, automatic runs stop and the card moves to Backlog              |
 | `chatRuntimeSelection`   | _(inherit)_                   | Structured harness, model, and optional reasoning override for chat conversations                                     |
@@ -483,7 +502,11 @@ Sign-in is always required for all API endpoints (`/api/*`, `/uploads/*`). There
 
 **Browser (user accounts):** The web UI shows a username/password login. On success, the server sets an `HttpOnly` `carapa_session` cookie containing a signed session token, so sessions survive server restarts. Administrators manage users on the **Users** page. Browsers and the Android app register a device key pair and sign their requests; new devices wait for administrator approval (**Admin → Devices**). See [docs/android-security.md](docs/android-security.md).
 
-**Remote MCP clients (OAuth 2.1):** with `CARAPA_BOARD_PUBLIC_ORIGINS` set, a standard MCP client can connect by browser login instead of a copied token, e.g. `claude mcp add --transport http carapa https://<board>/mcp/carapa-board`. The board serves RFC 9728/8414 discovery, dynamic client registration, PKCE (S256) authorization, rotating refresh tokens, and `/auth.md` for agents, only on the listed origins (the request host must match an entry; other hosts get 404). The user picks the target (their main project or one project; a parent project also includes its direct child projects, each limited to the user's own access to it), read or write access, and a duration, and confirms with a device signature. `cmo_…` access tokens work only on `/mcp/carapa-board` of the origin they were issued for. The knowledge-base MCP tools accept an optional `target_project` and apply the user's own knowledge-base role (viewer = read-only; no membership = not visible; admins are not role-restricted). Browser-session and user-token calls to `/mcp/*` get the same reach as the user's per-user main (owned and member projects, viewers read-only), admins included. Human sessions (browser cookie, user token, media ticket) carry no wildcard permissions at all: the HTTP auth middleware gives them an empty `permissions` map, and `/mcp/*` replaces it with the user's per-project reach, never `'*'`.
+**Remote MCP clients (OAuth 2.1):** with `CARAPA_BOARD_PUBLIC_ORIGINS` set, a standard MCP client can connect by browser login instead of a copied token, e.g. `claude mcp add --transport http carapa https://<board>/mcp/carapa-board`. The board supports Client ID Metadata Documents (CIMD) and dynamic client registration. CIMD URLs must use HTTPS with a DNS hostname resolving only to public addresses; connections are pinned to a checked address, with a 5 KB body limit, 5 s timeout, and no redirects. Metadata is cached for 5 minutes to 24 hours according to Cache-Control and Age (one hour by default). The board serves RFC 9728/8414 discovery, PKCE (S256) authorization, RFC 9207 `iss` in authorization responses, rotating refresh tokens, and `/auth.md` for agents, only on the listed origins (the request host must match an entry; other hosts get 404). The user picks the target (their main project or one project; a parent project also includes its direct child projects, each limited to the user's own access to it), read or write access, and a duration, and confirms with a device signature. `cmo_…` access tokens work only on `/mcp/carapa-board` of the origin they were issued for. The knowledge-base MCP tools accept an optional `target_project` and apply the user's own knowledge-base role (viewer = read-only; no membership = not visible; admins are not role-restricted). Browser-session and user-token calls to `/mcp/*` get the same reach as the user's per-user main (owned and member projects, viewers read-only), admins included. Human sessions (browser cookie, user token, media ticket) carry no wildcard permissions at all: the HTTP auth middleware gives them an empty `permissions` map, and `/mcp/*` replaces it with the user's per-project reach, never `'*'`.
+
+**Protocol versions:** both MCP endpoints (`/mcp/carapa-board` and `/mcp/carapa-orchestrator`) serve the 2025 sessionful protocol (initialize handshake, `Mcp-Session-Id`, standalone GET stream) and the 2026-07-28 stateless protocol (per-request `_meta` envelope, mandatory `server/discover`, no session id), routed automatically per request. On the 2026 lane the token scope is resolved per request — each request gets exactly the tools and permissions of the token it presents, and nothing is shared between requests.
+
+**MCP Apps hosts:** a host that declares the `io.modelcontextprotocol/ui` extension (e.g. Claude Desktop or claude.ai connected over OAuth) gets an inline lane view of `list_tasks` rendered inside the chat when it calls that tool; in UI sessions the result carries the board's stages (with their types) and the real per-stage counts of non-archived tasks, taken after the stage filter but before the result limit, so the view renders a flat grid of lanes (configured titles, colors and totals, empty stages included, duplicate cards collapsed) that is capped at 600 px with the lanes scrolling inside the view; a lane cut by the limit shows "+N more" from the real total and a lane with a total but no loaded tasks shows "N tasks not loaded" (archived tasks are never shown; when the result included any, one line under the grid notes how many were hidden). Cards can be dragged onto another lane (HTML5 drag and drop): the view then sends a `ui/message` chat message containing only the task and stage ids — `Move task <taskId> to the <stageId> stage: call update_task with task_id "<taskId>" and status "<stageId>".` — and the agent performs the move by calling `update_task`; a drop onto a done lane is only offered from another done lane, matching the `update_task` rule that agents may enter a done stage only from a done stage (in cross-project listings both stage types are resolved against the dragged task's own project, since stage ids may be typed differently per project). The view itself never calls tools: `ui/message` is the only outgoing method beyond the handshake and size notifications. A text hint tells the model not to redraw the tasks as a table or list and to answer a drag request with exactly the given ids in one line. Clients that do not declare the extension are unaffected: same `tools/list`, no extra resources, same tool output.
 
 **Programmatic (user session token):** For scripts, curl, or external integrations, sign in as a user to get a session token, then send it as a Bearer token:
 
@@ -527,6 +550,10 @@ npm run rebuild
 | `npm run pm2:logs` | Tail pm2 logs                                         |
 | `npm run pm2:stop` | Stop the process                                      |
 | `pm2 status`       | Check process health                                  |
+
+### Translating the UI
+
+UI language files live in `ui/src/locales/<lang>/`; see [User Interface Languages](docs/SPEC.md#user-interface-languages) and check a translation with `bun run i18n:check <lang>`.
 
 ## FAQ
 

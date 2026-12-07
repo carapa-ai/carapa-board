@@ -185,6 +185,8 @@ vi.mock('@/hooks/use-task-mutations', async (importOriginal) => {
     useStopTask: mutation,
     useExecuteTask: mutation,
     useForkTask: mutation,
+    useMoveTask: () => ({ moveTask: vi.fn(), bulkMoveTasks: vi.fn() }),
+    useMergingTasks: () => new Map(),
     useMoveTaskToProject: mutation,
   };
 });
@@ -584,6 +586,35 @@ describe('TaskDetailDialog stream-to-transcript handoff', () => {
       ).toHaveLength(2),
     );
     expect(useStore.getState().streamingOutputEntries[TASK_ID]).toHaveLength(2);
+  });
+
+  it('exposes data-mcp-app on the tool call only when its result marker carries it', async () => {
+    const request = (id: string) =>
+      `\n\n<!-- carapa-tool:request tool-id="${id}" -->\n> **mcp__notes__show_board** \`{"board":"x"}\`\n\n`;
+    const result = (id: string, mcpApp: boolean) =>
+      `\n\n<!-- carapa-tool:result tool-id="${id}"${mcpApp ? ' mcp-app="1"' : ''} -->\n> board output\n\n`;
+
+    await renderDialog();
+    await startSemanticRun('run-mcp-app-attr', [
+      { id: 'tool_call:with-app', content: request('with-app') },
+      { id: 'tool_call:plain', content: request('plain') },
+      { id: 'tool_call:with-app', content: result('with-app', true) },
+      { id: 'tool_call:plain', content: result('plain', false) },
+    ]);
+
+    await waitFor(() =>
+      expect(
+        liveMarkers()[0]?.querySelectorAll('[data-ui="tool-call"]'),
+      ).toHaveLength(2),
+    );
+    const cards = Array.from(
+      liveMarkers()[0]?.querySelectorAll('[data-ui="tool-call"]') ?? [],
+    );
+    const byId = new Map(
+      cards.map((card) => [card.getAttribute('data-tool-call-id'), card]),
+    );
+    expect(byId.get('with-app')?.getAttribute('data-mcp-app')).toBe('1');
+    expect(byId.get('plain')?.getAttribute('data-mcp-app')).toBeNull();
   });
 
   it('keeps an oversized live bridge and advances pagination to its start', async () => {
@@ -1510,7 +1541,9 @@ describe('TaskDetailDialog stream-to-transcript handoff', () => {
       /^(Describe the task|Follow-up message)/,
     );
     expect(composer).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Stop' })).toBeTruthy();
+    // Only the composer Stop: the header Stop is hidden on the Chat tab.
+    expect(screen.getAllByRole('button', { name: 'Stop' })).toHaveLength(1);
+    expect(document.querySelector('[data-ui="task-header-stop"]')).toBeNull();
     fireEvent.change(composer!, { target: { value: 'Check this now' } });
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await waitFor(() =>
@@ -1539,7 +1572,9 @@ describe('TaskDetailDialog stream-to-transcript handoff', () => {
       /^(Describe the task|Follow-up message)/,
     );
     expect(composer).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Stop' })).toBeTruthy();
+    // Only the composer Stop: the header Stop is hidden on the Chat tab.
+    expect(screen.getAllByRole('button', { name: 'Stop' })).toHaveLength(1);
+    expect(document.querySelector('[data-ui="task-header-stop"]')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Queue' })).toBeNull();
 
     fireEvent.change(composer!, {

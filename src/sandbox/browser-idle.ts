@@ -1,4 +1,3 @@
-import fs from 'node:fs';
 import { BROWSER_IDLE_TIMEOUT_MS, DATA_DIR } from '../config.js';
 import {
   getActiveRunForConversation,
@@ -9,9 +8,9 @@ import { getSandboxClient, isSandboxReachable } from '../lib/mcp-client.js';
 import { logger } from '../logger.js';
 import { webBrowserSessions } from '../modules/web/browser-sessions.js';
 import {
-  browserSessionFile,
   readAllPersistentBrowsers,
-  writeJsonFileAtomic,
+  readBrowserActivity,
+  writeBrowserActivity,
   type PersistentBrowser,
 } from './browser-sessions.js';
 
@@ -39,23 +38,17 @@ export class BrowserIdleService {
   private sweeping = false;
   constructor(private readonly deps: BrowserIdleDeps) {}
 
-  private file(browser: PersistentBrowser): string {
-    return browserSessionFile(browser, this.deps.dataDir).replace(
-      /\.json$/,
-      '.activity.json',
-    );
-  }
   private read(browser: PersistentBrowser): Activity {
-    try {
-      const state = JSON.parse(fs.readFileSync(this.file(browser), 'utf8'));
-      if (Number.isFinite(state.lastActivityAt)) return state;
-    } catch {
-      /* Older sessions have no activity file yet. */
-    }
+    const state = readBrowserActivity(
+      browser,
+      this.deps.dataDir,
+    ) as Activity | null;
+    // Older sessions have no activity file yet; refused or invalid ones read the same.
+    if (Number.isFinite(state?.lastActivityAt)) return state as Activity;
     return { lastActivityAt: Date.parse(browser.createdAt) || this.deps.now() };
   }
   private write(browser: PersistentBrowser, state: Activity): void {
-    writeJsonFileAtomic(this.file(browser), state);
+    writeBrowserActivity(browser, state, this.deps.dataDir);
   }
   private touch(browser: PersistentBrowser): void {
     this.write(browser, { lastActivityAt: this.deps.now() });

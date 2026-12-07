@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { XIcon } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { Dialog as DialogPrimitive } from 'radix-ui';
 
 import { cn } from '@/lib/utils';
@@ -50,12 +51,15 @@ function DialogContent({
   className,
   children,
   showCloseButton = true,
+  closeLabel,
   ref,
   onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean;
+  closeLabel?: string;
 }) {
+  const { t } = useTranslation('common');
   // Radix returns focus to its <DialogTrigger> on close, which does not exist
   // for dialogs opened from state. Remember the element that had focus when the
   // content mounted (ref callbacks run before Radix moves focus into the
@@ -108,7 +112,7 @@ function DialogContent({
             className="ring-offset-background focus:ring-ring data-[state=open]:bg-accent data-[state=open]:text-muted-foreground sticky top-0 z-10 ms-auto rounded-xs opacity-70 transition-opacity hover:opacity-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4"
           >
             <XIcon />
-            <span className="sr-only">Close</span>
+            <span className="sr-only">{closeLabel ?? t('close')}</span>
           </DialogPrimitive.Close>
         )}
         {children}
@@ -135,6 +139,7 @@ function DialogFooter({
 }: React.ComponentProps<'div'> & {
   showCloseButton?: boolean;
 }) {
+  const { t } = useTranslation('common');
   return (
     <div
       data-slot="dialog-footer"
@@ -147,7 +152,7 @@ function DialogFooter({
       {children}
       {showCloseButton && (
         <DialogPrimitive.Close asChild>
-          <Button variant="outline">Close</Button>
+          <Button variant="outline">{t('close')}</Button>
         </DialogPrimitive.Close>
       )}
     </div>

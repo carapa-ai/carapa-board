@@ -1,6 +1,4 @@
-import fs from 'node:fs/promises';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
 import { DATA_DIR } from '../config.js';
 import { logger, serializeError } from '../logger.js';
 import {
@@ -19,8 +17,10 @@ import {
   readPersistentBrowsers,
   resolveConversationBrowserTarget,
   useServiceWorkDir,
+  writeBrowserDescriptor,
   type PersistentBrowser,
 } from '../sandbox/browser-sessions.js';
+import { openIpcDirOrNullSync, readIpcTextSync } from './ipc-fs.js';
 import { getSandboxClient, type SandboxClient } from './mcp-client.js';
 import { browserIdle } from '../sandbox/browser-idle.js';
 import { isNativeBoxInstance } from '../modules/boxes/routing.js';
@@ -148,17 +148,23 @@ async function describeRun(run: ActiveRun): Promise<ManagedBrowser | null> {
     ].every((value) => safe.test(value))
   )
     return null;
-  try {
-    const file = path.join(
+  const runDir = openIpcDirOrNullSync(
+    path.join(
       DATA_DIR,
       'ipc',
       `${run.sandbox_stack}-${run.sandbox_instance || run.group_folder}`,
       'runs',
       run.id,
-      'args.json',
-    );
-    if ((await fs.stat(file)).size > 1024 * 1024) return null;
-    const args = JSON.parse(await fs.readFile(file, 'utf8'));
+    ),
+  );
+  try {
+    const raw =
+      runDir &&
+      readIpcTextSync(runDir, 'args.json', 1024 * 1024, {
+        rejectHardLinks: true,
+      });
+    if (!raw) return null;
+    const args = JSON.parse(raw);
     if (args.env?.CARAPA_BROWSER_RUN_ID !== run.id) return null;
     if (args.env.CARAPA_BROWSER_SESSION_ID) {
       const value = readPersistentBrowsers(
@@ -184,6 +190,8 @@ async function describeRun(run: ActiveRun): Promise<ManagedBrowser | null> {
     };
   } catch {
     return null;
+  } finally {
+    runDir?.closeSync();
   }
 }
 
@@ -218,6 +226,77 @@ export async function authorizeBrowser(
     return null;
   const managed = await describeRun(run);
   return managed && !managed.persistent ? managed : null;
+}
+
+const OPEN_PROBE_TTL_MS = 10_000;
+type OpenProbe = { expiresAt: number; ids: Promise<string[]> };
+const openProbes = new Map<string, OpenProbe>();
+const sandboxProbePrefix = (target: {
+  stack: string;
+  instance: string;
+  service: string;
+}) => JSON.stringify([target.stack, target.instance, target.service]);
+
+/** Forget the cached open-browser lists of one sandbox. */
+function invalidateOpenProbes(target: {
+  stack: string;
+  instance: string;
+  service: string;
+}): void {
+  const prefix = sandboxProbePrefix(target);
+  for (const key of openProbes.keys())
+    if (key.startsWith(prefix)) openProbes.delete(key);
+}
+
+/**
+ * The sandbox's open session IDs among `requested`, memoized for a few seconds
+ * because the Browser tab polls and each probe starts a process in the sandbox.
+ * Concurrent callers share one probe; a failed probe is never kept.
+ */
+function probeOpenBrowsers(
+  target: { stack: string; instance: string; service: string },
+  requested: string[],
+  client: Pick<SandboxClient, 'sandboxExec'>,
+): Promise<string[]> {
+  const now = Date.now();
+  const key = sandboxProbePrefix(target) + [...requested].sort().join(',');
+  const cached = openProbes.get(key);
+  if (cached && cached.expiresAt > now) return cached.ids;
+  for (const [k, entry] of openProbes)
+    if (entry.expiresAt <= now) openProbes.delete(k);
+  const entry: OpenProbe = {
+    expiresAt: Number.POSITIVE_INFINITY,
+    ids: (async () => {
+      const result = await client.sandboxExec(
+        target.stack,
+        target.service,
+        `browser-list-open ${requested.map(shellQuote).join(' ')}`,
+        { instance: target.instance, timeout: 20 },
+      );
+      let ids: unknown;
+      try {
+        if (!result.isError) ids = JSON.parse(result.stdout);
+      } catch {
+        // Report the command output below, rather than a JSON parser error.
+      }
+      if (!Array.isArray(ids) || !ids.every((id) => typeof id === 'string')) {
+        throw new Error(
+          result.stdout.slice(0, 200) || 'Empty or invalid output',
+        );
+      }
+      return ids as string[];
+    })(),
+  };
+  openProbes.set(key, entry);
+  entry.ids.then(
+    () => {
+      entry.expiresAt = Date.now() + OPEN_PROBE_TTL_MS;
+    },
+    () => {
+      if (openProbes.get(key) === entry) openProbes.delete(key);
+    },
+  );
+  return entry.ids;
 }
 
 export async function listBrowserSessions(
@@ -298,36 +377,23 @@ export async function listBrowserSessions(
   if (otherConversations.length) {
     // Descriptors survive Close and idle expiry. Inspect the sandbox's actual
     // browser registry without opening a viewer or refreshing idle activity.
-    const script = `
-      const fs = require('node:fs');
-      const path = require('node:path');
-      const { readBrowser, browserIsOpen } = require(path.join(
-        path.dirname(fs.realpathSync(process.argv[1])), 'browser-session.cjs'));
-      const ids = JSON.parse(process.argv[2]);
-      const open = ids.filter(id => {
-        if (!fs.existsSync('/tmp/pwcli-' + id)) return false;
-        try {
-          const { env, cwd } = readBrowser(id, { forCleanup: true });
-          return browserIsOpen(env, cwd);
-        } catch { return false; }
-      });
-      process.stdout.write(JSON.stringify(open));
-    `;
     try {
-      const result = await (client || getSandboxClient()).sandboxExec(
-        sandbox.stack,
-        sandbox.service,
-        `node -e ${shellQuote(script)} "$(command -v browser-open)" ${shellQuote(JSON.stringify(otherConversations.map((session) => session.sessionId)))}`,
-        { instance: sandbox.instance, timeout: 20 },
-      );
-      if (!result.isError) {
-        const ids: unknown = JSON.parse(result.stdout);
-        if (Array.isArray(ids))
-          for (const id of ids) if (typeof id === 'string') open.add(id);
+      for (let i = 0; i < otherConversations.length; i += 50) {
+        const requested = otherConversations
+          .slice(i, i + 50)
+          .map((session) => session.sessionId);
+        const ids = await probeOpenBrowsers(
+          sandbox,
+          requested,
+          client || getSandboxClient(),
+        );
+        const asked = new Set(requested);
+        for (const id of ids) if (asked.has(id)) open.add(id);
       }
     } catch (error) {
+      open.clear();
       logger.warn(
-        { projectId, error: String(error) },
+        { projectId, error: String(error).slice(0, 200) },
         'Could not inspect open conversation browsers',
       );
     }
@@ -404,26 +470,16 @@ export async function controlBrowser(
       try {
         if (action !== 'close') {
           const file = browserSessionFile(value);
-          const temporary = `${file}.${randomUUID()}.tmp`;
-          try {
-            await fs.writeFile(
-              temporary,
-              JSON.stringify({
-                ...value,
-                env: withCdpEndpoint(value.env, tab?.endpoint),
-                // Recompute on start to repair existing descriptors without changing
-                // their identity or replacing a surviving browser's cookies/tabs.
-                useServiceWorkDir:
-                  !value.worktree &&
-                  useServiceWorkDir(resolveEffectiveSandbox(projectId)),
-                requestedUrl: url || undefined,
-              }),
-              { mode: 0o600 },
-            );
-            await fs.rename(temporary, file);
-          } finally {
-            await fs.rm(temporary, { force: true });
-          }
+          writeBrowserDescriptor({
+            ...value,
+            env: withCdpEndpoint(value.env, tab?.endpoint),
+            // Recompute on start to repair existing descriptors without changing
+            // their identity or replacing a surviving browser's cookies/tabs.
+            useServiceWorkDir:
+              !value.worktree &&
+              useServiceWorkDir(resolveEffectiveSandbox(projectId)),
+            requestedUrl: url || undefined,
+          });
           // A native runner reads the descriptor from its own disk: it must
           // hold the endpoint before browser-open runs.
           if (tab) await ipcReplica.flushPath(file, { strict: true });
@@ -463,5 +519,6 @@ export async function controlBrowser(
     });
   } finally {
     changing.delete(sessionId);
+    invalidateOpenProbes(managed.persistent);
   }
 }

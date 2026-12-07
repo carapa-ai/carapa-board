@@ -41,6 +41,7 @@ describe('board replay state reconstruction', () => {
         },
       ],
       runs: [],
+      labelRuns: [],
       reviewMilestones: [],
       exactHistoryAvailableFrom: null,
       runHistoryAvailableFrom: null,
@@ -79,6 +80,7 @@ describe('board replay state reconstruction', () => {
         },
       ],
       runs: [],
+      labelRuns: [],
       reviewMilestones: [
         {
           task_id: inferred.id,
@@ -132,6 +134,7 @@ describe('board replay state reconstruction', () => {
           model_name: null,
         },
       ],
+      labelRuns: [],
       reviewMilestones: [],
       exactHistoryAvailableFrom: null,
       runHistoryAvailableFrom: null,

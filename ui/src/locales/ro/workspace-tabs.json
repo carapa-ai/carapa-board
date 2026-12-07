@@ -1,0 +1,403 @@
+{
+  "moveDialog": {
+    "current": "curent",
+    "loading": "Se încarcă",
+    "loadMore": "Încarcă mai multe",
+    "loadMoreRetry": "Nu s-au putut încărca mai multe · Reîncearcă",
+    "noSubfolders": "Niciun subfolder.",
+    "title": "Mută {{name}}",
+    "description": "Alege folderul în care se mută.",
+    "destinationFolder": "Folder de destinație",
+    "groupFolder": "Folderul grupului",
+    "noneSelected": "Niciun folder selectat.",
+    "into": "În {{folder}}",
+    "intoGroupFolder": "În folderul grupului"
+  },
+  "changesView": {
+    "loading": "Se încarcă diferențele…",
+    "notInitialized": {
+      "title": "Git nu este inițializat",
+      "body": "Roagă agentul să inițializeze Git în repository-ul configurat al acestui proiect, pe branch-ul <code>{{branch}}</code>, apoi reîmprospătează modificările. Aici poți verifica fișierele și crea primul commit.",
+      "setup": "Configurează acest proiect"
+    },
+    "reason": {
+      "noRepo": "Conectează un repository în Setările proiectului → Repository → Locația repository-ului, apoi recreează sandbox-ul pentru a aplica montarea.",
+      "noWorktree": "Nicio modificare de cod – această sarcină nu rulează într-un worktree git.",
+      "readFailed": "Nu s-a putut citi diff-ul git."
+    },
+    "empty": {
+      "unborn": "Încă nu există commit-uri pe <code>{{branch}}</code>. Adaugă fișierele aplicației și reîmprospătează modificările pentru a crea primul commit.",
+      "workingTree": "Nu există modificări necomise în repository.",
+      "merged": "Nicio modificare în commit-ul de merge.",
+      "base": "Nicio modificare față de <code>{{base}}</code>."
+    },
+    "refreshing": "Se reîmprospătează…",
+    "unbornNote": "Încă nu există commit-uri pe <code>{{branch}}</code>. Verifică aceste fișiere, pregătește fișierele de inclus, apoi creează primul commit pentru a activa worktree-urile.",
+    "sharedWorkingTree": "Modificări necomise în directorul de lucru al repository-ului (partajat între conversații – nu este izolat de acest chat).",
+    "blockers": "Aceste intrări se află în checkout-ul implicit partajat. Nu sunt modificări atribuite acestei sarcini și nu împiedică finalizarea fără deploy, dar integrarea rămâne în așteptare până când checkout-ul este curat.",
+    "branchVsBase": "<branch>{{branch}}</branch> față de <base>{{base}}</base>",
+    "uncommitted": "(necomis)",
+    "mergedCommit": "commit de merge <commit>{{hash}}</commit>",
+    "firstCommitFiles": "Fișiere pentru primul commit",
+    "workingTreeVsBase": "director de lucru față de {{base}}",
+    "sections": {
+      "committed": {
+        "title": "Modificări comise ({{total}})",
+        "empty": "Nicio modificare comisă."
+      },
+      "staged": {
+        "title": "Modificări pregătite ({{total}})",
+        "empty": "Nicio modificare pregătită."
+      },
+      "unstaged": {
+        "title": "Modificări nepregătite ({{total}})",
+        "empty": "Nicio modificare nepregătită."
+      }
+    },
+    "discardAll": "Renunță la toate",
+    "stageAll": "Pregătește tot",
+    "unnamedFile": "fișier {{number}}",
+    "changeType": {
+      "new": "Nou",
+      "modified": "Modificat",
+      "deleted": "Șters",
+      "renamed": "Redenumit",
+      "symlink": "Symlink"
+    },
+    "mainRepository": "Repository principal",
+    "repositoryNotPushed_one": "{{count}} commit nepus pe remote",
+    "repositoryNotPushed_few": "{{count}} commit-uri nepuse pe remote",
+    "repositoryNotPushed_other": "{{count}} de commit-uri nepuse pe remote",
+    "dragHint": "Trage în chat pentru a face referire la acest fișier",
+    "defaultCheckout": "Checkout implicit",
+    "discardChanges": "Renunță la modificări",
+    "discard": "Renunță",
+    "stage": "Pregătește",
+    "unstage": "Retrage",
+    "noVisualPatch": "Pentru această intrare nu este disponibil niciun patch vizual.",
+    "repositoryNoChanges": "Nicio modificare necomisă în acest repository."
+  },
+  "changesTab": {
+    "worktreeDiscarded": "Modificările din worktree au fost anulate",
+    "commitFailed": "Commit-ul a eșuat",
+    "mergeFailed": "Merge-ul a eșuat",
+    "updateFailed": "Actualizarea a eșuat",
+    "indexFailed": "Indexul Git nu a putut fi actualizat",
+    "mergedAndRemoved": "Merge în {{base}} efectuat și worktree eliminat",
+    "merged": "Merge în {{base}} efectuat",
+    "updated": "Actualizat din {{base}}",
+    "upToDate": "Deja la zi cu {{base}}",
+    "defaultBranchTarget": "branch-ul implicit",
+    "defaultBranch": "Branch-ul implicit",
+    "refresh": "Reîmprospătează modificările",
+    "commit": {
+      "label": "Commit",
+      "noChanges": "Nu există modificări de comis",
+      "noUncommitted": "Nu există modificări necomise de comis",
+      "stageFirst": "Pregătește fișiere pentru commit",
+      "createFirst": "Creează primul commit",
+      "staged": "Comite modificările pregătite",
+      "all": "Comite modificările"
+    },
+    "merge": {
+      "label": "Merge",
+      "into": "Merge în {{target}}",
+      "noChanges": "Nu există modificări pentru merge"
+    },
+    "discard": {
+      "label": "Renunță",
+      "worktree": "Renunță la worktree",
+      "title": "Renunți la acest worktree?",
+      "description": "Toate modificările comise și necomise de pe acest branch al conversației vor fi anulate definitiv, iar worktree-ul va fi eliminat. Conversația în sine va rămâne.",
+      "failed": "Acțiunea asupra worktree-ului a eșuat"
+    },
+    "discardAll": {
+      "title": "Renunți la toate modificările nepregătite?",
+      "description_one": "{{count}} fișier nepregătit va fi readus la starea pregătită. Fișierele noi (neurmărite) vor fi șterse de pe disc. Modificările pregătite și commit-urile sunt păstrate. Acest lucru nu poate fi anulat.",
+      "description_few": "{{count}} fișiere nepregătite vor fi readuse la starea pregătită. Fișierele noi (neurmărite) vor fi șterse de pe disc. Modificările pregătite și commit-urile sunt păstrate. Acest lucru nu poate fi anulat.",
+      "description_other": "{{count}} de fișiere nepregătite vor fi readuse la starea pregătită. Fișierele noi (neurmărite) vor fi șterse de pe disc. Modificările pregătite și commit-urile sunt păstrate. Acest lucru nu poate fi anulat.",
+      "failed": "Modificările nu au putut fi anulate",
+      "confirm": "Renunță la toate"
+    },
+    "discardRepository": {
+      "label": "Aruncă repository-ul",
+      "tooltip": "Aruncă toate modificările lui {{name}} în acest worktree",
+      "title": "Arunci {{name}}?",
+      "description": "Modificările necomise și commiturile făcute pentru {{name}} în worktree-ul acestui chat sunt eliminate. Worktree-ul și celelalte repository-uri rămân. Acest lucru nu poate fi anulat.",
+      "confirm": "Aruncă repository-ul",
+      "failed": "Repository-ul nu a putut fi aruncat",
+      "discarded": "Modificările lui {{name}} din acest worktree au fost aruncate"
+    },
+    "ahead_one": "{{base}} este cu {{count}} commit înainte",
+    "ahead_few": "{{base}} este cu {{count}} commit-uri înainte",
+    "ahead_other": "{{base}} este cu {{count}} de commit-uri înainte",
+    "update": {
+      "ownerOnly": "Doar conversația căreia îi aparține acest worktree îl poate actualiza",
+      "waitForRun": "Așteaptă mai întâi să se termine rularea activă a conversației",
+      "commitFirst": "Comite sau anulează mai întâi modificările",
+      "from": "Actualizează din {{base}}",
+      "defaultBase": "implicit"
+    },
+    "form": {
+      "firstCommitOn": "Creează primul commit pe {{branch}}",
+      "commitConversation": "Comite modificările conversației",
+      "commitWorkingTree": "Comite modificările din directorul de lucru",
+      "hint": {
+        "mergeWithCommit": "Comite modificările necomise cu acest mesaj, apoi fă merge branch-ului conversației.",
+        "merge": "Fă merge modificărilor comise ale conversației în branch-ul implicit.",
+        "worktreeStaged": "Comite modificările pregătite pe acest branch al conversației, fără a le face merge.",
+        "worktreeAll": "Comite toate modificările necomise pe acest branch al conversației, fără a le face merge.",
+        "sharedStaged": "Comite modificările pregătite în checkout-ul partajat al repository-ului (nu este izolat de acest chat).",
+        "sharedAll": "Comite toate modificările necomise în checkout-ul partajat al repository-ului (nu este izolat de acest chat).",
+        "repositoryStaged": "Comite modificările pregătite din {{name}}."
+      },
+      "messagePlaceholder": "Mesajul commit-ului",
+      "removeWorktree": "Elimină worktree-ul după merge",
+      "linkedRepositoriesNote": "Repository-urile asociate sunt îmbinate doar cu „Elimină worktree-ul după merge”. Fără această opțiune, se face merge doar branch-ului proiectului.",
+      "suggestFailed": "Nu s-a putut genera un mesaj – scrie unul manual.",
+      "suggest": "Generează mesajul commit-ului cu AI",
+      "merging": "Se face merge…",
+      "committing": "Se comite…",
+      "mergeChanges": "Fă merge modificărilor",
+      "commitRepository": "Comite modificările din {{name}}"
+    },
+    "stageBeforeCommit": "Pregătește fișierele pentru a le include într-un commit."
+  },
+  "browser": {
+    "viewerMissing": "Vizualizatorul de browser lipsește din acest build al Board-ului. Reconstruiește sau redeployează Board-ul (vezi docs/LIVE-BROWSER.md).",
+    "sessionLabel": "{{owner}} · {{place}}",
+    "owner": {
+      "defaultBranch": "Branch-ul implicit",
+      "task": "Sarcina {{id}}",
+      "thisConversation": "Această conversație",
+      "conversation": "Conversația {{id}}"
+    },
+    "place": {
+      "agent": "Agent",
+      "worktree": "Worktree",
+      "mainWorkspace": "Spațiul de lucru principal"
+    },
+    "commandFailed": "Comanda browserului a eșuat",
+    "session": "Sesiune de browser",
+    "selectSession": "Alege o sesiune de browser",
+    "sessionUnavailable": "Sesiune indisponibilă",
+    "restart": {
+      "label": "Repornește browserul",
+      "tooltipIdle": "Repornește browserul (nu rulează niciun browser)",
+      "tooltip": "Repornește browserul (întrerupe agentul și șterge cookie-urile și filele)"
+    },
+    "close": {
+      "label": "Închide browserul",
+      "tooltipIdle": "Închide browserul (nu rulează niciun browser)",
+      "tooltip": "Închide browserul (încheie sesiunea de browser partajată pentru tine și agent)"
+    },
+    "reconnect": {
+      "label": "Reconectează browserul",
+      "tooltip": "Reconectează browserul (reîmprospătează vizualizarea ta fără a întrerupe agentul)"
+    },
+    "state": {
+      "connecting": "se conectează",
+      "waiting": "așteaptă",
+      "connected": "conectat",
+      "disconnected": "deconectat",
+      "ended": "încheiat"
+    },
+    "projectBrowser": "Browserul proiectului",
+    "sharedWithAgent": "Partajat cu agentul",
+    "agentIdle": "Agent inactiv",
+    "touchMode": {
+      "label": "Mod tactil al browserului",
+      "dragHint": "Trage pentru a interacționa · Ciupește pentru a mări în aplicație",
+      "scrollHint": "Glisează pentru a derula · Ciupește pentru a mări vizualizatorul",
+      "scroll": "Derulare",
+      "drag": "Tragere"
+    },
+    "appUrl": "URL-ul aplicației",
+    "urlPlaceholderWorktree": "Automat: URL-ul de previzualizare al worktree-ului (schema opțională)",
+    "urlPlaceholderProject": "Automat: URL-ul aplicației proiectului (schema opțională)",
+    "starting": "Se pornește…",
+    "start": "Pornește browserul",
+    "viewerTitle": "Browserul agentului",
+    "empty": {
+      "connecting": "Se conectează la browserul agentului…",
+      "ended": "Această sesiune de browser nu mai este disponibilă.",
+      "disconnected": "Browser deconectat. Folosește Reconectare pentru a reintra în sesiune.",
+      "start": "Pornește aici un browser sau lasă agentul să deschidă unul. Bara de adrese te lasă să navighezi în aplicație.",
+      "waiting": "Se așteaptă ca agentul să deschidă un browser…",
+      "none": "Nu există sesiuni de browser disponibile."
+    },
+    "confirm": {
+      "restartTitle": "Repornești browserul?",
+      "closeTitle": "Închizi browserul?",
+      "restartBody": "Aceasta va întrerupe lucrul agentului în browser și va șterge cookie-urile și filele deschise ale browserului partajat.",
+      "closeBody": "Aceasta va încheia sesiunea de browser partajată pentru tine și agent, întrerupând orice lucru în curs în browser.",
+      "hint": "Dacă previzualizarea este goală sau blocată, anulează și folosește Reconectează browserul pentru a reîmprospăta vizualizarea fără a întrerupe agentul."
+    }
+  },
+  "bash": {
+    "shellName": "Shell {{number}}",
+    "closeConfirm": {
+      "message": "Închizi {{name}}? Aceasta oprește shell-ul și orice proces în execuție.",
+      "title": "Închide shell-ul",
+      "confirm": "Închide"
+    },
+    "conversationShells": "Shell-urile conversației",
+    "saveName": "Salvează numele",
+    "rename": "Redenumește {{name}}",
+    "close": "Închide {{name}}",
+    "add": "Adaugă un shell nou",
+    "open": "Deschide un shell nou",
+    "newShell": "Shell nou",
+    "starting": "Se pornește: {{label}}…",
+    "startingHint": "Sandbox-ul pornește; terminalul se atașează imediat ce tmux este gata.",
+    "dismiss": "Ignoră",
+    "empty": {
+      "title": "Încă nu este deschis niciun shell pentru acest proiect.",
+      "titleSingle": "Încă nu este deschis niciun shell pentru acest proiect.",
+      "hint": "Shell-urile sunt independente de conversații și sarcini – poți deschide câte vrei și rămân active până le închizi.",
+      "hintWithAction": "Shell-urile sunt independente de conversații și sarcini – poți deschide câte vrei și rămân active până le închizi. Folosește <strong>+ Shell nou</strong> de mai sus pentru a porni unul."
+    },
+    "attaching": "Se atașează sesiunea tmux…"
+  },
+  "preview": {
+    "binaryResponse": "S-a așteptat conținut text, dar s-a primit un răspuns binar",
+    "closeTab": "Închide {{title}}",
+    "loadFailedStatus": "Fișierul nu a putut fi încărcat ({{status}})",
+    "loadFailed": "Fișierul nu a putut fi încărcat: {{error}}",
+    "tooLarge": "Fișierul este prea mare pentru previzualizare ({{size}} > {{max}})",
+    "mediaUnavailable": "Previzualizare indisponibilă: acest fișier media nu a putut fi încărcat sau decodat.",
+    "pdfLoadFailed": "PDF-ul nu a putut fi încărcat.",
+    "pdfLoadFailedReason": "PDF-ul nu a putut fi încărcat: {{reason}}.",
+    "pdfUnsupported": "Acest browser nu acceptă previzualizarea PDF încorporată. Descarcă PDF-ul pentru a-l citi.",
+    "pdfTitle": "Previzualizare PDF",
+    "downloadFileFailed": "Fișierul nu a putut fi descărcat.",
+    "editFile": "Editează fișierul",
+    "none": "Nu este disponibilă nicio previzualizare pentru acest fișier.",
+    "selectTab": "Alege o filă pentru a previzualiza fișierul ei.",
+    "printFailed": "{{title}} nu a putut fi tipărit",
+    "htmlMode": {
+      "preview": "Previzualizare",
+      "visual": "Vizual",
+      "source": "Sursă"
+    },
+    "downloadWithDraft": "Descarcă (include modificările nesalvate)",
+    "print": "Tipărește sau salvează ca PDF",
+    "printFrame": "Tipărire",
+    "editor": {
+      "dictateRevealFirst": "Afișează fișierul pentru a dicta",
+      "dictateUnavailable": "Dictarea nu este disponibilă în modul Previzualizare",
+      "dictationStart": "Pornește dictarea",
+      "dictationStop": "Oprește dictarea",
+      "discard": "Renunță",
+      "discardChanges": "Renunți la modificările nesalvate ale fișierului?",
+      "discardReload": "Renunți la această ciornă și reîncarci ultima versiune salvată a fișierului?",
+      "discardReloadTitle": "Renunți la ciornă și reîncarci?",
+      "agentWorking": "Agentul lucrează",
+      "mode": {
+        "edit": "Mod editare",
+        "preview": "Mod previzualizare",
+        "split": "Mod împărțit"
+      },
+      "savingNoteArtifact": "Salvarea modifică direct acest fișier Artifact local proiectului și nu implică un agent.",
+      "savingNoteGroup": "Salvarea modifică direct acest fișier din folderul grupului, local proiectului, și nu implică un agent.",
+      "sensitive": "Acest fișier poate conține credențiale sau alte valori sensibile.",
+      "reveal": "Afișează",
+      "editTitle": "Editează {{title}}",
+      "position": "Rd. {{line}}, Col. {{column}}",
+      "positionRange": "Rd. {{fromLine}}, Col. {{fromColumn}} – Rd. {{toLine}}, Col. {{toColumn}}",
+      "voice": {
+        "initializing": "se inițializează",
+        "ready": "pregătit",
+        "hearing": "ascultă",
+        "transcribing": "transcrie",
+        "no-speech": "fără vorbire",
+        "empty": "gol",
+        "unavailable": "indisponibil",
+        "reconnecting": "se reconectează",
+        "error": "eroare"
+      },
+      "unsaved": "Nesalvat",
+      "merged": "Modificările de pe disc au fost îmbinate în ciorna ta.",
+      "conflictDisk": "Acest fișier s-a modificat pe disc. Ciorna ta nu este salvată.",
+      "conflictSave": "Acest fișier s-a modificat după ce l-ai deschis. Ciorna ta nu a fost salvată.",
+      "copyDraft": "Copiază ciorna",
+      "reloadLatest": "Reîncarcă ultima versiune"
+    }
+  },
+  "sync": {
+    "fetch": {
+      "label": "Preia",
+      "done": "Preluat",
+      "tooltip": "Preia branch-ul implicit de pe remote"
+    },
+    "pull": {
+      "label": "Actualizează",
+      "done": "Actualizat"
+    },
+    "push": {
+      "label": "Trimite",
+      "done": "Trimis",
+      "tooltip": "Trimite branch-ul implicit către remote"
+    },
+    "failed": "{{action}} a eșuat: {{message}}",
+    "statusFailed": "Starea de sincronizare a branch-ului implicit nu a putut fi citită: {{error}}",
+    "unknownError": "eroare necunoscută",
+    "notFetched": "nepreluat",
+    "noRemote": "Acest repository nu are remote",
+    "remoteChanged": "Remote-ul configurat al repository-ului s-a schimbat:",
+    "confirmNew": "Confirmă noul remote",
+    "confirmFailed": "Remote-ul confirmat nu a putut fi salvat: {{message}}",
+    "confirmRemote": {
+      "title": "Confirmă remote pentru {{name}}",
+      "description": "Folosești acest URL raportat ca remote pentru {{name}}? Board-ul îl salvează o dată și apoi folosește doar acest URL pentru operațiile git.",
+      "confirm": "Confirmă și folosește"
+    },
+    "result": {
+      "ok": "{{remote}}: ok",
+      "failed": "{{remote}}: eșuat: {{message}}",
+      "skipped": "{{remote}}: omis (necesită confirmare)"
+    },
+    "remoteNeedsConfirmation": "Necesită confirmare: apasă pentru a confirma URL-ul remote-ului {{name}}",
+    "promote": {
+      "label": "Promovează",
+      "done": "Promovat",
+      "button": "Promovează {{source}} → {{target}}",
+      "title": "Promovează {{source}} → {{target}}",
+      "description": "Fast-forward pentru {{target}} la {{source}} și push pentru ambele branch-uri către fiecare remote confirmat. Nu se creează commit de merge.",
+      "commits": "Commituri pe {{source}} pe care {{target}} nu le are ({{count}}):",
+      "noCommits": "Niciun commit de promovat.",
+      "more_one": "și încă {{count}} mai mult",
+      "more_few": "și încă {{count}} mai multe",
+      "more_other": "și încă {{count}} de mai multe",
+      "remotesPush": "Se va trimite (push):",
+      "remotesSkipped": "Omise (necesită confirmare):",
+      "deployWarning": "Push-ul pentru {{target}} poate porni un deployment pe remote.",
+      "confirm": "Promovează și trimite"
+    }
+  },
+  "json": {
+    "collapse": "Restrânge",
+    "expand": "Extinde",
+    "items_one": "{{count}} element",
+    "items_few": "{{count}} elemente",
+    "items_other": "{{count}} de elemente",
+    "keys_one": "{{count}} cheie",
+    "keys_few": "{{count}} chei",
+    "keys_other": "{{count}} de chei",
+    "showMore_one": "Arată încă {{shown}} ({{count}} rămas)",
+    "showMore_few": "Arată încă {{shown}} ({{count}} rămase)",
+    "showMore_other": "Arată încă {{shown}} ({{count}} de rămase)",
+    "raw": "Brut",
+    "tree": "Arbore",
+    "records": "Înregistrări",
+    "expandAll": "Extinde tot",
+    "collapseAll": "Restrânge tot",
+    "collapseRecord": "Restrânge înregistrarea",
+    "expandRecord": "Extinde înregistrarea",
+    "invalidRecord": "JSON invalid",
+    "loaded": "Încărcat {{loaded}} / {{total}}",
+    "invalid": "JSON invalid: {{error}}",
+    "noRecords": "Nicio înregistrare.",
+    "loadMore": "Încarcă mai multe"
+  }
+}

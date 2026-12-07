@@ -479,13 +479,13 @@ export function recordBrainAuthResult(
 function recordBrainAuthResponse(
   projectFolder: string,
   status: number,
-  brainUrl: string,
+  brainUrl?: string,
 ): void {
   if (status === 401 || status === 403) {
     recordBrainAuthResult(
       projectFolder,
       { ok: false, status, at: new Date().toISOString() },
-      { brainUrl },
+      brainUrl ? { brainUrl } : {},
     );
   } else if (status >= 200 && status < 300) {
     recordBrainAuthResult(projectFolder, {
@@ -832,10 +832,15 @@ export function resolveBrainUrl(brainContainer?: string): string | null {
  * because the brain container restarted and got a new dynamic port. We retry
  * after a cache refresh in that case (see fetchBrain).
  */
-function isStalePortError(err: unknown): boolean {
-  const code =
+function stalePortErrorCode(err: unknown): string | undefined {
+  return (
     (err as { code?: string })?.code ??
-    (err as { cause?: { code?: string } })?.cause?.code;
+    (err as { cause?: { code?: string } })?.cause?.code
+  );
+}
+
+function isStalePortError(err: unknown): boolean {
+  const code = stalePortErrorCode(err);
   return (
     code === 'ConnectionRefused' ||
     code === 'ECONNREFUSED' ||
@@ -843,6 +848,20 @@ function isStalePortError(err: unknown): boolean {
     code === 'ENOTFOUND' ||
     code === 'EAI_AGAIN'
   );
+}
+
+/**
+ * Options for one fetchBrain call.
+ */
+export interface FetchBrainOptions {
+  /**
+   * When false, the resolved brain URL stays out of this call's log lines
+   * (the auth-rejection and stale-port retry logs) — for callers whose
+   * contract forbids disclosing the brain URL. Brain-auth status tracking
+   * still runs. Defaults to true, which is what the dashboard proxy and the
+   * event publisher log.
+   */
+  logBrainUrl?: boolean;
 }
 
 /**
@@ -869,11 +888,17 @@ export async function fetchBrain(
   pathSuffix: string,
   init?: RequestInit,
   authStatusKey?: string,
+  options?: FetchBrainOptions,
 ): Promise<Response | null> {
   if (!brainContainer) return null;
+  const logUrl = options?.logBrainUrl !== false;
   const track = (res: Response, brainUrl: string): Response => {
     if (authStatusKey) {
-      recordBrainAuthResponse(authStatusKey, res.status, brainUrl);
+      recordBrainAuthResponse(
+        authStatusKey,
+        res.status,
+        logUrl ? brainUrl : undefined,
+      );
     }
     return res;
   };
@@ -887,8 +912,13 @@ export async function fetchBrain(
     return track(await fetch(`${url}${pathSuffix}`, init), url);
   } catch (err) {
     if (!isStalePortError(err)) throw err;
+    // The raw error string can carry the brain host:port, so redact it when
+    // the caller forbids URL disclosure; the error code still identifies the
+    // stale-port failure.
     logger.info(
-      { brainContainer, err: String(err) },
+      logUrl
+        ? { brainContainer, err: String(err) }
+        : { brainContainer, errCode: stalePortErrorCode(err) },
       'Brain fetch failed at transport — refreshing port cache and retrying once',
     );
     await refreshBrainPortCache();

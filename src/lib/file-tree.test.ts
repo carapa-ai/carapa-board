@@ -39,13 +39,32 @@ describe('listDirectory', () => {
   test('returns one deterministic, paginated directory level', async () => {
     expect(await listDirectory(root, '', 2)).toEqual({
       entries: [
-        { kind: 'directory', name: 'folder', path: 'folder' },
-        { kind: 'file', name: 'a.txt', path: 'a.txt', sizeBytes: 0 },
+        {
+          kind: 'directory',
+          name: 'folder',
+          path: 'folder',
+          modifiedAt: expect.any(String),
+        },
+        {
+          kind: 'file',
+          name: 'a.txt',
+          path: 'a.txt',
+          sizeBytes: 0,
+          modifiedAt: expect.any(String),
+        },
       ],
       nextCursor: '2',
     });
     expect(await listDirectory(root, '', 2, '2')).toEqual({
-      entries: [{ kind: 'file', name: 'z.txt', path: 'z.txt', sizeBytes: 0 }],
+      entries: [
+        {
+          kind: 'file',
+          name: 'z.txt',
+          path: 'z.txt',
+          sizeBytes: 0,
+          modifiedAt: expect.any(String),
+        },
+      ],
       nextCursor: undefined,
     });
   });

@@ -95,9 +95,17 @@ export interface TaskRunStageDuration {
 
 export type TaskStatus = string;
 
+export interface QuietHours {
+  start: string;
+  end: string;
+  timeZone: string;
+  allowUrgent: boolean;
+}
+
 export interface AccountPreferences extends AccountProfile {
   content: string | null;
   dictationLanguage: string | null;
+  quietHours?: QuietHours | null;
 }
 
 export interface AccountProfile {
@@ -201,6 +209,12 @@ export interface Task {
   branch_name?: string | null;
   worktree_path?: string | null;
   merge_commit?: string | null;
+  /**
+   * Server-set ISO timestamp: the card is parked in the initial stage after a
+   * failed merge and offers the one-click Merge button. Cleared by any status
+   * change that does not itself park the card for a merge.
+   */
+  merge_pending_at?: string | null;
   author?: string | null;
   ownerUserId?: string | null;
   lastTriggeredByUserId?: string | null;
@@ -283,6 +297,11 @@ export interface BoardReplayData {
   initialTasks: ReplayTaskSnapshot[];
   events: TaskBoardEvent[];
   runs: BoardReplayRun[];
+  /**
+   * Newest run per task that ended before the range start. Used only for a
+   * card's agent/model label; never part of the runs/overlay data.
+   */
+  labelRuns: BoardReplayRun[];
   reviewMilestones: BoardReplayReviewMilestone[];
   exactHistoryAvailableFrom: string | null;
   runHistoryAvailableFrom: string | null;
@@ -503,15 +522,41 @@ export interface ConversationDiffFile {
   status?: string;
 }
 
-interface LinkedRepositoryDiff {
+export interface LinkedRepositoryDiff {
   name: string;
   path: string;
   base: string;
   branch: string;
   head?: string;
   merge_commit?: string;
+  /**
+   * Worktree chats only: the base commit of the clone (from the worktree
+   * manifest), reported by the inspect hook. Drives the per-repository
+   * changeSections and the per-repository Discard.
+   */
+  base_sha?: string;
+  /** Main checkout: commits of the current branch that are not pushed. */
+  ahead?: number;
+  /**
+   * Main-checkout chats only: name and URL of the remote the nested
+   * repository's current branch tracks (or `origin`), read from its local
+   * git configuration. Reported for display and confirmation only.
+   */
+  remote_name?: string;
+  remote_url?: string;
   files: ConversationDiffFile[];
   patch: string;
+  /**
+   * Chats only: committed, staged and unstaged sections of this nested
+   * repository, so its changes can be staged, discarded and committed from
+   * the Changes tab. File paths are relative to the repository's root.
+   * Absent when the sections could not be read — the entry stays read-only.
+   */
+  changeSections?: Array<{
+    kind: 'committed' | 'staged' | 'unstaged';
+    files: ConversationDiffFile[];
+    patch: string;
+  }> | null;
 }
 
 export interface ConversationDiff {
@@ -533,10 +578,32 @@ export interface ConversationDiff {
   uncommitted?: boolean;
   /** Worktree scope: commits on the local default branch the worktree branch lacks. */
   defaultBranchAhead?: number;
-  /** Optional project-owned Git repositories nested inside the task worktree. */
+  /**
+   * Optional project-owned Git repositories nested inside the task worktree.
+   * Working-tree scope: nested repositories of the main checkout, not part of
+   * `files`, `patch` or `changeSections`; entries with `changeSections` can be
+   * staged, discarded and committed from the Changes tab. Worktree scope:
+   * still part of `files` and `patch`, but each entry with `changeSections`
+   * also gets its own block with the same controls there.
+   */
   repositories?: LinkedRepositoryDiff[];
   /** Dirty default-checkout entries that are not attributed to the task-owned checkout. */
   blockers?: ConversationDiffFile[];
+  blockersPatch?: string;
+}
+
+/** One remote of a repository as `GET git/sync-status` reports it (local config, no network). */
+export interface GitSyncRemote {
+  name: string;
+  /** URL from the repository's local git config (display and confirmation only). */
+  url: string;
+  /** The primary remote: the project's `repositoryUrl`, or the nested repository's tracked remote. */
+  primary: boolean;
+  confirmed: boolean;
+  needsConfirmation: boolean;
+  ahead?: number;
+  behind?: number;
+  fetched?: boolean;
 }
 
 /** Response for `GET /api/projects/:pid/git/sync-status` (counts from the last fetch). */
@@ -551,6 +618,82 @@ export interface DefaultBranchSyncStatus {
   /** Whether a fast-forward pull of the shared checkout is possible now. */
   canPull: boolean;
   pullBlockedReason?: string;
+  /**
+   * Nested-repository sync only: the remote URL the inspect hook reports
+   * (`reportedUrl`, `remoteName`), the stored user-confirmed URL
+   * (`confirmedUrl`) and whether the reported URL still needs confirmation.
+   */
+  reportedUrl?: string;
+  remoteName?: string;
+  confirmedUrl?: string;
+  needsConfirmation?: boolean;
+  /** Every remote of the repository with its role and confirmation state. */
+  remotes?: GitSyncRemote[];
+  /**
+   * The configured release branch, when set. With `releaseBranchAvailable`
+   * (the branch exists locally) the block shows the second sync row and the
+   * Promote action for it.
+   */
+  releaseBranch?: string;
+  releaseBranchAvailable?: boolean;
+  /**
+   * The configured source branch of Promote (the effective default branch) and
+   * whether it exists locally. Promote is only offered when both it and the
+   * release branch exist locally.
+   */
+  sourceBranch?: string;
+  sourceBranchAvailable?: boolean;
+}
+
+/** One commit of `target..source` in the promote preview. */
+export interface GitPromoteCommit {
+  sha: string;
+  subject: string;
+}
+
+/** One remote of the promote preview: pushed (primary or confirmed) or skipped. */
+export interface GitPromoteRemote {
+  name: string;
+  url: string;
+  primary: boolean;
+  confirmed: boolean;
+  /** Set instead of being pushed when the remote was not confirmed. */
+  skipped?: string;
+}
+
+/** Response for `GET /api/projects/:pid/git/promote-preview` (no network). */
+export interface GitPromotePreview {
+  /** The source branch (the repository's default branch). */
+  source: string;
+  /** The target branch (the release branch). */
+  target: string;
+  sourceSha?: string;
+  /** Up to 50 commits of `target..source`, newest first. */
+  commits: GitPromoteCommit[];
+  /** Total number of commits in `target..source`. */
+  total: number;
+  /** The remotes that will be pushed (primary first) and the skipped ones. */
+  remotes: GitPromoteRemote[];
+  /** The first refusal Promote would answer, when it is blocked. */
+  blockedReason?: string;
+}
+
+/** One remote's outcome in the per-remote `results` of a push or fetch. */
+export interface GitRemoteSyncResult {
+  remote: string;
+  ok: boolean;
+  output?: string;
+  /** Set instead of `output` when the remote was not attempted. */
+  skipped?: string;
+}
+
+/** Response body of `POST git/push` and `POST git/fetch` (a 500 body included: it carries `results`). */
+export interface GitSyncActionResponse {
+  ok: boolean;
+  output?: string;
+  error?: string;
+  warning?: string;
+  results?: GitRemoteSyncResult[];
 }
 
 /** Response for `GET /api/projects/:pid/files/group`. */
@@ -561,7 +704,7 @@ export interface FileExplorerEntry {
   ignored?: boolean;
   /** Byte size; present on file entries when the listing could read it. */
   sizeBytes?: number;
-  /** ISO mtime; only returned for modified-date sorts. */
+  /** ISO mtime of the entry itself, when the source provides one. */
   modifiedAt?: string;
   /** Group-folder listings only: the caller may rename, move and delete it. */
   canManage?: boolean;
@@ -744,7 +887,27 @@ export interface OpenFileContext {
     start: OpenFilePosition;
     end: OpenFilePosition;
   };
+  selectedElement?: { tag: string };
   unsavedChanges?: boolean;
+}
+
+/** One identifier a plugin workspace tab publishes about the view it shows. */
+export type WorkspaceViewContextFieldValue =
+  | string
+  | number
+  | boolean
+  | Array<string | number>;
+
+/** Identifiers of a plugin workspace tab's current view, without its content. */
+export type WorkspaceViewContextFields = Record<
+  string,
+  WorkspaceViewContextFieldValue
+>;
+
+/** Metadata for the plugin workspace tab visibly active beside a chat composer. */
+export interface WorkspaceViewContext {
+  plugin: string;
+  fields: WorkspaceViewContextFields;
 }
 
 export interface ChatModeDefinition {
@@ -768,14 +931,17 @@ export interface ProjectSettings {
   codeEnabled?: boolean;
   taskCheckoutMode?: 'shared' | 'branch' | 'worktree';
   autoPushAfterMerge?: boolean;
+  taskMergeMode?: 'local' | 'pull_request';
   privacyMode?: 'off' | 'local_memory' | 'strict' | null;
   kanbanTaskCostLimitUsd?: number | null;
   defaultBranch?: string;
+  /** Optional release branch Promote fast-forwards to the default branch. */
+  releaseBranch?: string;
   repositoryUrl?: string;
   issueImportEnabled?: boolean;
+  issueWriteBack?: 'off' | 'comment' | 'comment_and_close';
   repositoryLocation?: string;
   repositoryRelativePath?: string;
-  relatedRepositories?: string[];
   memorySourceProjects?: string[];
   workerPrompt?: string;
   defaultSandbox?: string;
@@ -794,6 +960,7 @@ export interface ProjectSettings {
   proxyHostnameAliases?: string[];
   maxParallelWorktrees?: number | null;
   autoStartStack?: boolean;
+  stageVariantDefaults?: Record<string, string> | null;
   stages?: StageDefinition[];
   status?: 'running' | 'paused' | 'stopped';
   custom_values?: CustomValueDefinition[];
@@ -811,11 +978,9 @@ export interface ProjectSettings {
   effectivePrivacyMode?: 'off' | 'local_memory' | 'strict'; // read-only: strictest of own mode and all descendants'
   privacyModeInheritedFrom?: string | null; // read-only: folder of the strictest descendant when it raises the effective mode
   brainAuthRejected?: { status: number; at: string } | null; // read-only: the brain rejected the configured token (401/403) since board start
-  carapaMailToken?: string; // write-only: set a new carapa-mail MCP token; never returned by the API
-  carapaMailTokenSet?: boolean; // read-only: true when a carapa-mail token is currently configured
-  carapaMailEnabled?: boolean; // toggle carapa-mail MCP injection for this project
   gracefulDeploy?: boolean;
   allowAgentTaskCreation?: boolean;
+  allowUrgentPush?: boolean;
   disableObservations?: boolean;
   disabledToolsets?: string[]; // project removals from global default toolsets
   disabledSkills?: string[]; // shared skills hidden from this project's agents
@@ -849,6 +1014,8 @@ export interface Project {
   abVariantSuffixes?: string[];
   /** Review/testing stage alternatives a task can add as extra stages (`coStages`). */
   coStageOptions?: string[];
+  inheritedStageAlternatives?: StageDefinition[];
+  inheritedStageVariantDefaults?: Record<string, string>;
   stagesInherited?: boolean;
   effectiveSandbox?: EffectiveSandboxSettings;
 }
@@ -913,6 +1080,11 @@ export interface TaskMessage {
   agent_name?: string | null;
   model_name?: string | null;
   created_at: string;
+  /** Structured answers when this user message answers a question form. */
+  questionAnswer?: {
+    codexRequestId: string;
+    answers: Record<string, { answers: string[] }>;
+  };
   /** Feedback entries are actionable handoffs when an implementation run resumes. */
   entry_type?:
     | 'message'
@@ -1102,6 +1274,7 @@ type WsEventType =
   | 'artifacts_changed'
   | 'group_files_changed'
   | 'projects_changed'
+  | 'knowledge_indexed'
   | 'runtime_catalog_changed'
   | 'shells_changed'
   | 'sandbox_state_changed'
@@ -1119,17 +1292,28 @@ type WsEventType =
   | 'android_update_ready'
   | 'notification_created'
   | 'notification_acked'
-  | 'memory_audit_updated';
+  | 'memory_audit_updated'
+  | 'app_navigate'
+  | 'workspace_tab_show';
 
 export type WsEvent = ApplicationWsEvent;
+
+export type KnowledgeBaseAccessLevel = 'owner' | 'editor' | 'viewer';
 
 export interface KnowledgeBase {
   id: string;
   name: string;
   description: string | null;
-  folder_path: string;
+  /** Board data folder; admin-only, absent from list rows for other users. */
+  folder_path?: string;
   last_indexed_at: number | null;
   created_at: number;
+  /** Documents in the KB (thumbnails excluded); absent from legacy fixtures. */
+  document_count?: number;
+  /** Projects the KB is shared with; absent from legacy fixtures. */
+  share_count?: number;
+  /** Caller's effective access; undefined (mocks/legacy) is treated as 'owner'. */
+  access_level?: KnowledgeBaseAccessLevel;
 }
 
 export interface KnowledgeVectorStatus {
@@ -1188,53 +1372,4 @@ export interface BrowserSession {
   agentName: string | null;
   startedAt: string;
   availability: 'waiting';
-}
-
-interface MailCapabilities {
-  read: boolean;
-  send: boolean;
-  organize: boolean;
-}
-export interface MailAccount {
-  id: string;
-  email: string;
-  capabilities: MailCapabilities;
-}
-export interface MailFolder {
-  name: string;
-  path: string;
-  total: number;
-  unseen: number;
-  specialUse?: string;
-}
-interface MailMessage {
-  uid: number;
-  from: string;
-  to: string;
-  subject: string;
-  date: string;
-  seen: boolean;
-  attachmentCount: number;
-}
-export interface MailMessageDetail extends MailMessage {
-  cc: string;
-  bodyText: string;
-  replyTo: string;
-  messageId: string;
-  references: string[];
-  attachments: { name: string; type: string; size: number }[];
-}
-export interface MailPage {
-  items: MailMessage[];
-  total: number;
-  page: number;
-  totalPages: number;
-  hasMore: boolean;
-}
-export interface MailDraft {
-  to: string;
-  subject: string;
-  body: string;
-  inReplyTo?: string;
-  references?: string[];
 }

@@ -87,7 +87,7 @@ import {
   insertAiTurnRun,
   insertAiUserRow,
 } from '../modules/ai-users/db-ai-users.js';
-import { getActiveStreamKeyForConv } from '../modules/objectives/ws-events.js';
+import { getActiveStreamKeyForConv } from '../ws-events.js';
 import { chatAbortKey, chatRunAbortControllers } from '../sandbox/process.js';
 import {
   getChatAgents,
@@ -126,7 +126,7 @@ import {
   attachWebSocket,
   setSessionVerifier,
   createWsTicket,
-} from '../modules/objectives/ws-events.js';
+} from '../ws-events.js';
 
 setSessionVerifier((session) => verifyJwt(session) !== null);
 const adminWsTicket = () => createWsTicket(signUserJwt('route-admin-user'));
@@ -2436,6 +2436,291 @@ describe('POST /projects/:pid/messages runtime handoff', () => {
         expect(gitCommits()[0]).not.toContain('.worktrees');
       }
     });
+
+    test('nested repository mutations run git only for hook-reported paths', async () => {
+      const client = getSandboxClient() as any;
+      const describeGit = client.sandboxGit;
+      const describeBranch = client.sandboxBranch;
+      let gitCalls: string[] = [];
+      let branchActions: string[] = [];
+      client.sandboxGit = async (_stack: string, args: string) => {
+        gitCalls.push(args);
+        return { stdout: 'file.txt', isError: false };
+      };
+      client.sandboxBranch = async (_stack: string, action: string) => {
+        branchActions.push(action);
+        if (action === 'inspect') {
+          return {
+            stdout: JSON.stringify({
+              repositories: [
+                {
+                  name: 'demo',
+                  path: 'plugins/demo',
+                  base: 'HEAD',
+                  branch: 'develop',
+                  files: [],
+                  patch: '',
+                },
+              ],
+            }),
+            isError: false,
+          };
+        }
+        return { stdout: 'committed', isError: false };
+      };
+      const postIndex = (body: unknown, headers: Record<string, string> = {}) =>
+        fetch(`${baseUrl}/projects/${projectId}/git/index`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', ...headers },
+          body: JSON.stringify(body),
+        });
+      const postCommit = (
+        body: unknown,
+        headers: Record<string, string> = {},
+      ) =>
+        fetch(`${baseUrl}/projects/${projectId}/commit`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', ...headers },
+          body: JSON.stringify(body),
+        });
+      try {
+        // Malformed or unreported repositories: 400 naming the repository as
+        // unknown, and no git command is sent.
+        for (const repository of [
+          '../x',
+          '.',
+          '-x',
+          'plugins/x/.git',
+          'plugins/unknown',
+        ]) {
+          gitCalls = [];
+          branchActions = [];
+          const response = await postIndex({
+            action: 'stage',
+            path: 'a.txt',
+            repository,
+          });
+          expect(response.status).toBe(400);
+          const body = (await response.json()) as { error: string };
+          expect(body.error).toContain('Unknown repository');
+          expect(body.error).toContain(repository);
+          expect(gitCalls).toEqual([]);
+        }
+        // The malformed ones are rejected before even the inspect call; the
+        // well-formed but unreported one costs one fresh inspect.
+        expect(branchActions).toEqual(['inspect']);
+        gitCalls = [];
+        const messageResponse = await fetch(
+          `${baseUrl}/projects/${projectId}/commit-message?repository=${encodeURIComponent('plugins/unknown')}`,
+        );
+        expect(messageResponse.status).toBe(400);
+        expect(gitCalls).toEqual([]);
+
+        // Committing a nested repository requires stagedOnly.
+        gitCalls = [];
+        let response = await postCommit({
+          message: 'x',
+          repository: 'plugins/demo',
+        });
+        expect(response.status).toBe(400);
+        expect(gitCalls).toEqual([]);
+
+        // A reported repository sends the stage and staged commit commands
+        // with the -C prefix.
+        gitCalls = [];
+        response = await postIndex({
+          action: 'stage',
+          path: 'a.txt',
+          repository: 'plugins/demo',
+        });
+        expect(response.status).toBe(200);
+        expect(
+          gitCalls.some(
+            (args) =>
+              args.includes(`-C 'plugins/demo' `) && args.includes('add --'),
+          ),
+        ).toBe(true);
+
+        gitCalls = [];
+        response = await postCommit({
+          message: 'x',
+          stagedOnly: true,
+          repository: 'plugins/demo',
+        });
+        expect(response.status).toBe(200);
+        expect(
+          gitCalls.some((args) =>
+            args.includes(`-C 'plugins/demo' diff --cached --name-only`),
+          ),
+        ).toBe(true);
+        expect(
+          gitCalls.some(
+            (args) =>
+              args.includes(`-C 'plugins/demo' `) && args.includes('commit -m'),
+          ),
+        ).toBe(true);
+
+        // A caller without project write access gets 403 and no git command.
+        gitCalls = [];
+        branchActions = [];
+        response = await postIndex(
+          { action: 'stageAll', repository: 'plugins/demo' },
+          {
+            'x-test-non-admin': '1',
+            'x-test-user-id': memberId,
+            'x-test-project-access': 'viewer',
+          },
+        );
+        expect(response.status).toBe(403);
+        expect(gitCalls).toEqual([]);
+        expect(branchActions).toEqual([]);
+      } finally {
+        client.sandboxGit = describeGit;
+        client.sandboxBranch = describeBranch;
+      }
+    });
+
+    test('resetRepository resets only a hook-reported clone of an owned conversation worktree', async () => {
+      const client = getSandboxClient() as any;
+      const describeGit = client.sandboxGit;
+      const describeBranch = client.sandboxBranch;
+      const baseSha = 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2';
+      const withBaseSha = {
+        name: 'demo',
+        path: 'plugins/demo',
+        base: 'develop',
+        branch: 'feat',
+        head: 'b1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2',
+        base_sha: baseSha,
+        files: [],
+        patch: '',
+      };
+      let inspectRepositories: unknown[] = [withBaseSha];
+      let gitCalls: string[] = [];
+      let branchActions: string[] = [];
+      client.sandboxGit = async (_stack: string, args: string) => {
+        gitCalls.push(args);
+        return { stdout: '', isError: false };
+      };
+      client.sandboxBranch = async (_stack: string, action: string) => {
+        branchActions.push(action);
+        if (action === 'inspect') {
+          return {
+            stdout: JSON.stringify({ repositories: inspectRepositories }),
+            isError: false,
+          };
+        }
+        return { stdout: 'committed', isError: false };
+      };
+      const postIndex = (conversationId: string, body: unknown) =>
+        fetch(
+          `${baseUrl}/projects/${projectId}/conversations/${conversationId}/git/index`,
+          {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(body),
+          },
+        );
+      try {
+        const conversation = await createConversation(projectId, {
+          use_worktree: true,
+        });
+        await updateConversationWorktreePath(
+          conversation.id,
+          `.worktrees/chat-${conversation.id}`,
+        );
+        const prefix = `-C '.worktrees/chat-${conversation.id}/plugins/demo' `;
+
+        // Without a repository: 400 before any inspect or git command.
+        gitCalls = [];
+        branchActions = [];
+        let response = await postIndex(conversation.id, {
+          action: 'resetRepository',
+        });
+        expect(response.status).toBe(400);
+        expect(gitCalls).toEqual([]);
+        expect(branchActions).toEqual([]);
+
+        // An unreported repository: 400 after one fresh inspect, no git command.
+        gitCalls = [];
+        branchActions = [];
+        response = await postIndex(conversation.id, {
+          action: 'resetRepository',
+          repository: 'plugins/unknown',
+        });
+        expect(response.status).toBe(400);
+        expect(((await response.json()) as { error: string }).error).toContain(
+          'Unknown repository',
+        );
+        expect(branchActions).toEqual(['inspect']);
+        expect(gitCalls).toEqual([]);
+
+        // A reported entry without a valid base_sha: 400, no git command.
+        inspectRepositories = [{ ...withBaseSha, base_sha: 'HEAD' }];
+        gitCalls = [];
+        response = await postIndex(conversation.id, {
+          action: 'resetRepository',
+          repository: 'plugins/demo',
+        });
+        expect(response.status).toBe(400);
+        expect(gitCalls).toEqual([]);
+
+        // A valid call resets the clone to the reported base_sha and cleans it.
+        inspectRepositories = [withBaseSha];
+        gitCalls = [];
+        response = await postIndex(conversation.id, {
+          action: 'resetRepository',
+          repository: 'plugins/demo',
+        });
+        expect(response.status).toBe(200);
+        expect(
+          gitCalls.some(
+            (args) =>
+              args.startsWith(prefix) &&
+              args.includes('reset --hard') &&
+              args.includes(baseSha),
+          ),
+        ).toBe(true);
+        expect(gitCalls.some((args) => args === `${prefix}clean -fd`)).toBe(
+          true,
+        );
+
+        // resetRepository is refused on the project-level route.
+        gitCalls = [];
+        response = await fetch(`${baseUrl}/projects/${projectId}/git/index`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            action: 'resetRepository',
+            repository: 'plugins/demo',
+          }),
+        });
+        expect(response.status).toBe(400);
+        expect(gitCalls).toEqual([]);
+
+        // A conversation bound to a shared worktree is refused as today.
+        const shared = await createConversation(projectId, {
+          use_worktree: true,
+          branch_name: `shared-${conversation.id}`,
+        });
+        await updateConversationWorktreePath(
+          shared.id,
+          `.worktrees/shared-${shared.id}`,
+        );
+        gitCalls = [];
+        branchActions = [];
+        response = await postIndex(shared.id, {
+          action: 'resetRepository',
+          repository: 'plugins/demo',
+        });
+        expect(response.status).toBe(409);
+        expect(gitCalls).toEqual([]);
+        expect(branchActions).toEqual([]);
+      } finally {
+        client.sandboxGit = describeGit;
+        client.sandboxBranch = describeBranch;
+      }
+    });
   });
 
   test('routes an exact Work Live @persona message without invoking the main agent', async () => {
@@ -2717,6 +3002,94 @@ describe('POST /projects/:pid/messages runtime handoff', () => {
     expect(await response.json()).toEqual({
       error: 'openFileContext contains unknown fields',
     });
+  });
+
+  test('stores question-form answers beside the answering message and refuses invalid ones', async () => {
+    const conversation = await createConversation(projectId);
+    const send = (questionAnswer: unknown) =>
+      fetch(`${baseUrl}/projects/${projectId}/messages`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          content: 'Question: Option B',
+          conversation_id: conversation.id,
+          agent_cmd: cliAgentId,
+          questionAnswer,
+        }),
+      });
+    const answerEntries = () =>
+      (
+        readChatTranscript(projectId, conversation.id) as Array<
+          Record<string, unknown>
+        >
+      ).filter((entry) => entry.type === 'codex_user_input');
+
+    for (const invalid of [
+      'text',
+      { codexRequestId: 'req-1', answers: { q1: ['Option B'] } },
+      { codexRequestId: 'req-1', answers: { q1: { answers: [1] } } },
+      { codexRequestId: '', answers: { q1: { answers: ['x'] } } },
+      {
+        codexRequestId: 'req-1',
+        answers: { q1: { answers: ['x'.repeat(100_001)] } },
+      },
+    ]) {
+      expect((await send(invalid)).status).toBe(400);
+    }
+    expect(answerEntries()).toEqual([]);
+    // The waiting-run answer route refuses the same invalid values before storing.
+    const waiting = await fetch(
+      `${baseUrl}/projects/${projectId}/messages/codex-answer`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          conversation_id: conversation.id,
+          requestId: 'req-1',
+          answers: { q2: { answers: 'Box 1' } },
+          content: 'Question: Box 1',
+        }),
+      },
+    );
+    expect(waiting.status).toBe(400);
+    expect(answerEntries()).toEqual([]);
+
+    // A form whose questions carry no id submits an empty object, as before:
+    // the route forwards it (409: no waiting run here) instead of refusing it.
+    const emptyAnswers = await fetch(
+      `${baseUrl}/projects/${projectId}/messages/codex-answer`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          conversation_id: conversation.id,
+          requestId: 'req-0',
+          answers: {},
+          content: 'Done.',
+        }),
+      },
+    );
+    expect(emptyAnswers.status).toBe(409);
+    expect(answerEntries()).toEqual([]);
+
+    const answers = {
+      q1: { answers: ['Option B'] },
+      q2: { answers: ['Box 1', 'typed'] },
+    };
+    const accepted = await send({ codexRequestId: 'req-1', answers });
+    expect(accepted.status).toBe(202);
+    const { userMessage } = (await accepted.json()) as {
+      userMessage: { id: string; content: string };
+    };
+    expect(userMessage.content).toBe('Question: Option B');
+    expect(answerEntries()).toEqual([
+      expect.objectContaining({
+        request_id: 'req-1',
+        answers,
+        content: 'Question: Option B',
+        messageId: userMessage.id,
+      }),
+    ]);
   });
 
   test('validates open-file metadata before auto-creating a conversation', async () => {

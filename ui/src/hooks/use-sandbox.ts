@@ -1,3 +1,4 @@
+import i18next from 'i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/query-keys';
 import * as api from '@/lib/api';
@@ -43,10 +44,10 @@ export function useSetSandboxSsh(stack: string, group: string) {
       qc.setQueryData(['sandbox', 'ssh', stack, group], status);
       toast.success(
         status.pending
-          ? 'SSH preference saved for the next sandbox start'
+          ? i18next.t('notices:sandbox.sshSavedPending')
           : enabled
-            ? 'Sandbox SSH enabled'
-            : 'Sandbox SSH disabled',
+            ? i18next.t('notices:sandbox.sshEnabled')
+            : i18next.t('notices:sandbox.sshDisabled'),
       );
     },
     onError: (error) => toast.error(error.message),
@@ -84,9 +85,12 @@ export function useStartSandbox() {
       api.startSandbox(stack, group),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['sandbox'] });
-      toast.success('Sandbox starting...');
+      toast.success(i18next.t('notices:sandbox.starting'));
     },
-    onError: (err) => toast.error(`Failed to start sandbox: ${err.message}`),
+    onError: (err) =>
+      toast.error(
+        i18next.t('notices:sandbox.startFailed', { error: err.message }),
+      ),
   });
 }
 
@@ -97,9 +101,12 @@ export function useStopSandbox() {
       api.stopSandbox(stack, group),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['sandbox'] });
-      toast.success('Sandbox stopped');
+      toast.success(i18next.t('layout:sidebar.sandbox.stopped'));
     },
-    onError: (err) => toast.error(`Failed to stop sandbox: ${err.message}`),
+    onError: (err) =>
+      toast.error(
+        i18next.t('notices:sandbox.stopFailed', { error: err.message }),
+      ),
   });
 }
 
@@ -133,9 +140,14 @@ export function useRemoveWorktree() {
           queryKey: queryKeys.conversations.all(group),
         });
       }
-      toast.success('Worktree removed');
+      toast.success(i18next.t('notices:sandbox.worktreeRemoved'));
     },
-    onError: (err) => toast.error(`Failed to remove worktree: ${err.message}`),
+    onError: (err) =>
+      toast.error(
+        i18next.t('notices:sandbox.worktreeRemoveFailed', {
+          error: err.message,
+        }),
+      ),
   });
 }
 
@@ -160,13 +172,17 @@ export function useRestartSandboxWhenIdle() {
     mutationFn: ({ stack, group }: { stack: string; group: string }) =>
       api.restartSandboxWhenIdle(stack, group),
     onSuccess: (_result, { group }) => {
-      toast.info('Sandbox will restart when idle');
+      toast.info(i18next.t('notices:sandbox.restartWhenIdle'));
       qc.invalidateQueries({
         queryKey: queryKeys.sandbox.restartPending(group),
       });
     },
     onError: (err) =>
-      toast.error(`Failed to schedule sandbox restart: ${err.message}`),
+      toast.error(
+        i18next.t('notices:sandbox.restartScheduleFailed', {
+          error: err.message,
+        }),
+      ),
   });
 }
 
@@ -176,13 +192,17 @@ export function useCancelPendingRestart() {
     mutationFn: ({ stack, group }: { stack: string; group: string }) =>
       api.cancelPendingRestart(stack, group),
     onSuccess: (_result, { group }) => {
-      toast.info('Pending sandbox restart cancelled');
+      toast.info(i18next.t('notices:sandbox.restartCancelled'));
       qc.invalidateQueries({
         queryKey: queryKeys.sandbox.restartPending(group),
       });
     },
     onError: (err) =>
-      toast.error(`Failed to cancel pending restart: ${err.message}`),
+      toast.error(
+        i18next.t('notices:sandbox.restartCancelFailed', {
+          error: err.message,
+        }),
+      ),
   });
 }
 
@@ -191,7 +211,7 @@ export function useRestartSandbox() {
     mutationFn: ({ stack, group }: { stack: string; group?: string }) =>
       api.restartSandbox(stack, group),
     onSuccess: () => {
-      toast.info('Sandbox restarting...');
+      toast.info(i18next.t('notices:sandbox.restarting'));
     },
     onError: (err, { group }) => {
       // The restart endpoint acknowledges before doing the work and broadcasts
@@ -205,7 +225,9 @@ export function useRestartSandbox() {
           ? useStore.getState().restartingSandboxes[group]
           : false;
         if (accepted) return;
-        toast.error(`Failed to restart sandbox: ${err.message}`);
+        toast.error(
+          i18next.t('notices:sandbox.restartFailed', { error: err.message }),
+        );
       }, 500);
     },
   });

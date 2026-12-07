@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   CircleCheck,
   CircleX,
@@ -28,13 +29,8 @@ const MAX_ISSUES = 4;
 const COLLAPSED_REVIEWS = 2;
 const COLLAPSED_TESTING = 1;
 
-function verdictLabel(verdict: TaskVerdictSummary): string {
-  return verdict.kind === 'review'
-    ? `Review ${verdict.outcome}`
-    : `Testing ${verdict.outcome}`;
-}
-
 function VerdictItem({ verdict }: { verdict: TaskVerdictSummary }) {
+  const { t } = useTranslation('task-detail');
   const { tone, Icon } = OUTCOME_STYLE[verdict.outcome];
   return (
     <li
@@ -48,14 +44,14 @@ function VerdictItem({ verdict }: { verdict: TaskVerdictSummary }) {
           className={cn('inline-flex items-center gap-1 font-medium', tone)}
         >
           <Icon className="size-3.5" aria-hidden />
-          {verdictLabel(verdict)}
+          {t(`reviewTesting.verdict.${verdict.kind}.${verdict.outcome}`)}
         </span>
         {verdict.score != null && (
           <span className="font-medium tabular-nums">{verdict.score}/10</span>
         )}
         {verdict.round != null && (
           <span className="text-muted-foreground">
-            rejection {verdict.round}
+            {t('reviewTesting.rejectionRound', { round: verdict.round })}
           </span>
         )}
         <span className="text-muted-foreground">
@@ -74,7 +70,9 @@ function VerdictItem({ verdict }: { verdict: TaskVerdictSummary }) {
           ))}
           {verdict.issues.length > MAX_ISSUES && (
             <li className="list-none">
-              +{verdict.issues.length - MAX_ISSUES} more in the chat
+              {t('reviewTesting.moreIssues', {
+                count: verdict.issues.length - MAX_ISSUES,
+              })}
             </li>
           )}
         </ul>
@@ -96,6 +94,7 @@ export function TaskReviewTestingSummary({
   verdicts: TaskVerdictSummary[];
   onOpenChat: () => void;
 }) {
+  const { t } = useTranslation('task-detail');
   const [showAll, setShowAll] = useState(false);
   if (verdicts.length === 0) return null;
   const reviews = verdicts.filter((v) => v.kind === 'review').reverse();
@@ -114,7 +113,7 @@ export function TaskReviewTestingSummary({
     >
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-          Review &amp; testing
+          {t('reviewTesting.heading')}
         </h3>
         <Button
           type="button"
@@ -123,7 +122,7 @@ export function TaskReviewTestingSummary({
           className="h-7 px-2 text-xs"
           onClick={onOpenChat}
         >
-          Open in chat
+          {t('reviewTesting.openInChat')}
         </Button>
       </div>
       <ul className="space-y-3">
@@ -140,7 +139,9 @@ export function TaskReviewTestingSummary({
           aria-expanded={showAll}
           onClick={() => setShowAll((open) => !open)}
         >
-          {showAll ? 'Show fewer' : `Show ${hidden} earlier`}
+          {showAll
+            ? t('reviewTesting.showFewer')
+            : t('reviewTesting.showEarlier', { count: hidden })}
         </Button>
       )}
     </section>
@@ -156,6 +157,7 @@ export function TaskReviewChips({
 }: {
   customValues?: Record<string, string | number>;
 }) {
+  const { t } = useTranslation('task-detail');
   const score = customValues?.quality_score;
   const rejections = customValues?.rejection_count;
   const rejected = typeof rejections === 'number' && rejections > 0;
@@ -165,7 +167,7 @@ export function TaskReviewChips({
       {score != null && (
         <span
           data-ui="task-review-score"
-          title="Review score"
+          title={t('reviewTesting.scoreTitle')}
           className="inline-flex shrink-0 items-center gap-1 text-xs text-amber-700 dark:text-amber-400"
         >
           <Star className="size-3" aria-hidden />
@@ -181,7 +183,7 @@ export function TaskReviewChips({
           <RefreshCw className="size-3" aria-hidden />
           <span className="font-medium tabular-nums">{rejections}</span>
           <span className="text-muted-foreground">
-            {rejections === 1 ? 'rejection' : 'rejections'}
+            {t('reviewTesting.rejections', { count: rejections })}
           </span>
         </span>
       )}

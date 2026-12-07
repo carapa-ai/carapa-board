@@ -31,6 +31,8 @@ such as moving native homes out, do not reset the inactivity period; empty
 directories use their own modification time. It never sends signals to reclaim
 a session. Errors retain affected data, and session symlinks are not traversed.
 
+The descriptor sweep opens `browser-sessions` through a pinned directory: descriptor links, FIFOs and a linked `browser-sessions` folder are skipped, never followed, read or deleted through.
+
 Running Board runs and retained IPC run directories still prevent recording and
 browser-descriptor cleanup for that instance. A failed session sweep or a bad
 browser descriptor no longer blocks the other retention steps.

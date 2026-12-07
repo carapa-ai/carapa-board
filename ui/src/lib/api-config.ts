@@ -1,5 +1,15 @@
 import { Capacitor } from '@capacitor/core';
+import i18next from 'i18next';
 import { useStore } from '../store';
+
+function tAuth(
+  key: string,
+  fallback: string,
+  options?: Record<string, string>,
+): string {
+  if (!i18next.isInitialized) return fallback;
+  return options ? i18next.t(`auth:${key}`, options) : i18next.t(`auth:${key}`);
+}
 
 /**
  * On native platforms, we must use a full URL to reach the backend.
@@ -43,19 +53,57 @@ export function parseServerUrl(
   const raw = input.trim();
   const match = /^https:\/\/([^/?#@\\\s]+)\/?$/i.exec(raw);
   if (!match) {
-    if (!/^https:\/\//i.test(raw)) return { error: 'Use an https:// address' };
-    if (raw.includes('@')) return { error: 'Remove the user name or password' };
-    return { error: 'Use only a host and optional port, without a path' };
+    if (!/^https:\/\//i.test(raw)) {
+      return { error: tAuth('server.urlUseHttps', 'Use an https:// address') };
+    }
+    if (raw.includes('@')) {
+      return {
+        error: tAuth(
+          'server.urlNoCredentials',
+          'Remove the user name or password',
+        ),
+      };
+    }
+    return {
+      error: tAuth(
+        'server.urlHostOnly',
+        'Use only a host and optional port, without a path',
+      ),
+    };
   }
   try {
     const url = new URL(raw);
     if (!url.hostname || url.username || url.password) {
-      return { error: 'Enter a valid host name' };
+      return {
+        error: tAuth('server.urlInvalidHost', 'Enter a valid host name'),
+      };
     }
     return { url: url.origin };
   } catch {
-    return { error: 'Enter a valid address' };
+    return {
+      error: tAuth('server.urlInvalidAddress', 'Enter a valid address'),
+    };
   }
+}
+
+/** The APK the board publishes for download (`/android-app/latest.json`). */
+export interface PublishedAndroidApp {
+  versionCode: number;
+  versionName: string;
+}
+
+/** True for a `latest.json` body with a usable versionCode and versionName. */
+export function isPublishedAndroidApp(
+  value: unknown,
+): value is PublishedAndroidApp {
+  const app = value as Partial<PublishedAndroidApp> | null;
+  return (
+    !!app &&
+    typeof app === 'object' &&
+    typeof app.versionCode === 'number' &&
+    Number.isSafeInteger(app.versionCode) &&
+    typeof app.versionName === 'string'
+  );
 }
 
 /** Validate a SHA-256 fingerprint (64 hex chars, any case); returns lowercase. */
@@ -81,14 +129,22 @@ export function parseOtaPublicKey(input: unknown): string | null {
 
 /** One-line trust state of an address, as shown next to it in the UI. */
 export function describeCertPin(certSha256?: string): string {
-  return certSha256
-    ? `Pinned certificate: ${certSha256.slice(0, 8)}…${certSha256.slice(-8)}`
-    : 'Needs a publicly trusted certificate or a CA installed on this device';
+  if (certSha256) {
+    const fingerprint = `${certSha256.slice(0, 8)}…${certSha256.slice(-8)}`;
+    return tAuth('server.certPinned', `Pinned certificate: ${fingerprint}`, {
+      fingerprint,
+    });
+  }
+  return tAuth(
+    'server.certUnpinned',
+    'Needs a publicly trusted certificate or a CA installed on this device',
+  );
 }
 
 /** One-line description of the OTA key a config trusts for UI updates. */
 export function describeOtaKey(otaPublicKey: string): string {
-  return `UI updates signed by: ${otaPublicKey.slice(0, 8)}…`;
+  const key = `${otaPublicKey.slice(0, 8)}…`;
+  return tAuth('server.otaSignedBy', `UI updates signed by: ${key}`, { key });
 }
 
 /** True when a pin or the OTA key differs between two configs. */

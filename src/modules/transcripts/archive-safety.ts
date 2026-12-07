@@ -62,10 +62,106 @@ export function assertRegularArchiveMembers(verboseListing: string): void {
   }
 }
 
+/**
+ * End-anchored tail of a `tar -tv` member line with the member name already
+ * stripped: `<size> <YYYY-MM-DD> <HH:MM[:SS]>`. tar always prints the size
+ * immediately before the date-time, so the size is the last digit run of the
+ * de-named line — independent of how wide the owner field is (a planted
+ * uname/gname may contain spaces and digits, and busybox verbose listings
+ * print it verbatim even with `--numeric-owner`).
+ */
+const VERBOSE_SIZE_TAIL =
+  /(\d+)\s+\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}(?::\d{2})?\s*$/;
+
+/** A bundle member that will be extracted declares more than the per-member cap. */
+export class ArchiveMemberTooLargeError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ArchiveMemberTooLargeError';
+  }
+}
+
+/** One member of a `tar -tv` listing, lined up with its raw `tar -t` name. */
+export interface VerboseArchiveMember {
+  /** Raw `tar -t` line: the member name as listed. */
+  name: string;
+  /** Declared size in bytes. */
+  size: number;
+  /** The full verbose listing line (for error messages). */
+  line: string;
+}
+
+/**
+ * Line up a `tar -tv` listing with the raw `tar -t` names of the same bundle
+ * (same order) and parse each member's declared size. Each verbose line must
+ * end with its member's name, so a planted name cannot shift the size parse.
+ * Throws when a line does not line up or its size cannot be parsed (fail
+ * closed).
+ */
+export function parseVerboseMembers(
+  verboseListing: string,
+  memberNames: readonly string[],
+): VerboseArchiveMember[] {
+  const lines = verboseListing.split('\n').filter((line) => line.trim());
+  if (lines.length !== memberNames.length) {
+    throw new Error('archive verbose listing does not match its member list');
+  }
+  return lines.map((line, i) => {
+    const name = memberNames[i];
+    if (!line.endsWith(name)) {
+      throw new Error(
+        `cannot parse archive member line: ${line.slice(0, 200)}`,
+      );
+    }
+    const match = VERBOSE_SIZE_TAIL.exec(
+      line.slice(0, line.length - name.length),
+    );
+    if (!match) {
+      throw new Error(
+        `cannot parse archive member size: ${line.slice(0, 200)}`,
+      );
+    }
+    return { name, size: Number(match[1]), line };
+  });
+}
+
+/**
+ * Refuse a `tar -tv` listing whose declared member sizes exceed the caps: a
+ * planted gzip bomb must not fill the board's temp volume when the bundle is
+ * unpacked. `memberNames` are the raw lines of the same bundle's `tar -t`
+ * listing, in the same order.
+ *
+ * The total cap always covers every member. The per-member cap covers every
+ * member unless `capsMember` is given, which limits it to the members the
+ * caller will actually extract (given by raw listing name).
+ */
+export function assertArchiveMemberSizes(
+  verboseListing: string,
+  memberNames: readonly string[],
+  memberCapBytes: number,
+  totalCapBytes: number,
+  capsMember: (name: string) => boolean = () => true,
+): void {
+  let total = 0;
+  for (const member of parseVerboseMembers(verboseListing, memberNames)) {
+    if (member.size > memberCapBytes && capsMember(member.name)) {
+      throw new ArchiveMemberTooLargeError(
+        `archive member declares ${member.size} bytes, over the ${memberCapBytes} cap: ${member.line.slice(0, 200)}`,
+      );
+    }
+    total += member.size;
+    if (total > totalCapBytes) {
+      throw new Error(
+        `archive declares ${total} bytes in total, over the ${totalCapBytes} cap`,
+      );
+    }
+  }
+}
+
 /** Refuse a tarball that holds anything but regular files (before extracting). */
 export function assertRegularArchive(tarPath: string): void {
   assertRegularArchiveMembers(
-    execFileSync('tar', ['-tvzf', tarPath], {
+    execFileSync('tar', ['--numeric-owner', '-tvzf', tarPath], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
       maxBuffer: LIST_MAX_BUFFER,

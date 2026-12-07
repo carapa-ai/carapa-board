@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import multer from 'multer';
-import { getTranscriber } from '../whisper/index.js';
-import { WHISPER_CONFIGURED, WHISPER_MODEL } from '../whisper/config.js';
+import { getTranscriber } from '../../lib/transcription.js';
+import { WHISPER_CONFIGURED, WHISPER_MODEL } from '../../lib/whisper-config.js';
 import {
   getLiveVoiceMetrics,
   LIVE_VOICE_METRICS,

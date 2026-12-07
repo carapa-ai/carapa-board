@@ -63,7 +63,7 @@ interface FormSchema {
   required?: string[];
 }
 
-function validateFormSchemaShape(content: string): FormSchema {
+export function validateFormSchemaShape(content: string): FormSchema {
   let parsed: unknown;
   try {
     parsed = JSON.parse(content);

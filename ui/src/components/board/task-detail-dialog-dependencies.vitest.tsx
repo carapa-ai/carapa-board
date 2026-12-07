@@ -234,9 +234,8 @@ describe('TaskDetailDialog dependencies', () => {
     await user.click(option('Dep C'));
     await user.keyboard('{Escape}');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() =>
-      expect(server.updateTask).toHaveBeenCalledWith(TASK_ID, {
+      expect(server.updateTask).toHaveBeenLastCalledWith(TASK_ID, {
         depends_on_ids: [DEP_B, DEP_C],
       }),
     );
@@ -249,7 +248,6 @@ describe('TaskDetailDialog dependencies', () => {
     );
     expect(chips()).toEqual([DEP_B]);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() =>
       expect(server.updateTask).toHaveBeenCalledWith(TASK_ID, {
         depends_on_ids: [DEP_B],

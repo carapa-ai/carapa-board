@@ -1,16 +1,23 @@
 /** Explicit supported HTTP operations. An unmatched route is never authorized. */
+import { logger } from '../../logger.js';
+import { getModuleDeviceRoutes } from '../../modules/loader.js';
+import type { ModuleDeviceRoute } from '../../modules/types.js';
 import { escapeRegex } from '../../utils.js';
+import { DEVICE_SCOPE_IDS } from './scopes.js';
 
 type Rule = { method: string; pattern: RegExp; scopes: string[] };
-const rules: Rule[] = [];
-function allow(method: string, route: string, ...scopes: string[]) {
+function compileRule(method: string, route: string, scopes: string[]): Rule {
   const pattern = route
     .split('/')
     .map((part) =>
       part === '*' ? '.+' : part.startsWith(':') ? '[^/]+' : escapeRegex(part),
     )
     .join('/');
-  rules.push({ method, pattern: new RegExp(`^/api${pattern}/?$`), scopes });
+  return { method, pattern: new RegExp(`^/api${pattern}/?$`), scopes };
+}
+const rules: Rule[] = [];
+function allow(method: string, route: string, ...scopes: string[]) {
+  rules.push(compileRule(method, route, scopes));
 }
 function reads(scope: string, routes: string[]) {
   for (const r of routes) allow('GET', r, `${scope}:read`);
@@ -204,16 +211,6 @@ for (const action of ['chunk', 'stop'])
     'meetings:execute',
   );
 allow('DELETE', '/projects/:pid/meetings/record/:id', 'meetings:delete');
-reads('mail', [
-  '/projects/:pid/mail/accounts',
-  '/projects/:pid/mail/folders',
-  '/projects/:pid/mail/messages',
-  '/projects/:pid/mail/messages/:uid',
-  '/projects/:pid/mail/attachment',
-]);
-for (const action of ['read-state', 'move'])
-  allow('POST', `/projects/:pid/mail/${action}`, 'mail:organize');
-allow('POST', '/projects/:pid/mail/send', 'mail:send');
 reads('reports', ['/reports/run-costs']);
 reads('notifications', [
   '/notifications/unread',
@@ -300,19 +297,45 @@ export function chatConversationReference(
   return conversationIds.length ? { projectId, conversationIds } : null;
 }
 
+// Compiled once per declared rule (null: unknown scope, already warned about).
+const moduleRuleCache = new WeakMap<ModuleDeviceRoute, Rule | null>();
+
+/** Rules of enabled modules in registration order; picks up later registrations. */
+function moduleRules(): Rule[] {
+  const compiled: Rule[] = [];
+  for (const { module, rule } of getModuleDeviceRoutes()) {
+    let entry = moduleRuleCache.get(rule);
+    if (entry === undefined) {
+      if (rule.scopes.every((id) => DEVICE_SCOPE_IDS.has(id))) {
+        entry = compileRule(rule.method, rule.route, [...rule.scopes]);
+      } else {
+        entry = null;
+        logger.warn(
+          { module, rule },
+          'Module device route names an unknown device scope; ignored',
+        );
+      }
+      moduleRuleCache.set(rule, entry);
+    }
+    if (entry) compiled.push(entry);
+  }
+  return compiled;
+}
+
 export function requiredDeviceScopes(
   method: string,
   pathname: string,
   body: unknown,
   query?: unknown,
 ): string[] | null {
-  const rule = rules.find(
-    (r) =>
-      r.method === (method === 'HEAD' ? 'GET' : method) &&
-      r.pattern.test(pathname),
-  );
+  const wanted = method === 'HEAD' ? 'GET' : method;
+  const matches = (r: Rule) => r.method === wanted && r.pattern.test(pathname);
+  const coreRule = rules.find(matches);
+  const rule = coreRule ?? moduleRules().find(matches);
   if (!rule) return null;
   const scopes = [...rule.scopes];
+  // Body-dependent extras are core policy: a module rule gets only its own scopes.
+  if (!coreRule) return [...new Set(scopes)];
   const data =
     body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
   // Project configuration can change sharing, credentials and runtime capabilities.

@@ -7,6 +7,13 @@ import { PromptsTab } from './prompts-tab';
 
 afterEach(cleanup);
 
+/** Chat mode editors render collapsed; open one by its header toggle. */
+function expandMode(name: string) {
+  fireEvent.click(
+    screen.getByRole('button', { name: `Toggle editor for mode ${name}` }),
+  );
+}
+
 function Harness({ initial }: { initial: ProjectSettings }) {
   const [form, setForm] = useState<ProjectSettings>(initial);
   return (
@@ -42,6 +49,7 @@ describe('PromptsTab', () => {
 
   it('keeps focus on the chat-mode ID input while typing', () => {
     render(<Harness initial={{ chatModes: [{ id: 'a', label: 'A' }] }} />);
+    expandMode('A');
     const input = screen.getAllByPlaceholderText('mode id')[0];
     input.focus();
     for (const value of ['ab', 'abc']) {
@@ -64,6 +72,7 @@ describe('PromptsTab', () => {
         }}
       />,
     );
+    expandMode('Plan');
     const idInput = screen.getByRole('textbox', { name: 'Mode id for Plan' });
     fireEvent.change(idInput, { target: { value: '' } });
     expect(
@@ -96,6 +105,7 @@ describe('PromptsTab', () => {
       screen.getByRole('button', { name: /remove mode plan/i }),
     ).toBeTruthy();
     expect(screen.queryByRole('alert')).toBeNull();
+    expandMode('Code');
     const codeId = screen.getByRole('textbox', { name: 'Mode id for Code' });
     fireEvent.change(codeId, { target: { value: 'plan' } });
     expect(screen.getByRole('alert').textContent).toContain('used twice');
@@ -121,6 +131,8 @@ describe('PromptsTab', () => {
         }}
       />,
     );
+    expandMode('Plan');
+    expandMode('Code');
     const prompts = () =>
       JSON.parse(screen.getByTestId('form').textContent ?? '{}')
         .chatModePrompts;
@@ -179,7 +191,9 @@ describe('PromptsTab', () => {
         }}
       />,
     );
+    expandMode('Plan');
     fireEvent.click(screen.getByRole('button', { name: /remove mode plan/i }));
+    expandMode('Ask');
     fireEvent.change(screen.getAllByPlaceholderText(/Prompt override/)[0], {
       target: { value: 'edited' },
     });

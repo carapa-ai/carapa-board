@@ -38,7 +38,7 @@ import {
 import { loadState, registerGroup, unregisterGroup } from '../state-manager.js';
 import { getSandboxClient } from '../lib/mcp-client.js';
 import { resolveEffectiveSandbox } from '../sandbox/effective-settings.js';
-import * as wsEvents from '../modules/objectives/ws-events.js';
+import * as wsEvents from '../ws-events.js';
 import {
   acquireConversationExecutionLease,
   releaseConversationExecutionLease,

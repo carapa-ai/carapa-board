@@ -36,6 +36,14 @@ function makeRunDir(name: string): string {
   return p;
 }
 
+function argsText(runDir: string): string | null {
+  try {
+    return fs.readFileSync(path.join(runDir, 'args.json'), 'utf8');
+  } catch {
+    return null;
+  }
+}
+
 function writeArgs(runDir: string, args: Record<string, unknown>): void {
   fs.writeFileSync(path.join(runDir, 'args.json'), JSON.stringify(args));
 }
@@ -58,7 +66,7 @@ describe('resolveOrphanedRunMetadata', () => {
       session_id: 'wrong-session',
     });
     expect(
-      resolveOrphanedRunMetadata(runDir, 'openclaw-other', ['other']),
+      resolveOrphanedRunMetadata(argsText(runDir), 'openclaw-other', ['other']),
     ).toEqual({
       groupFolder: 'other',
       taskId: undefined,
@@ -70,16 +78,18 @@ describe('resolveOrphanedRunMetadata', () => {
   test('falls back to the IPC dir owner without a usable args.json groupFolder', () => {
     const missing = path.join(tmpDir, 'run-missing');
     expect(() =>
-      resolveOrphanedRunMetadata(missing, 'openclaw-group', ['group']),
+      resolveOrphanedRunMetadata(argsText(missing), 'openclaw-group', [
+        'group',
+      ]),
     ).not.toThrow();
     expect(
-      resolveOrphanedRunMetadata(missing, 'openclaw-group', ['group'])
+      resolveOrphanedRunMetadata(argsText(missing), 'openclaw-group', ['group'])
         .groupFolder,
     ).toBe('group');
 
     const noArgs = makeRunDir('run-no-args');
     expect(
-      resolveOrphanedRunMetadata(noArgs, 'openclaw-carapa-board', [
+      resolveOrphanedRunMetadata(argsText(noArgs), 'openclaw-carapa-board', [
         'carapa-board',
       ]).groupFolder,
     ).toBe('carapa-board');
@@ -87,15 +97,16 @@ describe('resolveOrphanedRunMetadata', () => {
     const noGroup = makeRunDir('run-no-group');
     writeArgs(noGroup, { model: 'gemini' });
     expect(
-      resolveOrphanedRunMetadata(noGroup, 'sandpack-my-group', ['my-group'])
-        .groupFolder,
+      resolveOrphanedRunMetadata(argsText(noGroup), 'sandpack-my-group', [
+        'my-group',
+      ]).groupFolder,
     ).toBe('my-group');
   });
 
   test('prefers the longest registered group suffix of the IPC dir name', () => {
     const runDir = makeRunDir('run-longest-suffix');
     expect(
-      resolveOrphanedRunMetadata(runDir, 'carapa-bot-team-project', [
+      resolveOrphanedRunMetadata(argsText(runDir), 'carapa-bot-team-project', [
         'project',
         'team-project',
       ]).groupFolder,
@@ -106,7 +117,7 @@ describe('resolveOrphanedRunMetadata', () => {
     const runDir = makeRunDir('run-camel');
     writeArgs(runDir, { groupFolder: 'project-with-dashes' });
     expect(
-      resolveOrphanedRunMetadata(runDir, 'carapa-bot-wrong-group', [
+      resolveOrphanedRunMetadata(argsText(runDir), 'carapa-bot-wrong-group', [
         'project-with-dashes',
       ]).groupFolder,
     ).toBe('project-with-dashes');
@@ -120,7 +131,7 @@ describe('resolveOrphanedRunMetadata', () => {
       sessionId: 'session-123',
     });
     expect(
-      resolveOrphanedRunMetadata(taskRunDir, 'carapa-bot-wrong', [
+      resolveOrphanedRunMetadata(argsText(taskRunDir), 'carapa-bot-wrong', [
         'my-project',
       ]),
     ).toEqual({
@@ -136,7 +147,7 @@ describe('resolveOrphanedRunMetadata', () => {
       conversationId: 'conv-123',
     });
     expect(
-      resolveOrphanedRunMetadata(chatRunDir, 'carapa-bot-wrong', [
+      resolveOrphanedRunMetadata(argsText(chatRunDir), 'carapa-bot-wrong', [
         'my-project',
       ]),
     ).toEqual({
@@ -152,13 +163,17 @@ describe('resolveOrphanedRunMetadata', () => {
     writeArgs(forgedDir, { groupFolder: 'victim', taskId: 'task-forged' });
     // Neither the forged group nor its ids are trusted; the IPC dir owner wins.
     expect(
-      resolveOrphanedRunMetadata(forgedDir, 'carapa-bot-attacker', [
+      resolveOrphanedRunMetadata(argsText(forgedDir), 'carapa-bot-attacker', [
         'attacker',
       ]),
     ).toEqual({ groupFolder: 'attacker' });
     // With no allowed owner there is no identity at all (fail closed).
     expect(
-      resolveOrphanedRunMetadata(forgedDir, 'carapa-bot-attacker', []),
+      resolveOrphanedRunMetadata(
+        argsText(forgedDir),
+        'carapa-bot-attacker',
+        [],
+      ),
     ).toEqual({ groupFolder: undefined });
   });
 
@@ -171,7 +186,7 @@ describe('resolveOrphanedRunMetadata', () => {
       sessionId: '..',
     });
     expect(
-      resolveOrphanedRunMetadata(runDir, 'carapa-bot-my-project', [
+      resolveOrphanedRunMetadata(argsText(runDir), 'carapa-bot-my-project', [
         'my-project',
       ]),
     ).toEqual({
@@ -191,11 +206,11 @@ describe('resolveOrphanedRunMetadata', () => {
     });
 
     expect(
-      resolveOrphanedRunMetadata(childRunDir, 'shared-stack-parent-instance', [
-        'parent',
-        'child-one',
-        'child-two',
-      ]),
+      resolveOrphanedRunMetadata(
+        argsText(childRunDir),
+        'shared-stack-parent-instance',
+        ['parent', 'child-one', 'child-two'],
+      ),
     ).toEqual({
       groupFolder: 'child-two',
       taskId: 'task-child-two',

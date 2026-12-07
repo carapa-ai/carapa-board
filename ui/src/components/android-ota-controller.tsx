@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import i18next from 'i18next';
+import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -16,13 +18,19 @@ import {
   applyAndroidOta,
   checkAndDownloadAndroidOta,
   clearAndroidOtaAutoApply,
+  fetchPublishedAndroidAppNative,
   isAndroidNative,
   isAndroidOtaAutoApplyArmed,
   notifyAndroidOtaReady,
   publishAndroidOtaStatus,
   type AndroidOtaReady,
 } from '@/lib/android-ota';
-import { getServerConfigEpoch, subscribeServerConfig } from '@/lib/api-config';
+import {
+  API_BASE_URL,
+  getServerConfigEpoch,
+  subscribeServerConfig,
+} from '@/lib/api-config';
+import { copyToClipboard } from '@/lib/utils';
 import { completeServerChange } from '@/lib/server-config';
 
 function errorText(error: unknown): string {
@@ -30,10 +38,11 @@ function errorText(error: unknown): string {
 }
 
 function applyErrorMessage(error: unknown): string {
-  return `Could not apply Android update: ${errorText(error)}`;
+  return i18next.t('misc:ota.applyFailed', { error: errorText(error) });
 }
 
 export function AndroidOtaController() {
+  const { t } = useTranslation('misc');
   const checking = useRef(false);
   const recheck = useRef(false);
   const deferredForSession = useRef(false);
@@ -44,6 +53,23 @@ export function AndroidOtaController() {
     installed: number;
   } | null>(null);
   const [applying, setApplying] = useState(false);
+  // The published APK is offered only when it satisfies the requirement.
+  const [canDownload, setCanDownload] = useState(false);
+  const requiredCode = incompatible?.required;
+
+  useEffect(() => {
+    setCanDownload(false);
+    if (requiredCode === undefined) return;
+    let cancelled = false;
+    void fetchPublishedAndroidAppNative().then((app) => {
+      if (!cancelled && app && app.versionCode >= requiredCode) {
+        setCanDownload(true);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [requiredCode]);
 
   // Resolves true when the server changed during the check: nothing of its
   // outcome was published, so a stale result cannot pass the first-load gate.
@@ -234,19 +260,44 @@ export function AndroidOtaController() {
       >
         <DialogHeader>
           <DialogTitle>
-            {incompatible
-              ? 'Android app update required'
-              : 'CarapaBoard update ready'}
+            {incompatible ? t('ota.requiredTitle') : t('ota.readyTitle')}
           </DialogTitle>
           <DialogDescription>
             {incompatible
-              ? `This update needs a newer version of the Android app (native shell ${incompatible.required}; this device has ${incompatible.installed}). Update the app, then apply web updates.`
-              : 'The signed update has been downloaded and verified. Restart CarapaBoard to use it.'}
+              ? t('ota.requiredBody', {
+                  required: incompatible.required,
+                  installed: incompatible.installed,
+                })
+              : t('ota.readyBody')}
           </DialogDescription>
         </DialogHeader>
+        {incompatible && canDownload && (
+          <div className="flex flex-wrap items-center gap-2">
+            <a
+              href={`${API_BASE_URL}/android-app/download`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-sm underline"
+            >
+              {t('ota.download')}
+            </a>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={async () =>
+                (await copyToClipboard(`${API_BASE_URL}/android-app/download`))
+                  ? toast.success(t('ota.linkCopied'))
+                  : toast.error(t('ota.copyFailed'))
+              }
+            >
+              {t('ota.copyLink')}
+            </Button>
+          </div>
+        )}
         <DialogFooter>
           <Button type="button" variant="outline" onClick={later}>
-            Later
+            {t('ota.later')}
           </Button>
           {!incompatible && (
             <Button
@@ -254,7 +305,7 @@ export function AndroidOtaController() {
               onClick={() => void apply()}
               disabled={applying}
             >
-              {applying ? 'Restarting…' : 'Restart now'}
+              {applying ? t('ota.restarting') : t('ota.restartNow')}
             </Button>
           )}
         </DialogFooter>

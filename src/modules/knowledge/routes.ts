@@ -1,12 +1,17 @@
 import { Router, type Request, type Response } from 'express';
 import { KnowledgeService, KnowledgeFileError } from './knowledge-service.js';
+import type { KnowledgeBase, KnowledgeBaseRow } from './types.js';
 import { knowledgeTagsSchema } from './tags.js';
 import { z } from 'zod';
 import { isAgentCredential } from '../../routes/_helpers.js';
 import { adminBypassesProject } from '../../lib/project-ownership.js';
 import * as db from '../../db.js';
+import { broadcast } from '../../ws-events.js';
 import {
   getKbAccessLevel,
+  getKbAccessLevelsForUser,
+  getKnowledgeBaseShareCounts,
+  getOwnedKbIds,
   adminBypassesKb,
   getReachableKbIds,
   KB_LEVEL_RANK,
@@ -60,6 +65,87 @@ async function visibleKbs<T extends { id: string }>(
   return kbs.filter((kb) => reachable.has(kb.id));
 }
 
+/**
+ * A KB row as the API returns it: the board process's data folder is
+ * admin-only, so `folder_path` is stripped for every other caller (members
+ * and agent tokens alike).
+ */
+function toKbRow(
+  kb: KnowledgeBase,
+  user: { role?: string } | undefined,
+): Omit<KnowledgeBase, 'folder_path'> & { folder_path?: string } {
+  if (user?.role === 'admin') return kb;
+  const { folder_path: _folder_path, ...row } = kb;
+  return row;
+}
+
+/**
+ * The caller's effective access level per KB. Agent tokens are capped at
+ * 'editor'; an admin without a member row on an ownerless KB bypasses to
+ * 'owner' (mirroring `adminBypassesKb`); every other signed-in user gets
+ * their membership level. Callers without a user (internal/test traffic) are
+ * unrestricted on this router and report 'owner'.
+ */
+async function effectiveKbLevels(
+  req: any,
+  kbs: { id: string }[],
+): Promise<Map<string, ProjectAccessLevel>> {
+  const levels = new Map<string, ProjectAccessLevel>();
+  if (kbs.length === 0) return levels;
+  if (agentKbFolder(req) !== null) {
+    for (const kb of kbs) levels.set(kb.id, 'editor');
+    return levels;
+  }
+  const user = req.authUser as { id: string; role?: string } | undefined;
+  if (!user) {
+    for (const kb of kbs) levels.set(kb.id, 'owner');
+    return levels;
+  }
+  const memberLevels = await getKbAccessLevelsForUser(
+    user.id,
+    kbs.map((kb) => kb.id),
+  );
+  const owned = user.role === 'admin' ? await getOwnedKbIds() : null;
+  for (const kb of kbs) {
+    const member = memberLevels.get(kb.id);
+    if (member) levels.set(kb.id, member);
+    else if (owned && !owned.has(kb.id)) levels.set(kb.id, 'owner');
+    else levels.set(kb.id, 'viewer');
+  }
+  return levels;
+}
+
+/**
+ * Serialize KB rows for the API: `toKbRow` (folder_path stays admin-only)
+ * plus the scannable counts and the caller's effective access level.
+ * `document_count` counts `listFiles` entries so sibling thumbnails are
+ * excluded, consistently with the documents view.
+ */
+async function toKbApiRows(
+  req: any,
+  kbs: KnowledgeBase[],
+): Promise<KnowledgeBaseRow[]> {
+  const shareCounts = await getKnowledgeBaseShareCounts(kbs.map((kb) => kb.id));
+  const levels = await effectiveKbLevels(req, kbs);
+  return Promise.all(
+    kbs.map(async (kb) => ({
+      ...toKbRow(kb, req.authUser),
+      document_count: (await KnowledgeService.listFiles(kb.id)).length,
+      share_count: shareCounts.get(kb.id) ?? 0,
+      access_level: levels.get(kb.id) ?? 'viewer',
+    })),
+  );
+}
+
+/**
+ * Error text safe to broadcast to every session: strip anything path-like so
+ * host paths and infra details never leave the server in a WS payload.
+ */
+function publicIndexError(err: unknown): string {
+  const message = err instanceof Error ? err.message : String(err);
+  return /[/\\]/.test(message) ? 'indexing_failed' : message;
+}
+
 function requireKbLevel(min: ProjectAccessLevel) {
   return (req: any, res: any, next: any) => {
     const level: ProjectAccessLevel | undefined = req.kbAccessLevel;
@@ -101,7 +187,7 @@ export function getKnowledgeRouter(): Router {
       }
       let kbs = await db.getSharedKnowledgeBases(req.params.group_folder);
       if (req.authUser) kbs = await visibleKbs(req.authUser, kbs);
-      res.json(kbs);
+      res.json(await toKbApiRows(req, kbs));
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
@@ -141,11 +227,12 @@ export function getKnowledgeRouter(): Router {
     try {
       const agentFolder = agentKbFolder(req);
       if (agentFolder !== null) {
-        return res.json(await db.getSharedKnowledgeBases(agentFolder));
+        const kbs = await db.getSharedKnowledgeBases(agentFolder);
+        return res.json(await toKbApiRows(req, kbs));
       }
       let kbs = await KnowledgeService.getAllKBs();
       if (req.authUser) kbs = await visibleKbs(req.authUser, kbs);
-      res.json(kbs);
+      res.json(await toKbApiRows(req, kbs));
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
@@ -172,7 +259,8 @@ export function getKnowledgeRouter(): Router {
       if (req.authUser) {
         await upsertKbMember(req.authUser.id, kb.id, 'owner');
       }
-      res.json(kb);
+      const [row] = await toKbApiRows(req, [kb]);
+      res.json(row);
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
@@ -529,10 +617,33 @@ export function getKnowledgeRouter(): Router {
     async (req, res) => {
       try {
         const { id } = req.params;
-        // Run indexing in background
-        KnowledgeService.indexKB(id).catch((err) => {
-          logger.error({ err, kb_id: id }, 'Background indexing failed');
-        });
+        // Run indexing in background; when it settles, tell every connected
+        // client so open Knowledge Hub views refresh without a manual reload.
+        // The payload stays minimal (kbId + status) — no KB title, file paths
+        // or host paths leak to sessions that cannot see this KB.
+        KnowledgeService.indexKB(id)
+          .then(async () => {
+            const kb = await db.getKnowledgeBase(id);
+            broadcast({
+              type: 'knowledge_indexed',
+              payload: {
+                kbId: id,
+                status: 'completed',
+                lastIndexedAt: kb?.last_indexed_at ?? null,
+              },
+            });
+          })
+          .catch((err) => {
+            logger.error({ err, kb_id: id }, 'Background indexing failed');
+            broadcast({
+              type: 'knowledge_indexed',
+              payload: {
+                kbId: id,
+                status: 'failed',
+                error: publicIndexError(err),
+              },
+            });
+          });
         res.json({ status: 'indexing_started' });
       } catch (err: any) {
         res.status(500).json({ error: err.message });
@@ -552,27 +663,32 @@ export function getKnowledgeRouter(): Router {
   });
 
   // Update KB
-  router.patch('/knowledge/:id', requireKbLevel('owner'), async (req, res) => {
-    try {
-      const { id } = req.params;
-      const { name, description } = req.body;
-      const updates: { name?: string; description?: string | null } = {};
-      if (name !== undefined) {
-        const trimmedName = trimmedKbName(name);
-        if (!trimmedName) {
-          return res.status(400).json({ error: 'Name is required' });
+  router.patch(
+    '/knowledge/:id',
+    requireKbLevel('owner'),
+    async (req: any, res) => {
+      try {
+        const { id } = req.params;
+        const { name, description } = req.body;
+        const updates: { name?: string; description?: string | null } = {};
+        if (name !== undefined) {
+          const trimmedName = trimmedKbName(name);
+          if (!trimmedName) {
+            return res.status(400).json({ error: 'Name is required' });
+          }
+          updates.name = trimmedName;
         }
-        updates.name = trimmedName;
+        if (description !== undefined) {
+          updates.description = trimmedKbDescription(description);
+        }
+        const kb = await KnowledgeService.updateKB(id, updates);
+        const [row] = await toKbApiRows(req, [kb]);
+        res.json(row);
+      } catch (err: any) {
+        res.status(500).json({ error: err.message });
       }
-      if (description !== undefined) {
-        updates.description = trimmedKbDescription(description);
-      }
-      const kb = await KnowledgeService.updateKB(id, updates);
-      res.json(kb);
-    } catch (err: any) {
-      res.status(500).json({ error: err.message });
-    }
-  });
+    },
+  );
 
   return router;
 }

@@ -1,12 +1,17 @@
+import i18next from 'i18next';
+import { useTranslation } from 'react-i18next';
 import { KnowledgeInsertButton } from './knowledge-source';
 import {
   KNOWLEDGE_DRAG_TYPE,
   parseKnowledgeReference,
   knowledgeReferenceMarkdown,
 } from '@/lib/knowledge-reference';
+import { cn } from '@/lib/utils';
 import { isKnowledgeFileContentUrl } from '@/lib/knowledge-files';
 import {
+  createContext,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -22,9 +27,11 @@ import {
   Loader2,
   Mic,
   Pencil,
+  Printer,
   Save,
   X,
 } from 'lucide-react';
+import { toast } from 'sonner';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   canLeavePreviewTab,
@@ -32,13 +39,23 @@ import {
   useStore,
 } from '@/store';
 import type { ConversationTabValue, PreviewTab } from '@/store';
-import type { OpenFileContext } from '@/types';
+import {
+  OBJECTIVE_CORE_TAB_IDS,
+  isPluginWorkspaceTabId,
+} from './plugin-workspace-tabs';
+import type { EditableFileResponse, OpenFileContext } from '@/types';
 import { useMediaQuery } from '@/hooks/use-media-query';
 import { useSecureMedia } from '@/hooks/use-secure-media';
 import { useMediaTicketUrl } from '@/hooks/use-media-ticket-url';
 import { MarkdownContent } from '@/components/markdown-content-lazy';
+import { McpAppWorkspaceTab } from '@/components/mcp-apps/mcp-app-workspace-tab';
+import {
+  MCP_APP_TAB_KIND,
+  parseMcpAppTabId,
+} from '@/components/mcp-apps/mcp-app-tab';
 import {
   apiFetch,
+  downloadFileContent,
   EditableFileConflictError,
   getNativeBinaryDataUrl,
   loadEditableFile,
@@ -53,7 +70,9 @@ import {
   saveEditableFile,
 } from '@/lib/api';
 import { API_BASE_URL } from '@/lib/api-config';
+import { withAndroidEscapeGuard } from '@/lib/android-escape-guard';
 import { bytesToBase64 } from '@/lib/base64';
+import { mergeText } from '@/lib/text-merge';
 import { useAuth } from '@/lib/auth';
 import { useProject } from '@/hooks/use-projects';
 import { useDictationFailureToast, useLiveVoice } from '@/hooks/use-live-voice';
@@ -65,8 +84,15 @@ import {
 } from '@/components/confirm-dialog';
 import { queryKeys } from '@/lib/query-keys';
 import {
+  bindOpenFileContext,
+  getOpenFileContext,
   publishOpenFileContext,
+  registerOpenFileContextBinder,
+  registerOpenFileDraftSaver,
+  registerSelectedElementClearer,
   updateOpenFileContext,
+  useOpenFileAgentConversation,
+  usePublishEpoch,
 } from '@/lib/open-file-context';
 import {
   FILE_DRAG_TYPE,
@@ -74,6 +100,41 @@ import {
   type PreviewSelectionPayload,
 } from '@/lib/drag-types';
 import { ConversationExplorer } from './conversation-explorer';
+import { ToolbarIconButton } from './workspace-toolbar';
+import {
+  buildPrintDocument,
+  HtmlVisualFrame,
+  HtmlVisualSelectionBar,
+  PRINT_DONE_MESSAGE,
+  type VisualCommand,
+  type VisualMove,
+  type VisualPaste,
+} from './html-visual-frame';
+import {
+  parseSourceMap,
+  sourcePoint,
+  type SourceElement,
+} from './html-source-map';
+import { pastedMarkup } from './html-paste';
+import { HtmlEditorHelp } from './html-editor-help-dialog';
+import {
+  canInsertAfter,
+  deleteElement,
+  keyAfterDelete,
+  hasText,
+  indentListItem,
+  insertAfterElement,
+  insertCopyAfter,
+  insertPastedElements,
+  moveElementAfter,
+  nextCellKey,
+  outdentListItem,
+  outerSource,
+  patchAttributes,
+  patchText,
+  type PatchResult,
+  type TextCaret,
+} from './html-source-patch';
 import {
   JsonDocumentView,
   JsonLinesView,
@@ -196,7 +257,7 @@ async function readPreviewText(res: Response, url: string): Promise<string> {
   }
   const parsed = await parseFileContentResponse(res);
   if (parsed instanceof Response) {
-    throw new Error('Expected text content but received binary response');
+    throw new Error(i18next.t('workspace-tabs:preview.binaryResponse'));
   }
   return parsed.content;
 }
@@ -765,28 +826,29 @@ function PreviewTabStrip({
    */
   isPreviewActive?: boolean;
 }) {
+  const { t } = useTranslation('workspace-tabs');
   return (
     <div
       role="tablist"
       className="flex items-stretch overflow-x-auto border-b border-border bg-muted/30"
     >
-      {tabs.map((t) => {
-        const active = isPreviewActive && t.id === activeTabId;
+      {tabs.map((tab) => {
+        const active = isPreviewActive && tab.id === activeTabId;
         // A tab carrying a file path is draggable into the chat input —
         // same dataTransfer contract as a row dragged from the Files tree,
         // so the chat drop handler turns it into an `@<path>` mention.
-        const draggable = !!t.path;
+        const draggable = !!tab.path;
         return (
           <div
-            key={t.id}
+            key={tab.id}
             role="tab"
             aria-selected={active}
             tabIndex={0}
             draggable={draggable}
             onDragStart={(e) => {
-              if (!t.path) return;
-              const knowledge = t.source
-                ? parseKnowledgeReference(t.source)
+              if (!tab.path) return;
+              const knowledge = tab.source
+                ? parseKnowledgeReference(tab.source)
                 : null;
               if (knowledge) {
                 e.dataTransfer.setData(
@@ -800,16 +862,16 @@ function PreviewTabStrip({
                 e.dataTransfer.effectAllowed = 'copy';
                 return;
               }
-              const dragPath = t.containerPath ?? t.path;
+              const dragPath = tab.containerPath ?? tab.path;
               e.dataTransfer.setData(FILE_DRAG_TYPE, dragPath);
               e.dataTransfer.setData('text/plain', '@' + dragPath);
               e.dataTransfer.effectAllowed = 'copy';
             }}
-            onClick={() => onActivate(t.id)}
+            onClick={() => onActivate(tab.id)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
-                onActivate(t.id);
+                onActivate(tab.id);
               }
             }}
             className={[
@@ -819,16 +881,16 @@ function PreviewTabStrip({
                 ? 'bg-background text-foreground'
                 : 'bg-transparent text-muted-foreground hover:bg-background/60 hover:text-foreground',
             ].join(' ')}
-            title={t.title}
+            title={tab.title}
           >
-            <span className="truncate flex-1 pl-1">{t.title}</span>
+            <span className="truncate flex-1 pl-1">{tab.title}</span>
             <button
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                onClose(t.id);
+                onClose(tab.id);
               }}
-              aria-label={`Close ${t.title}`}
+              aria-label={t('preview.closeTab', { title: tab.title })}
               className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
             >
               <X className="size-3" />
@@ -851,82 +913,227 @@ interface PreviewTextState {
   size: number | null;
 }
 
+/** How often the visible file's change validator is probed (live refresh). */
+const FILE_CHANGE_POLL_MS = 1000;
+/** Validator recorded for a file that failed to load, so its return is a change. */
+const FILE_MISSING = 'missing';
+
 /**
- * Fetch a text file for preview: HEAD-probe the size first (so oversized
- * files are never pulled), then GET the body and re-check the cap. Pass
- * `null` to skip fetching (the caller already has the text).
+ * False while the preview body is mounted but hidden (another explorer tab is
+ * selected). Change probes only run while this is true.
  */
-function usePreviewText(url: string | null): PreviewTextState {
-  const [text, setText] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(url != null);
-  const [tooLarge, setTooLarge] = useState<{ size: number } | null>(null);
-  const [size, setSize] = useState<number | null>(null);
+const PreviewVisibleContext = createContext(true);
+
+function useDocumentVisible(): boolean {
+  const [visible, setVisible] = useState(
+    () => document.visibilityState === 'visible',
+  );
+  useEffect(() => {
+    const update = () => setVisible(document.visibilityState === 'visible');
+    document.addEventListener('visibilitychange', update);
+    return () => document.removeEventListener('visibilitychange', update);
+  }, []);
+  return visible;
+}
+
+type FileProbe = { etag: string } | 'missing';
+
+/**
+ * HEAD the content route and read its `ETag`. Null when the probe cannot tell
+ * (network error, server error, no validator): the caller keeps what it shows.
+ */
+async function probeFileValidator(url: string): Promise<FileProbe | null> {
+  try {
+    const res = await apiFetch(url, { method: 'HEAD', cache: 'no-store' });
+    if (res.status === 404) return 'missing';
+    const etag = res.ok ? res.headers.get('ETag') : null;
+    return etag ? { etag } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Probe `url` every {@link FILE_CHANGE_POLL_MS} while `enabled`, the preview
+ * body is visible and the document is visible; the first probe runs at once,
+ * so a tab that becomes visible again checks immediately. Probes never overlap
+ * and `onProbe` may be async.
+ */
+function useFileChangePoll(
+  url: string | null,
+  enabled: boolean,
+  onProbe: (probe: FileProbe) => void | Promise<void>,
+): void {
+  const previewVisible = useContext(PreviewVisibleContext);
+  const documentVisible = useDocumentVisible();
+  const onProbeRef = useRef(onProbe);
+  onProbeRef.current = onProbe;
+  const active = url != null && enabled && previewVisible && documentVisible;
+  useEffect(() => {
+    if (!active) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tick = async () => {
+      const probe = await probeFileValidator(url);
+      if (cancelled) return;
+      if (probe)
+        await Promise.resolve(onProbeRef.current(probe)).catch(() => {});
+      if (!cancelled)
+        timer = setTimeout(() => void tick(), FILE_CHANGE_POLL_MS);
+    };
+    void tick();
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [active, url]);
+}
+
+/** Repo, extra-mount and extra-root content routes send no `ETag` on `HEAD`
+ *  and each probe costs sandbox commands, so they are never live-refreshed. */
+const UNWATCHED_CONTENT_ROUTE = /\/files\/(?:repo|mount|root)\//;
+
+type PreviewTextLoad = {
+  state: PreviewTextState;
+  /** Validator of the loaded body; null when the route sent none. */
+  etag: string | null;
+};
+
+const EMPTY_PREVIEW_TEXT: PreviewTextState = {
+  text: null,
+  error: null,
+  loading: false,
+  tooLarge: null,
+  size: null,
+};
+
+/**
+ * HEAD-probe the size first (so oversized files are never pulled), then GET
+ * the body and re-check the cap. A 404 shows `fallbackText` when given.
+ */
+async function loadPreviewText(
+  url: string,
+  fallbackText: string | undefined,
+): Promise<PreviewTextLoad> {
+  try {
+    // Some servers don't implement HEAD — fall through to GET then, keeping
+    // the same cap check on the body length.
+    let probedSize: number | null = null;
+    let etag: string | null = null;
+    try {
+      const headRes = await apiFetch(url, {
+        method: 'HEAD',
+        cache: 'no-store',
+      });
+      if (headRes.ok) {
+        const len = headRes.headers.get('Content-Length');
+        if (len && /^\d+$/.test(len)) probedSize = Number(len);
+        etag = headRes.headers.get('ETag');
+      }
+    } catch {
+      // HEAD isn't available — fall through to GET below.
+    }
+    if (probedSize != null && probedSize > TEXT_PREVIEW_MAX_BYTES) {
+      return {
+        state: { ...EMPTY_PREVIEW_TEXT, tooLarge: { size: probedSize } },
+        etag,
+      };
+    }
+    // Bypass the browser cache: a changed validator must reach the server.
+    const res = await apiFetch(url, { cache: 'no-store' });
+    let body: string;
+    if (res.ok) {
+      body = await readPreviewText(res, url);
+      etag = res.headers.get('ETag');
+    } else if (res.status === 404 && fallbackText != null) {
+      body = fallbackText;
+      etag = null;
+    } else {
+      throw new Error(
+        i18next.t('workspace-tabs:preview.loadFailedStatus', {
+          status: res.status,
+        }),
+      );
+    }
+    // Fallback cap: even if HEAD was missing/wrong, never render a body
+    // bigger than the cap. `body.length` (UTF-16 code units) matches the cap
+    // check above, unlike a UTF-8 byte count for non-ASCII content.
+    if (body.length > TEXT_PREVIEW_MAX_BYTES) {
+      return {
+        state: { ...EMPTY_PREVIEW_TEXT, tooLarge: { size: body.length } },
+        etag,
+      };
+    }
+    // Without a HEAD size the header shows the body's code-unit length.
+    return {
+      state: {
+        ...EMPTY_PREVIEW_TEXT,
+        text: body,
+        size: probedSize ?? body.length,
+      },
+      etag,
+    };
+  } catch (e) {
+    return {
+      state: {
+        ...EMPTY_PREVIEW_TEXT,
+        error: e instanceof Error ? e.message : String(e),
+      },
+      etag: null,
+    };
+  }
+}
+
+/**
+ * Fetch a text file for preview and keep it current: while the file is
+ * visible, its `ETag` is probed and a change is re-fetched in place (the old
+ * content stays on screen, no loading state). A file that disappears shows the
+ * error state and comes back when it returns. Pass `null` to skip fetching
+ * (the caller already has the text).
+ */
+function usePreviewText(
+  url: string | null,
+  fallbackText?: string,
+): PreviewTextState {
+  const [state, setState] = useState<PreviewTextState>({
+    ...EMPTY_PREVIEW_TEXT,
+    loading: url != null,
+  });
+  // Validator of what is shown; FILE_MISSING after a load without one.
+  const shownRef = useRef(FILE_MISSING);
+  const [watching, setWatching] = useState(false);
+  const loadSeq = useRef(0);
+
+  const load = useCallback(
+    async (target: string, silent: boolean) => {
+      const seq = ++loadSeq.current;
+      if (!silent) setState({ ...EMPTY_PREVIEW_TEXT, loading: true });
+      const loaded = await loadPreviewText(target, fallbackText);
+      if (seq !== loadSeq.current) return;
+      shownRef.current = loaded.etag ?? FILE_MISSING;
+      if (loaded.etag && !UNWATCHED_CONTENT_ROUTE.test(target))
+        setWatching(true);
+      setState(loaded.state);
+    },
+    [fallbackText],
+  );
 
   useEffect(() => {
     if (url == null) return;
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
-    setText(null);
-    setTooLarge(null);
-    setSize(null);
-    (async () => {
-      try {
-        // Probe size first so we can short-circuit on huge files without
-        // pulling the body. Some servers don't implement HEAD — fall back
-        // to GET if HEAD 404s/405s, but keep the same cap check by reading
-        // the body length after.
-        let probedSize: number | null = null;
-        try {
-          const headRes = await apiFetch(url, { method: 'HEAD' });
-          if (headRes.ok) {
-            const len = headRes.headers.get('Content-Length');
-            if (len && /^\d+$/.test(len)) probedSize = Number(len);
-          }
-        } catch {
-          // HEAD isn't available — fall through to GET below.
-        }
-        if (probedSize != null && probedSize > TEXT_PREVIEW_MAX_BYTES) {
-          if (!cancelled) setTooLarge({ size: probedSize });
-          return;
-        }
-        let sizeKnown: number | null = probedSize;
-        if (probedSize != null) setSize(probedSize);
-        const res = await apiFetch(url);
-        if (!res.ok) throw new Error(`Failed to load file (${res.status})`);
-        const body = await readPreviewText(res, url);
-        if (cancelled) return;
-        // Fallback cap: even if HEAD was missing/wrong, never render a
-        // body bigger than the cap. Use `body.length` (UTF-16 code units,
-        // matching the cap check) rather than `new Blob([body]).size`
-        // (UTF-8 bytes) — the two can differ for non-ASCII content, and
-        // the cap check above already operates in code units.
-        if (body.length > TEXT_PREVIEW_MAX_BYTES) {
-          setTooLarge({ size: body.length });
-          return;
-        }
-        // If HEAD didn't report a size, fall back to the body's code-unit
-        // length so the metadata header still shows something — same unit
-        // as the cap check above, so the numbers are comparable.
-        if (sizeKnown === null) {
-          const bodyLength = body.length;
-          sizeKnown = bodyLength;
-          setSize(bodyLength);
-        }
-        setText(body);
-      } catch (e) {
-        if (!cancelled) setError(e instanceof Error ? e.message : String(e));
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
+    setWatching(false);
+    void load(url, false);
     return () => {
-      cancelled = true;
+      loadSeq.current++;
     };
-  }, [url]);
+  }, [url, load]);
 
-  return { text, error, loading, tooLarge, size };
+  useFileChangePoll(url, watching, (probe) => {
+    if (url == null) return;
+    const current = probe === 'missing' ? FILE_MISSING : probe.etag;
+    if (current !== shownRef.current) return load(url, true);
+  });
+
+  return state;
 }
 
 /** Loading / error / too-large placeholder for a text preview, else null. */
@@ -939,14 +1146,17 @@ function previewTextStatus(
   if (state.loading) {
     return (
       <div className="flex items-center gap-2 text-xs text-muted-foreground p-4">
-        <Loader2 className="size-3.5 animate-spin" /> Loading…
+        <Loader2 className="size-3.5 animate-spin" />{' '}
+        {i18next.t('common:loading')}
       </div>
     );
   }
   if (state.error) {
     return (
       <div className="text-xs text-destructive p-4">
-        Could not load file: {state.error}
+        {i18next.t('workspace-tabs:preview.loadFailed', {
+          error: state.error,
+        })}
       </div>
     );
   }
@@ -957,7 +1167,10 @@ function previewTextStatus(
         title={title}
         mimetype={mimetype}
         size={state.tooLarge.size}
-        reason={`File too large to preview (${formatBytes(state.tooLarge.size)} > ${formatBytes(TEXT_PREVIEW_MAX_BYTES)})`}
+        reason={i18next.t('workspace-tabs:preview.tooLarge', {
+          size: formatBytes(state.tooLarge.size),
+          max: formatBytes(TEXT_PREVIEW_MAX_BYTES),
+        })}
       />
     );
   }
@@ -1065,7 +1278,13 @@ function TextPreview({
           data-ui="read-only-file-focus-location"
           className="hljs text-[12px] leading-relaxed font-mono whitespace-pre-wrap break-words p-3 m-0 overflow-auto flex-1 min-h-0"
         >
-          <code ref={codeRef} className={`language-${hljsLang}`}>
+          {/* highlight.js rewrites the element's children; a new key gives
+              React a fresh element when the file changes on disk. */}
+          <code
+            key={text ?? ''}
+            ref={codeRef}
+            className={`language-${hljsLang}`}
+          >
             {text ?? ''}
           </code>
         </pre>
@@ -1220,7 +1439,7 @@ function JsonLinesChunkedPreview({
                   range,
                 );
       if (res instanceof Response) {
-        throw new Error('Expected text content but received binary response');
+        throw new Error(i18next.t('workspace-tabs:preview.binaryResponse'));
       }
       return { content: res.content, total: res.total };
     },
@@ -1282,6 +1501,7 @@ function MediaPreview({
   kind: 'image' | 'video' | 'audio';
   isVisible: boolean;
 }) {
+  const { t } = useTranslation('workspace-tabs');
   // Video and audio stream from a ticketed URL (Range requests, no native
   // base64 round trip). Images, and media the board issues no ticket for
   // (e.g. signed knowledge files), keep the secure-media fetch.
@@ -1295,7 +1515,7 @@ function MediaPreview({
   if (loading) {
     return (
       <div className="flex items-center gap-2 text-xs text-muted-foreground p-4">
-        <Loader2 className="size-3.5 animate-spin" /> Loading…
+        <Loader2 className="size-3.5 animate-spin" /> {t('common:loading')}
       </div>
     );
   }
@@ -1307,7 +1527,7 @@ function MediaPreview({
         title={title}
         mimetype={mimetype}
         size={size}
-        reason="Preview unavailable: this media could not be loaded or decoded."
+        reason={t('preview.mediaUnavailable')}
       />
     );
   }
@@ -1346,6 +1566,7 @@ function LoadedMediaPreview({
   kind: 'image' | 'video' | 'audio';
   isVisible: boolean;
 }) {
+  const { t } = useTranslation('workspace-tabs');
   const mediaRef = useRef<HTMLMediaElement | HTMLImageElement | null>(null);
   const [decodeError, setDecodeError] = useState(false);
   const setMediaRef = useCallback(
@@ -1401,7 +1622,7 @@ function LoadedMediaPreview({
         title={title}
         mimetype={mimetype}
         size={size}
-        reason="Preview unavailable: this media could not be loaded or decoded."
+        reason={t('preview.mediaUnavailable')}
       />
     );
   }
@@ -1415,7 +1636,7 @@ function LoadedMediaPreview({
         className="inline-flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs hover:bg-muted"
       >
         <Download className="size-3.5" />
-        Download
+        {t('workspace:files.menu.download')}
       </AuthenticatedDownloadLink>
     </div>
   );
@@ -1493,18 +1714,21 @@ function PdfPreview({
   title: string;
   size?: number | null;
 }) {
+  const { t } = useTranslation('workspace-tabs');
   const { secureUrl, loading, error } = useSecureMedia(url);
   if (loading) {
     return (
       <div className="flex items-center gap-2 text-xs text-muted-foreground p-4">
-        <Loader2 className="size-3.5 animate-spin" /> Loading…
+        <Loader2 className="size-3.5 animate-spin" /> {t('common:loading')}
       </div>
     );
   }
   if (error || !secureUrl) {
     return (
       <div className="text-xs text-destructive p-4">
-        Could not load PDF{error ? `: ${error.message}` : ''}.
+        {error
+          ? t('preview.pdfLoadFailedReason', { reason: error.message })
+          : t('preview.pdfLoadFailed')}
       </div>
     );
   }
@@ -1515,7 +1739,7 @@ function PdfPreview({
         title={title}
         mimetype="application/pdf"
         size={size}
-        reason="This browser does not support inline PDF previews. Download the PDF to read it."
+        reason={t('preview.pdfUnsupported')}
       />
     );
   }
@@ -1523,7 +1747,7 @@ function PdfPreview({
     <iframe
       src={secureUrl}
       className="w-full h-full bg-background"
-      title="PDF preview"
+      title={t('preview.pdfTitle')}
     />
   );
 }
@@ -1551,6 +1775,7 @@ function BinaryDownloadPreview({
   size: number | null | undefined;
   reason?: string;
 }) {
+  const { t } = useTranslation('workspace-tabs');
   const href = url.startsWith('http') ? url : `${API_BASE_URL}${url}`;
   return (
     <div className="h-full w-full flex items-center justify-center p-6">
@@ -1571,7 +1796,7 @@ function BinaryDownloadPreview({
           className="inline-flex items-center gap-2 px-3 py-1.5 rounded-md bg-primary text-primary-foreground text-xs hover:bg-primary/90"
         >
           <Download className="size-3.5" />
-          Download
+          {t('workspace:files.menu.download')}
         </AuthenticatedDownloadLink>
       </div>
     </div>
@@ -1597,15 +1822,16 @@ export function AuthenticatedDownloadLink({
   url,
   href,
   title,
-  className,
+  className = '',
   children,
 }: {
   url: string;
   href: string;
   title: string;
-  className: string;
+  className?: string;
   children: ReactNode;
 }) {
+  const { t } = useTranslation('workspace-tabs');
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState(false);
 
@@ -1654,7 +1880,7 @@ export function AuthenticatedDownloadLink({
       </a>
       {downloadError && (
         <span role="alert" className="text-xs text-destructive">
-          Could not download file.
+          {t('preview.downloadFileFailed')}
         </span>
       )}
     </>
@@ -1726,6 +1952,7 @@ export function TextPreviewChunked({
   /** Omit the header when a parent view (JSONL Raw mode) already draws one. */
   embedded?: boolean;
 }) {
+  const { t } = useTranslation('workspace-tabs');
   const tailFirst = isLogLike(path);
   // We store the file as an ordered list of { offset, length, text } chunks.
   // `offset` / `length` are BYTES as reported by the server; `text.length` is
@@ -1817,7 +2044,7 @@ export function TextPreviewChunked({
                     range,
                   );
         if (res instanceof Response) {
-          throw new Error('Expected text content but received binary response');
+          throw new Error(i18next.t('workspace-tabs:preview.binaryResponse'));
         }
         const chunkOffset = res.offset ?? offset;
         const chunkLength = res.length ?? res.content.length;
@@ -1926,14 +2153,14 @@ export function TextPreviewChunked({
   if (loading && chunks.length === 0) {
     return (
       <div className="flex items-center gap-2 text-xs text-muted-foreground p-4">
-        <Loader2 className="size-3.5 animate-spin" /> Loading…
+        <Loader2 className="size-3.5 animate-spin" /> {t('common:loading')}
       </div>
     );
   }
   if (error) {
     return (
       <div className="text-xs text-destructive p-4">
-        Could not load file: {error}
+        {t('preview.loadFailed', { error })}
       </div>
     );
   }
@@ -1987,6 +2214,100 @@ export function TextPreviewChunked({
   );
 }
 
+/** Whether the signed-in user may edit files of the project in place. */
+function useCanEditProjectFiles(projectId: string): boolean {
+  const user = useAuth((state) => state.user);
+  const { data: project } = useProject(projectId);
+  return (
+    user?.role === 'admin' ||
+    (!!user &&
+      (project?.userId === user.id || project?.accessLevel === 'owner'))
+  );
+}
+
+const moveListItem = (draft: string, key: string, move: VisualMove) =>
+  move === 'indent' ? indentListItem(draft, key) : outdentListItem(draft, key);
+
+const MAX_VISUAL_HISTORY = 200;
+
+/** An element copied in Visual: its tag and its outer HTML in the draft. */
+interface CopiedElement {
+  tag: string;
+  source: string;
+}
+
+/**
+ * The clipboard HTML as the copied source can be compared with it: system
+ * clipboards wrap it (a leading `<meta charset>` on macOS, an `<html><body>`
+ * wrapper with Start/EndFragment markers from CF_HTML on Windows). Line
+ * endings and surrounding whitespace are not significant.
+ */
+function normalizedClipboardHtml(html: string): string {
+  const unwrapped = html.replace(/^\s*<meta\b[^>]*>/i, '');
+  const start = unwrapped.indexOf('<!--StartFragment-->');
+  const end = unwrapped.lastIndexOf('<!--EndFragment-->');
+  const fragment =
+    start >= 0 && end > start
+      ? unwrapped.slice(start + '<!--StartFragment-->'.length, end)
+      : unwrapped;
+  return fragment.replace(/\r\n?/g, '\n').trim();
+}
+
+/** Writes the source of a copied element where the drag move would allow it
+ *  (see `insertCopyAfter`), or says why not. */
+function insertCopied(
+  base: string,
+  key: string,
+  copied: CopiedElement,
+  mode: 'after' | 'replace',
+) {
+  const pasted = insertCopyAfter(base, key, copied.source, mode);
+  return pasted.ok
+    ? ({
+        ok: true,
+        pasted,
+        notice: `Pasted a copy of <${copied.tag}>.`,
+      } as const)
+    : pasted;
+}
+
+/** Saves repeated after a stale-revision answer whose latest content merged. */
+const MAX_AUTO_SAVE_RETRIES = 2;
+const MERGED_NOTICE_MS = 8000;
+
+/** Drops the selected element and its range from the published context. */
+function clearSelectedElementRange(key: string): void {
+  if (!getOpenFileContext()?.context.selectedElement) return;
+  updateOpenFileContext(key, {
+    selectedElement: undefined,
+    selection: undefined,
+    line: undefined,
+    column: undefined,
+  });
+}
+
+interface VisualHistory {
+  undo: string[];
+  redo: string[];
+}
+
+const NO_HISTORY: VisualHistory = { undo: [], redo: [] };
+
+/**
+ * The element Enter added in Visual, until its first edit ends. `key` is the
+ * element the new edit opens on (the new `<p>` / `<li>`, or the first cell of
+ * the new row); `fromKey` the element Enter was pressed in; `before` the draft
+ * before that Enter, `committed` the draft after its text commit and `draft`
+ * the one with the new element. Leaving the element empty restores `committed`.
+ */
+interface AddedElement {
+  key: string;
+  fromKey: string;
+  before: string;
+  committed: string;
+  draft: string;
+}
+
 /**
  * Routes a tab to the right renderer based on mimetype. Falls back to the
  * download card when mimetype is unknown. Tabs without a resolvable `source`
@@ -2002,63 +2323,205 @@ export function TextPreviewChunked({
 function EditableTextPreview({
   tab,
   projectId,
+  probeUrl,
   identity,
   markdown,
   view,
+  visual,
+  onLeaveVisual,
+  saveRef,
+  revealInSourceRef,
+  onDraftChange,
 }: {
   tab: PreviewTab;
   projectId: string;
+  /** Content route probed for on-disk changes while editing. */
+  probeUrl: string;
   identity: { source: LocalEditableSource; path: string };
   markdown: boolean;
   view: React.ReactNode;
+  /** HTML files only: `true` shows the draft in the Visual frame instead of
+   *  the textarea (which stays mounted); `undefined` for other files. */
+  visual?: boolean;
+  /** Called when the editor is cancelled while Visual is showing. */
+  onLeaveVisual?: () => void;
+  /** Receives this editor's Save, so the HTML mode toggle can forward Ctrl+S. */
+  saveRef?: React.MutableRefObject<(() => void) | null>;
+  /** Receives this editor's "reveal the selected element in Source": the HTML
+   *  mode toggle calls it just before it switches from Visual to Source. It
+   *  returns a promise while a text edit is still being committed. */
+  revealInSourceRef?: React.MutableRefObject<
+    (() => Promise<void> | void) | null
+  >;
+  /** HTML files only: the unsaved draft (`null` when there is none), for the
+   *  mode bar's Download and Print. Must be a stable function. */
+  onDraftChange?: (draft: string | null) => void;
 }) {
-  const user = useAuth((state) => state.user);
-  const { data: project } = useProject(projectId);
+  const { t } = useTranslation('workspace-tabs');
   const queryClient = useQueryClient();
-  const allowed =
-    user?.role === 'admin' ||
-    (!!user &&
-      (project?.userId === user.id || project?.accessLevel === 'owner'));
+  const allowed = useCanEditProjectFiles(projectId);
+  const openFileContextKey = `${projectId}:${tab.id}`;
   const [editing, setEditing] = useState(false);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  // Bumped when a save starts: a disk read begun before it is stale once it ends.
+  const saveGeneration = useRef(0);
   const [revealed, setRevealed] = useState(false);
   const [sensitive, setSensitive] = useState(false);
   const [revision, setRevision] = useState('');
   const [savedText, setSavedText] = useState('');
-  const [markdownDraft, setMarkdownDraft] = useState('');
+  const [draftText, setDraftText] = useState('');
   const [markdownMode, setMarkdownMode] = useState<
     'edit' | 'preview' | 'split'
   >('edit');
-  const [position, setPosition] = useState('Ln 1, Col 1');
+  const [position, setPosition] = useState<{
+    from: { line: number; column: number };
+    to?: { line: number; column: number };
+  }>({ from: { line: 1, column: 1 } });
   const [dirty, setDirty] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [conflict, setConflict] = useState(false);
+  // 'save': the server refused our save; 'disk': the file changed under an
+  // unsaved draft.
+  const [conflict, setConflict] = useState<false | 'save' | 'disk'>(false);
+  const [mergedNotice, setMergedNotice] = useState(false);
   const [dictating, setDictating] = useState(false);
   const desktopMarkdown = useMediaQuery('(min-width: 768px)');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const draftRef = useRef('');
+  const lastSelectionRef = useRef('');
+  // An open Visual text edit was started where the file is bound; its commit,
+  // which a switch to another conversation triggers by blur, must not move
+  // the binding there.
+  const editBoundRef = useRef(false);
+  const commitBindsRef = useRef(true);
+  const visualScrollRef = useRef({ x: 0, y: 0 });
+  // A text edit open in the Visual frame: the frame is not re-rendered under it.
+  const visualEditingRef = useRef(false);
+  // Visual selection, by source key: it outlives a re-render of the frame and
+  // a visit to Source, and is cleared once the element is gone from the draft.
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const revealRef = useRef<SourceElement['outer'] | null>(null);
+  const sourceMap = useMemo(
+    () => (visual ? parseSourceMap(draftText) : null),
+    [visual, draftText],
+  );
+  const selectedElement =
+    (selectedKey && sourceMap?.byKey.get(selectedKey)) || null;
+  useEffect(() => {
+    if (sourceMap && selectedKey && !selectedElement) setSelectedKey(null);
+  }, [selectedElement, selectedKey, sourceMap]);
+  // The selection a delete moved on to: scrolled into view once the frame shows it.
+  const [revealKey, setRevealKey] = useState<string | null>(null);
+  const onVisualRevealed = useCallback(() => setRevealKey(null), []);
+  const selectElement = useCallback(
+    (element: SourceElement | null) => {
+      if (element) bindOpenFileContext(openFileContextKey);
+      setSelectedKey(element?.key ?? null);
+      setRevealKey(null);
+    },
+    [openFileContextKey],
+  );
+  const addedRef = useRef<AddedElement | null>(null);
+  // The element to open for text editing once the frame shows `draft`.
+  const [openRequest, setOpenRequest] = useState<{
+    key: string;
+    draft: string;
+    /** Text node of the element that gets the caret; else the end. */
+    text?: number;
+  } | null>(null);
+  const openId =
+    (openRequest?.draft === draftText &&
+      sourceMap?.byKey.get(openRequest.key)?.id) ||
+    null;
+  const openText = openId ? (openRequest?.text ?? null) : null;
+  const onVisualOpened = useCallback(() => setOpenRequest(null), []);
+  useEffect(() => {
+    if (!visual) addedRef.current = null;
+    if (!visual || (openRequest && openRequest.draft !== draftText))
+      setOpenRequest(null);
+  }, [draftText, openRequest, visual]);
+  // Visual edits of this editing session, as the drafts before and after them.
+  // A change made outside Visual (Source, dictation, a reload) ends the run.
+  const [history, setHistory] = useState<VisualHistory>(NO_HISTORY);
+  const [visualNotice, setVisualNotice] = useState<string | null>(null);
+  // The notice of a successful paste or copy; any other notice is a refusal.
+  const [pastedNotice, setPastedNotice] = useState<string | null>(null);
+  const resetHistory = useCallback(() => setHistory(NO_HISTORY), []);
+  const editEndedRef = useRef<(() => void) | null>(null);
+  const selectedKeyRef = useRef(selectedKey);
+  selectedKeyRef.current = selectedKey;
+  useEffect(() => {
+    if (!revealInSourceRef) return;
+    // Read from the draft, not the rendered map: a text edit committed by the
+    // click that leaves Visual may not have been rendered yet.
+    const reveal = () => {
+      const key = selectedKeyRef.current;
+      const element = key
+        ? parseSourceMap(draftRef.current).byKey.get(key)
+        : null;
+      if (element) revealRef.current = element.outer;
+    };
+    revealInSourceRef.current = () => {
+      if (!visualEditingRef.current) return reveal();
+      // The click blurred the open edit; its commit reaches us as messages
+      // from the frame, so wait for the edit to end (bounded) first.
+      return new Promise<void>((resolve) => {
+        const done = () => {
+          clearTimeout(timer);
+          editEndedRef.current = null;
+          reveal();
+          resolve();
+        };
+        const timer = setTimeout(done, VISUAL_COMMIT_WAIT_MS);
+        editEndedRef.current = done;
+      });
+    };
+    return () => {
+      revealInSourceRef.current = null;
+    };
+  }, [revealInSourceRef]);
+  // The rendered markdown and the Visual frame read the draft from state.
+  const trackDraftText = markdown || visual !== undefined;
   const effectiveMarkdownMode =
     markdownMode === 'split' && !desktopMarkdown ? 'edit' : markdownMode;
   const textareaAvailable =
-    revealed && (!markdown || effectiveMarkdownMode !== 'preview');
+    revealed && !visual && (!markdown || effectiveMarkdownMode !== 'preview');
 
+  // Visual dictates into the frame, which owns the caret; see `insertText`.
+  const dictationAvailable = textareaAvailable || (revealed && !!visual);
+  const dictationUnavailableReason = dictationAvailable
+    ? null
+    : !revealed
+      ? t('preview.editor.dictateRevealFirst')
+      : t('preview.editor.dictateUnavailable');
+  const dictationLabel =
+    dictationUnavailableReason ??
+    (dictating
+      ? t('preview.editor.dictationStop')
+      : t('preview.editor.dictationStart'));
+  const visualInsertRef = useRef<((text: string) => void) | null>(null);
   const insertDictation = useCallback(
     (phrase: string) => {
+      if (visual) {
+        visualInsertRef.current?.(phrase);
+        return;
+      }
       const textarea = textareaRef.current;
       if (!textarea) return;
+      bindOpenFileContext(openFileContextKey);
       const next = insertTextAtTextareaSelection(textarea, phrase);
       draftRef.current = next;
       setDirty(next !== savedText);
-      if (markdown) setMarkdownDraft(next);
+      if (trackDraftText) setDraftText(next);
+      resetHistory();
       requestAnimationFrame(() => {
         textarea.focus();
       });
     },
-    [markdown, savedText],
+    [openFileContextKey, resetHistory, trackDraftText, savedText, visual],
   );
   const voice = useLiveVoice(
-    dictating && editing && textareaAvailable,
+    dictating && editing && dictationAvailable,
     insertDictation,
     { useAccountDictationLanguage: true },
   );
@@ -2069,15 +2532,23 @@ function EditableTextPreview({
       setMarkdownMode('edit');
   }, [desktopMarkdown, markdown, markdownMode]);
 
+  // Leaving Visual (or entering it) stops dictation too: its target changes.
   useEffect(() => {
-    if (!textareaAvailable) setDictating(false);
-  }, [textareaAvailable]);
+    if (!dictationAvailable) setDictating(false);
+  }, [dictationAvailable]);
+  useEffect(() => {
+    setDictating(false);
+  }, [visual]);
 
+  // The pane republishes a bare context when its tab or conversation changes;
+  // every effect below that writes editor state re-runs on that.
+  const publishEpoch = usePublishEpoch();
   const updatePosition = useCallback(() => {
     const textarea = textareaRef.current;
     if (!textarea) return;
     const start = textarea.selectionStart;
     const end = textarea.selectionEnd;
+    lastSelectionRef.current = `${start}:${end}`;
     const coordinate = (index: number) => {
       const before = textarea.value.slice(0, index);
       return {
@@ -2086,9 +2557,9 @@ function EditableTextPreview({
       };
     };
     const from = coordinate(start);
-    const contextKey = `${projectId}:${tab.id}`;
+    const contextKey = openFileContextKey;
     if (end === start) {
-      setPosition(`Ln ${from.line}, Col ${from.column}`);
+      setPosition({ from });
       updateOpenFileContext(contextKey, {
         line: from.line,
         column: from.column,
@@ -2099,9 +2570,7 @@ function EditableTextPreview({
       return;
     }
     const to = coordinate(end);
-    setPosition(
-      `Ln ${from.line}, Col ${from.column} – Ln ${to.line}, Col ${to.column}`,
-    );
+    setPosition({ from, to });
     updateOpenFileContext(contextKey, {
       line: from.line,
       column: from.column,
@@ -2109,14 +2578,72 @@ function EditableTextPreview({
       revision: revision || undefined,
       unsavedChanges: dirty,
     });
-  }, [dirty, projectId, revision, tab.id]);
+  }, [dirty, openFileContextKey, revision]);
+  // A click, or a key / select event that moved the caret or selection since
+  // the last position update, is work on the file.
+  const onCaretEvent = (force: boolean) => {
+    const textarea = textareaRef.current;
+    if (
+      textarea &&
+      (force ||
+        lastSelectionRef.current !==
+          `${textarea.selectionStart}:${textarea.selectionEnd}`)
+    )
+      bindOpenFileContext(openFileContextKey);
+    updatePosition();
+  };
 
   useEffect(() => {
     updateOpenFileContext(`${projectId}:${tab.id}`, {
       revision: revision || undefined,
       unsavedChanges: dirty,
     });
-  }, [dirty, projectId, revision, tab.id]);
+  }, [dirty, projectId, publishEpoch, revision, tab.id]);
+
+  // The element selected in Visual travels with the next chat message: its
+  // outer HTML range in the current draft (recomputed whenever the draft
+  // changes) and its tag. Leaving Visual or deselecting removes it.
+  const visualElementVisible =
+    !!visual && !!selectedElement && editing && !(sensitive && !revealed);
+  useEffect(() => {
+    const key = `${projectId}:${tab.id}`;
+    if (!visualElementVisible || !selectedElement) {
+      clearSelectedElementRange(key);
+      return;
+    }
+    const start = sourcePoint(draftText, selectedElement.outer.start);
+    updateOpenFileContext(key, {
+      line: start.line,
+      column: start.column,
+      selection: {
+        start,
+        end: sourcePoint(draftText, selectedElement.outer.end),
+      },
+      selectedElement: { tag: selectedElement.tag },
+      revision: revision || undefined,
+      unsavedChanges: dirty,
+    });
+  }, [
+    dirty,
+    draftText,
+    projectId,
+    publishEpoch,
+    revision,
+    selectedElement,
+    tab.id,
+    visualElementVisible,
+  ]);
+  useEffect(() => {
+    if (!visual) return;
+    const key = `${projectId}:${tab.id}`;
+    return registerSelectedElementClearer(key, () => setSelectedKey(null));
+  }, [projectId, tab.id, visual]);
+  // Unmounting (another file, a closed tab) must not leave the element range
+  // behind as if it were a cursor selection.
+  useEffect(() => {
+    const key = `${projectId}:${tab.id}`;
+    return () => clearSelectedElementRange(key);
+  }, [projectId, tab.id]);
 
   useEffect(() => {
     const key = `${projectId}:${tab.id}`;
@@ -2134,6 +2661,7 @@ function EditableTextPreview({
   }, [
     editing,
     projectId,
+    publishEpoch,
     revealed,
     sensitive,
     tab.id,
@@ -2141,10 +2669,24 @@ function EditableTextPreview({
     updatePosition,
   ]);
 
+  // The Source toggle with an element selected in Visual: once Source is
+  // showing, select the element's outer HTML in the textarea and bring it into
+  // view.
+  useEffect(() => {
+    const range = revealRef.current;
+    const textarea = textareaRef.current;
+    if (visual || !range || !textarea) return;
+    revealRef.current = null;
+    textarea.focus();
+    textarea.setSelectionRange(range.start, range.end);
+    updatePosition();
+  }, [updatePosition, visual]);
+
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     setConflict(false);
+    setMergedNotice(false);
     try {
       const file = await loadEditableFile(
         projectId,
@@ -2155,21 +2697,29 @@ function EditableTextPreview({
       setSavedText(file.content);
       setSensitive(file.sensitive);
       setRevealed(!file.sensitive);
-      setMarkdownDraft(file.content);
+      setDraftText(file.content);
       draftRef.current = file.content;
+      resetHistory();
       setDirty(false);
       setEditing(true);
       requestAnimationFrame(() => {
         if (textareaRef.current) {
           textareaRef.current.value = file.content;
           textareaRef.current.setSelectionRange(0, 0);
-          updateOpenFileContext(`${projectId}:${tab.id}`, {
-            line: 1,
-            column: 1,
-            selection: undefined,
-            revision: file.revision,
-            unsavedChanges: false,
-          });
+          // A Visual selection keeps its range (the server rejects a
+          // selected element without one).
+          updateOpenFileContext(
+            `${projectId}:${tab.id}`,
+            getOpenFileContext()?.context.selectedElement
+              ? { revision: file.revision, unsavedChanges: false }
+              : {
+                  line: 1,
+                  column: 1,
+                  selection: undefined,
+                  revision: file.revision,
+                  unsavedChanges: false,
+                },
+          );
         }
       });
     } catch (cause) {
@@ -2177,23 +2727,478 @@ function EditableTextPreview({
     } finally {
       setLoading(false);
     }
-  }, [identity.path, identity.source, projectId, tab.id]);
+  }, [identity.path, identity.source, projectId, resetHistory, tab.id]);
 
-  const save = useCallback(async () => {
-    if (!dirty || saving) return;
-    const submittedText = draftRef.current;
+  // Entering Visual loads the editable file like "Edit file" does, once per
+  // visit: a failed load is not retried in a loop.
+  const visualLoadRequested = useRef(false);
+  useEffect(() => {
+    if (!visual) {
+      visualLoadRequested.current = false;
+      return;
+    }
+    if (visualLoadRequested.current || !allowed || editing) return;
+    visualLoadRequested.current = true;
+    void load();
+  }, [allowed, editing, load, visual]);
+
+  // Writes a Visual edit to the draft and the (hidden) textarea, and records
+  // it for undo. A refused edit leaves the draft as it is and says why.
+  const setDraft = useCallback(
+    (next: string) => {
+      if (commitBindsRef.current) bindOpenFileContext(openFileContextKey);
+      draftRef.current = next;
+      setDraftText(next);
+      setDirty(next !== savedText);
+      if (textareaRef.current) textareaRef.current.value = next;
+    },
+    [openFileContextKey, savedText],
+  );
+  // The last drag move: its drafts and the moved element's key in each.
+  const movedRef = useRef<{
+    before: string;
+    beforeKey: string;
+    after: string;
+    afterKey: string;
+  } | null>(null);
+  // The last delete and the key it selected: undo or redo of it drops that
+  // selection (as before a delete moved it on) but not one made afterwards.
+  const deletedRef = useRef<{
+    before: string;
+    after: string;
+    key: string | null;
+  } | null>(null);
+  const applyVisualPatch = useCallback(
+    (result: PatchResult) => {
+      if (!result.ok) {
+        setVisualNotice(result.reason);
+        return false;
+      }
+      setVisualNotice(null);
+      const previous = draftRef.current;
+      if (result.text === previous) return true;
+      setHistory((h) => ({
+        undo: [...h.undo, previous].slice(-MAX_VISUAL_HISTORY),
+        redo: [],
+      }));
+      setDraft(result.text);
+      return true;
+    },
+    [setDraft],
+  );
+  const stepHistory = useCallback(
+    (direction: 'undo' | 'redo') => {
+      const from = history[direction];
+      const target = from[from.length - 1];
+      if (target === undefined) return;
+      const rest = from.slice(0, -1);
+      const other = [
+        ...history[direction === 'undo' ? 'redo' : 'undo'],
+        draftRef.current,
+      ].slice(-MAX_VISUAL_HISTORY);
+      setHistory(
+        direction === 'undo'
+          ? { undo: rest, redo: other }
+          : { undo: other, redo: rest },
+      );
+      setVisualNotice(null);
+      setDraft(target);
+      // Undo / redo of a drag move keeps the moved element selected.
+      const moved = movedRef.current;
+      if (moved?.before === target) setSelectedKey(moved.beforeKey);
+      else if (moved?.after === target) setSelectedKey(moved.afterKey);
+      const deleted = deletedRef.current;
+      if (deleted?.before === target || deleted?.after === target)
+        setSelectedKey((key) => (key === deleted.key ? null : key));
+    },
+    [history, setDraft],
+  );
+  // The first edit of an added element ended while it is empty: back to the
+  // draft its Enter would have produced without the insertion. That Enter's
+  // undo step goes too when this leaves the draft as it was before it.
+  const removeAdded = useCallback(
+    (added: AddedElement) => {
+      setHistory((h) =>
+        added.committed === added.before &&
+        h.undo[h.undo.length - 1] === added.before
+          ? { undo: h.undo.slice(0, -1), redo: h.redo }
+          : h,
+      );
+      setVisualNotice(null);
+      setDraft(added.committed);
+      setSelectedKey(added.fromKey);
+    },
+    [setDraft],
+  );
+  const takeAdded = useCallback(
+    (element: SourceElement) => {
+      const added = addedRef.current;
+      addedRef.current = null;
+      return added?.draft === draftText && added.key === element.key
+        ? added
+        : null;
+    },
+    [draftText],
+  );
+  // Writes the pasted clipboard strings after (or in place of) `key` in
+  // `base`, or says why not. The caller applies the draft and notices.
+  const insertPaste = useCallback(
+    (base: string, key: string, paste: VisualPaste) => {
+      const markup =
+        paste.html === '' && paste.text === ''
+          ? ({
+              ok: false,
+              reason: 'The pasted content is too large.',
+            } as const)
+          : pastedMarkup(paste);
+      if (!markup.ok) return markup;
+      const pasted = insertPastedElements(base, key, markup.markup, paste.mode);
+      if (!pasted.ok) return pasted;
+      const notice = `Pasted ${markup.nodes} element${markup.nodes === 1 ? '' : 's'}.${markup.droppedMedia > 0 ? ' Images are not pasted.' : ''}`;
+      return { ok: true, pasted, notice } as const;
+    },
+    [],
+  );
+  const editVisualText = useCallback(
+    (
+      element: SourceElement,
+      shape: string,
+      texts: readonly string[],
+      insert: boolean,
+      caret: TextCaret | null,
+      paste: VisualPaste | null,
+      move: VisualMove | null,
+    ): boolean | 'reopen' => {
+      const added = takeAdded(element);
+      const cell = element.tag === 'td' || element.tag === 'th';
+      // Enter in the still-empty added element removes it instead of adding
+      // another; so does focus leaving it, except for a cell (its row stays).
+      if (
+        added &&
+        !paste &&
+        !move &&
+        !texts.some((text) => /\S/.test(text)) &&
+        (insert || !cell)
+      ) {
+        removeAdded(added);
+        return true;
+      }
+      const text = patchText(draftText, element, shape, texts, caret);
+      if (text.ok && paste) {
+        // The typed text and the pasted elements are one draft change, so one
+        // undo step. A refusal leaves the text commit and says why.
+        // A replace drops the element's text: the insertion works on a draft
+        // with that text blanked, while a refusal keeps the typed text.
+        const blanked =
+          paste.mode === 'replace'
+            ? patchText(
+                draftText,
+                element,
+                shape,
+                texts.map(() => ' '),
+              )
+            : text;
+        const result = insertPaste(
+          blanked.ok ? blanked.text : text.text,
+          element.key,
+          paste,
+        );
+        if (!result.ok) {
+          applyVisualPatch(text);
+          setVisualNotice(result.reason);
+          return true;
+        }
+        applyVisualPatch(result.pasted);
+        setSelectedKey(result.pasted.openKey);
+        setVisualNotice(result.notice);
+        setPastedNotice(result.notice);
+        return true;
+      }
+      if (text.ok && move) {
+        // One draft change: the text commit and the move are one undo step.
+        // A refusal leaves the text commit and says why. The item (an added
+        // one included, which stays) reopens with the caret at its end.
+        const moved = moveListItem(text.text, element.key, move);
+        if (!moved.ok) {
+          applyVisualPatch(text);
+          setVisualNotice(moved.reason);
+          return true;
+        }
+        if (!applyVisualPatch(moved)) return false;
+        setSelectedKey(moved.openKey);
+        setOpenRequest({ key: moved.openKey, draft: moved.text });
+        return 'reopen';
+      }
+      if (text.ok && caret) {
+        // One draft change: the text commit and the break are one undo step.
+        // The caret goes to the text node after the break: the second half of
+        // the split node, or the node itself when nothing precedes the break.
+        if (!applyVisualPatch(text)) return false;
+        setSelectedKey(element.key);
+        setOpenRequest({
+          key: element.key,
+          draft: text.text,
+          text: caret.index + (caret.offset > 0 ? 1 : 0),
+        });
+        return 'reopen';
+      }
+      // Enter in a cell that has a next cell in its row commits the text and
+      // opens that cell (one undo step) with the caret at its end; the last
+      // cell falls through to the new row below.
+      const next =
+        text.ok && insert && cell ? nextCellKey(text.text, element.key) : null;
+      if (text.ok && next) {
+        if (!applyVisualPatch(text)) return false;
+        setSelectedKey(next);
+        setOpenRequest({ key: next, draft: text.text });
+        return 'reopen';
+      }
+      if (!text.ok || !insert || !canInsertAfter(element))
+        return applyVisualPatch(text);
+      const inserted = insertAfterElement(text.text, element.key);
+      if (!inserted.ok) {
+        // The text commit stands; the refusal says why nothing was added.
+        applyVisualPatch(text);
+        setVisualNotice(inserted.reason);
+        return true;
+      }
+      const before = draftRef.current;
+      applyVisualPatch(inserted);
+      addedRef.current = {
+        key: inserted.openKey,
+        fromKey: element.key,
+        before,
+        committed: text.text,
+        draft: inserted.text,
+      };
+      setSelectedKey(inserted.openKey);
+      setOpenRequest({ key: inserted.openKey, draft: inserted.text });
+      return 'reopen';
+    },
+    [applyVisualPatch, draftText, insertPaste, removeAdded, takeAdded],
+  );
+  // Tab / Shift+Tab on the selected list item, no edit open.
+  const moveVisualElement = useCallback(
+    (element: SourceElement, move: VisualMove) => {
+      const moved = moveListItem(draftRef.current, element.key, move);
+      if (!moved.ok) {
+        setVisualNotice(moved.reason);
+        return;
+      }
+      if (applyVisualPatch(moved)) setSelectedKey(moved.openKey);
+    },
+    [applyVisualPatch],
+  );
+  // `element` was dragged onto `target` in the frame: it goes directly after.
+  const dropVisualElement = useCallback(
+    (element: SourceElement, target: SourceElement) => {
+      const before = draftRef.current;
+      if (before !== draftText) return;
+      const moved = moveElementAfter(before, element.key, target.key);
+      if (!moved.ok) {
+        setVisualNotice(moved.reason);
+        return;
+      }
+      if (!applyVisualPatch(moved)) return;
+      movedRef.current = {
+        before,
+        beforeKey: element.key,
+        after: moved.text,
+        afterKey: moved.openKey,
+      };
+      setSelectedKey(moved.openKey);
+    },
+    [applyVisualPatch, draftText],
+  );
+  // The outer HTML of the last element copied in Visual, as written in the
+  // draft then: what an exact paste inserts, never the clipboard string.
+  const copiedRef = useRef<CopiedElement | null>(null);
+  const copyVisualSelection = useCallback(
+    (element: SourceElement, ok: boolean) => {
+      if (!ok) {
+        setVisualNotice(`Could not copy <${element.tag}> to the clipboard.`);
+        return;
+      }
+      copiedRef.current = {
+        tag: element.tag,
+        source: outerSource(draftText, element),
+      };
+      const notice = `Copied <${element.tag}>.`;
+      setVisualNotice(notice);
+      setPastedNotice(notice);
+    },
+    [draftText],
+  );
+  // A paste with an element selected and no edit open: new elements after it,
+  // or in its place when it is an empty paragraph, item or cell. The clipboard
+  // HTML of the element last copied here is inserted as its own source bytes.
+  const pasteVisualSelection = useCallback(
+    (element: SourceElement, html: string, text: string) => {
+      const empty =
+        ['p', 'li', 'td', 'th'].includes(element.tag) &&
+        !hasText(
+          draftText
+            .replace(/\r\n?/g, '\n')
+            .slice(element.outer.start, element.outer.end),
+        );
+      const mode = empty ? 'replace' : 'after';
+      const copied = copiedRef.current;
+      const result =
+        copied &&
+        normalizedClipboardHtml(html) === normalizedClipboardHtml(copied.source)
+          ? insertCopied(draftText, element.key, copied, mode)
+          : insertPaste(draftText, element.key, { html, text, mode });
+      if (!result.ok) {
+        setVisualNotice(result.reason);
+        return;
+      }
+      applyVisualPatch(result.pasted);
+      setSelectedKey(result.pasted.openKey);
+      setVisualNotice(result.notice);
+      setPastedNotice(result.notice);
+    },
+    [applyVisualPatch, draftText, insertPaste],
+  );
+  const onDictationNoTarget = useCallback(
+    () => setVisualNotice('Select a text element to dictate into.'),
+    [],
+  );
+  // Enter pressed in the frame before the new element opened: it is Enter in
+  // that still-empty element, which removes it (checked against the live draft).
+  const enterBeforeOpen = useCallback(() => {
+    const added = addedRef.current;
+    addedRef.current = null;
+    if (added?.draft === draftRef.current) removeAdded(added);
+  }, [removeAdded]);
+  const cancelVisualEdit = useCallback(
+    (element: SourceElement) => {
+      const added = takeAdded(element);
+      if (added) removeAdded(added);
+    },
+    [removeAdded, takeAdded],
+  );
+  const setVisualAttributes = useCallback(
+    (element: SourceElement, values: Array<[string, string]>) =>
+      applyVisualPatch(patchAttributes(draftText, element, values)),
+    [applyVisualPatch, draftText],
+  );
+  const deleteVisualElement = useCallback(
+    async (element: SourceElement, confirm = true) => {
+      const before = draftRef.current;
+      if (
+        confirm &&
+        !(await confirmAction(`Delete the <${element.tag}> element?`, {
+          title: `Delete <${element.tag}>?`,
+          confirmLabel: 'Delete',
+          destructive: true,
+        }))
+      )
+        return;
+      // The draft moved while the prompt was open: the element is stale.
+      if (draftRef.current !== before) return;
+      const patch = deleteElement(before, element);
+      if (!applyVisualPatch(patch) || !patch.ok) return;
+      // The next element takes the selection so Delete can go on.
+      const next = keyAfterDelete(before, element, patch.text);
+      deletedRef.current = { before, after: patch.text, key: next };
+      setSelectedKey(next);
+      setRevealKey(next);
+    },
+    [applyVisualPatch],
+  );
+
+  // Takes the file's new disk content: a clean editor shows it as is, an
+  // unsaved draft is merged with it line by line. Returns null (draft
+  // untouched) when both sides changed the same lines or a Visual text edit is
+  // open; otherwise the new draft text.
+  const adoptDisk = useCallback(
+    (file: EditableFileResponse, base: string) => {
+      if (visualEditingRef.current) return null;
+      const mine = draftRef.current;
+      const merged =
+        mine === base
+          ? { text: file.content, mapOffset: (offset: number) => offset }
+          : mergeText(base, mine, file.content);
+      if (!merged) return null;
+      setRevision(file.revision);
+      setSavedText(file.content);
+      setSensitive(file.sensitive);
+      if (file.sensitive && !sensitive) setRevealed(false);
+      setDraftText(merged.text);
+      draftRef.current = merged.text;
+      setDirty(merged.text !== file.content);
+      resetHistory();
+      setConflict(false);
+      if (mine !== base) setMergedNotice(true);
+      const textarea = textareaRef.current;
+      if (textarea) {
+        const { selectionStart, selectionEnd, selectionDirection, scrollTop } =
+          textarea;
+        textarea.value = merged.text;
+        const clamp = (offset: number) =>
+          Math.min(merged.mapOffset(offset), merged.text.length);
+        textarea.setSelectionRange(
+          clamp(selectionStart),
+          clamp(selectionEnd),
+          selectionDirection,
+        );
+        textarea.scrollTop = scrollTop;
+      }
+      return merged.text;
+    },
+    [resetHistory, sensitive],
+  );
+
+  // Resolves true once nothing of the draft is left unsaved.
+  const save = useCallback(async (): Promise<boolean> => {
+    bindOpenFileContext(openFileContextKey);
+    if (!dirty) return true;
+    if (saving) return false;
+    let saved = false;
+    saveGeneration.current++;
     setSaving(true);
     setError(null);
     setConflict(false);
     try {
-      const result = await saveEditableFile(projectId, {
-        ...identity,
-        content: submittedText,
-        expectedRevision: revision,
-      });
-      setRevision(result.revision);
-      setSavedText(submittedText);
-      setDirty(draftRef.current !== submittedText);
+      // A stale revision answers with a conflict: the latest content is merged
+      // into the draft and, when that is clean, the save is repeated.
+      let expectedRevision = revision;
+      let base = savedText;
+      for (let retries = 0; ; retries++) {
+        const submittedText = draftRef.current;
+        try {
+          const result = await saveEditableFile(projectId, {
+            ...identity,
+            content: submittedText,
+            expectedRevision,
+          });
+          setRevision(result.revision);
+          setSavedText(submittedText);
+          setDirty(draftRef.current !== submittedText);
+          saved = draftRef.current === submittedText;
+          break;
+        } catch (cause) {
+          if (!(cause instanceof EditableFileConflictError)) throw cause;
+          if (retries >= MAX_AUTO_SAVE_RETRIES) {
+            setConflict('save');
+            return false;
+          }
+          const latest = await loadEditableFile(
+            projectId,
+            identity.source,
+            identity.path,
+          );
+          const merged = adoptDisk(latest, base);
+          if (merged === null) {
+            setConflict('save');
+            return false;
+          }
+          // Nothing of the draft is left to save.
+          if (merged === latest.content) return true;
+          expectedRevision = latest.revision;
+          base = latest.content;
+        }
+      }
       if (identity.source === 'artifact') {
         await Promise.all([
           queryClient.invalidateQueries({
@@ -2210,13 +3215,173 @@ function EditableTextPreview({
         await queryClient.invalidateQueries({
           queryKey: queryKeys.groupFiles.all(projectId),
         });
+      return saved;
     } catch (cause) {
-      if (cause instanceof EditableFileConflictError) setConflict(true);
-      else setError(cause instanceof Error ? cause.message : String(cause));
+      setError(cause instanceof Error ? cause.message : String(cause));
+      return saved;
     } finally {
       setSaving(false);
     }
-  }, [dirty, identity, projectId, queryClient, revision, saving]);
+  }, [
+    adoptDisk,
+    dirty,
+    identity,
+    openFileContextKey,
+    projectId,
+    queryClient,
+    revision,
+    saving,
+    savedText,
+  ]);
+
+  const visualCommand = useCallback(
+    (name: VisualCommand) => {
+      if (name === 'save') void save();
+      // Delete / Backspace on the selection: one undo step, so no confirm.
+      else if (name === 'delete') {
+        if (selectedElement && draftText === draftRef.current)
+          void deleteVisualElement(selectedElement, false);
+      } else if (name === 'indent' || name === 'outdent') {
+        if (selectedElement && draftText === draftRef.current)
+          moveVisualElement(selectedElement, name);
+      } else stepHistory(name);
+    },
+    [
+      save,
+      stepHistory,
+      selectedElement,
+      draftText,
+      deleteVisualElement,
+      moveVisualElement,
+    ],
+  );
+  useEffect(() => {
+    onDraftChange?.(dirty ? draftText : null);
+  }, [dirty, draftText, onDraftChange]);
+  useEffect(() => () => onDraftChange?.(null), [onDraftChange]);
+  useEffect(() => {
+    if (!saveRef) return;
+    saveRef.current = () => void save();
+    return () => {
+      saveRef.current = null;
+    };
+  }, [save, saveRef]);
+
+  // The chat composer saves an unsaved draft before it sends a message about
+  // this file. It waits for a save in flight and, once the draft is saved, for
+  // the commit that republishes the revision and selection it then snapshots.
+  const saveLatest = useRef(save);
+  saveLatest.current = save;
+  const savingRef = useRef(saving);
+  savingRef.current = saving;
+  const mountedRef = useRef(true);
+  const commitWaiters = useRef<Array<() => void>>([]);
+  const [, bumpCommit] = useState(0);
+  const nextCommit = useCallback(
+    () =>
+      new Promise<void>((resolve) => {
+        commitWaiters.current.push(resolve);
+        bumpCommit((count) => count + 1);
+      }),
+    [],
+  );
+  const releaseCommitWaiters = useCallback(() => {
+    const waiters = commitWaiters.current;
+    commitWaiters.current = [];
+    for (const resolve of waiters) resolve();
+  }, []);
+  useEffect(releaseCommitWaiters);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      releaseCommitWaiters();
+    };
+  }, [releaseCommitWaiters]);
+  const saveForSend = useCallback(async () => {
+    while (savingRef.current && mountedRef.current) await nextCommit();
+    const saved = await saveLatest.current();
+    if (saved && mountedRef.current) await nextCommit();
+    return saved;
+  }, [nextCommit]);
+  useEffect(
+    () => registerOpenFileDraftSaver(openFileContextKey, saveForSend),
+    [openFileContextKey, saveForSend],
+  );
+  const agentConversationId = useOpenFileAgentConversation(openFileContextKey);
+  const agentWorking = useStore((s) =>
+    agentConversationId ? !!s.chatRunningByConv[agentConversationId] : false,
+  );
+
+  // Live refresh while editing: a changed validator is compared by content
+  // revision with the one we hold, so our own save and a touch are no-ops. A
+  // clean editor follows the disk; an unsaved draft is merged with it line by
+  // line, and only overlapping changes raise the conflict banner. While a
+  // Visual text edit is open the change waits for the edit to end.
+  const latest = useRef({ revision, saving, savedText });
+  latest.current = { revision, saving, savedText };
+  const seenValidator = useRef<string | null>(null);
+  const deferredValidator = useRef<string | null>(null);
+  const syncFromDisk = async (validator: string) => {
+    if (latest.current.saving) return;
+    if (visualEditingRef.current) {
+      deferredValidator.current = validator;
+      return;
+    }
+    const generation = saveGeneration.current;
+    const file = await loadEditableFile(
+      projectId,
+      identity.source,
+      identity.path,
+    );
+    // An in-flight save finishes with its own revision, and a read that began
+    // before a save is stale; the next probe loads the post-save state.
+    if (latest.current.saving || generation !== saveGeneration.current) return;
+    if (visualEditingRef.current) {
+      deferredValidator.current = validator;
+      return;
+    }
+    seenValidator.current = validator;
+    if (file.revision === latest.current.revision) return;
+    if (adoptDisk(file, latest.current.savedText) === null) setConflict('disk');
+  };
+  const syncFromDiskRef = useRef(syncFromDisk);
+  syncFromDiskRef.current = syncFromDisk;
+  const onVisualEditing = useCallback(
+    (active: boolean) => {
+      if (active) {
+        bindOpenFileContext(openFileContextKey);
+        editBoundRef.current = true;
+      }
+      visualEditingRef.current = active;
+      if (!active) editEndedRef.current?.();
+      const deferred = deferredValidator.current;
+      if (active || deferred === null) return;
+      deferredValidator.current = null;
+      void syncFromDiskRef.current(deferred).catch(() => {});
+    },
+    [openFileContextKey],
+  );
+  // The frame's text commit: the edit's start bound the file already.
+  const onVisualEdit = (...args: Parameters<typeof editVisualText>) => {
+    commitBindsRef.current = !editBoundRef.current;
+    editBoundRef.current = false;
+    try {
+      return editVisualText(...args);
+    } finally {
+      commitBindsRef.current = true;
+    }
+  };
+  useFileChangePoll(probeUrl, editing, async (probe) => {
+    const validator = probe === 'missing' ? FILE_MISSING : probe.etag;
+    if (validator === seenValidator.current) return;
+    await syncFromDisk(validator);
+  });
+  useEffect(() => {
+    if (!mergedNotice) return;
+    const timer = setTimeout(() => setMergedNotice(false), MERGED_NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [mergedNotice]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -2234,7 +3399,7 @@ function EditableTextPreview({
       if (discardPromptRef.current) return discardPromptRef.current;
       const prompt = confirmAction(message, {
         ...options,
-        confirmLabel: 'Discard',
+        confirmLabel: t('preview.editor.discard'),
         destructive: true,
       }).finally(() => {
         discardPromptRef.current = null;
@@ -2242,14 +3407,14 @@ function EditableTextPreview({
       discardPromptRef.current = prompt;
       return prompt;
     },
-    [],
+    [t],
   );
   const confirmDiscardChanges = useCallback(
     () =>
-      confirmDiscard('Discard unsaved file changes?', {
-        title: 'Discard unsaved file changes?',
+      confirmDiscard(t('preview.editor.discardChanges'), {
+        title: t('preview.editor.discardChanges'),
       }),
-    [confirmDiscard],
+    [confirmDiscard, t],
   );
   useEffect(
     () =>
@@ -2270,8 +3435,8 @@ function EditableTextPreview({
         type="button"
         onClick={() => void load()}
         disabled={loading}
-        aria-label="Edit file"
-        title="Edit file"
+        aria-label={t('preview.editFile')}
+        title={t('preview.editFile')}
         size="icon-xs"
         variant="ghost"
         data-ui="file-editor-edit"
@@ -2288,7 +3453,14 @@ function EditableTextPreview({
     return (
       <FilePreviewActionsContext.Provider value={editAction}>
         <div className="relative h-full w-full">
-          {view}
+          {visual && allowed
+            ? loading && (
+                <div className="flex items-center gap-2 p-4 text-xs text-muted-foreground">
+                  <Loader2 className="size-3.5 animate-spin" />{' '}
+                  {t('common:loading')}
+                </div>
+              )
+            : view}
           {error && (
             <div className="absolute bottom-2 left-2 right-2 rounded bg-destructive px-2 py-1 text-xs text-destructive-foreground">
               {error}
@@ -2302,19 +3474,21 @@ function EditableTextPreview({
   const cancel = async () => {
     if (dirty && !(await confirmDiscardChanges())) return;
     draftRef.current = savedText;
-    setMarkdownDraft(savedText);
+    setDraftText(savedText);
+    resetHistory();
     setDirty(false);
     setEditing(false);
     setDictating(false);
     setConflict(false);
+    setMergedNotice(false);
+    onLeaveVisual?.();
   };
   const reload = async () => {
     if (
       dirty &&
-      !(await confirmDiscard(
-        'Discard this draft and reload the latest saved file?',
-        { title: 'Discard draft and reload?' },
-      ))
+      !(await confirmDiscard(t('preview.editor.discardReload'), {
+        title: t('preview.editor.discardReloadTitle'),
+      }))
     )
       return;
     await load();
@@ -2330,12 +3504,43 @@ function EditableTextPreview({
       data-ui="file-preview-editor"
       data-source={identity.source}
       data-path={identity.path}
+      onKeyDown={(event) => {
+        if (
+          (event.ctrlKey || event.metaKey) &&
+          event.key.toLowerCase() === 's'
+        ) {
+          event.preventDefault();
+          void save();
+        }
+        // Visual's own Undo / Redo; fields keep their native undo.
+        const key = event.key.toLowerCase();
+        if (
+          visual &&
+          (event.ctrlKey || event.metaKey) &&
+          (key === 'z' || key === 'y') &&
+          !(event.target instanceof HTMLInputElement) &&
+          !(event.target instanceof HTMLTextAreaElement)
+        ) {
+          event.preventDefault();
+          stepHistory(key === 'y' || event.shiftKey ? 'redo' : 'undo');
+        }
+      }}
     >
       <div
         className="flex min-w-0 flex-wrap items-center gap-1 border-b px-2 py-1"
         data-ui="file-editor-toolbar"
       >
         <span className="min-w-0 flex-1 truncate text-xs">{tab.path}</span>
+        {agentWorking && (
+          <span
+            data-ui="file-editor-agent-working"
+            role="status"
+            className="flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground"
+          >
+            <Loader2 className="size-3 animate-spin" />
+            {t('preview.editor.agentWorking')}
+          </span>
+        )}
         {markdown && (
           <div
             className="flex shrink-0 rounded-md border p-0.5"
@@ -2345,12 +3550,15 @@ function EditableTextPreview({
               <Button
                 key={mode}
                 type="button"
-                onClick={() => setMarkdownMode(mode)}
+                onClick={() => {
+                  bindOpenFileContext(openFileContextKey);
+                  setMarkdownMode(mode);
+                }}
                 size="icon-xs"
                 variant={markdownMode === mode ? 'secondary' : 'ghost'}
                 className={mode === 'split' ? 'hidden md:inline-flex' : ''}
-                title={`${mode[0]!.toUpperCase() + mode.slice(1)} mode`}
-                aria-label={`${mode[0]!.toUpperCase() + mode.slice(1)} mode`}
+                title={t(`preview.editor.mode.${mode}`)}
+                aria-label={t(`preview.editor.mode.${mode}`)}
                 aria-pressed={markdownMode === mode}
                 data-ui="file-editor-markdown-mode"
                 data-mode={mode}
@@ -2370,11 +3578,11 @@ function EditableTextPreview({
           type="button"
           data-ui="file-editor-dictation"
           aria-pressed={dictating}
-          aria-label={dictating ? 'Stop dictation' : 'Start dictation'}
-          title={dictating ? 'Stop dictation' : 'Start dictation'}
-          disabled={!textareaAvailable}
+          aria-label={dictationLabel}
+          title={dictationLabel}
+          disabled={!dictationAvailable}
           onClick={() => {
-            if (textareaAvailable) setDictating((value) => !value);
+            if (dictationAvailable) setDictating((value) => !value);
           }}
           size="icon-xs"
           variant="ghost"
@@ -2386,8 +3594,8 @@ function EditableTextPreview({
         <Button
           type="button"
           data-ui="file-editor-save"
-          aria-label="Save"
-          title="Save"
+          aria-label={t('common:save')}
+          title={t('common:save')}
           onClick={() => void save()}
           disabled={!dirty || saving}
           size="icon-xs"
@@ -2402,8 +3610,8 @@ function EditableTextPreview({
         <Button
           type="button"
           data-ui="file-editor-cancel"
-          aria-label="Cancel"
-          title="Cancel"
+          aria-label={t('common:cancel')}
+          title={t('common:cancel')}
           onClick={() => void cancel()}
           size="icon-xs"
           variant="ghost"
@@ -2411,23 +3619,48 @@ function EditableTextPreview({
           <X className="size-3" />
         </Button>
       </div>
+      {visual && sourceMap && (
+        <HtmlVisualSelectionBar
+          map={sourceMap}
+          selected={selectedElement}
+          onSelect={selectElement}
+          onSetAttributes={setVisualAttributes}
+          onDelete={(element) => void deleteVisualElement(element)}
+          onUndo={() => stepHistory('undo')}
+          onRedo={() => stepHistory('redo')}
+          canUndo={history.undo.length > 0}
+          canRedo={history.redo.length > 0}
+        />
+      )}
+      {visual && visualNotice && (
+        <div
+          role={visualNotice === pastedNotice ? 'status' : 'alert'}
+          data-ui="html-visual-notice"
+          className={cn(
+            'border-b px-2 py-1 text-[11px]',
+            visualNotice === pastedNotice
+              ? 'text-muted-foreground'
+              : 'text-destructive',
+          )}
+        >
+          {visualNotice}
+        </div>
+      )}
       <div className="px-2 py-1 text-[11px] text-muted-foreground">
-        Saving changes this project-local{' '}
-        {identity.source === 'artifact' ? 'Artifact' : 'Group Folder'} file
-        directly and does not involve an agent.
+        {identity.source === 'artifact'
+          ? t('preview.editor.savingNoteArtifact')
+          : t('preview.editor.savingNoteGroup')}
       </div>
       {sensitive && !revealed ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 p-4 text-center">
-          <p className="text-sm">
-            This file may contain credentials or other sensitive values.
-          </p>
+          <p className="text-sm">{t('preview.editor.sensitive')}</p>
           <button
             type="button"
             className="flex items-center gap-1 rounded border px-3 py-1.5 text-sm"
             onClick={() => setRevealed(true)}
           >
             <Eye className="size-4" />
-            Reveal
+            {t('preview.editor.reveal')}
           </button>
         </div>
       ) : (
@@ -2439,50 +3672,93 @@ function EditableTextPreview({
               ref={textareaRef}
               data-ui="file-editor-cursor"
               defaultValue={draftRef.current}
-              aria-label={`Edit ${tab.title}`}
+              aria-label={t('preview.editor.editTitle', { title: tab.title })}
               autoComplete="off"
               autoCapitalize="off"
               spellCheck={false}
-              className="h-full min-h-0 w-full resize-none border-0 bg-background p-3 font-mono text-xs leading-relaxed outline-none"
+              className={`h-full min-h-0 w-full resize-none border-0 bg-background p-3 font-mono text-xs leading-relaxed outline-none ${visual ? 'hidden' : ''}`}
               onInput={(event) => {
                 const value = event.currentTarget.value;
                 draftRef.current = value;
+                bindOpenFileContext(openFileContextKey);
                 setDirty(value !== savedText);
-                if (markdown) setMarkdownDraft(value);
+                if (trackDraftText) setDraftText(value);
+                resetHistory();
                 updatePosition();
               }}
-              onClick={updatePosition}
-              onKeyUp={updatePosition}
-              onSelect={updatePosition}
-              onKeyDown={(event) => {
-                if (
-                  (event.ctrlKey || event.metaKey) &&
-                  event.key.toLowerCase() === 's'
-                ) {
-                  event.preventDefault();
-                  void save();
-                }
-              }}
+              onClick={() => onCaretEvent(true)}
+              onKeyUp={() => onCaretEvent(false)}
+              onSelect={() => onCaretEvent(false)}
+            />
+          )}
+          {visual && sourceMap && (
+            <HtmlVisualFrame
+              html={draftText}
+              map={sourceMap}
+              selectedId={selectedElement?.id ?? null}
+              revealId={
+                (revealKey && sourceMap.byKey.get(revealKey)?.id) || null
+              }
+              onRevealed={onVisualRevealed}
+              onSelect={selectElement}
+              onEdit={onVisualEdit}
+              onCancel={cancelVisualEdit}
+              onPaste={pasteVisualSelection}
+              onCopy={copyVisualSelection}
+              onAgain={enterBeforeOpen}
+              openId={openId}
+              openText={openText}
+              onOpened={onVisualOpened}
+              onCommand={visualCommand}
+              onMove={dropVisualElement}
+              onEditing={onVisualEditing}
+              onNoTarget={onDictationNoTarget}
+              insertRef={visualInsertRef}
+              label={tab.title}
+              scrollRef={visualScrollRef}
             />
           )}
           {showPreview && (
             <div
               data-ui="file-editor-markdown-preview"
-              className="markdown-output min-h-0 overflow-auto border-l p-4"
+              className="markdown-output markdown-output--document min-h-0 overflow-auto border-l p-4"
             >
-              <MarkdownContent>{markdownDraft}</MarkdownContent>
+              <MarkdownContent>{draftText}</MarkdownContent>
             </div>
           )}
         </div>
       )}
       <div className="flex items-center gap-3 border-t px-2 py-1 text-[11px] text-muted-foreground">
-        <span>{position}</span>
+        <span>
+          {position.to
+            ? t('preview.editor.positionRange', {
+                fromLine: position.from.line,
+                fromColumn: position.from.column,
+                toLine: position.to.line,
+                toColumn: position.to.column,
+              })
+            : t('preview.editor.position', {
+                line: position.from.line,
+                column: position.from.column,
+              })}
+        </span>
         <span aria-live="polite">
-          {voice.status === 'idle' ? '' : voice.status}
+          {voice.status === 'idle'
+            ? ''
+            : t(`preview.editor.voice.${voice.status}`)}
           {voice.partial ? `: ${voice.partial}` : ''}
         </span>
-        {dirty && <span>Unsaved</span>}
+        {dirty && <span>{t('preview.editor.unsaved')}</span>}
       </div>
+      {mergedNotice && (
+        <div
+          role="status"
+          data-ui="file-editor-merged-notice"
+          className="border-t px-2 py-1 text-[11px] text-muted-foreground"
+        >
+          {t('preview.editor.merged')}
+        </div>
+      )}
       {conflict && (
         <div
           role="alert"
@@ -2490,21 +3766,23 @@ function EditableTextPreview({
           className="flex flex-wrap items-center gap-2 border-t border-amber-600 bg-amber-500/10 p-2 text-xs dark:border-amber-500"
         >
           <span className="flex-1">
-            This file changed after you opened it. Your draft was not saved.
+            {conflict === 'disk'
+              ? t('preview.editor.conflictDisk')
+              : t('preview.editor.conflictSave')}
           </span>
           <button
             type="button"
             className="rounded border px-2 py-1"
             onClick={() => void copyDraft()}
           >
-            Copy draft
+            {t('preview.editor.copyDraft')}
           </button>
           <button
             type="button"
             className="rounded border px-2 py-1"
             onClick={() => void reload()}
           >
-            Reload latest
+            {t('preview.editor.reloadLatest')}
           </button>
         </div>
       )}
@@ -2517,15 +3795,15 @@ function EditableTextPreview({
   );
 }
 
-export function ActiveTabContent({
-  tab,
-  fetchUrl,
-  project_id,
-  conversation_id,
-  sizeProbe,
-  sizeProbePending = false,
-  isPreviewVisible = true,
-}: {
+export function ActiveTabContent(props: ActiveTabContentProps) {
+  return (
+    <PreviewVisibleContext.Provider value={props.isPreviewVisible ?? true}>
+      <ActiveTabContentBody {...props} />
+    </PreviewVisibleContext.Provider>
+  );
+}
+
+interface ActiveTabContentProps {
   tab: PreviewTab;
   fetchUrl: string | null;
   project_id: string;
@@ -2536,13 +3814,38 @@ export function ActiveTabContent({
   /** True while the parent's HEAD probe for `fetchUrl` is in flight. */
   sizeProbePending?: boolean;
   isPreviewVisible?: boolean;
-}) {
+}
+
+function ActiveTabContentBody({
+  tab,
+  fetchUrl,
+  project_id,
+  conversation_id,
+  sizeProbe,
+  sizeProbePending = false,
+  isPreviewVisible = true,
+}: ActiveTabContentProps) {
+  const { t } = useTranslation('workspace-tabs');
   const mimetype = resolveMimetype(tab);
+
+  // A tool-call MCP App tab has no file source: it renders the third-party
+  // view fetched from the conversation route at the tab's full height.
+  if (tab.kind === MCP_APP_TAB_KIND) {
+    const parsed = parseMcpAppTabId(tab.id);
+    return parsed ? (
+      <McpAppWorkspaceTab
+        project_id={project_id}
+        conversation_id={parsed.conversationId}
+        toolId={parsed.toolId}
+        active={isPreviewVisible && conversation_id === parsed.conversationId}
+      />
+    ) : null;
+  }
 
   if (!fetchUrl) {
     return (
       <div className="h-full w-full flex items-center justify-center text-sm text-muted-foreground px-4 text-center">
-        No preview available for this file.
+        {t('preview.none')}
       </div>
     );
   }
@@ -2624,6 +3927,7 @@ export function ActiveTabContent({
         key={`${project_id}:${editableIdentity.source}:${editableIdentity.path}`}
         tab={tab}
         projectId={project_id}
+        probeUrl={fetchUrl}
         identity={editableIdentity}
         markdown
         view={view}
@@ -2647,7 +3951,7 @@ export function ActiveTabContent({
     if (sizeHint == null && sizeProbePending) {
       return (
         <div className="flex items-center gap-2 text-xs text-muted-foreground p-4">
-          <Loader2 className="size-3.5 animate-spin" /> Loading…
+          <Loader2 className="size-3.5 animate-spin" /> {t('common:loading')}
         </div>
       );
     }
@@ -2733,18 +4037,25 @@ export function ActiveTabContent({
           hljsLang={resolveHljsLang(tab)}
         />
       );
-    const sourceView = locallyEditable ? (
-      <EditableTextPreview
-        key={`${project_id}:${editableIdentity.source}:${editableIdentity.path}`}
-        tab={tab}
-        projectId={project_id}
-        identity={editableIdentity}
-        markdown={false}
-        view={view}
-      />
-    ) : (
-      view
-    );
+    const renderSource = (visual?: HtmlVisualControl) =>
+      locallyEditable ? (
+        <EditableTextPreview
+          key={`${project_id}:${editableIdentity.source}:${editableIdentity.path}`}
+          tab={tab}
+          projectId={project_id}
+          probeUrl={fetchUrl}
+          identity={editableIdentity}
+          markdown={false}
+          view={view}
+          visual={visual?.active}
+          onLeaveVisual={visual?.onLeave}
+          saveRef={visual?.saveRef}
+          revealInSourceRef={visual?.revealInSourceRef}
+          onDraftChange={visual?.onDraftChange}
+        />
+      ) : (
+        view
+      );
     // HTML opens rendered (sandboxed iframe) with a Source toggle; files known
     // to exceed the preview cap open straight in Source — never chunk-render
     // into the iframe.
@@ -2755,15 +4066,18 @@ export function ActiveTabContent({
       return (
         <HtmlPreviewWithSource
           key={`html:${tab.id}`}
+          openFileContextKey={`${project_id}:${tab.id}`}
           url={fetchUrl}
           title={tab.title}
           mimetype={mimetype}
           fallbackText={tab.fallbackContent}
-          source={sourceView}
+          projectId={project_id}
+          visualAvailable={locallyEditable}
+          renderSource={renderSource}
         />
       );
     }
-    return sourceView;
+    return renderSource();
   }
   return (
     <BinaryDownloadPreview
@@ -2794,87 +4108,10 @@ function BoundedTextPreview({
   fallbackText?: string;
   children: (text: string) => React.ReactNode;
 }) {
-  const [text, setText] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [tooLarge, setTooLarge] = useState<{ size: number } | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
-    setText(null);
-    setTooLarge(null);
-    (async () => {
-      try {
-        let probedSize: number | null = null;
-        try {
-          const headRes = await apiFetch(url, { method: 'HEAD' });
-          if (headRes.ok) {
-            const len = headRes.headers.get('Content-Length');
-            if (len && /^\d+$/.test(len)) probedSize = Number(len);
-          }
-        } catch {
-          // HEAD unavailable — fall through to GET.
-        }
-        if (probedSize != null && probedSize > TEXT_PREVIEW_MAX_BYTES) {
-          if (!cancelled) setTooLarge({ size: probedSize });
-          return;
-        }
-        const res = await apiFetch(url);
-        let body: string;
-        if (res.ok) {
-          body = await readPreviewText(res, url);
-        } else if (res.status === 404 && fallbackText != null) {
-          body = fallbackText;
-        } else {
-          throw new Error(`Failed to load file (${res.status})`);
-        }
-        if (cancelled) return;
-        if (body.length > TEXT_PREVIEW_MAX_BYTES) {
-          // Match the cap check's unit (UTF-16 code units) — see the
-          // TextPreview fallback above for the same reasoning.
-          setTooLarge({ size: body.length });
-          return;
-        }
-        setText(body);
-      } catch (e) {
-        if (!cancelled) setError(e instanceof Error ? e.message : String(e));
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [fallbackText, url]);
-
-  if (loading) {
-    return (
-      <div className="flex items-center gap-2 text-xs text-muted-foreground p-4">
-        <Loader2 className="size-3.5 animate-spin" /> Loading…
-      </div>
-    );
-  }
-  if (error) {
-    return (
-      <div className="text-xs text-destructive p-4">
-        Could not load file: {error}
-      </div>
-    );
-  }
-  if (tooLarge) {
-    return (
-      <BinaryDownloadPreview
-        url={url}
-        title={title}
-        mimetype={mimetype}
-        size={tooLarge.size}
-        reason={`File too large to preview (${formatBytes(tooLarge.size)} > ${formatBytes(TEXT_PREVIEW_MAX_BYTES)})`}
-      />
-    );
-  }
-  return <>{children(text ?? '')}</>;
+  const state = usePreviewText(url, fallbackText);
+  const status = previewTextStatus(state, url, title, mimetype);
+  if (status) return status;
+  return <>{children(state.text ?? '')}</>;
 }
 
 /**
@@ -2912,15 +4149,15 @@ function MarkdownTextPreview({
            * matches the global styles in ui/src/global.css (table styling, code
            * blocks) so a markdown file opened in the preview pane looks
            * consistent with the same content rendered in a chat bubble. The
-           * `#file-preview-markdown` id additionally scopes the full-document
-           * heading treatment (sized h1/h2 with border-bottom) to this pane
-           * only — chat bubbles use `markdown-output--inline` and task chats use
-           * bare `markdown-output`, neither of which should pick up the
-           * prominent heading styling.
+           * `markdown-output--document` class additionally scopes the
+           * full-document heading treatment (sized h1/h2 with border-bottom) to
+           * this pane and the file editor's preview only — chat bubbles use
+           * `markdown-output--inline` and task chats use bare `markdown-output`,
+           * neither of which should pick up the prominent heading styling.
            */}
           <div
             id="file-preview-markdown"
-            className="markdown-output min-h-0 w-full flex-1 overflow-auto p-4"
+            className="markdown-output markdown-output--document min-h-0 w-full flex-1 overflow-auto p-4"
           >
             <MarkdownContent>{text}</MarkdownContent>
           </div>
@@ -2936,7 +4173,8 @@ function MarkdownTextPreview({
  * exactly `allow-scripts` (no `allow-same-origin`, top navigation, popups,
  * modals or forms) and the body goes in via `srcDoc` — never into the parent
  * DOM and never through a same-origin blob:/data: URL. Relative assets next to
- * the file do not resolve under `srcDoc`.
+ * the file do not resolve under `srcDoc`. On Android a tiny script is appended
+ * that consumes Escape, so it never becomes a Back press.
  */
 function HtmlPreview({
   url,
@@ -2959,7 +4197,7 @@ function HtmlPreview({
       {(text) => (
         <iframe
           data-ui="html-preview-frame"
-          srcDoc={text}
+          srcDoc={withAndroidEscapeGuard(text)}
           sandbox="allow-scripts"
           referrerPolicy="no-referrer"
           title={title}
@@ -2972,38 +4210,161 @@ function HtmlPreview({
   );
 }
 
+type HtmlMode = 'preview' | 'visual' | 'source';
+
+/** Longest wait for the frame to report a text edit committed by a blur. */
+const VISUAL_COMMIT_WAIT_MS = 1000;
+
+interface HtmlVisualControl {
+  active: boolean;
+  onLeave: () => void;
+  saveRef: React.MutableRefObject<(() => void) | null>;
+  revealInSourceRef: React.MutableRefObject<
+    (() => Promise<void> | void) | null
+  >;
+  onDraftChange: (draft: string | null) => void;
+}
+
+/** A print frame that never reports its dialog closed is removed after this. */
+const PRINT_FRAME_TIMEOUT_MS = 5 * 60 * 1000;
+
 /**
- * Preview / Source toggle for HTML files. Preview (sandboxed iframe) is the
- * default. Source is the regular text path, including chunked rendering and
- * editing, and stays mounted once opened so an unsaved edit survives toggling.
+ * Preview / Visual / Source toggle for HTML files. Preview (sandboxed iframe of
+ * the saved file) is the default. Source is the regular text path, including
+ * chunked rendering and editing. Visual renders the editor's current draft and
+ * is offered exactly when editing is. Source and Visual are the same editor, so
+ * they share one draft; it stays mounted once opened so an unsaved edit
+ * survives toggling.
+ *
+ * The bar also offers Download and Print in every mode. Both use the unsaved
+ * draft when there is one, else the saved file. Print renders the script-free
+ * copy of the Visual frame in a hidden, temporary frame (see SECURITY.md §14);
+ * the Preview frame's sandbox is unchanged.
  */
 function HtmlPreviewWithSource({
+  openFileContextKey,
   url,
   title,
   mimetype,
   fallbackText,
-  source,
+  projectId,
+  visualAvailable,
+  renderSource,
 }: {
+  /** Switching the mode is work on the file: it binds its open-file context. */
+  openFileContextKey: string;
   url: string;
   title: string;
   mimetype: string;
   fallbackText?: string;
-  source: React.ReactNode;
+  projectId: string;
+  /** The file can be edited in place (size, folder), regardless of the user. */
+  visualAvailable: boolean;
+  renderSource: (visual?: HtmlVisualControl) => React.ReactNode;
 }) {
-  const [mode, setMode] = useState<'preview' | 'source'>('preview');
+  const { t } = useTranslation('workspace-tabs');
+  const canEdit = useCanEditProjectFiles(projectId);
+  const visualOffered = visualAvailable && canEdit;
+  const [selected, setSelected] = useState<HtmlMode>('preview');
   const [sourceOpened, setSourceOpened] = useState(false);
-  const select = (next: 'preview' | 'source') => {
-    if (next === 'source') setSourceOpened(true);
-    setMode(next);
+  const saveRef = useRef<(() => void) | null>(null);
+  const revealInSourceRef = useRef<(() => Promise<void> | void) | null>(null);
+  const switchToken = useRef(0);
+  const draftRef = useRef<string | null>(null);
+  const [hasDraft, setHasDraft] = useState(false);
+  const onDraftChange = useCallback((draft: string | null) => {
+    draftRef.current = draft;
+    setHasDraft(draft !== null);
+  }, []);
+  const [printDoc, setPrintDoc] = useState<string | null>(null);
+  const [printing, setPrinting] = useState(false);
+  const printingRef = useRef(false);
+  const printFrameRef = useRef<HTMLIFrameElement>(null);
+  const endPrint = useCallback(() => {
+    printingRef.current = false;
+    setPrintDoc(null);
+    setPrinting(false);
+  }, []);
+  useEffect(() => {
+    if (printDoc === null) return;
+    const onMessage = (event: MessageEvent) => {
+      if (
+        event.source === printFrameRef.current?.contentWindow &&
+        event.data === PRINT_DONE_MESSAGE
+      )
+        endPrint();
+    };
+    window.addEventListener('message', onMessage);
+    const timer = setTimeout(endPrint, PRINT_FRAME_TIMEOUT_MS);
+    return () => {
+      window.removeEventListener('message', onMessage);
+      clearTimeout(timer);
+    };
+  }, [printDoc, endPrint]);
+  const download = () => {
+    const draft = draftRef.current;
+    if (draft !== null) {
+      saveBlobAsFile(new Blob([draft], { type: 'text/html' }), title);
+      return;
+    }
+    void downloadFileContent(url, title).catch(() =>
+      toast.error(t('workspace:files.menu.downloadFailed', { name: title })),
+    );
+  };
+  const print = async () => {
+    if (printingRef.current) return;
+    printingRef.current = true;
+    setPrinting(true);
+    const html =
+      draftRef.current ?? (await loadPreviewText(url, fallbackText)).state.text;
+    const doc = html == null ? null : buildPrintDocument(html);
+    if (doc === null) {
+      toast.error(t('preview.printFailed', { title }));
+      endPrint();
+      return;
+    }
+    setPrintDoc(doc);
+  };
+  const mode = selected === 'visual' && !visualOffered ? 'preview' : selected;
+  const modes: HtmlMode[] = visualOffered
+    ? ['preview', 'visual', 'source']
+    : ['preview', 'source'];
+  const select = (next: HtmlMode) => {
+    bindOpenFileContext(openFileContextKey);
+    if (next !== 'preview') setSourceOpened(true);
+    const token = ++switchToken.current;
+    const apply = () => {
+      if (switchToken.current === token) setSelected(next);
+    };
+    // Leaving Visual for Source selects the Visual selection in the text area,
+    // after an open text edit has been committed.
+    const pending =
+      mode === 'visual' && next === 'source'
+        ? revealInSourceRef.current?.()
+        : undefined;
+    if (pending) void pending.then(apply);
+    else apply();
   };
   return (
     <div className="flex h-full w-full flex-col" data-ui="html-preview">
       <div
-        className="flex shrink-0 items-center gap-1 border-b px-2 py-1"
+        className="flex shrink-0 flex-wrap items-center gap-1 border-b px-2 py-1"
         data-ui="html-preview-modes"
+        // Focus stays on the toggle after a mode click, outside the editor.
+        onKeyDown={(event) => {
+          if (
+            mode !== 'preview' &&
+            (event.ctrlKey || event.metaKey) &&
+            event.key.toLowerCase() === 's' &&
+            saveRef.current
+          ) {
+            event.preventDefault();
+            saveRef.current();
+          }
+        }}
       >
         <div className="flex shrink-0 rounded-md border p-0.5">
-          {(['preview', 'source'] as const).map((value) => (
+          {modes.map((value) => (
             <Button
               key={value}
               type="button"
@@ -3011,14 +4372,52 @@ function HtmlPreviewWithSource({
               size="xs"
               variant={mode === value ? 'secondary' : 'ghost'}
               aria-pressed={mode === value}
-              data-ui="html-preview-mode"
-              data-mode={value}
+              data-ui={`html-mode-${value}`}
             >
-              {value === 'preview' ? 'Preview' : 'Source'}
+              {t(`preview.htmlMode.${value}`)}
             </Button>
           ))}
         </div>
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          <ToolbarIconButton
+            onClick={download}
+            size="icon-xs"
+            data-ui="html-download"
+            label={t('workspace:files.menu.download')}
+            tooltip={hasDraft ? t('preview.downloadWithDraft') : undefined}
+          >
+            <Download className="size-3" />
+          </ToolbarIconButton>
+          <ToolbarIconButton
+            onClick={() => void print()}
+            disabled={printing}
+            aria-busy={printing}
+            size="icon-xs"
+            data-ui="html-print"
+            label={t('preview.print')}
+          >
+            {printing ? (
+              <Loader2 className="size-3 animate-spin" />
+            ) : (
+              <Printer className="size-3" />
+            )}
+          </ToolbarIconButton>
+          <HtmlEditorHelp />
+        </div>
       </div>
+      {printDoc !== null && (
+        <iframe
+          ref={printFrameRef}
+          data-ui="html-print-frame"
+          srcDoc={printDoc}
+          sandbox="allow-scripts allow-modals"
+          referrerPolicy="no-referrer"
+          title={t('preview.printFrame')}
+          aria-hidden
+          tabIndex={-1}
+          className="pointer-events-none fixed bottom-0 right-0 size-0 border-0"
+        />
+      )}
       <div className="relative min-h-0 flex-1">
         {mode === 'preview' && (
           <HtmlPreview
@@ -3029,8 +4428,18 @@ function HtmlPreviewWithSource({
           />
         )}
         {sourceOpened && (
-          <div className={mode === 'source' ? 'h-full w-full' : 'hidden'}>
-            {source}
+          <div className={mode === 'preview' ? 'hidden' : 'h-full w-full'}>
+            {renderSource(
+              visualOffered
+                ? {
+                    active: mode === 'visual',
+                    onLeave: () => setSelected('source'),
+                    saveRef,
+                    revealInSourceRef,
+                    onDraftChange,
+                  }
+                : undefined,
+            )}
           </div>
         )}
       </div>
@@ -3095,6 +4504,7 @@ export function PreviewPane({
   localDefaultView?: string;
   renderWorkspaceExplorer?: (props: WorkspaceExplorerRenderProps) => ReactNode;
 }) {
+  const { t } = useTranslation('workspace-tabs');
   const tabsState = useStore((s) => s.previewTabsByProject[project_id]);
   const closePreviewTab = useStore((s) => s.closePreviewTab);
   const updatePreviewTab = useStore((s) => s.updatePreviewTab);
@@ -3116,6 +4526,7 @@ export function PreviewPane({
   const isAndroid =
     Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
   const openFileContextKey = activeTab ? `${project_id}:${activeTab.id}` : null;
+  const activeTabIdForContext = activeTab?.id;
   const [localWorkspaceView, setLocalWorkspaceView] = useState<string>(() =>
     projectWorkspaceView === 'browser'
       ? 'browser'
@@ -3145,12 +4556,13 @@ export function PreviewPane({
       } else {
         // Browser is the one project-owned objective tab: carrying this
         // selection across the mode boundary keeps the main-workspace viewer
-        // mounted. Other objective-only tabs remain local as before. Mail is
-        // also local: leaving Browser for Mail keeps the Chat/Kanban selection.
+        // mounted. Other objective-only tabs remain local as before. Plugin
+        // tabs are also local: leaving Browser for them keeps the
+        // Chat/Kanban selection.
         if (view === 'browser') {
           setWorkspaceView(project_id, 'browser');
         } else if (
-          view !== 'mail' &&
+          !isPluginWorkspaceTabId(view, OBJECTIVE_CORE_TAB_IDS) &&
           localWorkspaceView === 'browser' &&
           projectWorkspaceView === 'browser'
         ) {
@@ -3265,6 +4677,33 @@ export function PreviewPane({
       if (openFileContextKey) publishOpenFileContext(null);
     };
   }, [activeTab, conversation_id, openFileContextKey, project_id, tabValue]);
+
+  // Working on the open file (see `bindOpenFileContext`) binds its tab to the
+  // active conversation, a new one included, unless the tab is a repo tab of
+  // another conversation's worktree. Moving the binding republishes the
+  // context; the editor re-applies its state on that.
+  useEffect(() => {
+    if (!openFileContextKey || !activeTabIdForContext) return;
+    return registerOpenFileContextBinder(openFileContextKey, () => {
+      const tab = useStore
+        .getState()
+        .previewTabsByProject[
+          project_id
+        ]?.tabs.find((t) => t.id === activeTabIdForContext);
+      if (!tab || previewTabOpenFileContext(tab, conversation_id)) return;
+      const bound = { ...tab, openFileContextConversationId: conversation_id };
+      if (previewTabOpenFileContext(bound, conversation_id))
+        updatePreviewTab(project_id, tab.id, {
+          openFileContextConversationId: conversation_id,
+        });
+    });
+  }, [
+    activeTabIdForContext,
+    conversation_id,
+    openFileContextKey,
+    project_id,
+    updatePreviewTab,
+  ]);
 
   // Resolve the active tab's fetch URL up front so we can HEAD-probe its
   // size before choosing a renderer. The probe matters: `ActiveTabContent`
@@ -3534,7 +4973,7 @@ export function PreviewPane({
     </div>
   ) : (
     <div className="h-full w-full overflow-hidden flex items-center justify-center text-sm text-muted-foreground px-4 text-center">
-      Select a tab to preview its file.
+      {t('preview.selectTab')}
     </div>
   );
 

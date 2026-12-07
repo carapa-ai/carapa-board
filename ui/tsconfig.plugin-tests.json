@@ -1,0 +1,24 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "@/*": ["./src/*"],
+      "react": ["./node_modules/@types/react/index.d.ts"],
+      "react/jsx-runtime": ["./node_modules/@types/react/jsx-runtime.d.ts"],
+      "vitest": ["./node_modules/vitest"],
+      "@testing-library/react": ["./node_modules/@testing-library/react"],
+      "@testing-library/dom": ["./node_modules/@testing-library/dom"],
+      "@testing-library/user-event": [
+        "./node_modules/@testing-library/user-event"
+      ],
+      "@tanstack/react-query": ["./node_modules/@tanstack/react-query"]
+    }
+  },
+  "include": [
+    "src/**/*.d.ts",
+    "src/test/setup.ts",
+    "../plugins/*/ui/**/*.vitest.ts",
+    "../plugins/*/ui/**/*.vitest.tsx"
+  ],
+  "exclude": ["node_modules", "dist"]
+}

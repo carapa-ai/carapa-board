@@ -1,0 +1,244 @@
+{
+  "status": {
+    "draft": "Draft",
+    "active": "Active",
+    "achieved": "Achieved",
+    "failed": "Failed",
+    "paused": "Paused"
+  },
+  "list": {
+    "loading": "Loading objectives...",
+    "loadFailed": "Could not load objectives",
+    "new": "New Objective",
+    "creating": "Creating...",
+    "createFailed": "Failed to create objective: {{message}}",
+    "empty": {
+      "title": "No objectives yet",
+      "hint": "Create your first objective to get started"
+    },
+    "group": {
+      "active": "active ({{count}})",
+      "draft": "draft ({{count}})",
+      "paused": "paused ({{count}})",
+      "achieved": "achieved ({{count}})",
+      "failed": "failed ({{count}})"
+    }
+  },
+  "card": {
+    "agentRunning": "Agent running",
+    "agentResponding": "Agent responding",
+    "newResponse": "New response",
+    "agentFailed": "Oops! Agent response failed",
+    "planPending": "Plan pending implementation",
+    "progress": "Progress",
+    "noDeadline": "No deadline",
+    "stats": {
+      "totalCost": "Total cost",
+      "runCount": "Number of runs",
+      "lastRun": "Last run",
+      "avgDuration": "Average duration",
+      "successRate": "Success rate"
+    },
+    "ago": {
+      "minutes": "{{n}}m ago",
+      "hours": "{{n}}h ago",
+      "days": "{{n}}d ago"
+    }
+  },
+  "detail": {
+    "loading": "Loading objective...",
+    "notFound": "Objective not found",
+    "loadFailed": "Failed to load objective",
+    "unavailable": "Objective unavailable",
+    "backToList": "Back to objectives",
+    "costTitle": "Objective cost / user-set limit",
+    "editAria": "Edit objective",
+    "statusUpdateFailed": "Failed to update objective status",
+    "progress": {
+      "label": "Progress (%)",
+      "save": "Save progress",
+      "invalid": "Enter a number from 0 to 100",
+      "edit": "Click to update progress"
+    },
+    "switcher": {
+      "aria": "Switch objective, current: {{title}}",
+      "current": "Current"
+    }
+  },
+  "edit": {
+    "title": "Edit Objective",
+    "fields": {
+      "title": "Title",
+      "description": "Description",
+      "status": "Status",
+      "progress": "Progress (%)",
+      "deadline": "Deadline",
+      "costLimit": "Cost limit (USD)",
+      "noLimit": "No limit",
+      "costLimitHint": "Leave empty for no limit. Only users can change this value."
+    },
+    "runtime": {
+      "label": "Objective event handling runtime override",
+      "keptHint": "The current runtime override is kept and will be saved unchanged, but it can’t be shown until runtimes load.",
+      "inheritReasoning": "Inherit project reasoning",
+      "hint": "Applies only to autonomous objective events. Default inherits the project Kanban harness, model, and reasoning; objective chats use the normal chat runtime."
+    },
+    "updateFailed": "Failed to update objective",
+    "deleteFailed": "Failed to delete objective",
+    "deleteConfirm": "Delete this objective?",
+    "deleting": "Deleting...",
+    "saving": "Saving...",
+    "no": "No"
+  },
+  "runs": {
+    "loading": "Loading runs...",
+    "loadError": "Error loading runs: {{message}}",
+    "unknownError": "Unknown error",
+    "empty": "No runs recorded yet",
+    "columns": {
+      "run": "Run",
+      "time": "Time",
+      "trigger": "Trigger",
+      "duration": "Duration",
+      "cost": "Cost",
+      "steps": "Steps",
+      "status": "Status",
+      "links": "Links"
+    },
+    "status": {
+      "running": "Running",
+      "ok": "OK",
+      "failedCode": "Failed ({{code}})",
+      "failed": "Failed"
+    },
+    "stepsCodex": "Completed Codex stream items",
+    "stepsTurns": "Harness-reported turns",
+    "hasTranscript": "Has transcript",
+    "hasReflection": "Has reflection",
+    "viewOutput": "View output",
+    "defaultReasoning": "default",
+    "stepCostEstimate": "Estimated from model and token usage; not included in parent run cost",
+    "stepTokensTitle_one": "$t(objectives:runs.stepInputTokens, {\"count\": {{input}}}) + {{count}} output token",
+    "stepTokensTitle_other": "$t(objectives:runs.stepInputTokens, {\"count\": {{input}}}) + {{count}} output tokens",
+    "stepTokens": "{{tokens}} tok",
+    "curatorBrief": "Curator brief",
+    "reflectionOutput": "Reflection output",
+    "transcript": "Transcript",
+    "reflection": "Reflection",
+    "rationale": "Rationale: {{text}}",
+    "loadingTranscript": "Loading transcript...",
+    "noTranscript": "No transcript data",
+    "loadingReflection": "Loading reflection...",
+    "noReflection": "No reflection data",
+    "loadMore_one": "Load more ({{count}} remaining)",
+    "loadMore_other": "Load more ({{count}} remaining)",
+    "stepInputTokens_one": "{{count}} input",
+    "stepInputTokens_other": "{{count}} input"
+  },
+  "events": {
+    "searchLabel": "Search events",
+    "searchPlaceholder": "Search events…",
+    "allTypes": "All types",
+    "loading": "Loading events...",
+    "loadError": "Error loading events: {{message}}",
+    "unknownError": "Unknown error",
+    "empty": "No events found",
+    "outcome": "Outcome: {{text}}",
+    "count_one": "{{count}} event",
+    "count_other": "{{count}} events",
+    "loadMore_one": "Load more ({{count}} remaining)",
+    "loadMore_other": "Load more ({{count}} remaining)",
+    "badge": {
+      "deliveryFailed": "Delivery failed",
+      "deliveryFailedTitle": "Brain could not resolve or persist delivery for this event",
+      "unmatched": "No subscribers",
+      "unmatchedTitle": "No active objective subscribes to this event",
+      "delivered": "Delivered",
+      "enqueuedFor": "Enqueued for {{targets}}",
+      "enqueuedForSubscribers": "Enqueued for subscribing objectives",
+      "unknown": "Unknown",
+      "unknownTitle": "This legacy source event has no persisted routing outcome",
+      "queued": "Queued",
+      "queuedTitle": "In the brain queue; runs when the objective is free",
+      "run": "Run",
+      "runProduced": "Produced run {{id}}",
+      "runProducedGeneric": "Produced an agent run",
+      "skipped": "No run",
+      "skippedTitle": "No agent run was produced",
+      "failed": "Failed",
+      "failedTitle": "Agent invocation did not complete",
+      "running": "Running",
+      "runningTitle": "Run {{id}} is still in progress",
+      "waiting": "Waiting",
+      "waitingTitle": "Waiting for an agent invocation outcome"
+    }
+  },
+  "dashboard": {
+    "refresh": "Refresh dashboard",
+    "frameTitle": "{{title}} Dashboard"
+  },
+  "proposal": {
+    "action": {
+      "replaceSkill": "Replace the whole skill folder",
+      "replaceRule": "Replace the rule file",
+      "deleteSkill": "Delete the skill folder",
+      "deleteRule": "Delete the rule file",
+      "markLocal": "Add local: true to the frontmatter",
+      "none": "Change nothing",
+      "mergeTask": "Merge the task branch",
+      "removePrompt": "Remove the prompt",
+      "replacePrompt": "Replace the {{type}} prompt"
+    },
+    "status": {
+      "pending": "Waiting for you",
+      "applying": "Applying…",
+      "applied": "Approved and applied",
+      "approved": "Approved",
+      "denied": "Denied",
+      "failed": "Failed",
+      "stale": "Stale — nothing written"
+    },
+    "decidedBy": "by {{name}}",
+    "more_one": "… and {{count}} more",
+    "more_other": "… and {{count}} more",
+    "task": "Task",
+    "commit": "Commit",
+    "commits": "Commits to <code>{{repository}}</code> on branch <code>{{branch}}</code>, replacing any existing copy at:",
+    "previousUnavailable": "Previous content unavailable: the files below are the full proposed content, not a diff.",
+    "symlink": "The current entry is a generated link; it is replaced by a real copy and the shared file is left untouched.",
+    "change": {
+      "added": "added",
+      "modified": "modified",
+      "removed": "removed",
+      "unchanged": "unchanged",
+      "unknown": "previous content unavailable"
+    },
+    "requestFailed": "Request failed",
+    "loading": "Loading proposal…",
+    "mergeApproval": "Merge approval · held by the project's merge risk rules",
+    "promptLine": "prompt <code>{{file}}</code> · project <code>{{project}}</code>",
+    "layerLine": "{{kind}} <code>{{name}}</code> · {{layer}} layer",
+    "kind": {
+      "skill": "skill",
+      "rule": "rule",
+      "prompt": "prompt",
+      "merge": "merge"
+    },
+    "ifApprove": "If you approve",
+    "ifDeny": "If you deny",
+    "dismissText": "Closes the proposal without changes",
+    "targetChanged": "The target changed after this was proposed, so it can no longer be approved. Ask the agent for a new proposal.",
+    "unsupported": "This layer cannot be applied yet.",
+    "approve": "Approve",
+    "deny": "Deny",
+    "dismiss": "Dismiss",
+    "symlinkTo": "The current entry is a generated link to {{target}}; it is replaced by a real copy and the shared file is left untouched.",
+    "layer": {
+      "project": "project",
+      "objective": "objective",
+      "group_template": "group template",
+      "objective_template": "objective template",
+      "platform": "platform"
+    }
+  }
+}

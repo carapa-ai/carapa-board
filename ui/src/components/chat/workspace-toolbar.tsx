@@ -84,8 +84,9 @@ export function ToolbarIconButton({
 }
 
 /**
- * A toolbar row of text actions (Commit, Merge, ...) with the row's icon
- * actions (`trailing`, e.g. Refresh) pinned to its right end.
+ * A toolbar row of icon actions (Commit, Merge, ...) right-aligned beneath the
+ * status row's icon actions, next to the row's own trailing icon actions
+ * (`trailing`, e.g. Refresh) when that row has no status row above it.
  */
 export function ToolbarActionsRow({
   actions,
@@ -99,7 +100,7 @@ export function ToolbarActionsRow({
       data-ui="changes-actions"
       className="flex-nowrap justify-between"
     >
-      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+      <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-1.5">
         {actions}
       </div>
       {trailing}

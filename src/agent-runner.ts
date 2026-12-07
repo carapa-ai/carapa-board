@@ -12,6 +12,7 @@ import {
   claimNormalTaskAdmission,
   releaseTaskAdmission,
   getConversation,
+  getUserRuntimeDefaults,
   getObjective,
   setConversationSessionId,
   setConversationAgentCmd,
@@ -44,6 +45,7 @@ import {
   getDefaultRuntimeSelection,
   isDirectRuntime,
   resolveRuntimeSelection,
+  resolveUserRuntimeDefaults,
   runtimeSessionKey,
   type ChatAgentOption,
 } from './lib/chat-agents.js';
@@ -70,7 +72,11 @@ import {
   runContainerAgent,
   type ContainerInput,
 } from './mcp/mcp-runner.js';
-import { chatRunAbortControllers, chatAbortKey } from './sandbox/process.js';
+import {
+  chatRunAbortControllers,
+  chatAbortKey,
+  replaceChatRunAbortController,
+} from './sandbox/process.js';
 import {
   beginBackgroundWork,
   DIRECT_CHAT_WORK_LABEL,
@@ -78,7 +84,7 @@ import {
 import { resolveEffectiveSandbox } from './sandbox/effective-settings.js';
 import { admitLaunch } from './sandbox/idle-restart.js';
 import { logger, scrubSecretText } from './logger.js';
-import { broadcast } from './modules/objectives/ws-events.js';
+import { broadcast } from './ws-events.js';
 import {
   getGroupByFolder,
   registeredGroups,
@@ -206,6 +212,16 @@ function conversationChannel(chatJid: string): ConversationChannel {
     : 'direct';
 }
 
+/**
+ * Compactions recorded in a conversation. The count is the warm-session epoch:
+ * it is persisted in the transcript, so it survives a board restart.
+ */
+export function countCompactions(entries: unknown[]): number {
+  return entries.filter(
+    (entry) => (entry as { type?: unknown })?.type === 'compaction_marker',
+  ).length;
+}
+
 /** Resolve which stateful turn instructions this runtime has not seen yet. */
 export function resolveTurnInstructionDelivery(
   entries: unknown[],
@@ -324,6 +340,8 @@ export type ChatAgentRunResult = {
   isLlm: boolean;
   failed?: boolean;
   pending?: boolean;
+  /** The turn ended on a question the user has not answered yet. */
+  awaitingUserAnswer?: boolean;
   uuid?: string;
   activeRunId?: string;
   generatedArtifacts?: GeneratedImageArtifact[];
@@ -692,8 +710,17 @@ async function runChatAgentTurn(
     targetAgent = resolvedImplicitAgent.id;
   }
   if (!targetAgent) {
+    const userId =
+      overrides?.triggeredByUserId ??
+      conversation?.lastTriggeredByUserId ??
+      conversation?.ownerUserId ??
+      group.user_id;
+    const userDefaults = resolveUserRuntimeDefaults(
+      userId ? await getUserRuntimeDefaults(userId) : null,
+    ).usable;
     resolvedImplicitAgent = resolveRuntimeSelection(
       group.settings?.chatRuntimeSelection ||
+        userDefaults.chat ||
         getDefaultRuntimeSelection('chat'),
     );
     targetAgent = resolvedImplicitAgent.id;
@@ -1170,6 +1197,18 @@ async function runChatAgentTurn(
             }
           : undefined;
 
+      // Stop cancelled the admission that started this turn while it was
+      // being prepared. Its slot may already serve a successor, so neither
+      // install a controller over it nor dispatch the provider.
+      if (overrides?.signal?.aborted) {
+        return {
+          result: '⚠️ Run stopped by user.',
+          telemetry: undefined,
+          isLlm: true,
+          activeRunId: overrides?.activeRunId,
+          inspection: inspection(),
+        };
+      }
       // Register AbortController so the stop button works
       const abortKey = chatAbortKey(group.folder, conversation_id, chat_jid);
       const abortCtrl = new AbortController();
@@ -1179,7 +1218,7 @@ async function runChatAgentTurn(
         overrides?.signal?.addEventListener('abort', abortFromParent, {
           once: true,
         });
-      chatRunAbortControllers.set(abortKey, abortCtrl);
+      replaceChatRunAbortController(abortKey, abortCtrl);
       inlineLaunch.settle();
 
       const directTranscriptTarget =
@@ -1926,8 +1965,11 @@ export async function runSandboxAgent(
           ? null
           : createPersonaInstructionRevision([overrides.participantRoster]),
   };
+  const transcriptEntries = conversation_id
+    ? readChatTranscript(group.folder, conversation_id)
+    : [];
   const instructionDelivery = resolveTurnInstructionDelivery(
-    conversation_id ? readChatTranscript(group.folder, conversation_id) : [],
+    transcriptEntries,
     sessionKey,
     currentInstructionState,
     overrides?.canonicalUserMessageId,
@@ -2138,6 +2180,7 @@ export async function runSandboxAgent(
         conversation_id,
         main_persona_generation: overrides?.mainPersonaGeneration,
         persona_session_revision: overrides?.personaSessionRevision,
+        compaction_epoch: countCompactions(transcriptEntries),
         isScheduledTask: overrides?.isScheduledTask,
         triggeredByUserId:
           overrides?.triggeredByUserId !== undefined
@@ -2348,6 +2391,7 @@ export async function runSandboxAgent(
       telemetry,
       isLlm: false,
       pending: overrides?.chat_mode === 'plan' && planArtifact !== null,
+      awaitingUserAnswer: output.awaitingUserAnswer,
       uuid: output.uuid,
       activeRunId: output.activeRunId,
       generatedArtifacts: output.generatedArtifacts,

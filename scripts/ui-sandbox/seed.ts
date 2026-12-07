@@ -32,6 +32,13 @@ import {
   writeAiUserPrompt,
 } from '../../src/modules/ai-users/storage.js';
 import {
+  archivedCarapaRunV1Paths,
+  parseCarapaRunV1Event,
+  parseCarapaRunV1Manifest,
+  type CarapaRunV1Event,
+  type CarapaRunV1Manifest,
+} from '../../src/modules/transcripts/carapa-run-v1.js';
+import {
   appendRunStartMarker,
   appendTaskMessage,
 } from '../../src/modules/transcripts/transcript-store.js';
@@ -58,7 +65,10 @@ import {
   seedMemoryReviewFixtures,
 } from './memory-review-fixture.js';
 import { seedKnowledgeFixtures } from './knowledge-fixture.js';
-import { seedProposalFixtures } from './proposal-fixture.js';
+import {
+  seedLargeProposalFixtures,
+  seedProposalFixtures,
+} from './proposal-fixture.js';
 import { seedChatEvalFixtures } from './chat-eval-fixture.js';
 import { seedNotificationsEvalFixtures } from './notifications-eval-fixture.js';
 import { seedTaskDetailEvalFixtures } from './task-detail-eval-fixture.js';
@@ -170,6 +180,12 @@ const projects = [
     // picked up by the (stubbed) executor.
     id: AB_PROJECT_ID,
     name: 'UI · A/B experiments',
+    status: 'paused',
+    mode: 'kanban',
+  },
+  {
+    id: 'ui-ab-inherit',
+    name: 'UI · A/B inherited',
     status: 'paused',
     mode: 'kanban',
   },
@@ -349,7 +365,10 @@ async function main(): Promise<void> {
     process.env.CARAPA_DATA_DIR ?? '',
     simulatorBaseUrl,
     // The attachment-path checks need the model to read image attachments.
-    { imageInput: process.env.UI_SANDBOX_SMOKE_SCENARIO === 'security' },
+    {
+      imageInput: process.env.UI_SANDBOX_SMOKE_SCENARIO === 'security',
+      firstRun: process.env.UI_SANDBOX_FIRST_RUN === '1',
+    },
   );
   await initDatabase();
   await loadState();
@@ -432,6 +451,7 @@ async function main(): Promise<void> {
         id: project.id,
         jid: `${project.id}@ui-sandbox`,
         folder: project.id,
+        ...(project.id === 'ui-ab-inherit' ? { parentId: AB_PROJECT_ID } : {}),
         name: project.name,
         trigger: '!',
         added_at: T.old,
@@ -440,11 +460,14 @@ async function main(): Promise<void> {
         settings: {
           mode: project.mode,
           status: project.status,
-          stages: (project.id === AB_PROJECT_ID ||
-          project.id === AB_DIRTY_PROJECT_ID
-            ? abStages
-            : stages
-          ).map((stage) => ({ ...stage })),
+          stages:
+            project.id === 'ui-ab-inherit'
+              ? []
+              : (project.id === AB_PROJECT_ID ||
+                project.id === AB_DIRTY_PROJECT_ID
+                  ? abStages
+                  : stages
+                ).map((stage) => ({ ...stage })),
           enabledModes: ['kanban', 'chat', 'objectives'],
           autoStartStack: false,
           maxParallelWorktrees: 2,
@@ -482,6 +505,9 @@ async function main(): Promise<void> {
                       taskCheckoutMode: 'shared' as const,
                     }
                   : { taskCheckoutMode: 'worktree' as const }),
+                // The whiteboard plugin is off by default; the tab only exists
+                // where `plugins/whiteboard` is installed (see README).
+                whiteboardEnabled: true,
               }
             : {}),
         },
@@ -511,6 +537,25 @@ async function main(): Promise<void> {
       lastTriggerSource: 'system',
       lastTriggeredAt: T.started,
     }),
+    task(
+      'ui-task-merge-parked',
+      'ui-running',
+      'Parked for merge after a failed merge',
+      'backlog',
+      {
+        branch_name: 'ui-parked-merge',
+        merge_pending_at: T.started,
+      },
+    ),
+    task(
+      'ui-task-branch-not-parked',
+      'ui-running',
+      'Backlog card with a branch but no park marker',
+      'backlog',
+      {
+        branch_name: 'ui-not-parked',
+      },
+    ),
     task(
       'ui-task-question',
       'ui-running',
@@ -1289,6 +1334,51 @@ async function main(): Promise<void> {
       }),
     ].join('\n') + '\n',
   );
+  // The runs API reports transcriptAvailable only when the terminal V1 pair
+  // exists, so seed it next to the legacy files with the same prompt and reply.
+  // Lines are serialized from typed events and checked against the V1 schema.
+  const v1Manifest: CarapaRunV1Manifest = {
+    format: 'carapa-run',
+    version: 1,
+    harness: 'codex',
+    requestedModel: 'fixture-model',
+  };
+  const v1Events: CarapaRunV1Event[] = [
+    { type: 'session', id: 'ui-scheduled-run-completed', status: 'started' },
+    { type: 'run', status: 'started', model: 'fixture-model' },
+    {
+      type: 'message',
+      id: 'ui-scheduled-run-user',
+      role: 'user',
+      content: 'Summarize new UI feedback.',
+      status: 'completed',
+    },
+    {
+      type: 'message',
+      id: 'ui-scheduled-run-assistant',
+      role: 'assistant',
+      content: 'No blocking feedback was found.',
+      status: 'completed',
+    },
+    { type: 'run', status: 'completed', stopReason: 'end_turn' },
+  ];
+  const v1Paths = archivedCarapaRunV1Paths(
+    scheduledTranscriptDir,
+    'ui-scheduled-run-completed',
+  );
+  const v1ManifestText = JSON.stringify(v1Manifest);
+  parseCarapaRunV1Manifest(v1ManifestText);
+  fs.writeFileSync(v1Paths.manifest, `${v1ManifestText}\n`);
+  fs.writeFileSync(
+    v1Paths.events,
+    `${v1Events
+      .map((event) => {
+        const line = JSON.stringify(event);
+        parseCarapaRunV1Event(line);
+        return line;
+      })
+      .join('\n')}\n`,
+  );
 
   await drizzleDbRef.current.insert(objectives).values([
     {
@@ -1491,6 +1581,45 @@ async function main(): Promise<void> {
       last_assistant_at: T.recent,
     },
   ] as any);
+  if (process.env.UI_SANDBOX_FIRST_RUN === '1') {
+    // A conversation saved on a Codex model: the removed-provider-account
+    // check needs no send. Its runtime exists in the first-run catalog only.
+    await drizzleDbRef.current.insert(conversations).values({
+      id: 'ui-conversation-codex',
+      group_folder: 'ui-chat',
+      title: 'Codex conversation',
+      preview: 'Saved on Codex · GPT-6.2 Sol.',
+      pinned: 0,
+      created_at: T.recent,
+      read_at: T.recent,
+      last_user_at: T.started,
+      last_assistant_at: T.completed,
+      ownerUserId: admin.id,
+      lastTriggeredByUserId: admin.id,
+      lastTriggerSource: 'user',
+      lastTriggeredAt: T.started,
+      runtimeHarnessId: 'codex',
+      runtimeModelId: 'gpt-6.2-sol',
+    } as any);
+    await saveChatMessage({
+      id: 'ui-codex-user',
+      group_folder: 'ui-chat',
+      conversation_id: 'ui-conversation-codex',
+      role: 'user',
+      source: 'web',
+      created_at: T.started,
+      content: 'Summarize the repository layout.',
+    });
+    await saveChatMessage({
+      id: 'ui-codex-assistant',
+      group_folder: 'ui-chat',
+      conversation_id: 'ui-conversation-codex',
+      role: 'assistant',
+      source: 'web',
+      created_at: T.completed,
+      content: 'The repository has a backend in `src/` and a UI in `ui/`.',
+    });
+  }
   await inviteConversationAiUser('ui-conversation-pinned', personaId, admin.id);
 
   await saveChatMessage({
@@ -1787,6 +1916,37 @@ async function main(): Promise<void> {
     '# Fixture report\n\nThis browser-loadable artifact belongs to the disposable UI sandbox.\n',
   );
   fs.writeFileSync(
+    path.join(artifactDir, 'fixture-page.html'),
+    `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Fixture page</title>
+<style>h1{color:#234}</style>
+<script>document.documentElement.setAttribute('data-script-ran','1')</script>
+</head>
+<body>
+<h1 id="title" onclick="document.body.setAttribute('data-handler-ran','1')">Fixture page</h1>
+<p id="intro">Fish &amp; chips with <strong>bold</strong> text.</p>
+<p><a id="link" href="https://example.com/old">Old link</a></p>
+<img id="pic" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt="Old alt">
+<table><tr><td id="cell">Cell</td></tr></table>
+<ul>
+  <li class="item" id="first">First</li>
+  <li class="item">Second</li>
+</ul>
+<table class="grid">
+  <tr class="row" id="r1">
+    <td class="c" id="a1">A1</td>
+    <td class="c">B1</td>
+  </tr>
+</table>
+<table><tr><td rowspan="2">Span</td><td>R1</td></tr><tr><td>R2</td></tr></table>
+</body>
+</html>
+`,
+  );
+  fs.writeFileSync(
     path.join(artifactDir, 'fixture-data.json'),
     JSON.stringify({ fixture: true, rows: 2 }, null, 2),
   );
@@ -1910,6 +2070,7 @@ async function main(): Promise<void> {
     ]);
   await seedMemoryReviewFixtures('ui-running');
   await seedProposalFixtures('ui-chat');
+  await seedLargeProposalFixtures('ui-chat');
   await seedKnowledgeFixtures(admin.id, ['ui-chat', 'ui-running']);
 
   if (process.env.UI_SANDBOX_SMOKE_SCENARIO === 'security') {

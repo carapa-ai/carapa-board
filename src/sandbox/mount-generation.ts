@@ -34,6 +34,7 @@ const MOUNT_ENV_KEYS = [
   'EXTRA_MOUNT_1_NAME',
   'EXTRA_MOUNT_2',
   'EXTRA_MOUNT_2_NAME',
+  'PROJECT_MOUNTS',
 ] as const;
 
 const FINGERPRINT_DIR = path.join(DATA_DIR, 'sandbox-start-fingerprints');
@@ -41,6 +42,11 @@ const CACHE_TTL_MS = 5_000;
 
 interface StartFingerprintRecord {
   fingerprint: string;
+  /**
+   * Digest of the PROJECT_MOUNTS value sent with the start. Absent in records
+   * written before the key existed, which never sent it.
+   */
+  projectMounts?: string;
   /** True when the board started the stack without env (CarapaBox decides mounts). */
   external: boolean;
   at: string;
@@ -52,6 +58,11 @@ function fingerprintOf(env: Record<string, string> | undefined): string {
     (key) => `${key}=${source[key]}`,
   );
   return sha256Hex(parts.sort().join('\n'));
+}
+
+/** Digest of a PROJECT_MOUNTS env value; the empty digest stands for no key. */
+export function projectMountsDigest(value: string | undefined): string {
+  return sha256Hex(value ?? '');
 }
 
 function recordPath(stack: string, instance: string): string {
@@ -69,6 +80,7 @@ export function recordSandboxStartFingerprint(
   try {
     const record: StartFingerprintRecord = {
       fingerprint: fingerprintOf(env),
+      projectMounts: projectMountsDigest(env?.PROJECT_MOUNTS),
       external: env === undefined,
       at: new Date().toISOString(),
     };
@@ -122,11 +134,27 @@ function readRecord(
   return record;
 }
 
+/**
+ * Digest of the PROJECT_MOUNTS value the board's last start of this sandbox
+ * sent. Undefined when the board did not start it with an env (no record, or an
+ * external start), so its project mounts are unknown.
+ */
+export function startedProjectMountsDigest(
+  stack: string,
+  instance: string,
+): string | undefined {
+  const record = readRecord(stack, instance);
+  if (!record || record.external) return undefined;
+  return record.projectMounts ?? projectMountsDigest(undefined);
+}
+
 /** Fingerprint of the mount layout the current settings produce. */
-function expectedMountFingerprint(group: RegisteredGroup): string | undefined {
+async function expectedMountFingerprint(
+  group: RegisteredGroup,
+): Promise<string | undefined> {
   try {
     const effective = resolveEffectiveSandbox(group);
-    return fingerprintOf(buildSandboxEnv(effective.owner));
+    return fingerprintOf(await buildSandboxEnv(effective.owner));
   } catch (err) {
     logger.debug(
       { group: group.folder, err: String(err) },
@@ -150,7 +178,7 @@ export async function isMountConfigStale(
     if (effective.extraMounts.length === 0) return false;
     const record = readRecord(effective.stack, effective.instance);
     if (!record || record.external) return false;
-    const expected = expectedMountFingerprint(group);
+    const expected = await expectedMountFingerprint(group);
     if (expected === undefined) return false;
     return record.fingerprint !== expected;
   } catch {

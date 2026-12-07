@@ -84,6 +84,17 @@ afterEach(() => {
 });
 
 describe('OAuth consent page', () => {
+  it('shows the metadata host for a metadata client', async () => {
+    api.fetchOAuthConsentRequest.mockResolvedValue({
+      ...request,
+      client: { ...request.client, metadataHost: 'client.example' },
+    });
+    renderPage();
+    expect(
+      await screen.findByText('Identified by client.example'),
+    ).toBeTruthy();
+  });
+
   it('renders the request with safe defaults', async () => {
     api.fetchOAuthConsentRequest.mockResolvedValue(request);
     renderPage();

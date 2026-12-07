@@ -1,0 +1,283 @@
+{
+  "actions": {
+    "resume": "Resume",
+    "pause": "Pause",
+    "run": "Run",
+    "runNow": "Run Now",
+    "restartFromStart": "Restart from beginning",
+    "more": "More automation actions"
+  },
+  "badges": {
+    "paused": "Paused"
+  },
+  "status": {
+    "active": "active",
+    "paused": "paused",
+    "completed": "completed"
+  },
+  "confirm": {
+    "cannotUndo": "This cannot be undone."
+  },
+  "runtimeKeptHint": "The current runtime override is kept and will be saved unchanged, but it can’t be shown until runtimes load.",
+  "cron": {
+    "fiveFields": "Must have 5 fields: minute hour day month weekday",
+    "invalid": "Invalid cron expression",
+    "invalidReason": "Invalid cron expression: {{reason}}"
+  },
+  "cronjob": {
+    "add": {
+      "title": "Add Cronjob",
+      "description": "Create a recurring job that spawns task cards on a schedule."
+    },
+    "edit": {
+      "title": "Edit Cronjob",
+      "description": "Modify the recurring job settings.",
+      "updated": "Cronjob updated"
+    },
+    "form": {
+      "title": "Title",
+      "titlePlaceholder": "Cronjob title",
+      "description": "Description",
+      "descriptionPlaceholder": "Describe what the agent should do each run...",
+      "expression": "Cron Expression",
+      "expressionPlaceholder": "e.g. 0 9 * * *  (daily at 9am)",
+      "queueMode": "Queue Mode",
+      "queueAlways": "Always",
+      "queueIfEmpty": "If queue empty",
+      "queueAlwaysHint": "Queue a new task on every scheduled trigger.",
+      "queueIfEmptyHint": "Only queue if no tasks are pending in queue columns."
+    },
+    "card": {
+      "deleteTitle": "Delete \"{{title}}\"?",
+      "modeAlways": "always",
+      "modeIfEmpty": "if empty",
+      "badgeAlways": "Always",
+      "badgeIfEmpty": "If empty",
+      "queueToggleAria": "Queue mode: {{mode}}. Switch to {{next}}",
+      "queueToggleTitle": "Queue mode: {{mode}}. Click to switch to {{next}}",
+      "next": "next {{time}}"
+    }
+  },
+  "dataset": {
+    "add": {
+      "title": "Add Dataset Task",
+      "description": "Run the same task for each row in a dataset. Use {{placeholder}} placeholders in the description."
+    },
+    "edit": {
+      "title": "Edit Dataset Task",
+      "description": "Modify the dataset task configuration."
+    },
+    "form": {
+      "title": "Title",
+      "titlePlaceholder": "Task title (supports {{token}})",
+      "description": "Description / Prompt",
+      "descriptionPlaceholder": "Describe the task... use {{columnName}} for placeholders\ne.g. \"Research {{company}} in {{city}}\"",
+      "placeholders": "Placeholders:",
+      "noColumn": "No dataset column named {{name}}",
+      "partialColumn": "Column {{name}} is missing in some rows; those rows keep a literal {{token}}",
+      "datasetJson": "Dataset (JSON array)",
+      "dataset": "Dataset",
+      "uploadJsonCsv": "Upload .json / .csv",
+      "upload": "Upload",
+      "rows_one": "{{count}} rows",
+      "rows_other": "{{count}} rows",
+      "columns": "Columns: {{columns}}"
+    },
+    "errors": {
+      "notArray": "Dataset must be a non-empty JSON array",
+      "notObject": "Each row must be a JSON object",
+      "invalidJson": "Invalid JSON",
+      "invalidCell": "Row {{row}}, \"{{key}}\": values must be a string or number",
+      "csvNoData": "CSV must have a header row and at least one data row",
+      "csvNeedsData": "CSV needs header + data",
+      "csvUnterminated": "CSV has an unterminated quoted field",
+      "csvEmptyHeader": "CSV header has an empty column name",
+      "csvDuplicateHeader": "CSV header has a duplicate column name \"{{name}}\"",
+      "csvFieldCount_one": "Row {{row}} has {{count}} fields, expected {{expected}}",
+      "csvFieldCount_other": "Row {{row}} has {{count}} fields, expected {{expected}}"
+    },
+    "card": {
+      "deleteTitle": "Delete \"{{title}}\"?",
+      "rows_one": "{{completed}} / {{count}} rows",
+      "rows_other": "{{completed}} / {{count}} rows",
+      "restartTitle": "Restart \"{{title}}\" from the beginning?",
+      "restartLabel": "Restart",
+      "restartMessage_one": "Progress counters ({{completed}} / {{count}} rows) will reset and all {{count}} row will be re-run.",
+      "restartMessage_other": "Progress counters ({{completed}} / {{count}} rows) will reset and all {{count}} rows will be re-run."
+    }
+  },
+  "scheduled": {
+    "card": {
+      "open": "Open scheduled task: {{prompt}}",
+      "deleteTitle": "Delete this scheduled task?",
+      "runningSince": "Running since {{since}}",
+      "running": "Running {{duration}}",
+      "starting": "Starting",
+      "freshContext": "fresh context",
+      "freshContextDescription": "Each run starts without inheriting the conversation history from the chat that created it.",
+      "lastRunTitle": "Last run: {{time}}",
+      "nextRunTitle": "Next run: {{time}}",
+      "next": "next {{time}}",
+      "lastResult": "Last result"
+    },
+    "pause": {
+      "title": "Pause this scheduled task?",
+      "description": "This task is currently running. Choose what should happen to the current run; either choice pauses all future runs.",
+      "letFinish": "Let it finish",
+      "stopNow": "Stop now and pause"
+    },
+    "cadence": {
+      "every": "every {{interval}}",
+      "once": "once {{value}}",
+      "cron": "cron {{value}}",
+      "day_one": "{{count}} day",
+      "day_other": "{{count}} days",
+      "hour_one": "{{count}} hour",
+      "hour_other": "{{count}} hours",
+      "minute_one": "{{count}} minute",
+      "minute_other": "{{count}} minutes",
+      "second_one": "{{count}} second",
+      "second_other": "{{count}} seconds",
+      "millisecond_one": "{{count}} millisecond",
+      "millisecond_other": "{{count}} milliseconds"
+    },
+    "details": {
+      "title": "Scheduled task details",
+      "tabDetails": "Details",
+      "tabRuns": "Runs",
+      "runningLock": "This task is currently running. Editing and deletion unlock after it finishes.",
+      "prompt": "Prompt",
+      "scheduleType": "Schedule type",
+      "typeCron": "Cron",
+      "typeInterval": "Interval",
+      "typeOnce": "One time",
+      "scheduleValue": "Schedule value",
+      "scheduleHint": "Cron: 0 9 * * 1 · Interval: milliseconds · One time: future ISO timestamp",
+      "contextMode": "Context mode",
+      "contextFresh": "Fresh context",
+      "contextGroup": "Group context",
+      "created": "Created {{time}}",
+      "lastRun": "Last run {{time}}",
+      "nextRun": "Next run {{time}}",
+      "confirmDelete": "Confirm delete",
+      "saving": "Saving…",
+      "errors": {
+        "promptRequired": "Prompt is required.",
+        "cron": "Use a valid cron expression.",
+        "interval": "Use a positive safe integer in milliseconds.",
+        "once": "Use a future ISO timestamp."
+      },
+      "runs": {
+        "loading": "Loading runs…",
+        "loadError": "Unable to load runs.",
+        "empty": "No runs yet.",
+        "running": "Running…",
+        "finalizing": "Finalizing…",
+        "transcriptUnavailable": "Transcript unavailable",
+        "transcriptLoading": "Loading transcript…"
+      }
+    }
+  },
+  "ab": {
+    "panel": {
+      "title": "Variant comparison",
+      "progress_one": "{{done}}/{{count}} done",
+      "progress_other": "{{done}}/{{count}} done",
+      "winner": "Winner: {{variant}}",
+      "mergingVariant": "Merging variant…",
+      "openingVariantRequest": "Opening merge request…",
+      "noVariants": "Variant cards appear once the experiment forks."
+    },
+    "row": {
+      "dismissed": "Dismissed",
+      "winnerBadge": "Winner",
+      "open": "Open",
+      "merging": "Merging…",
+      "mergeVariant": "Merge this variant",
+      "dismiss": "Dismiss",
+      "agentFallback": "agent",
+      "rounds_one": "{{count}} round",
+      "rounds_other": "{{count}} rounds",
+      "files_one": "{{count}} file",
+      "files_other": "{{count}} files",
+      "testingFailed_one": "{{count}} failed",
+      "testingFailed_other": "{{count}} failed"
+    },
+    "metrics": {
+      "coder": "Coder",
+      "reviewer": "Reviewer",
+      "review": "Review",
+      "testing": "Testing",
+      "cost": "Cost",
+      "duration": "Duration",
+      "diff": "Diff",
+      "forkCommit": "Fork commit"
+    },
+    "outcome": {
+      "notRun": "not run",
+      "pending": "pending",
+      "running": "running",
+      "errored": "errored",
+      "stopped": "stopped",
+      "failed": "failed",
+      "passed": "passed"
+    },
+    "mergeDialog": {
+      "title": "Merge variant {{variant}}?",
+      "description": "Only this variant's branch is merged into the default branch and the experiment is completed. The other variants stay unmerged. This cannot be undone from here.",
+      "descriptionPullRequest": "Only this variant's branch is pushed and a merge request is opened for a person to merge on the host. The experiment is completed when that request is merged. The other variants stay unpublished. This cannot be undone from here."
+    },
+    "dismissDialog": {
+      "title": "Dismiss variant {{variant}}?",
+      "description": "Its card is archived and its worktree removed. A dismissed variant can no longer be merged.",
+      "confirm": "Dismiss variant"
+    },
+    "select": {
+      "runVariants": "Run variants",
+      "runVariantAria": "Run variant {{variant}}",
+      "needsWorktree": "A/B experiments (two or more variants) need the project's task checkout mode set to worktree, so each variant gets its own branch. Without it you can run the card on one variant.",
+      "singleVariant": "This card runs on variant {{variant}}'s stage alternatives.",
+      "tickAnother": "Tick another variant to start an A/B experiment.",
+      "runtimeWarning": "A task-level runtime overrides stage alternatives. Clear it so the selected variants run on their own stage runtime.",
+      "defaultsHint": "No tick: project defaults ({{defaults}}). Tick A to run the base stages."
+    },
+    "badges": {
+      "variantTitle": "Variant {{label}} of an A/B experiment",
+      "openParent": "Open {{title}}",
+      "openParentFallback": "Open the A/B parent",
+      "runsOn": "Runs on variant {{label}} stage alternatives",
+      "progressTitle": "Variant cards that reached done",
+      "progress_one": "A/B {{done}}/{{count}} done",
+      "progress_other": "A/B {{done}}/{{count}} done"
+    }
+  },
+  "coStage": {
+    "alsoRun": "Also run",
+    "alsoRunAria": "Also run {{id}}",
+    "locked": "Extra stages can't be changed while the task is running or queued.",
+    "alsoRuns": "Also runs {{id}}"
+  },
+  "replay": {
+    "title": "Board replay",
+    "preset1h": "1h",
+    "preset6h": "6h",
+    "preset24h": "24h",
+    "preset7d": "7d",
+    "start": "Replay start",
+    "to": "to",
+    "end": "Replay end",
+    "exit": "Exit",
+    "pause": "Pause replay",
+    "play": "Play replay",
+    "reset": "Reset replay",
+    "speed": "Replay speed",
+    "loading": "Loading replay…",
+    "loadError": "Could not load replay: {{message}}",
+    "exactLimited": "Exact board changes are available only from the recorded-history boundary.",
+    "runsLimited": "Recorded run history for this project starts inside the selected period.",
+    "empty": "No recorded activity in this period."
+  },
+  "recording": {
+    "loading": "Loading recording…"
+  }
+}

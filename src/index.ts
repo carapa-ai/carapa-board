@@ -17,23 +17,30 @@ import {
   ENABLE_SERVICE_WATCHER,
   AUTO_RESTART_OUTDATED_SANDBOXES,
   STUCK_CONVERSATION_SWEEP_INTERVAL,
+  WEB_PUSH_ENABLED,
+  WEB_PUSH_SUBJECT_INVALID,
 } from './config.js';
 import { setGroupLookup, getGroupDir } from './group-dir.js';
 import {
   getPgliteLocation,
+  getRuntimeDefaultOverrides,
   initDatabase,
   isUsingPostgres,
   purgeExpiredNotificationPayloads,
   snapshotTaskAdmissionOwners,
   type TaskAdmissionSnapshot,
 } from './db.js';
+import { setRuntimeDefaultOverrides } from './lib/chat-agents.js';
 import { hydrateTokenRegistry } from './mcp/auth-tokens.js';
 import { revokePendingShellTokens } from './lib/pending-shell-tokens.js';
 import {
   rescopeAllMainTokens,
   startMainReachSync,
 } from './mcp/main-reach-sync.js';
+import { startProjectMountsSync } from './sandbox/project-mounts-sync.js';
 import { startSchedulerLoop } from './modules/chat/scheduling/task-scheduler.js';
+import { recoverMcpElicitationExpiries } from './modules/push/mcp-elicitations.js';
+import { flushDeferredPushes } from './modules/push/quiet-hours-flush.js';
 import { cleanupProcesses } from './mcp/mcp-runner.js';
 import {
   setGroupResolver,
@@ -45,6 +52,7 @@ import {
 } from './modules/kanban/task-executor.js';
 import {
   OBJECTIVE_EVENT_HOLD_SWEEP_INTERVAL_MS,
+  releaseStalledObjectiveEventReceipts,
   settleOverdueObjectiveTaskEventHolds,
 } from './modules/kanban/task/objective-event-holds.js';
 import { startHttpBridge } from './http-service.js';
@@ -52,9 +60,10 @@ import {
   ensureAndroidOtaSigningKey,
   publishInstalledWebAsAndroidOta,
 } from './lib/android-ota.js';
-import { broadcast } from './modules/objectives/ws-events.js';
+import { ensureWebPushVapidKey } from './modules/push/web-push-crypto.js';
+import { broadcast } from './ws-events.js';
 import { getTmuxClient } from './lib/tmux-client.js';
-import { logger } from './logger.js';
+import { fetchRequestTarget, logger, stackLocations } from './logger.js';
 import { startBrowserIdleCleanup } from './sandbox/browser-idle.js';
 import { startModelDiscovery } from './lib/model-discovery.js';
 import { onProviderReconnected } from './lib/provider-login-state.js';
@@ -77,6 +86,7 @@ import {
 } from './modules/kanban/task/merge-retry.js';
 import { recoverConversationExecutionLeases } from './modules/chat/conversation-execution-lease.js';
 import { startIssueImportPoller } from './modules/kanban/issue-import.js';
+import { startMergeRequestPoller } from './modules/kanban/merge-request-poll.js';
 
 import {
   registeredGroups,
@@ -109,6 +119,7 @@ import {
 // Module system
 import {
   registerModule,
+  loadPlugins,
   initModules,
   shutdownModules,
 } from './modules/loader.js';
@@ -125,7 +136,6 @@ import {
   ensureUserMainGroup,
   ensureBootstrapAdmin,
 } from './modules/knowledge/db-kb.js';
-import gitnexusModule from './modules/gitnexus/index.js';
 import kanbanModule from './modules/kanban/index.js';
 import chatModule from './modules/chat/index.js';
 import fsModule from './modules/fs/index.js';
@@ -137,7 +147,6 @@ registerModule(vectorStoreModule);
 registerModule(objectivesModule);
 registerModule(webModule);
 registerModule(knowledgeModule);
-registerModule(gitnexusModule);
 registerModule(kanbanModule);
 registerModule(chatModule);
 registerModule(fsModule);
@@ -174,14 +183,18 @@ async function releaseReflectorLeasesBounded(): Promise<void> {
 }
 
 let stopIssueImportPoller: (() => void) | null = null;
+let stopMergeRequestPoller: (() => void) | null = null;
 let stopMainReachSync: (() => void) | null = null;
+let stopProjectMountsSync: (() => void) | null = null;
 let stopPendingReflectorSweep: (() => void) | null = null;
 
 // Cleanup active containers on exit
 ['SIGINT', 'SIGTERM', 'exit'].forEach((signal) => {
   process.on(signal, async () => {
     stopIssueImportPoller?.();
+    stopMergeRequestPoller?.();
     stopMainReachSync?.();
+    stopProjectMountsSync?.();
     stopPendingReflectorSweep?.();
     stopServiceWatcher();
     stopEventLoopLagMonitor();
@@ -194,7 +207,10 @@ let stopPendingReflectorSweep: (() => void) | null = null;
   });
 });
 
-// Log unhandled promise rejections with full context.
+// Log unhandled promise rejections with full context. Stack locations
+// (function name and file:line only, never the error message) are included so
+// the rejection can be traced to its call site; for fetch failures the
+// request's origin and path (never the query) are logged alongside.
 // We do NOT crash: the scheduler and messaging loops are resilient enough
 // that a single failed promise should not bring down the whole process.
 // Fatal-looking errors (e.g. EADDRINUSE, cannot reach DB) are already
@@ -203,11 +219,15 @@ let stopPendingReflectorSweep: (() => void) | null = null;
 process.on(
   'unhandledRejection',
   (reason: unknown, promise: Promise<unknown>) => {
+    const isError = reason instanceof Error;
+    const requestTarget = fetchRequestTarget(reason);
     logger.error(
       {
-        err: reason instanceof Error ? reason : undefined,
-        reason: reason instanceof Error ? undefined : reason,
+        err: isError ? reason : undefined,
+        reason: isError ? undefined : reason,
         promise: String(promise),
+        stackLocations: stackLocations(reason),
+        ...(requestTarget === undefined ? {} : { requestTarget }),
       },
       'Unhandled promise rejection — continuing process',
     );
@@ -215,7 +235,11 @@ process.on(
 );
 
 async function main(): Promise<void> {
+  // Plugins register first: token rescoping below reads every registered
+  // module's agentPermissions.
+  await loadPlugins();
   await initDatabase();
+  setRuntimeDefaultOverrides(await getRuntimeDefaultOverrides());
   logger.info(
     `Database initialized (${isUsingPostgres() ? 'Postgres' : `PGlite at ${getPgliteLocation()}`})`,
   );
@@ -263,7 +287,7 @@ async function main(): Promise<void> {
   }
 
   // Initialize optional modules (whisper, vector-store, whatsapp, objectives,
-  // web, knowledge, gitnexus)
+  // web, knowledge)
   await initModules();
 
   // Ensure every user has a personal main group. Each user owns their own
@@ -295,6 +319,14 @@ async function main(): Promise<void> {
   // getGroupDir() resolves nested paths (groups/<parent>/<project>) correctly.
   const findGroup = (folder: string) => getGroupByFolder(folder);
   setGroupLookup(findGroup);
+
+  // Restart a per-user main's sandbox when idle after its mounted projects
+  // change. After setGroupLookup: before it a child resolves to its flat path,
+  // so every main reaching a child would differ from its start record. The
+  // initial pass (not awaited) re-requests a restart lost with the last process.
+  stopProjectMountsSync = startProjectMountsSync(() => registeredGroups, {
+    initialPass: true,
+  });
 
   // Project state/path resolution is authoritative before any conversation
   // recovery. Expired claims are safe to clear; unexpired claims may belong to
@@ -464,6 +496,12 @@ async function main(): Promise<void> {
     } catch (err) {
       logger.warn({ err }, 'Android OTA signing key could not be created');
     }
+    if (WEB_PUSH_SUBJECT_INVALID) {
+      logger.warn('WEB_PUSH_SUBJECT is invalid; Web Push is disabled');
+    }
+    if (WEB_PUSH_ENABLED && ensureWebPushVapidKey() === 'created') {
+      logger.info('Created Web Push sender key');
+    }
     try {
       const result = publishInstalledWebAsAndroidOta();
       if (result.status === 'published') {
@@ -484,12 +522,19 @@ async function main(): Promise<void> {
   // after WebSocket publication is available, before generic stuck-run sweeps.
   await recoverDirectFollowups();
   await sweepStuckConversations();
+  await recoverMcpElicitationExpiries();
   const stuckConversationSweepTimer = setInterval(() => {
     void sweepStuckConversations().catch((err: unknown) =>
       logger.warn({ err }, 'Periodic stuck-conversation sweep failed'),
     );
     void purgeExpiredNotificationPayloads().catch((err: unknown) =>
       logger.warn({ err }, 'Expired notification payload sweep failed'),
+    );
+    void recoverMcpElicitationExpiries().catch((err: unknown) =>
+      logger.warn({ err }, 'MCP confirmation expiry recovery failed'),
+    );
+    void flushDeferredPushes().catch((err: unknown) =>
+      logger.warn({ err }, 'Quiet-hours push flush failed'),
     );
   }, STUCK_CONVERSATION_SWEEP_INTERVAL);
   stuckConversationSweepTimer.unref?.();
@@ -566,11 +611,15 @@ async function main(): Promise<void> {
       logger.error({ err }, 'Automatic stage-entry recovery failed');
     }
     stopIssueImportPoller = startIssueImportPoller();
+    stopMergeRequestPoller = startMergeRequestPoller();
 
     // Notifications held for an objective's handling of a failed / question
     // event: release overdue ones now and keep checking while running.
     const sweepObjectiveEventHolds = () =>
-      settleOverdueObjectiveTaskEventHolds().catch((err: unknown) =>
+      Promise.all([
+        settleOverdueObjectiveTaskEventHolds(),
+        releaseStalledObjectiveEventReceipts(),
+      ]).catch((err: unknown) =>
         logger.warn({ err }, 'Objective task-event hold sweep failed'),
       );
     await sweepObjectiveEventHolds();

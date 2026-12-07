@@ -6,8 +6,12 @@ import {
   getUserById,
   getUserPreferences,
   setUserPreferences,
+  getUserRuntimeDefaults,
+  setUserRuntimeDefaults,
   getUserDictationLanguage,
   setUserDictationLanguage,
+  getUserQuietHours,
+  setUserQuietHours,
   updateUserProfile,
   getMemberPreferences,
   setMemberPreferences,
@@ -42,10 +46,17 @@ import {
   writeAccountAvatar,
   writeAccountAvatarCandidate,
 } from '../modules/account/avatar-storage.js';
+import { parseQuietHours } from '../modules/push/quiet-hours.js';
 import { presentAccountIdentity } from '../modules/account/profile.js';
 import { invalidatePromptContextCaches } from '../system-prompt-builder.js';
 import { adminBypassesProject } from '../lib/project-ownership.js';
 import { requireAuth } from './auth-helpers.js';
+import {
+  getRuntimeCatalog,
+  resolveUserRuntimeDefaults,
+  validateUserRuntimeDefaults,
+  type UserRuntimeDefaults,
+} from '../lib/chat-agents.js';
 
 const router = Router();
 
@@ -131,15 +142,116 @@ async function requireProjectPreferencesAccess(
 
 // --- Account-level (cross-project) preferences for the current user ---
 
+async function presentRuntimeDefaults(userId: string) {
+  const { overrides, usable, staleOverrides } = resolveUserRuntimeDefaults(
+    await getUserRuntimeDefaults(userId),
+  );
+  const defaults = getRuntimeCatalog().defaults;
+  const boardDefaults = {
+    chat: defaults.chat,
+    kanban: defaults.kanban,
+    commitMessage: defaults.commitMessage,
+    transcription: defaults.transcription,
+    peekFiles: defaults.peekFiles,
+  };
+  const stageDefaults = { ...boardDefaults.kanban.stages };
+  if (usable.kanban?.fallback) {
+    for (const stage of new Set([
+      ...Object.keys(stageDefaults),
+      'active',
+      'testing',
+      'review',
+    ])) {
+      stageDefaults[stage] = usable.kanban.fallback;
+    }
+  }
+  return {
+    overrides,
+    boardDefaults,
+    effectiveDefaults: {
+      ...boardDefaults,
+      ...usable,
+      kanban: {
+        ...boardDefaults.kanban,
+        ...usable.kanban,
+        stages: { ...stageDefaults, ...usable.kanban?.stages },
+      },
+    },
+    staleOverrides,
+  };
+}
+
+router.get('/account/runtime-defaults', requireAuth, async (req: any, res) => {
+  res.json(await presentRuntimeDefaults(req.authUser.id));
+});
+
+router.put('/account/runtime-defaults', requireAuth, async (req: any, res) => {
+  const input: unknown = req.body;
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    return res.status(400).json({ error: 'Overrides must be an object' });
+  }
+  // Reject unknown keys even when their value is null.
+  const allowed = [
+    'chat',
+    'kanban',
+    'commitMessage',
+    'transcription',
+    'peekFiles',
+  ];
+  const unknown = Object.keys(input).filter((key) => !allowed.includes(key));
+  if (unknown.length)
+    return res
+      .status(400)
+      .json({ error: 'Invalid personal runtime roles', paths: unknown });
+  const kanban = (input as Record<string, unknown>).kanban;
+  if (kanban && typeof kanban === 'object' && !Array.isArray(kanban)) {
+    const invalid = Object.keys(kanban).filter(
+      (key) => !['fallback', 'stages'].includes(key),
+    );
+    if (invalid.length)
+      return res.status(400).json({
+        error: 'Invalid kanban override',
+        paths: invalid.map((key) => `kanban.${key}`),
+      });
+  }
+  const overrides: Record<string, unknown> = Object.fromEntries(
+    Object.entries(input).filter(([, value]) => value !== null),
+  );
+  if (kanban && typeof kanban === 'object' && !Array.isArray(kanban)) {
+    const parts = Object.fromEntries(
+      Object.entries(kanban).filter(([, value]) => value !== null),
+    );
+    if (
+      parts.stages &&
+      typeof parts.stages === 'object' &&
+      !Array.isArray(parts.stages)
+    ) {
+      parts.stages = Object.fromEntries(
+        Object.entries(parts.stages).filter(([, value]) => value !== null),
+      );
+    }
+    overrides.kanban = parts;
+  }
+  const error = validateUserRuntimeDefaults(overrides);
+  if (error) return res.status(400).json(error);
+  await setUserRuntimeDefaults(
+    req.authUser.id,
+    overrides as UserRuntimeDefaults,
+  );
+  res.json(await presentRuntimeDefaults(req.authUser.id));
+});
+
 router.get('/account/preferences', requireAuth, async (req: any, res) => {
-  const [content, stored, profile] = await Promise.all([
+  const [content, stored, quietHours, profile] = await Promise.all([
     getUserPreferences(req.authUser.id),
     getUserDictationLanguage(req.authUser.id),
+    getUserQuietHours(req.authUser.id),
     presentAccountProfile(req.authUser.id),
   ]);
   res.json({
     content,
     dictationLanguage: stored ? normalizeDictationLanguage(stored) : null,
+    quietHours,
     ...profile,
   });
 });
@@ -169,6 +281,16 @@ router.put('/account/preferences', requireAuth, async (req: any, res) => {
   } catch (error: any) {
     return res.status(400).json({ error: error.message });
   }
+  const hasQuietHours = Object.prototype.hasOwnProperty.call(
+    req.body ?? {},
+    'quietHours',
+  );
+  let quietHours = null;
+  if (hasQuietHours && req.body.quietHours !== null) {
+    const parsed = parseQuietHours(req.body.quietHours);
+    if ('error' in parsed) return res.status(400).json({ error: parsed.error });
+    quietHours = parsed.value;
+  }
   const nextLanguage = hasLanguage
     ? rawLanguage === null
       ? null
@@ -182,6 +304,9 @@ router.put('/account/preferences', requireAuth, async (req: any, res) => {
     hasDisplayName
       ? updateUserProfile(req.authUser.id, { displayName })
       : Promise.resolve(),
+    hasQuietHours
+      ? setUserQuietHours(req.authUser.id, quietHours)
+      : Promise.resolve(),
   ]);
   invalidatePromptContextCaches();
   res.json({
@@ -189,6 +314,7 @@ router.put('/account/preferences', requireAuth, async (req: any, res) => {
     dictationLanguage: nextLanguage
       ? normalizeDictationLanguage(nextLanguage)
       : null,
+    quietHours: await getUserQuietHours(req.authUser.id),
     ...(await presentAccountProfile(req.authUser.id)),
   });
 });

@@ -16,6 +16,7 @@ interface AutomaticReflectionQueueState {
   running: boolean;
   retryTimer?: ReturnType<typeof setTimeout>;
   rateLimitAttempts: number;
+  transientAttempts: number;
 }
 
 export function isIncompleteAutomaticReflection(result: unknown): boolean {
@@ -47,6 +48,15 @@ export function isRateLimitedAutomaticReflection(value: unknown): boolean {
   );
 }
 
+/** A reflection that failed on an unreachable or overloaded model endpoint. */
+export function isTransientAutomaticReflection(value: unknown): boolean {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    (value as { transient?: unknown }).transient === true
+  );
+}
+
 /**
  * Serializes bounded automatic transcript ranges per source. Incomplete work
  * remains at the head of its queue so a later range cannot overtake it.
@@ -66,6 +76,7 @@ export class AutomaticReflectionQueue {
       callback: () => void,
       delayMs: number,
     ) => ReturnType<typeof setTimeout> = setTimeout,
+    private readonly transientMaxMs = 60 * 60 * 1000,
   ) {}
 
   /**
@@ -85,6 +96,7 @@ export class AutomaticReflectionQueue {
       jobs: [],
       running: false,
       rateLimitAttempts: 0,
+      transientAttempts: 0,
     };
     state.jobs.push(job);
     this.states.set(job.sourceKey, state);
@@ -145,6 +157,7 @@ export class AutomaticReflectionQueue {
     this.runningCount++;
     let needsRetry = false;
     let rateLimited = false;
+    let transient = false;
 
     try {
       // Stop at the next job boundary while paused; the job stays queued.
@@ -154,12 +167,14 @@ export class AutomaticReflectionQueue {
           const result = await job.process();
           if (isIncompleteAutomaticReflection(result)) {
             rateLimited = isRateLimitedAutomaticReflection(result);
+            transient = isTransientAutomaticReflection(result);
             job.onIncomplete?.(result);
             needsRetry = true;
             break;
           }
           state.jobs.shift();
           state.rateLimitAttempts = 0;
+          state.transientAttempts = 0;
         } catch (error) {
           rateLimited = isRateLimitedAutomaticReflection(error);
           job.onIncomplete?.(error);
@@ -173,9 +188,13 @@ export class AutomaticReflectionQueue {
       if (state.jobs.length === 0) {
         this.states.delete(sourceKey);
       } else if (needsRetry) {
-        const delayMs = rateLimited
-          ? this.rateLimitBackoffMs(state)
-          : this.retryDelayMs;
+        // An explicitly classified endpoint outage wins over a rate-limit
+        // match (e.g. HTTP 503 "server overloaded").
+        const delayMs = transient
+          ? this.transientBackoffMs(state)
+          : rateLimited
+            ? this.rateLimitBackoffMs(state)
+            : this.retryDelayMs;
         state.retryTimer = this.scheduleRetry(() => {
           state.retryTimer = undefined;
           this.startAvailable();
@@ -192,13 +211,29 @@ export class AutomaticReflectionQueue {
   }
 
   private rateLimitBackoffMs(state: AutomaticReflectionQueueState): number {
-    state.rateLimitAttempts++;
-    const exponential = Math.min(
+    return this.backoffMs(
+      ++state.rateLimitAttempts,
+      this.rateLimitBaseMs,
       this.rateLimitMaxMs,
-      this.rateLimitBaseMs * 2 ** Math.min(state.rateLimitAttempts - 1, 30),
+    );
+  }
+
+  /** An outage is probed with doubling delays, not every `retryDelayMs`. */
+  private transientBackoffMs(state: AutomaticReflectionQueueState): number {
+    return this.backoffMs(
+      ++state.transientAttempts,
+      this.retryDelayMs,
+      this.transientMaxMs,
+    );
+  }
+
+  private backoffMs(attempt: number, baseMs: number, maxMs: number): number {
+    const exponential = Math.min(
+      maxMs,
+      baseMs * 2 ** Math.min(attempt - 1, 30),
     );
     const jitter = Math.floor(exponential * 0.25 * this.random());
-    return Math.min(this.rateLimitMaxMs, exponential + jitter);
+    return Math.min(maxMs, exponential + jitter);
   }
 }
 

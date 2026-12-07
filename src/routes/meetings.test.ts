@@ -20,7 +20,7 @@ import {
   upsertProjectMember,
 } from '../modules/knowledge/db-kb.js';
 import { loadState, registerGroup } from '../state-manager.js';
-import { queueClientEvent } from '../modules/objectives/ws-events.js';
+import { queueClientEvent } from '../ws-events.js';
 import meetingsRouter, {
   meetingTranscriptEvent,
   transcriptAccess,

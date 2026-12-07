@@ -11,6 +11,7 @@
  * `useTts()` and call `toggle(id, text, opts)` / `stop()`.
  */
 
+import i18next from 'i18next';
 import { useSyncExternalStore } from 'react';
 import { apiFetch } from '@/lib/api';
 import { API_BASE_URL } from '@/lib/api-config';
@@ -220,6 +221,15 @@ export function useLiveSpeech() {
   return liveState;
 }
 
+/** The message shown for a failed live speech. `Live TTS <status>` stays the
+ * thrown message because callers match it; it is translated here for display. */
+function liveSpeechErrorText(error: Error): string {
+  const status = /^Live TTS (\d+)$/.exec(error.message)?.[1];
+  return status
+    ? i18next.t('notices:voice.liveTtsStatus', { status })
+    : error.message;
+}
+
 function prepareLiveReply(item: SpeechItem): Promise<PreparedLiveReply> {
   if (!item.messageId)
     return Promise.reject(new Error('Live reply message id is required'));
@@ -306,7 +316,7 @@ function prepareLiveReply(item: SpeechItem): Promise<PreparedLiveReply> {
     }
     throw lastError instanceof Error
       ? lastError
-      : new Error('Live reply synthesis failed');
+      : new Error(i18next.t('notices:voice.liveReplyFailed'));
   })();
   preparedLiveReplies.set(item.messageId, {
     promise,
@@ -438,7 +448,7 @@ async function speakLiveNext() {
     if (!result && !deviceUrl)
       throw lastError instanceof Error
         ? lastError
-        : new Error('Live speech synthesis failed');
+        : new Error(i18next.t('notices:voice.liveSpeechSynthesisFailed'));
     if (gen !== liveToken) return;
     const nativeUrl =
       deviceUrl ??
@@ -570,8 +580,8 @@ async function speakLiveNext() {
         error: autoplayBlocked
           ? 'Audio permission required'
           : error instanceof Error
-            ? error.message
-            : 'Live speech failed',
+            ? liveSpeechErrorText(error)
+            : i18next.t('notices:voice.liveSpeechFailed'),
       });
       void speakLiveNext();
     }

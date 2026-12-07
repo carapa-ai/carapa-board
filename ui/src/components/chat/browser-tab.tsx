@@ -10,6 +10,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import { RefreshCw, Play, RotateCcw, Square } from 'lucide-react';
 import {
@@ -90,6 +91,7 @@ function BrowserTabContent({
   active,
   onAnnotationSubmitted,
 }: BrowserTabProps) {
+  const { t } = useTranslation('workspace-tabs');
   const {
     data: sessions = [],
     error: queryError,
@@ -132,6 +134,32 @@ function BrowserTabContent({
     );
   }, [connection, touchMode]);
   useEffect(syncTouchMode, [syncTouchMode]);
+  const handleViewerLoad = useCallback(() => {
+    syncTouchMode();
+    // A cross-origin viewer (Android app) cannot be probed; leave its flow as is.
+    if (
+      !connection ||
+      new URL(connection.src).origin !== window.location.origin
+    )
+      return;
+    // A missing viewer directory is answered with a page that never sets the
+    // bridge marker, so no status would ever arrive.
+    let bridgeLoaded = false;
+    try {
+      bridgeLoaded =
+        (
+          iframe.current?.contentWindow as
+            | (Window & { __carapaBrowserViewerBridge?: boolean })
+            | null
+            | undefined
+        )?.__carapaBrowserViewerBridge === true;
+    } catch {
+      // Unreadable same-origin window: treat as not a viewer page.
+    }
+    if (bridgeLoaded) return;
+    setError(t('browser.viewerMissing'));
+    setState('disconnected');
+  }, [syncTouchMode, connection, t]);
   const browserContext = useRef({ projectId, conversationId, taskId });
   useEffect(() => {
     const previous = browserContext.current;
@@ -195,6 +223,7 @@ function BrowserTabContent({
           viewerId,
           ticket,
           parentOrigin: window.location.origin,
+          stateKey: `${projectId}:${sessionId}`,
         }).toString();
         setConnection({ viewerId, src: url.toString() });
       })
@@ -256,21 +285,24 @@ function BrowserTabContent({
   }, [connection, onAnnotationSubmitted]);
   const selected = sessions.find((session) => session.sessionId === sessionId);
   const sessionLabel = (session: BrowserSession) =>
-    `${
-      session.scope === 'default'
-        ? 'Default branch'
-        : session.taskId
-          ? `Task ${session.taskId}`
-          : session.conversationId === conversationId
-            ? 'This conversation'
-            : `Conversation ${session.conversationId}`
-    } · ${
-      session.scope === 'run'
-        ? session.agentName || 'Agent'
-        : session.worktree
-          ? 'Worktree'
-          : 'Main workspace'
-    }`;
+    t('browser.sessionLabel', {
+      owner:
+        session.scope === 'default'
+          ? t('browser.owner.defaultBranch')
+          : session.taskId
+            ? t('browser.owner.task', { id: session.taskId })
+            : session.conversationId === conversationId
+              ? t('browser.owner.thisConversation')
+              : t('browser.owner.conversation', {
+                  id: session.conversationId,
+                }),
+      place:
+        session.scope === 'run'
+          ? session.agentName || t('browser.place.agent')
+          : session.worktree
+            ? t('browser.place.worktree')
+            : t('browser.place.mainWorkspace'),
+    });
   // The trigger truncates in a narrow pane; the title carries the full label.
   const selectedLabel = selected ? sessionLabel(selected) : undefined;
   const persistent = selected && selected.scope !== 'run';
@@ -305,7 +337,7 @@ function BrowserTabContent({
         context.current.sessionId === target.sessionId
       )
         setError(
-          error instanceof Error ? error.message : 'Browser command failed',
+          error instanceof Error ? error.message : t('browser.commandFailed'),
         );
     } finally {
       setBusy(false);
@@ -323,7 +355,7 @@ function BrowserTabContent({
       >
         <Select
           compact
-          aria-label="Browser session"
+          aria-label={t('browser.session')}
           title={selectedLabel}
           className="order-1 min-w-0 flex-1"
           value={sessionId}
@@ -334,10 +366,12 @@ function BrowserTabContent({
           }}
         >
           {!sessionId && (
-            <SelectItem value="">Select a browser session</SelectItem>
+            <SelectItem value="">{t('browser.selectSession')}</SelectItem>
           )}
           {sessionId && !exists && (
-            <SelectItem value={sessionId}>Session unavailable</SelectItem>
+            <SelectItem value={sessionId}>
+              {t('browser.sessionUnavailable')}
+            </SelectItem>
           )}
           {sessions.map((session) => (
             <SelectItem key={session.sessionId} value={session.sessionId}>
@@ -354,11 +388,11 @@ function BrowserTabContent({
             <>
               <ToolbarIconButton
                 size="icon-sm"
-                label="Restart browser"
+                label={t('browser.restart.label')}
                 tooltip={
                   noBrowser
-                    ? 'Restart browser (no browser is running)'
-                    : 'Restart browser (interrupts the agent and clears cookies and tabs)'
+                    ? t('browser.restart.tooltipIdle')
+                    : t('browser.restart.tooltip')
                 }
                 disabled={busy || noBrowser}
                 onClick={(event) => {
@@ -370,11 +404,11 @@ function BrowserTabContent({
               </ToolbarIconButton>
               <ToolbarIconButton
                 size="icon-sm"
-                label="Close browser"
+                label={t('browser.close.label')}
                 tooltip={
                   noBrowser
-                    ? 'Close browser (no browser is running)'
-                    : 'Close browser (ends the shared browser session for you and the agent)'
+                    ? t('browser.close.tooltipIdle')
+                    : t('browser.close.tooltip')
                 }
                 disabled={busy || noBrowser}
                 onClick={(event) => {
@@ -388,8 +422,8 @@ function BrowserTabContent({
           )}
           <ToolbarIconButton
             size="icon-sm"
-            label="Reconnect browser"
-            tooltip="Reconnect browser (refreshes your view without interrupting the agent)"
+            label={t('browser.reconnect.label')}
+            tooltip={t('browser.reconnect.tooltip')}
             onClick={() => {
               setDetached(false);
               void refetch();
@@ -412,17 +446,19 @@ function BrowserTabContent({
               className="mr-1.5 inline-block size-1.5 rounded-full align-middle"
               style={{ backgroundColor: STATE_DOT[state] }}
             />
-            <span data-ui="browser-connection-state">{state}</span>
+            <span data-ui="browser-connection-state">
+              {t(`browser.state.${state}`)}
+            </span>
             {' · '}
             <span>
               {selected?.scope === 'default'
-                ? 'Project browser'
-                : 'Shared with agent'}
+                ? t('browser.projectBrowser')
+                : t('browser.sharedWithAgent')}
             </span>
             {selected?.scope === 'conversation' && !selected.runId && (
               <>
                 {' · '}
-                <span>Agent idle</span>
+                <span>{t('browser.agentIdle')}</span>
               </>
             )}
             {selected?.worktree && (
@@ -435,11 +471,11 @@ function BrowserTabContent({
           {connection && coarsePointer && (
             <Select
               compact
-              aria-label="Browser touch mode"
+              aria-label={t('browser.touchMode.label')}
               title={
                 touchMode === 'drag'
-                  ? 'Drag to interact · Pinch to zoom in the app'
-                  : 'Swipe to scroll · Pinch to magnify the viewer'
+                  ? t('browser.touchMode.dragHint')
+                  : t('browser.touchMode.scrollHint')
               }
               className="w-24 shrink-0"
               value={touchMode}
@@ -447,8 +483,12 @@ function BrowserTabContent({
                 setTouchMode(nextValue === 'drag' ? 'drag' : 'scroll')
               }
             >
-              <SelectItem value="scroll">Scroll</SelectItem>
-              <SelectItem value="drag">Drag</SelectItem>
+              <SelectItem value="scroll">
+                {t('browser.touchMode.scroll')}
+              </SelectItem>
+              <SelectItem value="drag">
+                {t('browser.touchMode.drag')}
+              </SelectItem>
             </Select>
           )}
         </div>
@@ -471,20 +511,20 @@ function BrowserTabContent({
             }}
           >
             <Input
-              aria-label="App URL"
+              aria-label={t('browser.appUrl')}
               value={url}
               onChange={(event) => setUrl(event.target.value)}
               placeholder={
                 selected.worktree
-                  ? 'Auto: worktree preview URL (scheme optional)'
-                  : 'Auto: project app URL (scheme optional)'
+                  ? t('browser.urlPlaceholderWorktree')
+                  : t('browser.urlPlaceholderProject')
               }
               compact
               className="min-w-0 flex-1"
             />
             <Button type="submit" variant="outline" size="sm" disabled={busy}>
               <Play className="size-3" />
-              {busy ? 'Starting…' : 'Start browser'}
+              {busy ? t('browser.starting') : t('browser.start')}
             </Button>
           </FieldRow>
         )}
@@ -495,8 +535,8 @@ function BrowserTabContent({
             ref={iframe}
             key={connection.viewerId}
             src={connection.src}
-            onLoad={syncTouchMode}
-            title="Agent browser"
+            onLoad={handleViewerLoad}
+            title={t('browser.viewerTitle')}
             data-ui="browser-viewer"
             sandbox="allow-scripts allow-same-origin allow-downloads"
             allow="autoplay"
@@ -512,16 +552,16 @@ function BrowserTabContent({
             {error ||
               (queryError instanceof Error ? queryError.message : null) ||
               (state === 'connecting'
-                ? 'Connecting to the agent browser…'
+                ? t('browser.empty.connecting')
                 : state === 'ended'
-                  ? 'This browser session is no longer available.'
+                  ? t('browser.empty.ended')
                   : state === 'disconnected'
-                    ? 'Browser disconnected. Use Reconnect to rejoin the session.'
+                    ? t('browser.empty.disconnected')
                     : sessions.length
                       ? persistent
-                        ? 'Start a browser here, or let the agent open one. Its address bar lets you navigate the app.'
-                        : 'Waiting for the agent to open a browser…'
-                      : 'No browser sessions available.')}
+                        ? t('browser.empty.start')
+                        : t('browser.empty.waiting')
+                      : t('browser.empty.none'))}
           </div>
         )}
       </div>
@@ -543,20 +583,19 @@ function BrowserTabContent({
           <DialogHeader>
             <DialogTitle>
               {pendingAction === 'restart'
-                ? 'Restart browser?'
-                : 'Close browser?'}
+                ? t('browser.confirm.restartTitle')
+                : t('browser.confirm.closeTitle')}
             </DialogTitle>
             <DialogDescription>
               {pendingAction === 'restart'
-                ? 'This will interrupt the agent’s browser work and clear the shared browser’s cookies and open tabs.'
-                : 'This will end the shared browser session for you and the agent, interrupting any browser work in progress.'}{' '}
-              If the preview is blank or stuck, cancel and use Reconnect browser
-              to refresh your view without interrupting the agent.
+                ? t('browser.confirm.restartBody')
+                : t('browser.confirm.closeBody')}{' '}
+              {t('browser.confirm.hint')}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button variant="outline" onClick={() => setPendingAction(null)}>
-              Cancel
+              {t('common:cancel')}
             </Button>
             <Button
               variant="destructive"
@@ -569,8 +608,8 @@ function BrowserTabContent({
               }}
             >
               {pendingAction === 'restart'
-                ? 'Restart browser'
-                : 'Close browser'}
+                ? t('browser.restart.label')
+                : t('browser.close.label')}
             </Button>
           </DialogFooter>
         </DialogContent>

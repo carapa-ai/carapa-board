@@ -18,7 +18,7 @@ The Kanban module drives the core task-execution workflow, providing a board-bas
 
 - `list_tasks(project_id?, stage?, limit?)`: Query active/all tasks on the board. Sorted by stage-type weight (active, testing, queue, review, done); within a stage type by priority then newest created, except done-type stages, which are ordered newest completion first (`completed_at`, falling back to `created_at`).
 - `get_task(task_id)`: Retrieve full details for a task.
-- `create_task(target_project?, title, description?, status?)`: Create a new task.
+- `create_task(target_project?, project_id?, title, description?, status?)`: Create a new task. `project_id` is an alias of `target_project`; passing both with different values is an error and creates nothing.
 - `update_task(task_id, status?, title?, description?, priority?, depends_on_ids?, execute_in_stage?)`: Move or update a task.
 - `list_stages(project_id?)`: Return project column/pipeline stages.
 - `add_task_comment(task_id, stage_id, comment, persistent?)`: Queue a durable prompt for the next run of one exact active, testing, or review stage. A card's own running agent cannot send a one-shot prompt to the stage it is running; it uses `persistent: true` or another `stage_id`.

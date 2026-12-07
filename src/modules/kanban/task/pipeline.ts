@@ -68,6 +68,7 @@ import {
   getObjective,
   getObjectiveStatusesByIds,
   getTaskStageComment,
+  getUserRuntimeDefaults,
 } from '../../../db.js';
 import {
   getRunsForTask,
@@ -106,7 +107,9 @@ import {
   flushTaskOutputChunks,
   queueTaskOutputChunk,
 } from '../../transcripts/transcript-store.js';
-import { broadcast } from '../../objectives/ws-events.js';
+import { broadcast } from '../../../ws-events.js';
+import type { QuestionAnswerMetadata } from '../../../lib/question-answers.js';
+import { writeBackImportedIssue } from '../issue-write-back.js';
 import { enforceTaskCostLimit } from './task-cost-limit.js';
 import { parkTaskForPrivacyRefusal } from './task-privacy-gate.js';
 import {
@@ -135,6 +138,8 @@ import {
   isFallbackQuestionMove,
   isFailedStage,
   resolveStageForTask,
+  resolveTaskStageVariant,
+  stagePersistsSession,
   hasStageAlternative,
   computeAbForkStage,
   isAbExperimentParent,
@@ -185,6 +190,7 @@ import {
   mergeBranchForDeploy,
   triggerDeploy,
 } from './deploy.js';
+import { entryEventParkedForMergeRequest } from './merge-request.js';
 import { handleReviewDecision } from './review.js';
 import {
   createReviewRejectionPreparer,
@@ -217,6 +223,7 @@ import {
   type TestingChainPlan,
 } from './testing-chain.js';
 import {
+  appendTestingPassKeptNotice,
   ensureReviewHasCurrentTestingEvidence,
   ReviewDeferredError,
   handleTestingBlocked,
@@ -227,7 +234,9 @@ import {
 } from './testing.js';
 import {
   buildTestingTransportRecoveryOutput,
+  hasTestingDecisionKeys,
   MAX_TESTING_FORMAT_RETRIES,
+  parseTestingDecision,
   parseTestingDecisionWithRepair,
   shouldStartFreshTestingSession,
   stripAllTestingDecisions,
@@ -240,6 +249,7 @@ import {
   resolveKanbanRuntimeSelection,
   resolveRuntimeSelection,
   runtimeSessionKey,
+  type UserRuntimeDefaults,
 } from '../../../lib/chat-agents.js';
 import { routeText } from '../../../lib/model-router.js';
 import {
@@ -257,6 +267,7 @@ import {
   persistStageRouting,
   readStageRouting,
 } from './auto-routing.js';
+import { resolveTaskStageHarnessId } from './stage-harness.js';
 import {
   acquireSharedCheckoutLease,
   type SharedCheckoutLease,
@@ -272,6 +283,7 @@ import { ensureSandboxRunning } from '../../fs/sandbox-fs.js';
 import { isTaskLaunchHeld } from '../../../sandbox/idle-restart.js';
 import type { stopTaskBackgroundTask } from '../../../sandbox/process.js';
 import { createVerdictBackgroundTaskStopper } from './verdict-background-stop.js';
+import { buildCodingCompletionPrompt } from './coding-completion.js';
 import { isDependencyCommitMissingError } from '../../../sandbox/direct-checkout.js';
 import { buildFreshSessionContinuationPrompt } from './fresh-session.js';
 import {
@@ -293,6 +305,7 @@ import {
 import {
   isTaskCheckoutClean,
   prepareTaskBranchForReview,
+  readDefaultBranchAdvanceOnly,
   readTaskGitContentIdentity,
   TaskReviewPreparationError,
   type TaskGitContentIdentity,
@@ -468,6 +481,11 @@ const claimedTasks = new Map<
     messageAdmissionBarrier?: Promise<void>;
     /** This claim is the re-run of a transient-error retry. */
     transientRetry?: boolean;
+    /** The holder forbids user stage moves for the whole claim (e.g. a parked
+     * merge attempt): a stage move under this claim is rejected instead of
+     * persisting a status the attempt would race. Stop and project pause
+     * likewise leave the claim in place until the attempt settles. */
+    protectStageMoves?: boolean;
   }
 >();
 
@@ -943,6 +961,8 @@ interface TaskPromptDeliveryOptions {
   targetStage?: string;
   originatingRunId?: string;
   worktreeIntegration?: boolean;
+  /** Structured form answers stored on the user message, as the idle path does. */
+  questionAnswer?: QuestionAnswerMetadata;
 }
 
 /** Append one canonical prompt and reconcile its delivery with the active run. */
@@ -998,6 +1018,12 @@ async function appendTaskPromptForDelivery(
             role: 'user',
             content,
             steering: true,
+            // The run that asked may have ended while another is active: keep the
+            // structured answers with the message so the question form restores
+            // by question id.
+            ...(options.questionAnswer
+              ? { questionAnswer: options.questionAnswer }
+              : {}),
             ...(promptStage && !options.worktreeIntegration
               ? { target_stage: promptStage }
               : {}),
@@ -1096,6 +1122,7 @@ export async function appendTaskSteeringMessage(
   content: string,
   beforeAppend?: () => Promise<void>,
   ownedAdmission?: TaskSteeringAdmission,
+  options: TaskPromptDeliveryOptions = {},
 ): Promise<TaskSteeringResult> {
   return appendTaskPromptForDelivery(
     projectId,
@@ -1103,6 +1130,7 @@ export async function appendTaskSteeringMessage(
     content,
     beforeAppend,
     ownedAdmission,
+    options,
   );
 }
 
@@ -1492,6 +1520,17 @@ export async function appendTaskStageHandoffDelivery(
   handoff: DurableTaskStageHandoff,
   runId: string,
 ): Promise<void> {
+  // A recorded delivery settles the request on every path that records it
+  // (in-process finalization, recovery, orphan handling), so the matching
+  // in-memory entry must go too: a later run of the card must not apply the
+  // same request again.
+  const inMemoryHandoff = stageHandoffs.get(task.id);
+  if (
+    inMemoryHandoff?.requestId &&
+    inMemoryHandoff.requestId === handoff.requestId
+  ) {
+    stageHandoffs.delete(task.id);
+  }
   const messages = readTaskMessages(task.project_id, task.id);
   const delivered = new Set(
     messages
@@ -1566,6 +1605,38 @@ function publishExecutionFailure(
   );
 }
 
+/** Whether finalizing this handoff publishes a `task_question` brain event. */
+function handoffPublishesQuestion(
+  stages: StageDefinition[],
+  handoff: Pick<
+    DurableTaskStageHandoff,
+    'fromStage' | 'toStage' | 'ownRunFallbackQuestion'
+  >,
+): boolean {
+  return (
+    isQuestionStage(stages, handoff.toStage) ||
+    (!!handoff.ownRunFallbackQuestion &&
+      isFallbackQuestionMove(stages, handoff.fromStage, handoff.toStage))
+  );
+}
+
+/**
+ * Whether finalizing this handoff publishes `task_question` or `task_failed`.
+ * The move that lands it passes `awaitObjectiveEvent` when this is true.
+ */
+export function handoffPublishesObjectiveEvent(
+  stages: StageDefinition[],
+  handoff: Pick<
+    DurableTaskStageHandoff,
+    'fromStage' | 'toStage' | 'ownRunFallbackQuestion'
+  >,
+): boolean {
+  return (
+    handoffPublishesQuestion(stages, handoff) ||
+    isFailedStage(stages, handoff.toStage)
+  );
+}
+
 /** Apply the externally visible effects of an agent-requested stage move. */
 export async function finalizeTaskStageHandoff(
   task: Pick<Task, 'id' | 'project_id'>,
@@ -1578,12 +1649,7 @@ export async function finalizeTaskStageHandoff(
   broadcast({ type: 'task_updated', payload: updated });
   const group = groupResolver?.(updated.project_id);
   const stages = group ? getGroupStages(group) : [];
-  if (
-    group &&
-    (isQuestionStage(stages, handoff.toStage) ||
-      (handoff.ownRunFallbackQuestion &&
-        isFallbackQuestionMove(stages, handoff.fromStage, handoff.toStage)))
-  ) {
+  if (group && handoffPublishesQuestion(stages, handoff)) {
     await publishTaskEventAndNotify(
       updated,
       group,
@@ -2266,36 +2332,15 @@ interface QueueHoldContext {
 function queueProviderForTask(
   task: Task,
   group: RegisteredGroup,
+  defaults?: UserRuntimeDefaults['kanban'],
 ): string | undefined {
-  try {
-    const stage = resolveStageForTask(
-      group,
-      task.status,
-      isAbExperimentParent(task)
-        ? 'a'
-        : (task.stageVariant ?? task.stage_variant),
-    );
-    const { selection } = resolveKanbanRuntimeSelection(
-      [
-        task.runtimeSelectionStage && task.runtimeSelectionStage !== task.status
-          ? undefined
-          : (task.runtimeSelection ?? undefined),
-        stage?.runtimeSelection,
-        group.settings?.kanbanRuntimeSelection ?? undefined,
-      ],
-      task.status,
-      stage?.type,
-    );
-    // An Auto selection picks its harness when a fresh session starts: the
-    // stage's recorded routing names it, else the balanced default does.
-    const harnessId = isAutoSelection(selection)
-      ? (readStageRouting(task.custom_values, task.status)?.harnessId ??
-        resolveAutoSelection(selection, null).harnessId)
-      : selection.harnessId;
-    return harnessId ? HARNESS_PROVIDER[harnessId] : undefined;
-  } catch {
-    return undefined;
-  }
+  const harnessId = resolveTaskStageHarnessId(
+    task,
+    group,
+    task.status,
+    defaults,
+  );
+  return harnessId ? HARNESS_PROVIDER[harnessId] : undefined;
 }
 
 function executableStageIds(stages: StageDefinition[]): string[] {
@@ -2339,13 +2384,40 @@ async function loadQueueHoldContext(
   );
   const group = groupResolver?.(project_id);
   const providerLoginHolds = await getProviderLoginHolds();
+  const userIds = new Set(
+    allTasks
+      .map(
+        (task) =>
+          task.lastTriggeredByUserId ?? task.ownerUserId ?? group?.user_id,
+      )
+      .filter((id): id is string => !!id),
+  );
+  const defaultsByUser = new Map(
+    await Promise.all(
+      [...userIds].map(
+        async (id) => [id, await getUserRuntimeDefaults(id)] as const,
+      ),
+    ),
+  );
   return {
     allowInactiveObjectiveTaskId,
     dbRunningTaskIds,
     failedStageEntryTasks,
     objectiveStatuses,
     providerLoginHolds,
-    providerOf: group ? (task) => queueProviderForTask(task, group) : undefined,
+    providerOf: group
+      ? (task) =>
+          queueProviderForTask(
+            task,
+            group,
+            defaultsByUser.get(
+              task.lastTriggeredByUserId ??
+                task.ownerUserId ??
+                group.user_id ??
+                '',
+            )?.kanban,
+          )
+      : undefined,
     taskMap: new Map(allTasks.map((task) => [task.id, task])),
     doneStageIds: new Set(
       stages
@@ -2592,6 +2664,16 @@ export function isTaskExecutionClaimedByOther(
   );
 }
 
+/**
+ * True while the task's claim forbids user stage moves (e.g. a parked-merge
+ * attempt). Move paths pass this as updateTask's `isStageMoveClaimed` guard so
+ * a move cannot persist — and race the claim holder's git work — while the
+ * claim is held.
+ */
+export function isTaskStageMoveProtected(task_id: string): boolean {
+  return claimedTasks.get(task_id)?.protectStageMoves === true;
+}
+
 // Per-task chain that serializes stage_variant writes against the execution
 // claim's post-claim variant re-read. A variant write holds the chain from its
 // synchronous guard check through its commit; executeTask waits on the chain
@@ -2628,6 +2710,7 @@ export function claimTaskExecution(
   task_id: string,
   project_id: string,
   bypassesAutomaticCapacity = false,
+  claimOptions: { protectStageMoves?: boolean } = {},
 ): AbortController | null {
   if (claimedTasks.has(task_id) || stoppingTasks.has(task_id)) return null;
 
@@ -2648,6 +2731,7 @@ export function claimTaskExecution(
     project_id,
     bypassesAutomaticCapacity,
     transientRetry,
+    ...(claimOptions.protectStageMoves ? { protectStageMoves: true } : {}),
     messageAdmissionBarrier:
       taskSteeringLocks.get(task_id) ?? Promise.resolve(),
   });
@@ -3141,11 +3225,15 @@ async function settleAbPreflightFailure(
       : message;
     releaseTaskExecutionClaim(task.id, abort);
     const failedStatus = getFailedStage(getGroupStages(group))?.id ?? 'failed';
-    const failedStageEntryEvent = await updateTask(task.id, {
-      status: failedStatus,
-      error,
-      ...(plan ? { custom_values: plan.customValues } : {}),
-    });
+    const failedStageEntryEvent = await updateTask(
+      task.id,
+      {
+        status: failedStatus,
+        error,
+        ...(plan ? { custom_values: plan.customValues } : {}),
+      },
+      { awaitObjectiveEvent: true },
+    );
     const failedTask = (await getTask(task.id)) ?? {
       ...current,
       status: failedStatus,
@@ -4393,8 +4481,17 @@ async function settleReviewChain(input: {
           rejection_feedback_persisted: true,
         }
       : {}),
-    beforeTransition: (changes?: Parameters<typeof updateTask>[1]) =>
-      updateTaskWithSteeringBarrier(task, targetStatus, changes ?? {}),
+    beforeTransition: (
+      changes?: Parameters<typeof updateTask>[1],
+      options?: Parameters<typeof updateTask>[2],
+    ) =>
+      updateTaskWithSteeringBarrier(
+        task,
+        targetStatus,
+        changes ?? {},
+        undefined,
+        options,
+      ),
     runTransition: (operation) =>
       runWithTaskSteeringBarrier(task, targetStatus, operation),
   });
@@ -4704,12 +4801,16 @@ export async function executeTask(
         model_name,
         runId: executionRunId ?? undefined,
         stageEntryEventRef,
-        beforeTransition: (changes?: Parameters<typeof updateTask>[1]) =>
+        beforeTransition: (
+          changes?: Parameters<typeof updateTask>[1],
+          options?: Parameters<typeof updateTask>[2],
+        ) =>
           updateTaskWithSteeringBarrier(
             task,
             targetStatus,
             changes ?? {},
             stageEntryEventRef,
+            options,
           ),
       },
     );
@@ -5139,10 +5240,14 @@ export async function executeTask(
       let failedTask: Task | undefined;
       let failedStageEntryEventId: string | undefined;
       try {
-        const failedStageEntryEvent = await updateTask(task.id, {
-          status: failedStatus,
-          error: message,
-        });
+        const failedStageEntryEvent = await updateTask(
+          task.id,
+          {
+            status: failedStatus,
+            error: message,
+          },
+          { awaitObjectiveEvent: true },
+        );
         failedStageEntryEventId = failedStageEntryEvent?.id;
         failedTask = { ...task, status: failedStatus };
       } catch (markError) {
@@ -5270,15 +5375,16 @@ export async function executeTask(
         ? testingChainPlan.chain.started_at
         : reviewChainStartedAt;
 
-    // Resolve the materialized worker runtime from structured selections only.
-    // The task's stage variant (A when unset) overrides the base stage's run config.
-    // Experiment-parent prefixes run against the base variant regardless of an existing selection.
-    // An extra reviewer runs as its stage alternative.
-    const effectiveVariant = isAbExperimentParent(task)
-      ? 'a'
-      : extraChainStageId
-        ? extraChainStageId.slice(extraChainStageId.indexOf('.') + 1)
-        : (task.stageVariant ?? task.stage_variant);
+    // Extra chain runs select their own alternative; experiment parents use defaults.
+    const effectiveVariant = extraChainStageId
+      ? extraChainStageId.slice(extraChainStageId.indexOf('.') + 1)
+      : resolveTaskStageVariant(
+          group,
+          targetStatus,
+          isAbExperimentParent(task)
+            ? null
+            : (task.stageVariant ?? task.stage_variant),
+        );
     const runStage = resolveStageForTask(group, targetStatus, effectiveVariant);
     const stageOwner =
       !group.settings?.stages?.length && group.parentId
@@ -5313,6 +5419,11 @@ export async function executeTask(
       projectWorkerPrompt,
       effectiveStageSpecificPrompt,
     );
+    const runtimeUserId =
+      task.lastTriggeredByUserId ?? task.ownerUserId ?? group.user_id;
+    const userRuntimeDefaults = runtimeUserId
+      ? await getUserRuntimeDefaults(runtimeUserId)
+      : null;
     const resolvedRuntime = resolveKanbanRuntimeSelection(
       [
         // The task's own override would make an extra reviewer repeat the
@@ -5328,6 +5439,7 @@ export async function executeTask(
       ],
       targetStatus,
       runStage?.type,
+      userRuntimeDefaults?.kanban,
     );
     // A review chain starting with this primary run drops every extra
     // reviewer whose effective runtime is identical to this run's: the same
@@ -5354,6 +5466,7 @@ export async function executeTask(
             ],
             targetStatus,
             extraStage?.type,
+            userRuntimeDefaults?.kanban,
           ).selection;
         },
       );
@@ -5446,6 +5559,7 @@ export async function executeTask(
     const enteringImplementation =
       !automaticStageEntry && runStage?.type === 'active' && !runStage.inactive;
     const liveSessionStage = lastRun?.stage ?? null;
+    const persistStageSession = stagePersistsSession(runStage);
     const forceFreshSession = options?.freshSession === true;
     const transientRetry =
       claimedTasks.get(task.id)?.transientRetry === true && !!storedRouting;
@@ -5455,7 +5569,8 @@ export async function executeTask(
       !extraChainRun &&
       !automaticStageEntry &&
       !!task.session_id &&
-      (enteringImplementation || liveSessionStage === targetStatus);
+      ((enteringImplementation && persistStageSession) ||
+        liveSessionStage === targetStatus);
     // A stored runtime that no longer resolves is fatal only when this run would
     // really resume that runtime's session. That mirrors agentChanged: the task's
     // last agent is the stored session agent, and the newest session in this
@@ -5506,6 +5621,13 @@ export async function executeTask(
     ) {
       // An extra reviewer judges independently: never the stage's own session.
       effectiveSessionId = undefined;
+    } else if (enteringImplementation && !persistStageSession) {
+      // An explicitly non-persistent active stage starts fresh on re-entry; a
+      // run interrupted in this same stage still resumes through the live cursor.
+      effectiveSessionId =
+        liveSessionStage === targetStatus
+          ? task.session_id || undefined
+          : undefined;
     } else if (enteringImplementation) {
       // Every concrete active stage owns its own native session. Run History is
       // authoritative here, including when a temporary queue stage (Question)
@@ -5523,6 +5645,7 @@ export async function executeTask(
     } else if (liveSessionStage === targetStatus) {
       effectiveSessionId = task.session_id;
     } else if (
+      !persistStageSession &&
       shouldStartFreshTestingSession(
         enteringTesting,
         liveSessionStage,
@@ -5534,6 +5657,7 @@ export async function executeTask(
       // inspect and execute validation against the current revision.
       effectiveSessionId = undefined;
     } else if (
+      !persistStageSession &&
       shouldStartFreshReviewSession(
         enteringReview,
         liveSessionStage,
@@ -5982,6 +6106,10 @@ export async function executeTask(
       workerSystemPrompt = loadTestingPrompt();
     } else {
       workerSystemPrompt = (workerSystemPrompt || '') + taskMgmtPrompt;
+      // A coding run marks its final report with the completion line, which
+      // lets the board stop the background tasks the agent left running.
+      if (enteringImplementation)
+        workerSystemPrompt += buildCodingCompletionPrompt();
     }
 
     // An extra reviewer judges the exact commit its chain started on. A moved
@@ -6489,6 +6617,7 @@ export async function executeTask(
       systemPrompt: workerSystemPrompt,
       task_id: task.id,
       stage_id: targetStatus,
+      extraChainRun,
       restartRecoveryRunId: restartRecovery?.interruptedRunId,
       precreatedActiveRunId: restartRecovery?.continuationRunId,
       triggeredByUserId: options?.triggerAttribution
@@ -6907,15 +7036,26 @@ export async function executeTask(
     const testingOutputFilter = testingVerdictRun
       ? new TestingOutputStreamFilter()
       : undefined;
+    // Assistant text only (no tool request/result entries): the verdict may sit
+    // in an earlier turn than the final canonical result.
+    let testingAssistantOnlyOutput = '';
     let testingFilterEntryId: string | undefined;
+    // A coding run's completion line counts only in assistant text, never in
+    // tool requests or results that might quote it.
+    let codingAssistantOutput = '';
     const stopBackgroundTasksAfterVerdict =
-      enteringTesting || enteringReview
+      enteringTesting || enteringReview || enteringImplementation
         ? createVerdictBackgroundTaskStopper({
-            kind: enteringTesting ? 'testing' : 'review',
+            kind: enteringTesting
+              ? 'testing'
+              : enteringReview
+                ? 'review'
+                : 'coding',
             taskId: task.id,
             stageId: targetStatus,
             getRunId: () => executionRunId,
-            getOutput: () => turnOutput,
+            getOutput: () =>
+              enteringImplementation ? codingAssistantOutput : turnOutput,
             stopBackgroundTask:
               options?.testDependencies?.stopTaskBackgroundTask,
           })
@@ -6925,6 +7065,11 @@ export async function executeTask(
         stopBackgroundTasksAfterVerdict?.(chunk.tasks);
       }
       if (chunk.type === 'text') {
+        if (
+          enteringImplementation &&
+          !(chunk.entryId?.startsWith('tool_call:') ?? false)
+        )
+          codingAssistantOutput += chunk.content;
         if (testingVerdictRun) {
           turnOutput += chunk.content;
           recordTestingRawChunk(task.id, chunk.content);
@@ -6932,6 +7077,7 @@ export async function executeTask(
           // filtering them lets an unbalanced `{` in a diff or log withhold
           // every later chunk until the run ends.
           const isToolChunk = chunk.entryId?.startsWith('tool_call:') ?? false;
+          if (!isToolChunk) testingAssistantOnlyOutput += chunk.content;
           if (!isToolChunk && chunk.entryId)
             testingFilterEntryId = chunk.entryId;
           const visibleChunk = isToolChunk
@@ -6965,6 +7111,9 @@ export async function executeTask(
             chunk.canonicalEntry,
           );
         }
+        // The verdict or completion line usually follows the last
+        // background task list, which is reported only when it changes.
+        stopBackgroundTasksAfterVerdict?.();
       }
     });
     const finalTestingOutput = testingOutputFilter?.finish();
@@ -7109,6 +7258,17 @@ export async function executeTask(
       }
     }
 
+    // A leftover in-memory entry can outlive its run when that run ended
+    // without this in-process finally (e.g. deferred to async recovery after a
+    // restart). Such an entry belongs to another run and must not steer this
+    // one: drop it and continue on the normal path.
+    const inMemoryHandoff = stageHandoffs.get(task.id);
+    if (
+      inMemoryHandoff?.requestedRunId &&
+      inMemoryHandoff.requestedRunId !== executionRunId
+    ) {
+      stageHandoffs.delete(task.id);
+    }
     const stageHandoff =
       (await getPendingTaskStageHandoff(task, targetStatus)) ??
       stageHandoffs.get(task.id);
@@ -7252,6 +7412,7 @@ export async function executeTask(
                 type: 'task_completed',
                 payload: { task_id: task.id, project_id: task.project_id },
               });
+              void writeBackImportedIssue(task.id);
               publishEvent(
                 resolveBrainUrl(resolveBrainContainer(group)),
                 {
@@ -7303,7 +7464,13 @@ export async function executeTask(
             ...(handoffMarker ? { custom_values: handoffMarker } : {}),
           },
           stageEntryEventRef,
-          handoffMarker ? { mergeCustomValues: true } : undefined,
+          {
+            ...(handoffMarker ? { mergeCustomValues: true } : {}),
+            // finalizeTaskStageHandoff publishes the brain event next.
+            awaitObjectiveEvent:
+              !!stageHandoff.requestId &&
+              handoffPublishesObjectiveEvent(stages, stageHandoff),
+          },
         );
         if (!transitioned) {
           clearTaskStream(
@@ -7466,8 +7633,25 @@ export async function executeTask(
         let testingSessionId = result.newSessionId;
         let testingAssistantResponsePersisted = false;
         const testingTransportFailed = Boolean(testingTransportRecovery);
+        // The final turn can be plain prose after the verdict was already given
+        // (e.g. a wakeup tick). Use the verdict from the run's earlier assistant
+        // text instead of asking for a format repair; a final turn that holds
+        // verdict keys (even malformed) keeps the repair path.
+        let testingInitialOutput = assistantContent;
+        if (
+          !testingTransportRecovery &&
+          !parseTestingDecision(assistantContent) &&
+          !hasTestingDecisionKeys(assistantContent) &&
+          parseTestingDecision(testingAssistantOnlyOutput)
+        ) {
+          testingInitialOutput = testingAssistantOnlyOutput;
+          logger.info(
+            { task_id: task.id, run_id: executionRunId },
+            'Testing verdict taken from earlier assistant text in the run',
+          );
+        }
         const parsedTesting = await parseTestingDecisionWithRepair(
-          assistantContent,
+          testingInitialOutput,
           fullWorkerPrompt,
           async (repairPrompt, fallbackRepairPrompt, attempt) => {
             // A stopped run must not append more repair prompts or notices.
@@ -7663,12 +7847,16 @@ export async function executeTask(
             stageEntryEventRef,
             testingHeadSha: testingIdentity?.headSha,
             testingTreeSha: testingIdentity?.treeSha,
-            beforeTransition: (changes?: Parameters<typeof updateTask>[1]) =>
+            beforeTransition: (
+              changes?: Parameters<typeof updateTask>[1],
+              options?: Parameters<typeof updateTask>[2],
+            ) =>
               updateTaskWithSteeringBarrier(
                 task,
                 targetStatus,
                 changes ?? {},
                 stageEntryEventRef,
+                options,
               ),
             runTransition: (operation: () => Promise<void>) =>
               runWithTaskSteeringBarrier(task, targetStatus, operation),
@@ -7710,7 +7898,36 @@ export async function executeTask(
             finalTestingIdentity &&
             testingInspectedIdentity.treeSha !== finalTestingIdentity.treeSha
           ) {
-            await retryTestingAfterGitStateChange(task, targetStatus);
+            // A forward default-branch advance that touches none of the task's
+            // files leaves the tested changes intact: keep the pass.
+            const advancePaths = await readDefaultBranchAdvanceOnly(
+              checkoutTask,
+              group,
+              testingInspectedIdentity,
+              finalTestingIdentity,
+              options?.testDependencies?.runGitInRepo ?? runGitInRepo,
+            );
+            if (advancePaths) {
+              if (!testingAssistantResponsePersisted) {
+                persistTestingAssistantResponse({
+                  task,
+                  assistantContent,
+                  agent_name,
+                  model_name,
+                  runId: executionRunId ?? undefined,
+                  decision: parsedTesting.decision,
+                });
+              }
+              appendTestingPassKeptNotice(task, advancePaths);
+              await handleTestingDecision(parsedTesting.decision, {
+                ...testingContext,
+                assistantResponsePersisted: true,
+                validatedHeadSha: finalTestingIdentity.headSha,
+                validatedTreeSha: finalTestingIdentity.treeSha,
+              });
+            } else {
+              await retryTestingAfterGitStateChange(task, targetStatus);
+            }
           } else {
             await handleTestingDecision(parsedTesting.decision, testingContext);
           }
@@ -7729,12 +7946,16 @@ export async function executeTask(
               runId: executionRunId ?? undefined,
               assistantResponsePersisted: testingAssistantResponsePersisted,
               stageEntryEventRef,
-              beforeTransition: (changes?: Parameters<typeof updateTask>[1]) =>
+              beforeTransition: (
+                changes?: Parameters<typeof updateTask>[1],
+                options?: Parameters<typeof updateTask>[2],
+              ) =>
                 updateTaskWithSteeringBarrier(
                   task,
                   targetStatus,
                   changes ?? {},
                   stageEntryEventRef,
+                  options,
                 ),
             },
           );
@@ -7954,12 +8175,16 @@ export async function executeTask(
               reviewDecision.decision === 'reject',
             rejection_feedback_persisted: rejectionFeedbackPersisted,
             stageEntryEventRef,
-            beforeTransition: (changes?: Parameters<typeof updateTask>[1]) =>
+            beforeTransition: (
+              changes?: Parameters<typeof updateTask>[1],
+              options?: Parameters<typeof updateTask>[2],
+            ) =>
               updateTaskWithSteeringBarrier(
                 task,
                 targetStatus,
                 changes ?? {},
                 stageEntryEventRef,
+                options,
               ),
             runTransition: (operation) =>
               runWithTaskSteeringBarrier(task, targetStatus, operation),
@@ -8191,6 +8416,7 @@ export async function executeTask(
               type: 'task_completed',
               payload: { task_id: task.id, project_id: task.project_id },
             });
+            void writeBackImportedIssue(task.id);
             publishEvent(
               resolveBrainUrl(resolveBrainContainer(group)),
               {
@@ -8305,9 +8531,22 @@ export async function executeTask(
       // while Box does not list that provider as usable. A card that is not
       // held would restart at once and fail the same way without limit, so
       // any other card takes the normal failure path.
+      const latestTask = credentialProvider
+        ? ((await getTask(task.id)) ?? task)
+        : task;
+      const latestUserId =
+        latestTask.lastTriggeredByUserId ??
+        latestTask.ownerUserId ??
+        group.user_id;
+      const latestDefaults =
+        latestUserId === runtimeUserId
+          ? userRuntimeDefaults
+          : latestUserId
+            ? await getUserRuntimeDefaults(latestUserId)
+            : null;
       if (
         credentialProvider &&
-        queueProviderForTask((await getTask(task.id)) ?? task, group) ===
+        queueProviderForTask(latestTask, group, latestDefaults?.kanban) ===
           credentialProvider &&
         (await holdProviderForCredentialError(credentialProvider))
       ) {
@@ -8467,16 +8706,20 @@ export async function executeTask(
       execFailed = true;
       // On failure: move to failed stage so drainProjectQueue won't re-pick this task
       const failedStage = getFailedStage(stages);
-      const failedStageEntryEvent = await updateTask(task.id, {
-        status: failedStage?.id ?? 'failed',
-        error,
-        completed_at: failedAt,
-        ...(transientRetriesExhausted
-          ? { custom_values: transientRetriesExhausted }
-          : {}),
-        // Preserve session_id so Continue can resume even after a failed run
-        ...(result.newSessionId ? { session_id: result.newSessionId } : {}),
-      });
+      const failedStageEntryEvent = await updateTask(
+        task.id,
+        {
+          status: failedStage?.id ?? 'failed',
+          error,
+          completed_at: failedAt,
+          ...(transientRetriesExhausted
+            ? { custom_values: transientRetriesExhausted }
+            : {}),
+          // Preserve session_id so Continue can resume even after a failed run
+          ...(result.newSessionId ? { session_id: result.newSessionId } : {}),
+        },
+        { awaitObjectiveEvent: true },
+      );
 
       // Preserve any streamed output as an assistant message so it's visible in the UI
       if (turnOutput.trim()) {
@@ -8683,12 +8926,16 @@ export async function executeTask(
         model_name,
         runId: executionRunId ?? undefined,
         stageEntryEventRef,
-        beforeTransition: (changes?: Parameters<typeof updateTask>[1]) =>
+        beforeTransition: (
+          changes?: Parameters<typeof updateTask>[1],
+          options?: Parameters<typeof updateTask>[2],
+        ) =>
           updateTaskWithSteeringBarrier(
             task,
             targetStatus,
             changes ?? {},
             stageEntryEventRef,
+            options,
           ),
       });
       clearTaskStream(task.id, task.project_id, false, false, executionRunId);
@@ -8907,6 +9154,7 @@ export async function executeTask(
               type: 'task_completed',
               payload: { task_id: task.id, project_id: task.project_id },
             });
+            void writeBackImportedIssue(task.id);
             publishEvent(
               resolveBrainUrl(resolveBrainContainer(group)),
               {
@@ -8956,14 +9204,18 @@ export async function executeTask(
 
       // On error: move to failed stage so drainProjectQueue won't re-pick this task
       const failedStage = getFailedStage(stages);
-      const failedStageEntryEvent = await updateTask(task.id, {
-        status: failedStage?.id ?? 'failed',
-        error,
-        completed_at: errorAt,
-        ...(preLaunchRetry
-          ? { custom_values: preLaunchRetry.customValues }
-          : {}),
-      });
+      const failedStageEntryEvent = await updateTask(
+        task.id,
+        {
+          status: failedStage?.id ?? 'failed',
+          error,
+          completed_at: errorAt,
+          ...(preLaunchRetry
+            ? { custom_values: preLaunchRetry.customValues }
+            : {}),
+        },
+        { awaitObjectiveEvent: true },
+      );
 
       // Preserve any streamed output as an assistant message so it's visible in the UI
       if (turnOutput.trim()) {
@@ -9643,6 +9895,9 @@ async function drainProjectQueueInner(
     const recoverClaimedBefore = options.recoverStageEntryClaims
       ? new Date().toISOString()
       : '1970-01-01T00:00:00.000Z';
+    // Receipts dropped because the card is parked for its merge request may
+    // have been the last barrier; normal admission is then checked again.
+    let droppedParkedEntry = false;
     while (availableEntrySlots > 0) {
       const event = await claimNextStageEntryEvent(
         project_id,
@@ -9656,6 +9911,20 @@ async function drainProjectQueueInner(
         entryTask.status !== event.stageId
       ) {
         await resolveStaleStageEntryEvents(project_id);
+        continue;
+      }
+      // A card parked for its merge request waits for a person, not for the
+      // hook of the visit it was parked in (a later visit still runs it).
+      let parkedBeforeAdmission: boolean;
+      try {
+        parkedBeforeAdmission = await entryEventParkedForMergeRequest(event);
+      } catch (error) {
+        await releaseStageEntryEventClaim(event.id);
+        throw error;
+      }
+      if (parkedBeforeAdmission) {
+        await resolveStageEntryEvent(event.id);
+        droppedParkedEntry = true;
         continue;
       }
       if (
@@ -9729,6 +9998,32 @@ async function drainProjectQueueInner(
         await resolveStaleStageEntryEvents(project_id);
         continue;
       }
+      // The card may have been parked for a merge request while admission was
+      // awaited, after the check above.
+      let parkedAfterAdmission: boolean;
+      try {
+        parkedAfterAdmission = await entryEventParkedForMergeRequest(event);
+      } catch (error) {
+        releaseTaskExecutionClaim(entryTask.id, executionClaim);
+        await releaseTaskAdmission(
+          project_id,
+          entryTask.id,
+          admission.ownerToken,
+        );
+        await releaseStageEntryEventClaim(event.id);
+        throw error;
+      }
+      if (parkedAfterAdmission) {
+        releaseTaskExecutionClaim(entryTask.id, executionClaim);
+        await releaseTaskAdmission(
+          project_id,
+          entryTask.id,
+          admission.ownerToken,
+        );
+        await resolveStageEntryEvent(event.id);
+        droppedParkedEntry = true;
+        continue;
+      }
       const startEntry = options.testDependencies?.executeStageEntryTask;
       const execution = (
         startEntry
@@ -9773,6 +10068,15 @@ async function drainProjectQueueInner(
         );
       });
       availableEntrySlots -= 1;
+    }
+    if (droppedParkedEntry) {
+      // Run the inner drain directly: the project lock is already held, so a
+      // queued drainProjectQueue call would run later with the original
+      // options. Claims taken in this pass must not be recovered again.
+      return drainProjectQueueInner(project_id, group, {
+        ...options,
+        recoverStageEntryClaims: false,
+      });
     }
     // Any pending, claimed, or running entry event is a durable project
     // admission barrier. Existing work continues, but no ordinary candidate
@@ -9987,7 +10291,9 @@ export async function stopAllProjectTasks(project_id: string): Promise<number> {
 }
 
 /** Cancel claimed tasks that are still waiting for a sandbox slot.
- * Their stage is preserved so a resume-time drain can claim them again. */
+ * Their stage is preserved so a resume-time drain can claim them again.
+ * Reset, fork and parked-merge claims are left in place: their in-flight
+ * operations must settle before the reservation is released. */
 export async function cancelQueuedProjectTasks(
   project_id: string,
 ): Promise<number> {
@@ -9997,6 +10303,7 @@ export async function cancelQueuedProjectTasks(
       claimed.project_id !== project_id ||
       claimed.resetting ||
       claimed.forking ||
+      claimed.protectStageMoves ||
       runningTasks.has(id)
     )
       continue;
@@ -10046,9 +10353,10 @@ export async function stopTask(
   options: { keepStatus?: boolean } = {},
 ): Promise<boolean> {
   const claimed = claimedTasks.get(task_id);
-  // Reset and Git fork have no agent to stop; their reservations must remain
-  // until the in-flight operations settle.
-  if (claimed?.resetting || claimed?.forking) return false;
+  // Reset, Git fork and a parked-merge attempt have no agent to stop; their
+  // reservations must remain until the in-flight operations settle.
+  if (claimed?.resetting || claimed?.forking || claimed?.protectStageMoves)
+    return false;
 
   // Acknowledge duplicate Stop requests without racing the already-initiated
   // backlog write and queue wake-up.

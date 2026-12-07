@@ -1,0 +1,252 @@
+{
+  "overlay": {
+    "close": "Închide",
+    "title": {
+      "runtime-defaults": "Modele implicite",
+      "provider-accounts": "Conturi furnizori",
+      "mcp-connections": "Conexiuni MCP",
+      "boxes": "Gazde CarapaBox",
+      "ai-users": "Utilizatori AI",
+      "memory-review": "Revizuire memorie",
+      "costs": "Raport costuri API",
+      "users": "Utilizatori și roluri",
+      "devices": "Dispozitive"
+    }
+  },
+  "runtimeDefaults": {
+    "loading": "Se încarcă modelele implicite…",
+    "loadError": "Modelele implicite nu au putut fi încărcate.",
+    "saveError": "Modelele implicite nu au putut fi salvate. Verifică conexiunea și permisiunile și încearcă din nou.",
+    "invalidRoles": "Selecție invalidă pentru {{roles}}. Verifică mediile de rulare disponibile și cerințele rolurilor.",
+    "invalidSelection": "Modele implicite invalide. Verifică mediile de rulare disponibile și cerințele rolurilor.",
+    "audioRequirement": "Transcrierea necesită un mediu de rulare cu suport audio.",
+    "imageRequirement": "OCR imagini necesită un mediu de rulare HTTP direct, local, cu suport pentru imagini.",
+    "directRequirement": "Verificarea fișierelor, mesajul commit și verificarea siguranței necesită medii de rulare directe cu suport HTTP.",
+    "chat": "Chat",
+    "kanban": "Kanban",
+    "fallback": "Model de rezervă",
+    "auxiliary": "Fundal și funcții auxiliare",
+    "setOverride": "Stabilește suprascrierea",
+    "override": "Suprascriere administrator",
+    "config": "Fișier de configurare",
+    "stale": "Suprascriere învechită",
+    "automatic": "Ales automat deoarece nu este conectat niciun cont {{provider}}.",
+    "automaticNoEndpoint": "Ales automat deoarece runtime-ul configurat nu poate rula.",
+    "paused": "În pauză: nu este conectat niciun cont {{provider}}.",
+    "pausedNoEndpoint": "În pauză: runtime-ul configurat nu poate rula.",
+    "reset": "Revino la fișierul de configurare",
+    "resetAll": "Resetează tot",
+    "save": "Salvează",
+    "stagePlaceholder": "ID exact al etapei",
+    "addStage": "Adaugă etapă",
+    "constraints": "Unele roluri necesită medii directe, locale cu imagini sau cu audio. Selecțiile invalide nu pot fi salvate.",
+    "roles": {
+      "observer": "Observator",
+      "curator": "Curator",
+      "reflector": "Reflector",
+      "transcription": "Transcriere",
+      "imageOcr": "OCR imagini",
+      "peekFiles": "Verificare fișiere",
+      "commitMessage": "Mesaj commit",
+      "auditMemories": "Audit memorie",
+      "publicSafetyJudge": "Verificare siguranță"
+    }
+  },
+  "adminRequired": "Este necesar accesul de administrator.",
+  "mcp": {
+    "title": "Conexiuni MCP",
+    "subtitle": "Servicii MCP la distanță autentificate prin releul CarapaBox, pe proiect.",
+    "intro": "Aprobi autentificarea pe site-ul serviciului. CarapaBox stochează tokenurile; ele nu sunt afișate aici și nu sunt expuse sandbox-urilor agenților.",
+    "loading": "Se încarcă conexiunile MCP…",
+    "noServices": "Niciun serviciu mcp-oauth configurat în relay-clients din CarapaBox.",
+    "noProjects": "Încă niciun proiect.",
+    "columns": {
+      "project": "Proiect",
+      "state": "Stare",
+      "actions": "Acțiuni"
+    },
+    "state": {
+      "connected": "Conectat",
+      "loginRequired": "Login necesar",
+      "refreshFailed": "Eșuat"
+    },
+    "connect": "Conectare",
+    "revoke": "Revocă",
+    "addService": "Adaugă serviciu",
+    "hostConfigured": "Configurat pe gazdă",
+    "removeService": "Elimină",
+    "serviceDialog": {
+      "addTitle": "Adaugă serviciu MCP",
+      "editTitle": "Editează serviciul MCP",
+      "description": "Înregistrează un server MCP OAuth prin HTTPS în CarapaBox și alege ce proiecte au acces la el.",
+      "name": "Nume",
+      "namePlaceholder": "ex. cloudinary",
+      "nameHint": "Litere, cifre, caractere de subliniere și cratime.",
+      "url": "URL",
+      "urlPlaceholder": "https://mcp.example.com/mcp",
+      "projects": "Proiecte",
+      "projectsEmpty": "Selectează proiectele",
+      "projectsHint": "Proiectele selectate se pot conecta și pot folosi acest server MCP.",
+      "noBoardProjects": "Niciun proiect disponibil.",
+      "advanced": "Avansat",
+      "authHosts": "Gazde de autentificare",
+      "authHostsPlaceholder": "auth.example.com",
+      "authHostsHint": "Hostname-uri OAuth suplimentare opționale, câte unul pe linie.",
+      "clientId": "ID client",
+      "clientIdPlaceholder": "ID client OAuth opțional",
+      "scopes": "Scope-uri",
+      "scopesPlaceholder": "read write",
+      "scopesHint": "Scope-uri OAuth opționale, separate prin spații.",
+      "saving": "Se salvează…",
+      "nameExistsAdmin": "Există deja un serviciu numit „{{name}}”. Folosește Editează pe acel serviciu.",
+      "nameExistsOperator": "Există deja un serviciu configurat pe gazdă numit „{{name}}”. Alege un alt nume.",
+      "editExisting": "Editează {{name}}",
+      "removedWhileEditing": "Acest serviciu a fost eliminat și nu mai poate fi salvat. Închide acest dialog.",
+      "checkingServices": "Se verifică serviciile existente…",
+      "servicesCheckFailed": "Serviciile existente nu au putut fi verificate. Reîncearcă înainte de a salva.",
+      "mediateElicitation": "Cere utilizatorului să confirme acțiunile solicitate de acest serviciu",
+      "mediateElicitationHint": "Relay-ul colectează răspunsul proprietarului proiectului; agentul nu poate răspunde",
+      "loginMethod": "Metodă de autentificare",
+      "loginMethodOauth": "OAuth",
+      "loginMethodToken": "Token de acces",
+      "loginMethodTokenHint": "Cu un token de acces, lipești un token pentru fiecare proiect la conectare. Setările OAuth nu sunt folosite.",
+      "loginMethodChanged": "Dacă schimbi metoda de autentificare, toate proiectele acestui serviciu trebuie să se conecteze din nou."
+    },
+    "removeDialog": {
+      "title": "Elimini serviciul MCP?",
+      "description": "Serviciul „{{service}}” va fi eliminat din CarapaBox, iar proiectele sale vor pierde accesul.",
+      "removing": "Se elimină…",
+      "confirm": "Elimină serviciul"
+    },
+    "revokeDialog": {
+      "title": "Revoci conexiunea?",
+      "description": "Proiectul „{{project}}” va pierde accesul la {{service}}. Trebuie să se autentifice din nou pentru a se reconecta.",
+      "keep": "Păstrează conexiunea",
+      "revoking": "Se revocă…",
+      "confirm": "Confirmă revocarea"
+    },
+    "login": {
+      "starting": "Se pornește autentificarea…",
+      "awaiting": "Se așteaptă aprobarea ta",
+      "failed": "Autentificare eșuată",
+      "openSignIn": "Deschide autentificarea",
+      "callbackLabel": "URL de callback",
+      "callbackHelp": "După aprobare, browserul tău deschide http://127.0.0.1:33418/callback?… care nu se va încărca — lipește aici URL-ul complet.",
+      "completing": "Se finalizează…",
+      "complete": "Finalizează autentificarea",
+      "dismiss": "Închide",
+      "cancel": "Anulează autentificarea",
+      "tokenLabel": "Token de acces",
+      "tokenHelp": "Lipește tokenul de acces emis pentru acest server MCP. CarapaBox îl stochează și nu îl mai afișează niciodată.",
+      "saveToken": "Salvează tokenul",
+      "boardHelp": "După ce aprobi, furnizorul revine la acest Board, iar autentificarea se încheie automat.",
+      "manualToggle": "Lipește manual URL-ul de callback"
+    },
+    "toast": {
+      "startFailed": "Autentificarea nu a putut fi pornită",
+      "revoked": "Conexiune revocată",
+      "revokeFailed": "Conexiunea nu a putut fi revocată",
+      "loginRejected": "Răspunsul de autentificare nu a fost acceptat. Verifică URL-ul lipit.",
+      "cancelFailed": "Autentificarea nu a putut fi anulată",
+      "serviceSaved": "Serviciu MCP salvat",
+      "serviceRemoved": "Serviciu MCP eliminat"
+    },
+    "tokenLogin": "Token de acces",
+    "callback": {
+      "working": "Se finalizează autentificarea…",
+      "successTitle": "Autentificat",
+      "success": "Autentificat. Poți închide această filă.",
+      "openConnections": "Deschide conexiunile MCP",
+      "failedTitle": "Autentificarea nu s-a finalizat",
+      "manualHelp": "Copiază acest URL de callback și lipește-l în câmpul „URL de callback” al cardului de autentificare din Admin → Conexiuni MCP.",
+      "copy": "Copiază",
+      "copied": "Copiat"
+    }
+  },
+  "boxes": {
+    "title": "Gazde CarapaBox",
+    "subtitle": "Mașini care rulează sandbox-urile proiectelor și se conectează la acest Board.",
+    "loading": "Se încarcă box-urile…",
+    "credential": {
+      "title": "Secret de conexiune pentru {{boxId}}",
+      "help": "Se afișează o singură dată. Configurează box-ul cu CARAPA_HUB_URL, CARAPA_BOX_ID={{boxId}} și această valoare ca CARAPA_HUB_BOX_SECRET.",
+      "copy": "Copiază",
+      "copied": "Copiat",
+      "done": "Gata"
+    },
+    "register": {
+      "title": "Înregistrează un box",
+      "idLabel": "ID box",
+      "idPlaceholder": "id (ex. lab-pc)",
+      "labelLabel": "Etichetă",
+      "labelPlaceholder": "Etichetă",
+      "kindLabel": "Tip",
+      "kindDocker": "CarapaBox Linux (Docker)",
+      "kindNative": "Runner nativ (izolare redusă)",
+      "submit": "Înregistrează",
+      "submitting": "Se înregistrează…",
+      "note": "Directorul de grup și arborele IPC ale unui proiect se află pe box-ul care îl rulează. Oprește munca în curs a proiectului înainte de a-l muta; fișierele nu se copiază între box-uri."
+    },
+    "row": {
+      "online": "conectat",
+      "offline": "deconectat",
+      "isolation": "izolare: {{level}}",
+      "revokedSuffix": "revocat",
+      "reducedIsolation": "Izolare redusă: agenții rulează nativ, doar cu sandbox-ul harness-ului.",
+      "reachedOverUrl": "Accesat prin CARAPA_BOX_URL",
+      "connectedSince": "Conectat din {{date}}",
+      "offlineStatus": "Offline",
+      "lastSeen": "Offline · văzut ultima dată {{date}}",
+      "projects": "Proiecte: {{list}}",
+      "projectsNone": "niciunul",
+      "assignAria": "Atribuie un proiect pentru {{boxId}}",
+      "moveHere": "Mută un proiect aici…",
+      "assign": "Atribuie",
+      "rotate": "Rotește secretul",
+      "revoke": "Revocă",
+      "delete": "Șterge",
+      "assignConfirm": {
+        "message": "{{label}} rulează agenți fără izolare prin container.",
+        "title": "Atribui {{project}} acestui box?",
+        "confirm": "Atribuie"
+      },
+      "revokeConfirm": {
+        "message": "Se deconectează imediat.",
+        "title": "Revoci {{boxId}}?",
+        "confirm": "Revocă"
+      },
+      "deleteConfirm": {
+        "message": "Acțiunea nu poate fi anulată.",
+        "title": "Ștergi {{boxId}}?",
+        "confirm": "Șterge"
+      }
+    }
+  },
+  "devices": {
+    "title": "Dispozitive",
+    "subtitle": "Aprobă sau revocă cheile dispozitivelor tuturor utilizatorilor.",
+    "loading": "Se încarcă dispozitivele…",
+    "loadFailed": "Dispozitivele nu au putut fi încărcate: {{message}}",
+    "unknownError": "Eroare necunoscută",
+    "retrying": "Se reîncearcă…",
+    "pendingTitle": "În așteptarea aprobării ({{count}})",
+    "pendingEmpty": "Niciun dispozitiv nu așteaptă aprobare.",
+    "approvedTitle": "Dispozitive aprobate ({{count}})",
+    "approvedEmpty": "Încă niciun dispozitiv aprobat.",
+    "badge": {
+      "pending": "În așteptare",
+      "inactive": "Inactiv"
+    },
+    "unassigned": "neatribuit ({{userId}})",
+    "lastUsed": "Folosit ultima dată {{lastUsed}} · Înregistrat {{registered}}",
+    "approve": "Aprobă",
+    "remove": "Elimină",
+    "removeConfirm": "Elimini acest dispozitiv? Proprietarul va trebui să se reînscrie la următoarea autentificare.",
+    "toast": {
+      "approved": "Dispozitiv aprobat",
+      "approveFailed": "Dispozitivul nu a putut fi aprobat",
+      "removed": "Dispozitiv eliminat",
+      "removeFailed": "Dispozitivul nu a putut fi eliminat"
+    }
+  }
+}

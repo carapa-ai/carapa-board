@@ -5,6 +5,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { ChevronDown, ChevronRight, Folder, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -19,11 +20,14 @@ import {
 import { listGroupFiles } from '@/lib/api';
 import { queryKeys } from '@/lib/query-keys';
 
-/** One pending Move…: the entry (group-relative path) and how to perform it. */
+/**
+ * One pending Move…: the entries (group-relative paths, all in one folder) and
+ * how to perform it. `name` is the dialog title's subject.
+ */
 export interface MoveRequest {
   name: string;
-  path: string;
-  /** Moves into the group-relative `destination` folder; resolves true when moved. */
+  paths: readonly string[];
+  /** Moves into the group-relative `destination` folder; resolves true when done (the dialog then closes). */
   move: (destination: string) => Promise<boolean>;
 }
 
@@ -90,7 +94,8 @@ const parentOf = (path: string) => path.slice(0, path.lastIndexOf('/'));
 
 interface Shared {
   project_id: string;
-  source: string;
+  /** The moved paths: hidden in the tree with everything below them. */
+  sources: readonly string[];
   /** The source's current parent folder: greyed, not a destination. */
   currentParent: string;
   childFolders: readonly string[];
@@ -216,6 +221,7 @@ function FolderNode({
   name: string;
   level: number;
 }) {
+  const { t } = useTranslation('workspace-tabs');
   const [expanded, setExpanded] = useState(shared.initiallyExpanded.has(path));
   const rule = destinationRule(path, shared.childFolders);
   const current = path === shared.currentParent;
@@ -254,7 +260,7 @@ function FolderNode({
     .filter(
       (entry) =>
         entry.kind === 'directory' &&
-        entry.path !== shared.source &&
+        !shared.sources.includes(entry.path) &&
         destinationRule(entry.path, shared.childFolders) !== 'hidden',
     );
   return (
@@ -290,7 +296,11 @@ function FolderNode({
         </button>
         <Folder className="size-4 shrink-0 text-primary/80" />
         <span className="min-w-0 flex-1 truncate">{name}</span>
-        {current && <span className="shrink-0 text-[10px]">current</span>}
+        {current && (
+          <span className="shrink-0 text-[10px]">
+            {t('moveDialog.current')}
+          </span>
+        )}
       </Row>
       {expanded &&
         (folders.isLoading ? (
@@ -299,7 +309,10 @@ function FolderNode({
             className="p-2"
             style={{ paddingLeft: level * 16 + 8 }}
           >
-            <Loader2 className="size-4 animate-spin" aria-label="Loading" />
+            <Loader2
+              className="size-4 animate-spin"
+              aria-label={t('moveDialog.loading')}
+            />
           </div>
         ) : folders.isError && !folders.isFetchNextPageError ? (
           <p
@@ -307,13 +320,13 @@ function FolderNode({
             className="p-2 text-xs text-destructive"
             style={{ paddingLeft: level * 16 + 8 }}
           >
-            Could not load folder.{' '}
+            {t('workspace:files.folderLoadFailed')}{' '}
             <button
               type="button"
               className="underline max-md:min-h-11 max-md:px-2"
               onClick={() => void folders.refetch()}
             >
-              Retry
+              {t('common:retry')}
             </button>
           </p>
         ) : (
@@ -342,10 +355,10 @@ function FolderNode({
                   aria-busy={folders.isFetchingNextPage}
                 >
                   {folders.isFetchingNextPage
-                    ? 'Loading…'
+                    ? t('common:loading')
                     : folders.isFetchNextPageError
-                      ? 'Could not load more · Retry'
-                      : 'Load more'}
+                      ? t('moveDialog.loadMoreRetry')
+                      : t('moveDialog.loadMore')}
                 </span>
               </Row>
             )}
@@ -355,7 +368,7 @@ function FolderNode({
                 className="p-2 text-xs text-muted-foreground"
                 style={{ paddingLeft: level * 16 + 36 }}
               >
-                No subfolders.
+                {t('moveDialog.noSubfolders')}
               </p>
             )}
           </>
@@ -381,9 +394,9 @@ export function MoveFileDialog({
   childFolders: readonly string[];
   onClose: () => void;
 }) {
-  const currentParent = request.path.includes('/')
-    ? parentOf(request.path)
-    : '';
+  const { t } = useTranslation('workspace-tabs');
+  const [first] = request.paths;
+  const currentParent = first?.includes('/') ? parentOf(first) : '';
   const [initiallyExpanded] = useState(() => {
     const open = new Set(['']);
     for (let at = currentParent; at; at = at.includes('/') ? parentOf(at) : '')
@@ -428,22 +441,22 @@ export function MoveFileDialog({
         }}
       >
         <DialogHeader>
-          <DialogTitle className="break-all">Move {request.name}</DialogTitle>
-          <DialogDescription>
-            Choose the folder to move it into.
-          </DialogDescription>
+          <DialogTitle className="break-all">
+            {t('moveDialog.title', { name: request.name })}
+          </DialogTitle>
+          <DialogDescription>{t('moveDialog.description')}</DialogDescription>
         </DialogHeader>
         <div
           ref={tree}
           role="tree"
-          aria-label="Destination folder"
+          aria-label={t('moveDialog.destinationFolder')}
           data-ui="move-target-tree"
           className="max-h-[50vh] min-h-32 overflow-y-auto rounded-md border p-1"
         >
           <FolderNode
             shared={{
               project_id,
-              source: request.path,
+              sources: request.paths,
               currentParent,
               childFolders,
               initiallyExpanded,
@@ -453,7 +466,7 @@ export function MoveFileDialog({
               setActive,
             }}
             path=""
-            name="Group folder"
+            name={t('moveDialog.groupFolder')}
             level={1}
           />
         </div>
@@ -463,8 +476,10 @@ export function MoveFileDialog({
           className="min-h-4 break-all text-xs text-muted-foreground"
         >
           {selected === null
-            ? 'No folder selected.'
-            : `Into ${selected || 'the group folder'}`}
+            ? t('moveDialog.noneSelected')
+            : selected
+              ? t('moveDialog.into', { folder: selected })
+              : t('moveDialog.intoGroupFolder')}
         </p>
         <DialogFooter>
           <Button
@@ -473,7 +488,7 @@ export function MoveFileDialog({
             disabled={busy}
             onClick={onClose}
           >
-            Cancel
+            {t('common:cancel')}
           </Button>
           <Button
             data-ui="move-confirm"
@@ -482,7 +497,7 @@ export function MoveFileDialog({
             onClick={() => void submit()}
           >
             {busy && <Loader2 className="size-4 animate-spin" />}
-            Move
+            {t('workspace:files.move')}
           </Button>
         </DialogFooter>
       </DialogContent>

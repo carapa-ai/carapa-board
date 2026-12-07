@@ -1,3 +1,4 @@
+import userEvent from '@testing-library/user-event';
 import {
   cleanup,
   fireEvent,
@@ -126,6 +127,12 @@ async function renderDialog(overrides: Partial<Task>) {
 
 const confirmSpy = vi.fn();
 
+async function clickOverflowAction(name: string) {
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: 'Task actions' }));
+  await user.click(await screen.findByRole('menuitem', { name }));
+}
+
 beforeEach(() => {
   server.updateTask.mockReset().mockResolvedValue(undefined);
   server.deleteTask.mockReset().mockResolvedValue(undefined);
@@ -168,14 +175,14 @@ describe('TaskDetailDialog archive confirmation', () => {
     await renderDialog({ worktree_path: '/wt/task', branch_name: 'task/x' });
 
     confirmSpy.mockReturnValueOnce(false);
-    fireEvent.click(screen.getByRole('button', { name: 'Archive' }));
+    await clickOverflowAction('Archive');
     expect(confirmSpy).toHaveBeenCalledTimes(1);
     expect(confirmSpy.mock.calls[0][0]).toMatch(/worktree/i);
     expect(confirmSpy.mock.calls[0][0]).toMatch(/uncommitted changes/i);
     expect(server.updateTask).not.toHaveBeenCalled();
 
     confirmSpy.mockReturnValueOnce(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Archive' }));
+    await clickOverflowAction('Archive');
     await waitFor(() => expect(server.updateTask).toHaveBeenCalledTimes(1));
     expect(server.updateTask).toHaveBeenCalledWith(TASK_ID, { archived: true });
   });
@@ -186,7 +193,7 @@ describe('TaskDetailDialog archive confirmation', () => {
   ])('archives a task %s without confirming', async (_n, overrides) => {
     await renderDialog(overrides);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Archive' }));
+    await clickOverflowAction('Archive');
     await waitFor(() => expect(server.updateTask).toHaveBeenCalledTimes(1));
     expect(server.updateTask).toHaveBeenCalledWith(TASK_ID, { archived: true });
     expect(confirmSpy).not.toHaveBeenCalled();
@@ -195,7 +202,7 @@ describe('TaskDetailDialog archive confirmation', () => {
   it('restores an archived task without confirming', async () => {
     await renderDialog({ archived: true, worktree_path: '/wt/task' });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
+    await clickOverflowAction('Restore');
     await waitFor(() => expect(server.updateTask).toHaveBeenCalledTimes(1));
     expect(server.updateTask).toHaveBeenCalledWith(TASK_ID, {
       archived: false,
@@ -209,14 +216,14 @@ describe('TaskDetailDialog delete confirmation', () => {
     await renderDialog({});
 
     confirmSpy.mockReturnValueOnce(false);
-    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    await clickOverflowAction('Delete');
     await waitFor(() => expect(confirmSpy).toHaveBeenCalledTimes(1));
     expect(confirmSpy.mock.calls[0][0]).toMatch(/cannot be undone/i);
     expect(server.deleteTask).not.toHaveBeenCalled();
     expect(useStore.getState().detailTaskId).toBe(TASK_ID);
 
     confirmSpy.mockReturnValueOnce(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    await clickOverflowAction('Delete');
     await waitFor(() => expect(server.deleteTask).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(useStore.getState().detailTaskId).toBeNull());
   });

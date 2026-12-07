@@ -1,3 +1,4 @@
+import i18next from 'i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
@@ -99,6 +100,9 @@ export function useShareKnowledgeBase() {
     mutationFn: ({ id, group_folder }: { id: string; group_folder: string }) =>
       shareKnowledgeBase(id, group_folder),
     onSuccess: (_, { id }) => {
+      // The list query carries share_count on the cards, so refresh it too;
+      // prefix invalidation of ['knowledge'] also covers the per-KB keys.
+      queryClient.invalidateQueries({ queryKey: knowledgeKeys.all });
       queryClient.invalidateQueries({ queryKey: knowledgeKeys.shares(id) });
     },
   });
@@ -110,6 +114,7 @@ export function useUnshareKnowledgeBase() {
     mutationFn: ({ id, group_folder }: { id: string; group_folder: string }) =>
       unshareKnowledgeBase(id, group_folder),
     onSuccess: (_, { id }) => {
+      queryClient.invalidateQueries({ queryKey: knowledgeKeys.all });
       queryClient.invalidateQueries({ queryKey: knowledgeKeys.shares(id) });
     },
   });
@@ -158,6 +163,8 @@ export function useUploadKnowledgeFile() {
       tags?: string[];
     }) => uploadKnowledgeFile(id, name, content, tags),
     onSuccess: (_, { id }) => {
+      // document_count on the cards comes from the list query.
+      queryClient.invalidateQueries({ queryKey: knowledgeKeys.all });
       queryClient.invalidateQueries({ queryKey: knowledgeKeys.details(id) });
     },
   });
@@ -182,13 +189,20 @@ export function useSaveMessageToKnowledge() {
       kbName?: string;
     }) => saveMessageToKnowledge(id, content, group_folder),
     onSuccess: (_, { id, kbName }) => {
+      // Saving a chat message adds a document, so the card's document_count
+      // (served by the list query) must refresh too.
+      queryClient.invalidateQueries({ queryKey: knowledgeKeys.all });
       queryClient.invalidateQueries({
         queryKey: [...knowledgeKeys.all, id, 'files'],
       });
-      toast.success(kbName ? `Saved to ${kbName}` : 'Saved to Knowledge Base');
+      toast.success(
+        kbName
+          ? i18next.t('notices:knowledge.savedTo', { name: kbName })
+          : i18next.t('notices:knowledge.saved'),
+      );
     },
     onError: () => {
-      toast.error('Failed to save to knowledge base');
+      toast.error(i18next.t('notices:knowledge.saveFailed'));
     },
   });
 }
@@ -199,6 +213,8 @@ export function useDeleteKnowledgeFile() {
     mutationFn: ({ id, filename }: { id: string; filename: string }) =>
       deleteKnowledgeFile(id, filename),
     onSuccess: (_, { id }) => {
+      // Deleting a document changes the card's document_count.
+      queryClient.invalidateQueries({ queryKey: knowledgeKeys.all });
       queryClient.invalidateQueries({ queryKey: knowledgeKeys.details(id) });
     },
   });

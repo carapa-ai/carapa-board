@@ -200,6 +200,7 @@ describe('GET /projects/:pid/files/group search scope', () => {
         name: 'morning-brief.md',
         path: 'objectives/obj-1/reports/morning-brief.md',
         sizeBytes: '# brief'.length,
+        modifiedAt: expect.any(String),
       },
     ]);
 

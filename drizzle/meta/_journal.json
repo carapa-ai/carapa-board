@@ -8,6 +8,83 @@
       "when": 1795312010928,
       "tag": "0000_baseline",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1795759711009,
+      "tag": "0001_issue_write_back",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795771678420,
+      "tag": "0002_task_merge_requests",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1795948214852,
+      "tag": "0003_flawless_wendigo",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796032909176,
+      "tag": "0004_oauth_client_metadata",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796072535537,
+      "tag": "0005_jittery_scarlet_spider",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796118529947,
+      "tag": "0006_spotty_junta",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796123846600,
+      "tag": "0007_futuristic_moira_mactaggert",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796290645616,
+      "tag": "0008_certain_next_avengers",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796480922836,
+      "tag": "0009_absurd_dakota_north",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796603462533,
+      "tag": "0010_odd_maggott",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796633851148,
+      "tag": "0011_giant_mesmero",
+      "breakpoints": true
     }
   ]
 }

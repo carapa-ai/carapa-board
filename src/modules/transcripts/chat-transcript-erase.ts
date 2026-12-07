@@ -10,15 +10,14 @@ import {
   removeAt,
   writeFileAt,
 } from '../../lib/group-fs.js';
-import { assertExtractedTreeRegular } from './archive-safety.js';
 import {
   PinnedArchive,
-  assertPinnedArchiveRegular,
-  extractPinnedArchive,
-  listArchiveMemberNames,
+  assertPinnedArchiveExtractable,
+  copyPinnedArchiveWithout,
+  listRawArchiveMemberNames,
   listTarFileMemberNames,
   makeBoardTranscriptTempDir,
-  runTar,
+  stripMemberPrefix,
 } from './archive-tar.js';
 import {
   deleteTranscriptUnderLockAsync,
@@ -28,60 +27,52 @@ import {
 /**
  * Rewrite one daily bundle without the given member names. Removes the bundle
  * when nothing else remains. Throws (fails closed) when the bundle is not a
- * plain regular file in the pinned archive directory, holds a non-regular
- * member, cannot be listed, unpacked or repacked, or the repacked bundle does
- * not hold exactly the surviving members. The caller holds the bundle's lock.
+ * plain regular file in the pinned archive directory, cannot be listed, or,
+ * when it contains a target, holds non-regular members, declares a target over
+ * the member cap, cannot be rewritten, or the rewritten bundle does not hold
+ * exactly the surviving members. The caller holds the bundle's lock.
  *
- * tar reads the bundle from a pinned descriptor and unpacks/packs only in
- * board temp space; the rebuilt bundle replaces the original atomically, so a
- * failed erase leaves the original in place.
+ * tar reads the bundle from a pinned descriptor. The members that stay are
+ * never unpacked or buffered: the bundle is streamed through
+ * `gzip -dc | in-process tar filter | gzip -c` into board temp space, so the
+ * per-member cap applies to the targets only and an unrelated large member is
+ * carried over byte for byte. The rebuilt bundle replaces the original
+ * atomically, so a failed erase leaves the original in place.
  */
 async function scrubBundle(
   aDir: PinnedDir,
   bundleName: string,
   memberNames: ReadonlySet<string>,
 ): Promise<void> {
-  // The bundle is agent-writable: refuse symlinks and any non-regular member
-  // before reading or unpacking it.
+  // Pin the agent-writable bundle; check safety only after a hit.
   const archive = await PinnedArchive.open(aDir, bundleName);
   if (!archive) return;
   try {
-    await assertPinnedArchiveRegular(archive);
-    if (
-      !(await listArchiveMemberNames(archive)).some((name) =>
-        memberNames.has(name),
-      )
-    ) {
+    const isTarget = (name: string) => memberNames.has(stripMemberPrefix(name));
+    const rawNames = await listRawArchiveMemberNames(archive);
+    const targets = rawNames.filter(isTarget);
+    if (targets.length === 0) return;
+    await assertPinnedArchiveExtractable(archive, isTarget);
+
+    const expected = rawNames
+      .filter((name) => !isTarget(name))
+      .map(stripMemberPrefix)
+      .filter(Boolean)
+      .sort();
+    if (expected.length === 0) {
+      await removeAt(aDir, bundleName);
       return;
     }
-
     const work = await makeBoardTranscriptTempDir('erase-');
     try {
-      const members = path.join(work, 'members');
-      await fs.promises.mkdir(members);
-      await extractPinnedArchive(archive, members);
-      assertExtractedTreeRegular(members);
-      for (const name of memberNames) {
-        await fs.promises.rm(path.join(members, name), { force: true });
-      }
-      const remaining = (await fs.promises.readdir(members)).sort();
-      if (remaining.length === 0) {
-        await removeAt(aDir, bundleName);
-        return;
-      }
-      // Member names come from the agent-writable bundle: `--` keeps a name
-      // such as `--exclude=...` from being parsed as a tar option, and the
-      // listing check rejects any other name that tar interprets instead of
-      // storing.
+      // Raw target names (deduplicated): the filter drops every member of a
+      // listed name, and the rebuilt bundle is verified against the survivors.
       const rebuilt = path.join(work, 'bundle.tar.gz');
-      await runTar(
-        ['-czf', rebuilt, '-C', members, '--', ...remaining],
-        'ignore',
-      );
+      await copyPinnedArchiveWithout(archive, [...new Set(targets)], rebuilt);
       const written = (await listTarFileMemberNames(rebuilt)).sort();
       if (
-        written.length !== remaining.length ||
-        written.some((name, i) => name !== remaining[i])
+        written.length !== expected.length ||
+        written.some((name, i) => name !== expected[i])
       ) {
         throw new Error(
           `repacked bundle does not match its members: ${bundleName}`,
@@ -89,7 +80,7 @@ async function scrubBundle(
       }
       // Never truncate the bundle in place: it may be the only copy of other
       // conversations' transcripts. The atomic write replaces it only now.
-      await writeFileAt(aDir, bundleName, await fs.promises.readFile(rebuilt));
+      await writeFileAt(aDir, bundleName, fs.createReadStream(rebuilt));
     } finally {
       await fs.promises.rm(work, { recursive: true, force: true });
     }
@@ -108,14 +99,17 @@ async function listBundles(aDir: PinnedDir | null): Promise<string[]> {
 /**
  * Permanently erase the named transcript files: the live JSONL file(s) in
  * `transcripts/` plus every copy archived into `transcripts/archive/*.tar.gz`.
- * Other transcripts' files and archive members are left untouched.
+ * Other transcripts' files and archive members are left untouched. With a
+ * lower bound, earlier date-named bundles are skipped; other bundles are listed
+ * first and checked for extraction safety only if they contain a target.
  *
- * Throws if any live file or bundle cannot be safely erased, so a caller never
+ * Throws if any live file or relevant bundle cannot be safely erased, so a caller never
  * reports success while content survives.
  */
 export async function eraseTranscriptFiles(
   group_folder: string,
   names: readonly string[],
+  minArchiveName?: string | null,
 ): Promise<void> {
   // `transcripts/` is agent-writable: pin it without following links.
   const tDir = await openGroupDir(group_folder, 'transcripts');
@@ -155,6 +149,12 @@ export async function eraseTranscriptFiles(
               await deleteTranscriptUnderLockAsync(livePath);
             }
             for (const bundle of bundles) {
+              if (
+                minArchiveName &&
+                /^\d{4}-\d{2}-\d{2}\.tar\.gz$/.test(bundle) &&
+                bundle < minArchiveName
+              )
+                continue;
               await scrubBundle(aDir!, bundle, memberNames);
             }
             return true;
@@ -179,9 +179,11 @@ export async function eraseTranscriptFiles(
 export async function eraseChatTranscript(
   group_folder: string,
   conversation_id: string,
+  minArchiveName?: string | null,
 ): Promise<void> {
   await eraseTranscriptFiles(
     group_folder,
     chatArchiveMemberNames(conversation_id),
+    minArchiveName,
   );
 }

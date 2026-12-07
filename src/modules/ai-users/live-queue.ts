@@ -6,7 +6,7 @@ import {
   conversationLiveRuns,
 } from '../../db/schema.js';
 import { getConversation } from '../chat/db-chats.js';
-import { broadcast } from '../objectives/ws-events.js';
+import { broadcast } from '../../ws-events.js';
 import {
   getPersonaLiveOwner,
   setPersonaLiveSession,

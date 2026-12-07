@@ -1,3 +1,5 @@
+import i18next from 'i18next';
+
 export type DatasetRow = Record<string, string | number>;
 
 /**
@@ -9,7 +11,10 @@ export function findInvalidCell(rows: Record<string, unknown>[]): string {
   for (let i = 0; i < rows.length; i++) {
     for (const [key, value] of Object.entries(rows[i])) {
       if (typeof value !== 'string' && typeof value !== 'number') {
-        return `Row ${i + 1}, "${key}": values must be a string or number`;
+        return i18next.t('board-automations:dataset.errors.invalidCell', {
+          row: i + 1,
+          key,
+        });
       }
     }
   }

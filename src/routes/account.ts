@@ -8,14 +8,23 @@ import {
   updateDeviceLabel,
   approveDevice,
   adminDeleteDevice,
+  clearAccountDeletionRequest,
+  LastAdminError,
+  requestAccountDeletion,
   type DeviceMutationResult,
 } from '../db.js';
 import { requireAuth } from './auth-helpers.js';
 import { requireAdmin } from './_helpers.js';
 import { readAndroidOtaPublicKey } from '../lib/android-ota.js';
 import { readPresentedCertificate } from '../lib/presented-cert.js';
+import { WEB_PUSH_ENABLED } from '../config.js';
 import { logger } from '../logger.js';
-import { closeDeviceSockets } from '../modules/objectives/ws-events.js';
+import {
+  getWebPushPublicKey,
+  isWebPushKeyLoaded,
+} from '../modules/push/web-push-crypto.js';
+import { closeDeviceSockets } from '../ws-events.js';
+import { notifyAdminsOfDeletionRequest } from '../modules/account/deletion-request.js';
 
 const MAX_LABEL_LEN = 64;
 
@@ -39,6 +48,12 @@ function respondToMutation(
 router.get('/android/pairing-info', requireAuth, (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.json({ otaPublicKey: readAndroidOtaPublicKey() });
+});
+
+router.get('/push/web-config', requireAuth, (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const enabled = WEB_PUSH_ENABLED && isWebPushKeyLoaded();
+  res.json({ enabled, publicKey: enabled ? getWebPushPublicKey() : null });
 });
 
 // The certificate a phone would see at a pairing address. It is read from
@@ -186,6 +201,43 @@ router.delete(
       result,
       'Cannot remove the last active device',
     );
+  },
+);
+
+// --- Account deletion request ---
+
+/**
+ * POST /api/account/deletion-request
+ * Asks the admins to delete the caller's account. The caller keeps full access
+ * until an admin approves. A repeat while one is pending changes nothing and
+ * notifies no one. The last active admin cannot ask: that account cannot be
+ * deleted.
+ */
+router.post('/account/deletion-request', requireAuth, async (req: any, res) => {
+  const user = req.authUser;
+  const requestedAt = new Date().toISOString();
+  try {
+    const created = await requestAccountDeletion(user.id, requestedAt);
+    if (created) await notifyAdminsOfDeletionRequest(user, requestedAt);
+  } catch (err) {
+    if (err instanceof LastAdminError) {
+      return res.status(400).json({
+        error:
+          'The last remaining active admin cannot ask to delete their account',
+      });
+    }
+    throw err;
+  }
+  return res.json({ ok: true });
+});
+
+/** DELETE /api/account/deletion-request: the caller withdraws their own request. */
+router.delete(
+  '/account/deletion-request',
+  requireAuth,
+  async (req: any, res) => {
+    await clearAccountDeletionRequest(req.authUser.id);
+    return res.json({ ok: true });
   },
 );
 

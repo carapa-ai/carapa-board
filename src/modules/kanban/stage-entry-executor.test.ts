@@ -14,6 +14,7 @@ import {
   insertActiveRun,
   markStageEntryEventFailed,
   markStageEntryEventRunning,
+  recordOpenTaskMergeRequest,
   releaseStageEntryEventClaim,
   setStageEntryEventCommittedHandler,
   updateTask,
@@ -192,6 +193,69 @@ describe('automatic stage-entry admission', () => {
       },
     });
     expect(starts).toContain(`normal:${normalTask.id}`);
+  });
+
+  test('does not start the hook of a visit a card was parked in for its merge request, but starts a later visit', async () => {
+    const projectId = 'entry-parked-merge-request';
+    const group = await setupProject(projectId);
+    const task = await createTask(
+      taskFixture({ project_id: projectId, status: ENTRY.id, title: 'Parked' }),
+    );
+    const normalTask = await createTask(
+      taskFixture({ project_id: projectId, status: WORK.id, title: 'Normal' }),
+    );
+    const [receipt] = await getUnresolvedStageEntryEvents(projectId);
+    await recordOpenTaskMergeRequest({
+      taskId: task.id,
+      provider: 'gitlab',
+      repository: 'https://git.example.com/team/repo',
+      remote: 'https://git.example.com/team/repo',
+      mrNumber: 1,
+      url: 'https://git.example.com/team/repo/-/merge_requests/1',
+      createdAt: receipt.createdAt,
+    });
+    const starts: string[] = [];
+    const normalStarts: string[] = [];
+    const entryTestDependencies = {
+      executeTask: async (started: { id: string }) => {
+        normalStarts.push(started.id);
+      },
+      executeStageEntryTask: async (
+        started: { id: string },
+        _group: unknown,
+        eventId: string,
+        claim: Parameters<typeof releaseTaskExecutionClaim>[1],
+      ) => {
+        starts.push(started.id);
+        releaseTaskExecutionClaim(started.id, claim);
+        await markStageEntryEventRunning(eventId);
+        await completeStageEntryEventIfOwned({
+          eventId,
+          state: 'succeeded',
+          output: '',
+          error: null,
+          lastAgentName: null,
+        });
+      },
+    };
+
+    await drainProjectQueue(projectId, group, {
+      testDependencies: entryTestDependencies as never,
+    });
+    expect(starts).toEqual([]);
+    expect(await getUnresolvedStageEntryEvents(projectId)).toEqual([]);
+    // Clearing the last receipt re-opens normal admission in the same pass.
+    expect(normalStarts).toEqual([normalTask.id]);
+
+    // A person moves the card out and back in: that new visit runs its hook.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await updateTask(task.id, { status: DONE.id, lastTriggerSource: 'user' });
+    await updateTask(task.id, { status: ENTRY.id, lastTriggerSource: 'user' });
+    await drainProjectQueue(projectId, group, {
+      testDependencies: entryTestDependencies as never,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(starts).toEqual([task.id]);
   });
 
   test('stops normal admission when an entry commits after the first barrier snapshot', async () => {

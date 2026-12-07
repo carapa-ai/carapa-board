@@ -1,3 +1,4 @@
+import i18next from 'i18next';
 import { base64ToBytes, bytesToBase64 } from './base64';
 
 // WebAuthn ceremonies and PRF-derived AES-GCM key material.
@@ -81,6 +82,17 @@ export interface RegisterResult {
 }
 
 /**
+ * A user-cancel error. Callers (auth-gate `isCancelError`) recognise a cancel by
+ * the `NotAllowedError` name or an English "cancel" in the message, so the
+ * translated message keeps the name WebAuthn itself uses for a cancelled prompt.
+ */
+function cancelledError(message: string): Error {
+  const error = new Error(message);
+  error.name = 'NotAllowedError';
+  return error;
+}
+
+/**
  * Provision a new platform credential bound to this origin, with PRF
  * enabled. Returns the credentialId for storage. PRF output is included
  * when the authenticator supports it on create (Chrome 147+, Firefox 148+);
@@ -90,7 +102,7 @@ export async function webauthnRegister(
   args: RegisterArgs,
 ): Promise<RegisterResult> {
   if (!webauthnSupported()) {
-    throw new Error('WebAuthn is not supported in this browser');
+    throw new Error(i18next.t('notices:auth.webauthnUnsupported'));
   }
   const salt = await prfSaltBytes();
   const publicKey: PublicKeyCredentialCreationOptions = {
@@ -127,7 +139,8 @@ export async function webauthnRegister(
   const credential = (await navigator.credentials.create({
     publicKey,
   })) as PublicKeyCredential | null;
-  if (!credential) throw new Error('Registration was cancelled');
+  if (!credential)
+    throw cancelledError(i18next.t('notices:auth.registrationCancelled'));
 
   const ext = credential.getClientExtensionResults() as {
     prf?: { results?: { first?: ArrayBuffer } };
@@ -148,7 +161,7 @@ export async function webauthnAssertWithPRF(
   credentialId: string,
 ): Promise<ArrayBuffer> {
   if (!webauthnSupported()) {
-    throw new Error('WebAuthn is not supported in this browser');
+    throw new Error(i18next.t('notices:auth.webauthnUnsupported'));
   }
   const salt = await prfSaltBytes();
   const idBytes = base64ToBytes(credentialId);
@@ -169,14 +182,15 @@ export async function webauthnAssertWithPRF(
   const assertion = (await navigator.credentials.get({
     publicKey,
   })) as PublicKeyCredential | null;
-  if (!assertion) throw new Error('Authentication was cancelled');
+  if (!assertion)
+    throw cancelledError(i18next.t('notices:auth.authenticationCancelled'));
 
   const ext = assertion.getClientExtensionResults() as {
     prf?: { results?: { first?: ArrayBuffer } };
   };
   const prf = ext?.prf?.results?.first;
   if (!prf || prf.byteLength !== PRF_OUTPUT_LEN) {
-    throw new Error('PRF extension is not supported by this authenticator');
+    throw new Error(i18next.t('notices:auth.prfUnsupported'));
   }
   return prf;
 }

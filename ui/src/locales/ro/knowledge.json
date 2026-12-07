@@ -1,0 +1,262 @@
+{
+  "saving": "Se salvează…",
+  "unknownError": "Eroare necunoscută",
+  "hub": {
+    "title": "Centru de cunoștințe",
+    "subtitle": "Gestionează cunoștințele tale comune și sursele RAG.",
+    "kbSubtitleFallback": "Gestionează fișierele sursă și setările",
+    "properties": "Proprietăți",
+    "newKb": "Bază nouă",
+    "newKbShort": "Nou",
+    "search": {
+      "label": "Caută în bazele de cunoștințe",
+      "placeholder": "Caută în bazele de cunoștințe..."
+    },
+    "loading": "Se încarcă centrul de cunoștințe...",
+    "loadError": {
+      "title": "Bazele de cunoștințe nu s-au putut încărca",
+      "description": "Ceva nu a mers bine la încărcarea bibliotecii tale.",
+      "refreshFailed": "Bazele de cunoștințe nu au putut fi reîmprospătate: {{message}}"
+    },
+    "empty": {
+      "title": "Nicio bază de cunoștințe încă",
+      "description": "Creează una ca să-ți construiești biblioteca AI.",
+      "action": "Creează prima bază"
+    },
+    "noSearchResults": {
+      "title": "Nicio bază de cunoștințe potrivită",
+      "description": "Nicio bază de cunoștințe nu se potrivește cu „{{query}}“.",
+      "clear": "Șterge căutarea"
+    },
+    "card": {
+      "open": "Deschide {{name}}",
+      "indexed": "Indexată",
+      "draft": "Ciornă",
+      "noDescription": "Nicio descriere.",
+      "documentCount_one": "{{count}} document",
+      "documentCount_few": "{{count}} documente",
+      "documentCount_other": "{{count}} de documente",
+      "shareCount_one": "{{count}} proiect",
+      "shareCount_few": "{{count}} proiecte",
+      "shareCount_other": "{{count}} de proiecte",
+      "actions": "Acțiuni pentru {{name}}",
+      "menu": {
+        "edit": "Editează",
+        "share": "Partajează cu utilizatori",
+        "index": "Pornește indexarea",
+        "reindex": "Reindexează"
+      }
+    },
+    "vector": {
+      "checking": "Se verifică indexul semantic",
+      "statusUnavailable": "Starea indexului semantic nu este disponibilă",
+      "disabled": "Căutare după cuvinte cheie · căutarea vectorială e dezactivată",
+      "unavailable": "Căutare după cuvinte cheie · indexul semantic nu este disponibil",
+      "connected": "Căutare semantică conectată",
+      "shortChecking": "Verificare",
+      "shortFallback": "Rezervă",
+      "shortConnected": "Conectat"
+    },
+    "propertiesDialogTitle": "Proprietățile bazei de cunoștințe",
+    "propertiesResize": "Redimensionați panoul de proprietăți",
+    "notFound": {
+      "title": "Baza de cunoștințe nu a fost găsită",
+      "description": "Baza de cunoștințe selectată este posibil să fi fost ștearsă sau linkul este vechi.",
+      "action": "Înapoi la Knowledge Hub"
+    }
+  },
+  "form": {
+    "name": "Nume",
+    "namePlaceholder": "ex. Documentația proiectului",
+    "description": "Descriere",
+    "descriptionPlaceholder": "Ce fel de informații conține această bază de cunoștințe?"
+  },
+  "create": {
+    "title": "Creează bază de cunoștințe",
+    "submit": "Creează",
+    "success": "Baza de cunoștințe a fost creată!",
+    "failed": "Baza de cunoștințe nu a putut fi creată: {{message}}"
+  },
+  "edit": {
+    "title": "Editează baza de cunoștințe",
+    "submit": "Salvează modificările",
+    "success": "Baza de cunoștințe a fost actualizată!",
+    "failed": "Baza de cunoștințe nu a putut fi actualizată: {{message}}"
+  },
+  "details": {
+    "title": "Proprietăți",
+    "editMetadata": "Editează metadatele",
+    "share": "Partajează cu utilizatori",
+    "closeProperties": "Închide proprietățile",
+    "readOnly": "Doar citire",
+    "indexing": {
+      "heading": "Stare indexare",
+      "description": "Pornește indexarea ca să fie procesate documentele din această bază de cunoștințe. Textul este împărțit în fragmente, se generează embeddings și se actualizează stocul vectorial.",
+      "start": "Pornește prima indexare",
+      "reindex": "Reindexează documentele",
+      "synced": "SINCRONIZAT",
+      "lastIndexed": "Ultima indexare: {{date}}",
+      "filesFailed": "Documentele nu s-au putut încărca",
+      "noFiles": "Încarcă cel puțin un document înainte de indexare.",
+      "started": "Indexarea a pornit în fundal",
+      "failed": "Indexarea nu a putut porni: {{message}}",
+      "completed": "Indexarea s-a finalizat",
+      "backgroundFailed": "Indexarea a eșuat"
+    },
+    "sharing": {
+      "heading": "Partajare cu proiecte",
+      "description": "Alege proiectele care pot folosi această bază de cunoștințe ca sursă RAG.",
+      "granted": "Acces acordat proiectului",
+      "removed": "Acces retras pentru proiect",
+      "failed": "Partajarea nu a putut fi actualizată: {{message}}"
+    },
+    "advanced": {
+      "heading": "Avansat",
+      "kbId": "ID bază de cunoștințe",
+      "copyId": "Copiază ID-ul bazei de cunoștințe",
+      "hostPath": "Cale pe gazdă",
+      "destroy": "Șterge baza de cunoștințe"
+    },
+    "delete": {
+      "title": "Ștergi această bază de cunoștințe?",
+      "message": "Toți vectorii și metadatele vor fi eliminați.",
+      "success": "Baza de cunoștințe a fost ștearsă",
+      "failed": "Baza de cunoștințe nu a putut fi ștearsă: {{message}}"
+    }
+  },
+  "documents": {
+    "title": "Documente",
+    "results_one": "{{count}} rezultat",
+    "results_few": "{{count}} rezultate",
+    "results_other": "{{count}} de rezultate",
+    "upload": "Încarcă",
+    "uploading": "Se încarcă…",
+    "uploadProgress": "Se încarcă {{done}}/{{total}}",
+    "thumbnailHint": "Pentru o miniatură, încarcă o imagine cu același nume de bază ca documentul, de exemplu article.md și article.jpg.",
+    "thumbnailTooltip": "Despre miniaturile documentelor",
+    "view": {
+      "label": "Vizualizare documente",
+      "grid": "Vizualizare pe grilă",
+      "list": "Vizualizare pe listă"
+    },
+    "sort": {
+      "label": "Sortează documentele",
+      "name": "Nume A–Z",
+      "added": "Cele mai recent adăugate",
+      "published": "Cele mai recent publicate",
+      "size": "Cele mai mari mai întâi"
+    },
+    "search": {
+      "label": "Caută în această bază de cunoștințe",
+      "placeholder": "Caută în această bază de cunoștințe…",
+      "submit": "Caută",
+      "clear": "Șterge"
+    },
+    "verify": {
+      "label": "Folosește verificarea de precizie cu LLM",
+      "slower": "(mai lent)"
+    },
+    "tagsLoadFailed": "Sugestiile de etichete nu s-au putut încărca.",
+    "loading": "Se încarcă documentele...",
+    "viewerLoading": "Se încarcă vizualizatorul de documente…",
+    "docNotFound": "Documentul \"{{name}}\" nu a fost găsit în această bază de cunoștințe.",
+    "loadError": {
+      "title": "Documentele nu s-au putut încărca",
+      "fallback": "Ceva nu a mers bine la încărcarea documentelor."
+    },
+    "refreshFailed": "Documentele nu s-au putut reîmprospăta: {{message}}",
+    "empty": {
+      "title": "Niciun document încă",
+      "description": "Încarcă sau trage fișiere aici."
+    },
+    "noTagMatch": "Niciun document nu se potrivește cu toate etichetele alese.",
+    "noNameMatch": "Niciun document nu se potrivește cu „{{query}}“. Apasă Enter pentru a căuta în conținutul indexat.",
+    "tag": {
+      "toggle": "Filtrează după eticheta {{tag}}"
+    },
+    "preview": "Previzualizează {{name}}",
+    "read": "Citește {{name}}",
+    "editTags": "Editează etichetele",
+    "editTagsFor": "Editează etichetele pentru {{name}}",
+    "deleteFile": "Șterge {{name}}",
+    "noTags": "Fără etichete",
+    "published": "Publicat",
+    "publishedOn": "Publicat {{date}}",
+    "addedTitle": "Adăugat în baza de cunoștințe",
+    "addedOn": "Adăugat {{date}}",
+    "delete": {
+      "title": "Ștergi {{name}}?",
+      "message": "Fișierul și miniatura lui vor fi eliminate din această bază de cunoștințe.",
+      "success": "Fișier șters",
+      "failed": "Fișierul nu a putut fi șters: {{message}}"
+    },
+    "uploadResult": {
+      "success_one": "{{count}} fișier încărcat",
+      "success_few": "{{count}} fișiere încărcate",
+      "success_other": "{{count}} de fișiere încărcate",
+      "dropped_one": "{{count}} fișier încărcat",
+      "dropped_few": "{{count}} fișiere încărcate",
+      "dropped_other": "{{count}} de fișiere încărcate",
+      "failedOne": "{{name}} nu a putut fi încărcat: {{reason}}",
+      "failedMany_one": "{{count}} fișier nu a putut fi încărcat",
+      "failedMany_few": "{{count}} fișiere nu au putut fi încărcate",
+      "failedMany_other": "{{count}} de fișiere nu au putut fi încărcate",
+      "andMore_one": "și încă {{count}}",
+      "andMore_few": "și încă {{count}}",
+      "andMore_other": "și încă {{count}}",
+      "readFailed": "{{name}} nu a putut fi citit"
+    },
+    "searchResults": {
+      "searching": "Se caută în conținutul indexat…",
+      "failed": "Căutarea a eșuat. Verifică serviciul bazei de cunoștințe și încearcă din nou.",
+      "none": "Niciun rezultat pentru „{{query}}”.",
+      "unknownSource": "Sursă necunoscută",
+      "openSource": "Deschide {{name}}",
+      "score": "Scor {{score}}%"
+    }
+  },
+  "tags": {
+    "filter": {
+      "button": "Filtrează după etichete",
+      "description": "Documentele trebuie să se potrivească cu toate etichetele alese.",
+      "findLabel": "Caută etichete",
+      "findPlaceholder": "Caută etichete…",
+      "empty": "Nicio etichetă încă. Adaugă etichete unui document ca să începi.",
+      "remove": "Elimină filtrul {{tag}}",
+      "clear": "Șterge filtrele"
+    },
+    "editor": {
+      "title": "Editează etichetele documentului",
+      "none": "Nicio etichetă atribuită.",
+      "addLabel": "Adaugă o etichetă",
+      "placeholder": "Alege sau scrie o etichetă…",
+      "add": "Adaugă",
+      "remove": "Elimină eticheta {{tag}}",
+      "save": "Salvează etichetele",
+      "updated": "Etichetele documentului au fost actualizate",
+      "failed": "Etichetele nu au putut fi actualizate"
+    }
+  },
+  "saveDialog": {
+    "title": "Salvează în baza de cunoștințe",
+    "select": "Alege baza de cunoștințe",
+    "none": "Nicio bază de cunoștințe nu este partajată cu acest proiect.",
+    "hint": "Mesajul este salvat cu un nume de fișier generat automat, împreună cu tot conținutul paginilor de la linkurile deschise mai devreme în conversație (dacă mai sunt în cache).",
+    "save": "Salvează informația",
+    "loadFailed": "Bazele de cunoștințe nu s-au putut încărca"
+  },
+  "sourceLink": {
+    "label": "Sursă: {{host}}"
+  },
+  "messageActions": {
+    "title": "Acțiuni pentru mesaj",
+    "copy": "Copiază textul",
+    "fork": "Bifurcă conversația",
+    "saveHeading": "Salvează în baza de cunoștințe",
+    "none": "Nicio bază de cunoștințe partajată",
+    "hint": "Alege o acțiune pentru acest mesaj",
+    "copied": "Copiat în clipboard",
+    "copyFailed": "Nu s-a putut copia în clipboard",
+    "forkSoon": "Bifurcarea ajunge în curând și pe mobil!"
+  }
+}

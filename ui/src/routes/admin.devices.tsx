@@ -4,6 +4,7 @@ import {
 } from '@/components/account/device-pairing';
 import { useMemo, useState } from 'react';
 import { createFileRoute } from '@tanstack/react-router';
+import { useTranslation } from 'react-i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   fetchAllDevices,
@@ -33,6 +34,7 @@ import {
 import { queryKeys } from '@/lib/query-keys';
 
 export function AdminDevicesPage() {
+  const { t } = useTranslation('admin');
   const queryClient = useQueryClient();
   const isAdmin = useAuth((s) => s.user?.role === 'admin');
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -48,10 +50,10 @@ export function AdminDevicesPage() {
     mutationFn: approveDevice,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.devices.admin });
-      toast.success('Device approved');
+      toast.success(t('devices.toast.approved'));
     },
     onError: (err: any) => {
-      toast.error(err?.message ?? 'Failed to approve device');
+      toast.error(err?.message ?? t('devices.toast.approveFailed'));
     },
   });
 
@@ -60,10 +62,10 @@ export function AdminDevicesPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.devices.admin });
       setDeletingId(null);
-      toast.success('Device removed');
+      toast.success(t('devices.toast.removed'));
     },
     onError: (err: any) => {
-      toast.error(err?.message ?? 'Failed to remove device');
+      toast.error(err?.message ?? t('devices.toast.removeFailed'));
     },
   });
 
@@ -81,7 +83,7 @@ export function AdminDevicesPage() {
         <Card>
           <CardContent className="p-6 flex items-center gap-2 text-sm text-muted-foreground">
             <AlertCircle className="size-4" />
-            Admin access required.
+            {t('adminRequired')}
           </CardContent>
         </Card>
       </div>
@@ -90,10 +92,7 @@ export function AdminDevicesPage() {
 
   return (
     <div className="flex-1 flex flex-col overflow-hidden">
-      <PageHeader
-        title="Devices"
-        subtitle="Approve or revoke device keys across all users."
-      />
+      <PageHeader title={t('devices.title')} subtitle={t('devices.subtitle')} />
       <div className="flex-1 overflow-auto p-6">
         <div className="space-y-6 max-w-4xl mx-auto">
           <PairDeviceCard />
@@ -101,7 +100,7 @@ export function AdminDevicesPage() {
             <Card>
               <CardContent className="p-6 flex items-center gap-2 text-sm text-muted-foreground">
                 <Loader2 className="size-4 animate-spin" />
-                Loading devices…
+                {t('devices.loading')}
               </CardContent>
             </Card>
           )}
@@ -110,8 +109,10 @@ export function AdminDevicesPage() {
             <Card>
               <CardContent className="p-6 space-y-3">
                 <p className="text-sm text-destructive">
-                  Failed to load devices:{' '}
-                  {(error as any)?.message ?? 'Unknown error'}
+                  {t('devices.loadFailed', {
+                    message:
+                      (error as any)?.message ?? t('devices.unknownError'),
+                  })}
                 </p>
                 <Button
                   variant="outline"
@@ -119,7 +120,7 @@ export function AdminDevicesPage() {
                   onClick={() => refetch()}
                   disabled={isFetching}
                 >
-                  {isFetching ? 'Retrying…' : 'Retry'}
+                  {isFetching ? t('devices.retrying') : t('common:retry')}
                 </Button>
               </CardContent>
             </Card>
@@ -131,12 +132,12 @@ export function AdminDevicesPage() {
                 <CardContent className="p-6 space-y-3">
                   <div className="flex items-center justify-between">
                     <CardTitle className="text-base">
-                      Pending approval ({pending.length})
+                      {t('devices.pendingTitle', { count: pending.length })}
                     </CardTitle>
                   </div>
                   {pending.length === 0 ? (
                     <p className="text-sm text-muted-foreground">
-                      No devices waiting for approval.
+                      {t('devices.pendingEmpty')}
                     </p>
                   ) : (
                     <div className="space-y-3">
@@ -165,11 +166,11 @@ export function AdminDevicesPage() {
               <Card>
                 <CardContent className="p-6 space-y-3">
                   <CardTitle className="text-base">
-                    Approved devices ({approved.length})
+                    {t('devices.approvedTitle', { count: approved.length })}
                   </CardTitle>
                   {approved.length === 0 ? (
                     <p className="text-sm text-muted-foreground">
-                      No approved devices yet.
+                      {t('devices.approvedEmpty')}
                     </p>
                   ) : (
                     <div className="space-y-3">
@@ -217,6 +218,7 @@ function DeviceAdminRow({
   approveBusy?: boolean;
   removeBusy?: boolean;
 }) {
+  const { t } = useTranslation('admin');
   return (
     <div
       data-ui="admin-device-row"
@@ -251,19 +253,21 @@ function DeviceAdminRow({
             </span>
             {!device.isApproved && (
               <Badge className="text-[10px] px-1.5 py-0 bg-amber-100 text-amber-700 border-amber-200 dark:bg-amber-900/50 dark:text-amber-300 dark:border-amber-800">
-                Pending
+                {t('devices.badge.pending')}
               </Badge>
             )}
             {!device.isActive && (
               <Badge variant="secondary" className="text-[10px] px-1.5 py-0">
-                Inactive
+                {t('devices.badge.inactive')}
               </Badge>
             )}
           </div>
           <p className="text-xs text-muted-foreground truncate">
             <span className="font-medium text-foreground/70">
               {device.username ?? (
-                <span className="italic">unassigned ({device.userId})</span>
+                <span className="italic">
+                  {t('devices.unassigned', { userId: device.userId })}
+                </span>
               )}
             </span>
             <span className="font-mono">
@@ -272,8 +276,10 @@ function DeviceAdminRow({
             </span>
           </p>
           <p className="text-xs text-muted-foreground">
-            Last used {formatRelativeDate(device.lastUsedAt)} · Registered{' '}
-            {formatRelativeDate(device.createdAt)}
+            {t('devices.lastUsed', {
+              lastUsed: formatRelativeDate(device.lastUsedAt),
+              registered: formatRelativeDate(device.createdAt),
+            })}
           </p>
           <IntegrationDetails device={device} admin />
         </div>
@@ -289,7 +295,7 @@ function DeviceAdminRow({
             disabled={approveBusy}
           >
             <ShieldCheck className="size-3 mr-1" />
-            Approve
+            {t('devices.approve')}
           </Button>
         )}
         <Button
@@ -300,15 +306,13 @@ function DeviceAdminRow({
           disabled={removeBusy}
         >
           <Trash2 className="size-3 mr-1" />
-          Remove
+          {t('devices.remove')}
         </Button>
       </div>
 
       {deleting && (
         <div className="absolute right-3 top-3 bg-popover border rounded-lg shadow-lg p-3 z-20 w-56">
-          <p className="text-xs mb-2">
-            Remove this device? The owner will need to re-enroll on next login.
-          </p>
+          <p className="text-xs mb-2">{t('devices.removeConfirm')}</p>
           <div className="flex gap-1.5 justify-end">
             <Button
               variant="outline"
@@ -316,7 +320,7 @@ function DeviceAdminRow({
               className="h-6 text-xs"
               onClick={onCancelRemove}
             >
-              Cancel
+              {t('common:cancel')}
             </Button>
             <Button
               variant="destructive"
@@ -325,7 +329,7 @@ function DeviceAdminRow({
               onClick={onConfirmRemove}
               disabled={removeBusy}
             >
-              Remove
+              {t('devices.remove')}
             </Button>
           </div>
         </div>

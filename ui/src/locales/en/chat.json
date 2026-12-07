@@ -1,0 +1,283 @@
+{
+  "conversationList": {
+    "new": "New",
+    "newConversation": "New conversation",
+    "hide": "Hide conversations",
+    "show": "Show conversations",
+    "close": "Close conversation list",
+    "drawerLabel": "Conversation list",
+    "markAllViewed": "Mark all completed conversations as viewed",
+    "search": {
+      "placeholder": "Search conversations...",
+      "clear": "Clear conversation search",
+      "searching": "Searching...",
+      "noMatches": "No matching conversations."
+    },
+    "filters": {
+      "owner": "Owner",
+      "triggeredBy": "Triggered by",
+      "allOwners": "All owners",
+      "allTriggerers": "All triggerers",
+      "button": "Filter conversations",
+      "title": "Filters",
+      "clear": "Clear filters",
+      "removeOwner": "Remove owner filter: {{name}}",
+      "removeTriggeredBy": "Remove triggered-by filter: {{name}}"
+    },
+    "pinned": "Pinned",
+    "public": "Public",
+    "loadMore": {
+      "loading": "Loading more conversations",
+      "failed": "Could not load more conversations",
+      "idle": "Load more conversations",
+      "retry": "Could not load more. Retry"
+    },
+    "resizeHandle": "Drag to resize",
+    "project": {
+      "pickerLabel": "Project for new conversation",
+      "title": "Project: {{name}}",
+      "newConversationTitle": "New conversation will start in {{name}}"
+    },
+    "objectiveHint": "Runs in the objective's folder with its rules; cost counts to the objective."
+  },
+  "composer": {
+    "runtimeUnavailable": {
+      "text": "This conversation's model can no longer run because its provider account is not connected. Switch to an available runtime to keep chatting.",
+      "switch": "Switch to {{runtime}}"
+    },
+    "placeholder": "Message…",
+    "forkPlaceholder": "Describe how the fork should continue…",
+    "fork": {
+      "heading": "Forking from here",
+      "headingWithReply": "Forking from here (incl. assistant reply)",
+      "cancel": "Cancel fork"
+    },
+    "clearInput": "Clear input",
+    "dictationLanguage": "Dictation language",
+    "dictation": {
+      "stopVoice": "Stop and attach voice message",
+      "stop": "Stop dictation",
+      "recordVoice": "Record voice message",
+      "start": "Start dictation"
+    },
+    "status": {
+      "recordingVoice": "Recording voice message",
+      "transcribing": "Dictation transcribing",
+      "hearing": "Dictation hearing speech",
+      "listening": "Dictation listening",
+      "stopped": "Dictation stopped"
+    },
+    "stop": {
+      "label": "Stop running agent"
+    },
+    "send": {
+      "label": "Send message",
+      "title": "Send (↵)",
+      "forkLabel": "Fork and send",
+      "forkTitle": "Fork & send (↵)",
+      "steerLabel": "Steer current turn",
+      "steerTitle": "Steer current turn (↵)",
+      "queueLabel": "Queue as next turn",
+      "queueTitle": "Queue as next turn (↵)"
+    },
+    "add": {
+      "label": "Add",
+      "takePhoto": "Take photo",
+      "attachFiles": "Attach files",
+      "addKnowledge": "Add knowledge document",
+      "liveModePersona": "Live Mode · Persona",
+      "liveModePersonaHint": "Select a main persona to use Persona Live Mode",
+      "liveModeWork": "Live Mode · Work",
+      "newConversationSameSettings": "New conversation with same settings",
+      "continueInProject": "Continue in project…",
+      "continueInProjectHeading": "Start a fresh session in",
+      "noOtherProjects": "No other projects available",
+      "mode": "Mode",
+      "recordMeeting": "Record meeting"
+    },
+    "clearMode": "Clear mode",
+    "runtime": "Runtime",
+    "memory": {
+      "label": "Memory context",
+      "labelWithLevel": "Memory context: {{level}}",
+      "sliderTitle": "Choose memory context for this turn",
+      "sliderTitleDeep": "Include current and authorized related-project memories",
+      "levels": {
+        "off": "Off",
+        "minimal": "Minimal",
+        "standard": "Standard · child projects",
+        "deep": "Deep · parent & related projects"
+      }
+    },
+    "participants": {
+      "label": "Participants",
+      "labelWithSummary": "Participants: {{summary}}",
+      "noPersona": "No persona"
+    },
+    "hint": "↵ to send · ⇧↵ for newline"
+  },
+  "dateGroups": {
+    "today": "Today",
+    "yesterday": "Yesterday",
+    "previous-7-days": "Previous 7 days",
+    "previous-30-days": "Previous 30 days",
+    "older": "Older"
+  },
+  "modes": {
+    "ask": "Ask",
+    "plan": "Plan",
+    "code": "Code",
+    "debug": "Debug"
+  },
+  "titleBar": {
+    "objectiveChat": "Objective chat",
+    "newObjectiveChat": "New objective chat",
+    "conversationNamePlaceholder": "Conversation name",
+    "conversationFallback": "Conversation",
+    "newConversation": "New conversation",
+    "ownerLabel": "Owner:",
+    "ownerTitle": "Owner: {{name}}",
+    "ownerUnavailable": "Owner unavailable",
+    "unknown": "Unknown",
+    "triggeredByTitle": "Triggered by: {{name}}",
+    "automation": "Automation",
+    "sessionPrefix": "session:",
+    "sessionIdTitle": "Session ID: {{id}}",
+    "conversationIdTitle": "Conversation ID: {{id}}",
+    "copySessionId": "Copy full session ID",
+    "copyConversationId": "Copy conversation ID",
+    "worktreeUnavailableTitle": "Worktree \"{{branch}}\" is unavailable and will be recreated on resume",
+    "worktreeWithPathTitle": "Worktree: {{branch}} ({{path}})",
+    "worktreeTitle": "Worktree: {{branch}}",
+    "unavailable": "(unavailable)",
+    "copyWorktreeBranch": "Copy worktree branch",
+    "estimatedTokensTitle": "Estimated tokens in current conversation",
+    "tokens": "tokens",
+    "estimatedCostTitle": "Estimated conversation cost; some historical turns only recorded output tokens",
+    "measuredCostTitle": "Total measured cost for this conversation",
+    "cacheWarm": "cache warm {{time}}",
+    "cacheCold": "cache cold",
+    "cacheWarmTitle": "Replies sent before this runs out reuse the cached conversation, which is faster and cheaper.",
+    "cacheColdTitle": "The cached conversation has expired, so the next reply rebuilds the cache."
+  },
+  "actions": {
+    "label": "Conversation actions",
+    "pin": "Pin conversation",
+    "unpin": "Unpin conversation",
+    "rename": "Rename conversation",
+    "askAgentToRename": "Ask agent to rename",
+    "naming": "Naming conversation…",
+    "share": "Share conversation",
+    "exportHtml": "Export as HTML",
+    "exporting": "Exporting…",
+    "fork": "Fork conversation",
+    "copyId": "Copy conversation ID",
+    "delete": "Delete conversation",
+    "untitledConversation": "Untitled conversation"
+  },
+  "conversationItem": {
+    "publicBadge": "Public",
+    "publicTitle": "Publicly shared conversation",
+    "worktreeAriaLabel": "Worktree conversation",
+    "worktreeBadge": "WT",
+    "worktreeUnavailableTitle": "Worktree unavailable: {{branch}} (recreated on resume)",
+    "pinnedAriaLabel": "Pinned conversation",
+    "saveName": "Save name",
+    "forkTitle": "This conversation is a fork",
+    "forkAriaLabel": "Forked conversation",
+    "titleAriaLabel": "Conversation title",
+    "moreParticipants_one": "+{{count}} others",
+    "moreParticipants_other": "+{{count}} others"
+  },
+  "status": {
+    "working": "Conversation working",
+    "finished": "Conversation finished",
+    "failed": "Conversation failed",
+    "failedBadge": "Oops!",
+    "pending": "Conversation pending",
+    "pendingBadge": "pending"
+  },
+  "messages": {
+    "dropFilesToAttach": "Drop files to attach",
+    "logAriaLabel": "Conversation",
+    "loadingEarlier": "Loading earlier messages",
+    "emptyTitle": "No messages yet.",
+    "emptySubtitle": "Send a message to start chatting.",
+    "worktreeHeading": "Run this chat in a worktree",
+    "noWorktree": "No worktree",
+    "newWorktree": "New worktree",
+    "existingWorktrees": "Existing worktrees",
+    "worktreeCreatedHint": "The worktree is created on the first message.",
+    "showEarlierResponses": "Show earlier responses ({{count}})",
+    "steering": {
+      "applying": "Applying to current turn…",
+      "applied": "Applied to current turn",
+      "queued": "Queued for the next turn",
+      "unconfirmed": "Delivery not confirmed"
+    },
+    "stall": {
+      "heading": "Agent has gone quiet",
+      "countdown": "No output for a while. Will stop in {{seconds}}s.",
+      "keepWaiting": "Keep waiting"
+    },
+    "failureRecovery": {
+      "timedOut": "The previous turn timed out. Continue from where it stopped?",
+      "partialResponse": "The previous turn stopped after a partial response. Continue from where it stopped?",
+      "failed": "The last response failed. Retry the last prompt?",
+      "continue": "Continue",
+      "retryLastPrompt": "Retry last prompt"
+    },
+    "memoryCapsule": {
+      "used": "{{level}} memory capsule used",
+      "notProduced": "{{level}} requested · no capsule produced",
+      "ephemeral": "ephemeral · not in transcript"
+    },
+    "announcement": {
+      "responding": "Assistant is responding",
+      "complete": "Response complete"
+    },
+    "milestoneUnknownTask": "unknown",
+    "senderYou": "You",
+    "senderAgent": "Agent",
+    "conversationShortFallback": "Conversation {{id}}"
+  },
+  "toasts": {
+    "updatePromptCacheFailed": "Could not update prompt cache",
+    "updateContinuousLoopFailed": "Could not update continuous loop",
+    "startPersonaRoundFailed": "Could not start persona round",
+    "markViewedFailed": "Could not mark conversation \"{{conversation}}\" as viewed in project \"{{project}}\": {{error}}",
+    "markAllViewedFailed": "Could not mark conversations as viewed: {{error}}",
+    "addedAnnotatedScreenshots_one": "Added {{count}} annotated screenshot to the composer",
+    "addedAnnotatedScreenshots_other": "Added {{count}} annotated screenshots to the composer",
+    "addedAnnotatedScreenshotsWithFeedback_one": "Added {{count}} annotated screenshot and feedback to the composer",
+    "addedAnnotatedScreenshotsWithFeedback_other": "Added {{count}} annotated screenshots and feedback to the composer",
+    "createConversationFailed": "Failed to create conversation.",
+    "uploadAttachmentFailed_one": "Failed to upload attachment: {{error}}",
+    "uploadAttachmentFailed_other": "Failed to upload attachments: {{error}}",
+    "forkFailed": "Failed to fork: {{error}}",
+    "codexImported": "Codex conversation imported",
+    "codexAlreadyImported": "Opened the previously imported Codex conversation",
+    "codexImportFailed": "Could not import Codex thread {{threadId}}",
+    "steeringNotReady": "The active turn is not ready to receive steering yet.",
+    "conversationGoneRestored": "That conversation no longer exists — your message was restored; send again to start a new conversation.",
+    "emptySavedPlan": "The saved plan is empty",
+    "addedToKanban": "Added “{{title}}” to Kanban",
+    "createTaskFailed": "Could not create task",
+    "queuedAlreadySent": "This message was already sent.",
+    "queuedNoLongerPending": "This queued prompt is no longer pending.",
+    "updateQueuedPromptFailed": "Failed to update the queued prompt.",
+    "pinFailed": "Could not pin conversation: {{error}}",
+    "renameFailed": "Could not rename conversation: {{error}}",
+    "renamed": "Conversation renamed to “{{title}}”",
+    "nameFailed": "Failed to name conversation: {{error}}",
+    "forkConversationFailed": "Failed to fork conversation: {{error}}",
+    "sessionIdCopied": "Session ID copied",
+    "conversationIdCopied": "Conversation ID copied",
+    "copyConversationIdFailed": "Could not copy conversation ID",
+    "worktreeBranchCopied": "Worktree branch copied",
+    "continuedInProject": "Continued in {{project}}",
+    "handoffFailed": "Failed to create handoff: {{error}}",
+    "exportHtmlUnsupported": "Export as HTML is not supported on this device",
+    "exportFailed": "Could not export conversation"
+  }
+}

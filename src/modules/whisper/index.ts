@@ -7,28 +7,8 @@
  */
 
 import type { CarapaModule } from '../types.js';
+import { setTranscriber, WHISPER_CONFIGURED } from '../host/transcription.js';
 import { transcribeAudio } from './transcriber.js';
-import { WHISPER_CONFIGURED } from './config.js';
-
-export type TranscribeOptions = {
-  /** null explicitly suppresses the configured Whisper default. */
-  language?: string | null;
-  prompt?: string;
-};
-
-export type Transcriber = (
-  buffer: Buffer,
-  mimetype: string,
-  filename?: string,
-  options?: TranscribeOptions,
-) => Promise<string>;
-
-let transcriber: Transcriber | null = null;
-
-/** Get the active transcriber, or null when whisper module is disabled. */
-export function getTranscriber(): Transcriber | null {
-  return transcriber;
-}
 
 const whisperModule: CarapaModule = {
   name: 'whisper',
@@ -38,11 +18,11 @@ const whisperModule: CarapaModule = {
   },
 
   async init() {
-    transcriber = WHISPER_CONFIGURED ? transcribeAudio : null;
+    setTranscriber(WHISPER_CONFIGURED ? transcribeAudio : null);
   },
 
   async shutdown() {
-    transcriber = null;
+    setTranscriber(null);
   },
 };
 

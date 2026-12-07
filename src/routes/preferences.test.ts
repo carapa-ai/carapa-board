@@ -13,6 +13,8 @@ import {
   getProjectsForUser,
   getProjectsStatusSummary,
   getUserById,
+  getUserRuntimeDefaults,
+  setUserRuntimeDefaults,
   initDatabase,
   updateTask,
   updateUserProfile,
@@ -67,6 +69,39 @@ afterAll(async () => {
   await fs.rm(accountAvatarDirectory(userId), { recursive: true, force: true });
 });
 
+describe('account runtime defaults', () => {
+  test('persists personal defaults, rejects system roles and falls back from stale entries', async () => {
+    const initial = (await (
+      await fetch(`${baseUrl}/account/runtime-defaults`)
+    ).json()) as any;
+    const selection = initial.boardDefaults.chat;
+    const put = (body: unknown) =>
+      fetch(`${baseUrl}/account/runtime-defaults`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    const saved = await put({ chat: selection });
+    expect(saved.status).toBe(200);
+    expect(((await saved.json()) as any).overrides.chat).toEqual(selection);
+    expect((await put({ observer: selection })).status).toBe(400);
+    expect(
+      (await put({ chat: { harnessId: 'missing', modelId: 'missing' } }))
+        .status,
+    ).toBe(400);
+    await setUserRuntimeDefaults(userId, {
+      chat: { harnessId: 'missing', modelId: 'missing' },
+    });
+    const stale = (await (
+      await fetch(`${baseUrl}/account/runtime-defaults`)
+    ).json()) as any;
+    expect(stale.staleOverrides).toEqual(['chat']);
+    expect(stale.effectiveDefaults.chat).toEqual(initial.boardDefaults.chat);
+    expect((await put({ chat: null })).status).toBe(200);
+    expect(await getUserRuntimeDefaults(userId)).toEqual({});
+  });
+});
+
 describe('account dictation preferences', () => {
   test('persists the structured language independently and normalizes invalid values', async () => {
     const initial = await fetch(`${baseUrl}/account/preferences`);
@@ -100,6 +135,46 @@ describe('account dictation preferences', () => {
       content: 'Keep this prompt.',
       dictationLanguage: 'auto',
     });
+  });
+});
+
+describe('account quiet hours', () => {
+  const put = (body: unknown) =>
+    fetch(`${baseUrl}/account/preferences`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  const window = { start: '22:00', end: '07:00', timeZone: 'Europe/Berlin' };
+
+  test('saves a valid window, rejects a bad one and turns off with null', async () => {
+    expect(
+      await (await fetch(`${baseUrl}/account/preferences`)).json(),
+    ).toMatchObject({
+      quietHours: null,
+    });
+
+    const saved = await put({ quietHours: window });
+    expect(saved.status).toBe(200);
+    expect(await saved.json()).toMatchObject({ quietHours: window });
+    expect(
+      await (await fetch(`${baseUrl}/account/preferences`)).json(),
+    ).toMatchObject({
+      quietHours: window,
+    });
+
+    for (const bad of [
+      { ...window, timeZone: 'Mars/Base' },
+      { ...window, end: '22:00' },
+    ])
+      expect((await put({ quietHours: bad })).status).toBe(400);
+    // A refused update leaves the saved window alone, and an unrelated update too.
+    expect(
+      await (await put({ displayName: 'Quiet User' })).json(),
+    ).toMatchObject({ quietHours: window });
+
+    const off = await put({ quietHours: null });
+    expect(await off.json()).toMatchObject({ quietHours: null });
   });
 });
 
@@ -501,8 +576,12 @@ describe('Kanban completion acknowledgement', () => {
           }),
         },
       );
-      expect(response.status).toBe(200);
-      expect(await response.json()).toEqual({ acknowledgedEventId: null });
+      // The project row is not in the in-memory registry, so the folder is
+      // unregistered and gets no admin bypass: refused with 403.
+      expect(response.status).toBe(403);
+      expect(await response.json()).toEqual({
+        error: 'No access to this project',
+      });
     } finally {
       authUserRole = 'user';
     }
@@ -550,15 +629,17 @@ describe('preference writes and project membership', () => {
     ];
   }
 
-  test('admin on a foreign project succeeds without persisting or granting membership', async () => {
+  test('admin on a foreign project is refused without persisting or granting membership', async () => {
     const owner = await createUser(`pref-owner-${Date.now()}`, 'password');
     const projectId = 'pref-admin-foreign';
     await insertProject(projectId, owner.id);
 
     authUserRole = 'admin';
     try {
+      // The project row is not in the in-memory registry, so the folder is
+      // unregistered and gets no admin bypass: refused with 403.
       for (const response of await putAll(projectId)) {
-        expect(response.status).toBe(200);
+        expect(response.status).toBe(403);
       }
     } finally {
       authUserRole = 'user';

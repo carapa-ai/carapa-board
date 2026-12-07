@@ -16,7 +16,15 @@ import {
   AnyPgColumn,
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
-import type { RuntimeSelection } from '../lib/chat-agents.js';
+import type {
+  RuntimeSelection,
+  UserRuntimeDefaults,
+} from '../lib/chat-agents.js';
+
+export const runtimeDefaultOverrides = pgTable('runtime_default_overrides', {
+  id: text('id').primaryKey(),
+  overrides: jsonb('overrides').$type<Record<string, unknown>>().notNull(),
+});
 
 export const users = pgTable(
   'users',
@@ -31,9 +39,19 @@ export const users = pgTable(
     created_at: text('created_at').notNull(),
     disabled: integer('disabled').default(0).notNull(),
     preferences: text('preferences'),
+    runtimeDefaults: jsonb('runtime_defaults').$type<UserRuntimeDefaults>(),
     dictationLanguage: text('dictation_language'),
     displayName: text('display_name'),
     avatarPath: text('avatar_path'),
+    // ISO time of a pending request to delete the account; null when none.
+    deletionRequestedAt: text('deletion_requested_at'),
+    // Opt-in quiet window for phone/web pushes; null (off) by default.
+    quietHours: jsonb('quiet_hours').$type<{
+      start: string;
+      end: string;
+      timeZone: string;
+      allowUrgent?: boolean;
+    }>(),
   },
   (table) => [index('idx_users_created_at').on(table.created_at)],
 );
@@ -210,6 +228,10 @@ export const tasks = pgTable(
     sandbox_instance: text('sandbox_instance'),
     worktree_path: text('worktree_path'),
     merge_commit: text('merge_commit'),
+    // ISO timestamp of the park that left this card waiting for its branch to
+    // be merged into the default branch (review/deploy/manual-completion merge
+    // failure). Null once any status change moves the card again.
+    merge_pending_at: text('merge_pending_at'),
     // Per-task override: stage IDs to skip during auto-advance. null = no
     // skipping. Affects auto-advance only — manual drag and agent `update_task`
     // stage moves are NOT blocked by this list. Forward scan only (do not
@@ -285,6 +307,8 @@ export const externalIssueImports = pgTable(
     }),
     issue_url: text('issue_url').notNull(),
     imported_at: text('imported_at').notNull(),
+    /** Set once the done comment was posted to the source issue. */
+    written_back_at: text('written_back_at'),
   },
   (table) => [
     primaryKey({
@@ -298,6 +322,28 @@ export const externalIssueImports = pgTable(
     index('idx_external_issue_imports_task').on(table.task_id),
   ],
 );
+
+/** The merge request or pull request a card's branch was pushed for (PR/MR mode). */
+export const taskMergeRequests = pgTable('task_merge_requests', {
+  task_id: text('task_id')
+    .primaryKey()
+    .references(() => tasks.id, { onDelete: 'cascade' }),
+  provider: text('provider').notNull(),
+  /** Verified web identity of the repository, from the host's own merge request URL. */
+  repository: text('repository').notNull(),
+  /** The configured remote the request was opened through, as `scheme://host[:port]/path`. */
+  remote: text('remote').notNull(),
+  mr_number: integer('mr_number').notNull(),
+  url: text('url').notNull(),
+  /** 'open' once created; later states are set when the host merges or closes it. */
+  state: text('state').notNull(),
+  /** Review-comment position already handled (read by the rework card). */
+  comment_cursor: jsonb('comment_cursor'),
+  rework_rounds: integer('rework_rounds').default(0).notNull(),
+  /** When the publication attempt that recorded the request began; older stage-entry receipts belong to the parked visit. */
+  created_at: text('created_at').notNull(),
+  updated_at: text('updated_at').notNull(),
+});
 
 export const taskBoardEvents = pgTable(
   'task_board_events',
@@ -477,6 +523,31 @@ export const conversationExecutionLeases = pgTable(
   ],
 );
 
+/**
+ * A user's personal bookmarks on prompt-navigator ticks of one conversation.
+ * `message_id` is a transcript entry id and is not a foreign key: ids live in
+ * the JSONL transcript. Forks do not copy bookmarks.
+ */
+export const conversationPromptBookmarks = pgTable(
+  'conversation_prompt_bookmarks',
+  {
+    conversation_id: text('conversation_id')
+      .notNull()
+      .references(() => conversations.id, { onDelete: 'cascade' }),
+    user_id: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    message_id: text('message_id').notNull(),
+    created_at: text('created_at').notNull(),
+  },
+  (table) => [
+    primaryKey({
+      name: 'pk_conversation_prompt_bookmarks',
+      columns: [table.conversation_id, table.user_id, table.message_id],
+    }),
+  ],
+);
+
 export const conversationAgentSessions = pgTable(
   'conversation_agent_sessions',
   {
@@ -595,6 +666,7 @@ export const stageEntryEvents = pgTable(
     stage_id: text('stage_id').notNull(),
     state: text('state', {
       enum: [
+        'awaiting_objective',
         'pending',
         'claimed',
         'running',
@@ -785,6 +857,8 @@ export const memoryReflectorRuns = pgTable(
     /** Most recent failure, kept through retries and completion for diagnosis. */
     error: text('error'),
     failureCount: integer('failure_count').default(0).notNull(),
+    /** First endpoint-outage failure since the run last made progress. */
+    firstTransientFailureAt: text('first_transient_failure_at'),
     leaseToken: text('lease_token'),
     leaseExpiresAt: text('lease_expires_at'),
     createdAt: text('created_at').notNull(),
@@ -1239,6 +1313,10 @@ export const notificationPayloads = pgTable(
     delivered_at: text('delivered_at'),
     acked_at: text('acked_at'),
     expires_at: text('expires_at').notNull(),
+    // Quiet hours: the push for this payload is held until this ISO time, and
+    // `push_group_folder` is the project whose push eligibility applies then.
+    push_deferred_until: text('push_deferred_until'),
+    push_group_folder: text('push_group_folder'),
   },
   (table) => [
     index('idx_notif_payloads_user_undelivered').on(
@@ -1246,6 +1324,9 @@ export const notificationPayloads = pgTable(
       table.delivered_at,
     ),
     index('idx_notif_payloads_expires').on(table.expires_at),
+    index('idx_notif_payloads_push_deferred')
+      .on(table.push_deferred_until)
+      .where(sql`${table.push_deferred_until} is not null`),
     uniqueIndex('uq_notif_payloads_source_tool_use').on(
       table.user_id,
       table.source_tool_use_id,
@@ -1802,6 +1883,7 @@ export const oauthClients = pgTable(
     redirect_uris: jsonb('redirect_uris').$type<string[]>().notNull(),
     created_at: text('created_at').notNull(),
     approved_at: text('approved_at'),
+    metadata_expires_at: text('metadata_expires_at'),
   },
   (table) => [index('idx_oauth_clients_created').on(table.created_at)],
 );
@@ -1978,7 +2060,7 @@ export const agentAsks = pgTable(
       .references(() => conversations.id, { onDelete: 'cascade' }),
     askMessageId: text('ask_message_id').notNull(),
     status: text('status', {
-      enum: ['pending', 'answered', 'needs_input', 'failed'],
+      enum: ['pending', 'queued', 'answered', 'needs_input', 'failed'],
     })
       .default('pending')
       .notNull(),
@@ -2000,3 +2082,10 @@ export const agentAsks = pgTable(
       .where(sql`${table.status} = 'pending'`),
   ],
 );
+
+/** Last successful task-deploy build, keyed by managed service. */
+export const deployBuildCommits = pgTable('deploy_build_commits', {
+  service: text('service').primaryKey(),
+  commit: text('commit').notNull(),
+  retryRequired: boolean('retry_required').notNull().default(false),
+});

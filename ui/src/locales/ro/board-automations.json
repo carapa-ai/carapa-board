@@ -1,0 +1,297 @@
+{
+  "actions": {
+    "resume": "Reia",
+    "pause": "Pune pauză",
+    "run": "Rulează",
+    "runNow": "Rulează acum",
+    "restartFromStart": "Repornește de la început",
+    "more": "Mai multe acțiuni de automatizare"
+  },
+  "badges": {
+    "paused": "În pauză"
+  },
+  "status": {
+    "active": "activă",
+    "paused": "în pauză",
+    "completed": "finalizată"
+  },
+  "confirm": {
+    "cannotUndo": "Această acțiune nu poate fi anulată."
+  },
+  "runtimeKeptHint": "Mediul de rulare curent este păstrat și va fi salvat nemodificat, dar nu poate fi afișat până se încarcă mediile de rulare.",
+  "cron": {
+    "fiveFields": "Trebuie să aibă 5 câmpuri: minut oră zi lună zi-a-săptămânii",
+    "invalid": "Expresie cron invalidă",
+    "invalidReason": "Expresie cron invalidă: {{reason}}"
+  },
+  "cronjob": {
+    "add": {
+      "title": "Adaugă cronjob",
+      "description": "Creează o sarcină recurentă care generează carduri de sarcini după un program."
+    },
+    "edit": {
+      "title": "Editează cronjob",
+      "description": "Modifică setările sarcinii recurente.",
+      "updated": "Cronjob actualizat"
+    },
+    "form": {
+      "title": "Titlu",
+      "titlePlaceholder": "Titlul cronjobului",
+      "description": "Descriere",
+      "descriptionPlaceholder": "Descrie ce trebuie să facă agentul la fiecare rulare...",
+      "expression": "Expresie cron",
+      "expressionPlaceholder": "ex. 0 9 * * *  (zilnic la 9:00)",
+      "queueMode": "Mod de coadă",
+      "queueAlways": "Întotdeauna",
+      "queueIfEmpty": "Dacă coada e goală",
+      "queueAlwaysHint": "Pune în coadă o sarcină nouă la fiecare declanșare programată.",
+      "queueIfEmptyHint": "Pune în coadă doar dacă nu există sarcini în așteptare în coloanele de coadă."
+    },
+    "card": {
+      "deleteTitle": "Ștergi „{{title}}”?",
+      "modeAlways": "întotdeauna",
+      "modeIfEmpty": "dacă e goală",
+      "badgeAlways": "Mereu",
+      "badgeIfEmpty": "Dacă e goală",
+      "queueToggleAria": "Mod de coadă: {{mode}}. Comută la „{{next}}”",
+      "queueToggleTitle": "Mod de coadă: {{mode}}. Fă clic pentru a comuta la „{{next}}”",
+      "next": "următoarea {{time}}"
+    }
+  },
+  "dataset": {
+    "add": {
+      "title": "Adaugă sarcină set date",
+      "description": "Rulează aceeași sarcină pentru fiecare rând dintr-un set de date. Folosește substituenți {{placeholder}} în descriere."
+    },
+    "edit": {
+      "title": "Editează sarcina set date",
+      "description": "Modifică configurația sarcinii set date."
+    },
+    "form": {
+      "title": "Titlu",
+      "titlePlaceholder": "Titlul sarcinii (acceptă {{token}})",
+      "description": "Descriere / Prompt",
+      "descriptionPlaceholder": "Descrie sarcina... folosește {{columnName}} pentru substituenți\nex. „Cercetează {{company}} în {{city}}”",
+      "placeholders": "Substituenți:",
+      "noColumn": "Nu există nicio coloană a setului de date cu numele {{name}}",
+      "partialColumn": "Coloana {{name}} lipsește din unele rânduri; aceste rânduri păstrează literal {{token}}",
+      "datasetJson": "Set de date (matrice JSON)",
+      "dataset": "Set de date",
+      "uploadJsonCsv": "Încarcă .json / .csv",
+      "upload": "Încarcă",
+      "rows_one": "{{count}} rând",
+      "rows_few": "{{count}} rânduri",
+      "rows_other": "{{count}} de rânduri",
+      "columns": "Coloane: {{columns}}"
+    },
+    "errors": {
+      "notArray": "Setul de date trebuie să fie o matrice JSON nevidă",
+      "notObject": "Fiecare rând trebuie să fie un obiect JSON",
+      "invalidJson": "JSON invalid",
+      "invalidCell": "Rândul {{row}}, „{{key}}”: valorile trebuie să fie șir de caractere sau număr",
+      "csvNoData": "CSV trebuie să aibă un rând de antet și cel puțin un rând de date",
+      "csvNeedsData": "CSV necesită antet + date",
+      "csvUnterminated": "CSV conține un câmp între ghilimele neînchis",
+      "csvEmptyHeader": "Antetul CSV conține un nume de coloană gol",
+      "csvDuplicateHeader": "Antetul CSV conține numele de coloană „{{name}}” de două ori",
+      "csvFieldCount_one": "Rândul {{row}} are {{count}} câmp, se aștepta {{expected}}",
+      "csvFieldCount_few": "Rândul {{row}} are {{count}} câmpuri, se aștepta {{expected}}",
+      "csvFieldCount_other": "Rândul {{row}} are {{count}} de câmpuri, se aștepta {{expected}}"
+    },
+    "card": {
+      "deleteTitle": "Ștergi „{{title}}”?",
+      "rows_one": "{{completed}} / {{count}} rând",
+      "rows_few": "{{completed}} / {{count}} rânduri",
+      "rows_other": "{{completed}} / {{count}} de rânduri",
+      "restartTitle": "Repornești „{{title}}” de la început?",
+      "restartLabel": "Repornește",
+      "restartMessage_one": "Contoarele de progres ({{completed}} / {{count}} rând) vor fi resetate, iar rândul va fi rulat din nou.",
+      "restartMessage_few": "Contoarele de progres ({{completed}} / {{count}} rânduri) vor fi resetate, iar toate cele {{count}} rânduri vor fi rulate din nou.",
+      "restartMessage_other": "Contoarele de progres ({{completed}} / {{count}} de rânduri) vor fi resetate, iar toate cele {{count}} de rânduri vor fi rulate din nou."
+    }
+  },
+  "scheduled": {
+    "card": {
+      "open": "Deschide sarcina programată: {{prompt}}",
+      "deleteTitle": "Ștergi această sarcină programată?",
+      "runningSince": "Rulează din {{since}}",
+      "running": "Rulează {{duration}}",
+      "starting": "Pornește",
+      "freshContext": "context nou",
+      "freshContextDescription": "Fiecare rulare pornește fără să preia istoricul conversației din conversația care a creat-o.",
+      "lastRunTitle": "Ultima rulare: {{time}}",
+      "nextRunTitle": "Următoarea rulare: {{time}}",
+      "next": "următoarea {{time}}",
+      "lastResult": "Ultimul rezultat"
+    },
+    "pause": {
+      "title": "Pui în pauză această sarcină programată?",
+      "description": "Această sarcină rulează acum. Alege ce se întâmplă cu rularea curentă; ambele opțiuni pun în pauză toate rulările viitoare.",
+      "letFinish": "Lasă să se termine",
+      "stopNow": "Oprește acum și pune în pauză"
+    },
+    "cadence": {
+      "every": "la fiecare {{interval}}",
+      "once": "o dată {{value}}",
+      "cron": "cron {{value}}",
+      "day_one": "{{count}} zi",
+      "day_few": "{{count}} zile",
+      "day_other": "{{count}} de zile",
+      "hour_one": "{{count}} oră",
+      "hour_few": "{{count}} ore",
+      "hour_other": "{{count}} de ore",
+      "minute_one": "{{count}} minut",
+      "minute_few": "{{count}} minute",
+      "minute_other": "{{count}} de minute",
+      "second_one": "{{count}} secundă",
+      "second_few": "{{count}} secunde",
+      "second_other": "{{count}} de secunde",
+      "millisecond_one": "{{count}} milisecundă",
+      "millisecond_few": "{{count}} milisecunde",
+      "millisecond_other": "{{count}} de milisecunde"
+    },
+    "details": {
+      "title": "Detaliile sarcinii programate",
+      "tabDetails": "Detalii",
+      "tabRuns": "Rulări",
+      "runningLock": "Această sarcină rulează acum. Editarea și ștergerea se deblochează după ce se termină.",
+      "prompt": "Prompt",
+      "scheduleType": "Tip de program",
+      "typeCron": "Cron",
+      "typeInterval": "Interval",
+      "typeOnce": "O singură dată",
+      "scheduleValue": "Valoarea programului",
+      "scheduleHint": "Cron: 0 9 * * 1 · Interval: milisecunde · O singură dată: marcaj temporal ISO în viitor",
+      "contextMode": "Mod de context",
+      "contextFresh": "Context nou",
+      "contextGroup": "Context de grup",
+      "created": "Creată {{time}}",
+      "lastRun": "Ultima rulare {{time}}",
+      "nextRun": "Următoarea rulare {{time}}",
+      "confirmDelete": "Confirmă ștergerea",
+      "saving": "Se salvează…",
+      "errors": {
+        "promptRequired": "Promptul este obligatoriu.",
+        "cron": "Folosește o expresie cron validă.",
+        "interval": "Folosește un număr întreg pozitiv în milisecunde.",
+        "once": "Folosește un marcaj temporal ISO în viitor."
+      },
+      "runs": {
+        "loading": "Se încarcă rulările…",
+        "loadError": "Rulările nu au putut fi încărcate.",
+        "empty": "Nicio rulare încă.",
+        "running": "Rulează…",
+        "finalizing": "Se finalizează…",
+        "transcriptUnavailable": "Transcriere indisponibilă",
+        "transcriptLoading": "Se încarcă transcrierea…"
+      }
+    }
+  },
+  "ab": {
+    "panel": {
+      "title": "Compararea variantelor",
+      "progress_one": "{{done}}/{{count}} finalizată",
+      "progress_few": "{{done}}/{{count}} finalizate",
+      "progress_other": "{{done}}/{{count}} de finalizate",
+      "winner": "Câștigător: {{variant}}",
+      "mergingVariant": "Se îmbină varianta…",
+      "openingVariantRequest": "Se deschide merge request-ul…",
+      "noVariants": "Cardurile de variantă apar după ce experimentul se ramifică."
+    },
+    "row": {
+      "dismissed": "Respinsă",
+      "winnerBadge": "Câștigător",
+      "open": "Deschide",
+      "merging": "Se îmbină…",
+      "mergeVariant": "Îmbină această variantă",
+      "dismiss": "Respinge",
+      "agentFallback": "agent",
+      "rounds_one": "{{count}} rundă",
+      "rounds_few": "{{count}} runde",
+      "rounds_other": "{{count}} de runde",
+      "files_one": "{{count}} fișier",
+      "files_few": "{{count}} fișiere",
+      "files_other": "{{count}} de fișiere",
+      "testingFailed_one": "{{count}} eșuat",
+      "testingFailed_few": "{{count}} eșuate",
+      "testingFailed_other": "{{count}} de eșuate"
+    },
+    "metrics": {
+      "coder": "Coder",
+      "reviewer": "Reviewer",
+      "review": "Revizuire",
+      "testing": "Testare",
+      "cost": "Cost",
+      "duration": "Durată",
+      "diff": "Diff",
+      "forkCommit": "Commit de ramificare"
+    },
+    "outcome": {
+      "notRun": "nerulat",
+      "pending": "în așteptare",
+      "running": "în execuție",
+      "errored": "cu eroare",
+      "stopped": "oprit",
+      "failed": "eșuat",
+      "passed": "reușit"
+    },
+    "mergeDialog": {
+      "title": "Îmbini varianta {{variant}}?",
+      "description": "Doar branch-ul acestei variante este îmbinat în branch-ul implicit, iar experimentul este finalizat. Celelalte variante rămân neîmbinate. Această acțiune nu poate fi anulată de aici.",
+      "descriptionPullRequest": "Doar branch-ul acestei variante este trimis și se deschide un merge request pe care o persoană îl îmbină pe gazdă. Experimentul este finalizat când acea cerere este îmbinată. Celelalte variante rămân nepublicate. Această acțiune nu poate fi anulată de aici."
+    },
+    "dismissDialog": {
+      "title": "Respingi varianta {{variant}}?",
+      "description": "Cardul ei este arhivat, iar worktree-ul ei este eliminat. O variantă respinsă nu mai poate fi îmbinată.",
+      "confirm": "Respinge varianta"
+    },
+    "select": {
+      "runVariants": "Rulează variante",
+      "runVariantAria": "Rulează varianta {{variant}}",
+      "needsWorktree": "Experimentele A/B (două sau mai multe variante) necesită modul de checkout al sarcinilor proiectului setat pe worktree, astfel încât fiecare variantă să aibă propriul branch. Fără el poți rula cardul cu o singură variantă.",
+      "singleVariant": "Acest card rulează cu alternativele de etapă ale variantei {{variant}}.",
+      "tickAnother": "Bifează o altă variantă pentru a porni un experiment A/B.",
+      "runtimeWarning": "Un mediu de rulare la nivel de sarcină suprascrie alternativele de etapă. Elimină-l pentru ca variantele selectate să ruleze în mediul de rulare al propriei etape.",
+      "defaultsHint": "Fără selecție: valorile implicite ale proiectului ({{defaults}}). Selectează A pentru etapele de bază."
+    },
+    "badges": {
+      "variantTitle": "Varianta {{label}} a unui experiment A/B",
+      "openParent": "Deschide {{title}}",
+      "openParentFallback": "Deschide sarcina părinte A/B",
+      "runsOn": "Rulează cu alternativele de etapă ale variantei {{label}}",
+      "progressTitle": "Carduri de variantă care au ajuns la finalizat",
+      "progress_one": "A/B {{done}}/{{count}} finalizată",
+      "progress_few": "A/B {{done}}/{{count}} finalizate",
+      "progress_other": "A/B {{done}}/{{count}} de finalizate"
+    }
+  },
+  "coStage": {
+    "alsoRun": "Rulează și",
+    "alsoRunAria": "Rulează și {{id}}",
+    "locked": "Etapele suplimentare nu pot fi modificate cât timp sarcina rulează sau așteaptă în coadă.",
+    "alsoRuns": "Rulează și {{id}}"
+  },
+  "replay": {
+    "title": "Reluarea panoului",
+    "preset1h": "1 h",
+    "preset6h": "6 h",
+    "preset24h": "24 h",
+    "preset7d": "7 z",
+    "start": "Începutul reluării",
+    "to": "până la",
+    "end": "Sfârșitul reluării",
+    "exit": "Ieșire",
+    "pause": "Pune reluarea în pauză",
+    "play": "Redă reluarea",
+    "reset": "Resetează reluarea",
+    "speed": "Viteza reluării",
+    "loading": "Se încarcă reluarea…",
+    "loadError": "Reluarea nu a putut fi încărcată: {{message}}",
+    "exactLimited": "Modificările exacte ale panoului sunt disponibile doar de la limita istoricului înregistrat.",
+    "runsLimited": "Istoricul înregistrat al rulărilor acestui proiect începe în perioada selectată.",
+    "empty": "Nicio activitate înregistrată în această perioadă."
+  },
+  "recording": {
+    "loading": "Se încarcă înregistrarea…"
+  }
+}

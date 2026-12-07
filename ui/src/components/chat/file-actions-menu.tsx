@@ -20,6 +20,7 @@ import {
   StarOff,
   Trash2,
 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import {
   DropdownMenu,
@@ -31,6 +32,11 @@ import {
 import { Input } from '@/components/ui/input';
 import { downloadFileContent } from '@/lib/api';
 import type { FileExplorerEntry } from '@/types';
+
+/** What a bulk batch did: the `path`s of the entries that were processed. */
+export interface BulkResult {
+  done: string[];
+}
 
 /** What a source lets the user do with one of its rows. */
 export interface FileEntryActions {
@@ -67,6 +73,19 @@ export interface FileEntryActions {
     /** Opens the destination picker; the implementation moves and reports failures. */
     move: (entry: FileExplorerEntry) => void;
     remove: (entry: FileExplorerEntry) => void | Promise<void>;
+    /**
+     * Bulk Move… of entries of one folder. Opens the destination picker; once
+     * the user confirms, `track` receives the running batch.
+     */
+    moveMany: (
+      entries: FileExplorerEntry[],
+      track: (batch: Promise<BulkResult>) => void,
+    ) => void;
+    /** Bulk Delete: asks once, then hands the running batch to `track`. */
+    removeMany: (
+      entries: FileExplorerEntry[],
+      track: (batch: Promise<BulkResult>) => void,
+    ) => void | Promise<void>;
   };
 }
 
@@ -83,6 +102,7 @@ export function useFileEntryMenu(
   entry: FileExplorerEntry,
   open: () => void,
 ) {
+  const { t } = useTranslation('workspace');
   const [menuOpen, setMenuOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const rowRef = useRef<HTMLButtonElement>(null);
@@ -180,7 +200,7 @@ export function useFileEntryMenu(
         <button
           type="button"
           data-ui="file-actions-trigger"
-          aria-label={`Actions for ${entry.name}`}
+          aria-label={t('files.menu.actionsFor', { name: entry.name })}
           className="absolute right-1 top-0.5 flex size-9 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <MoreHorizontal className="size-4" />
@@ -201,14 +221,14 @@ export function useFileEntryMenu(
         {isFile && (
           <DropdownMenuItem className={itemClass} onSelect={open}>
             <SquareArrowOutUpRight className="size-3" />
-            Open
+            {t('files.menu.open')}
           </DropdownMenuItem>
         )}
         {download?.direct ? (
           <DropdownMenuItem asChild>
             <a className={itemClass} href={download.url} download={entry.name}>
               <Download className="size-3" />
-              Download
+              {t('files.menu.download')}
             </a>
           </DropdownMenuItem>
         ) : (
@@ -217,12 +237,14 @@ export function useFileEntryMenu(
               className={itemClass}
               onSelect={() =>
                 void downloadFileContent(download.url, entry.name).catch(() =>
-                  toast.error(`Could not download ${entry.name}`),
+                  toast.error(
+                    t('files.menu.downloadFailed', { name: entry.name }),
+                  ),
                 )
               }
             >
               <Download className="size-3" />
-              Download
+              {t('files.menu.download')}
             </DropdownMenuItem>
           )
         )}
@@ -236,7 +258,7 @@ export function useFileEntryMenu(
                 rel="noopener noreferrer"
               >
                 <ExternalLink className="size-3" />
-                Open in new tab
+                {t('files.menu.openInNewTab')}
               </a>
             </DropdownMenuItem>
             <DropdownMenuItem
@@ -244,13 +266,13 @@ export function useFileEntryMenu(
               onSelect={() =>
                 void copy(
                   new URL(link, window.location.origin).href,
-                  'Link copied',
-                  'Could not copy the link',
+                  t('files.menu.linkCopied'),
+                  t('files.menu.linkCopyFailed'),
                 )
               }
             >
               <Link className="size-3" />
-              Copy link
+              {t('files.menu.copyLink')}
             </DropdownMenuItem>
           </>
         )}
@@ -258,11 +280,15 @@ export function useFileEntryMenu(
           <DropdownMenuItem
             className={itemClass}
             onSelect={() =>
-              void copy(reference, 'Copied', 'Could not copy the path')
+              void copy(
+                reference,
+                t('files.menu.copied'),
+                t('files.menu.pathCopyFailed'),
+              )
             }
           >
             <Copy className="size-3" />
-            Copy path
+            {t('files.menu.copyPath')}
           </DropdownMenuItem>
         )}
         {favorite && (
@@ -273,12 +299,12 @@ export function useFileEntryMenu(
             {favorite.isFavorite(entry) ? (
               <>
                 <StarOff className="size-3" />
-                Remove from favorites
+                {t('files.menu.removeFavorite')}
               </>
             ) : (
               <>
                 <Star className="size-3" />
-                Add to favorites
+                {t('files.menu.addFavorite')}
               </>
             )}
           </DropdownMenuItem>
@@ -291,14 +317,14 @@ export function useFileEntryMenu(
               onSelect={later(() => setRenaming(true))}
             >
               <Pencil className="size-3" />
-              Rename
+              {t('files.menu.rename')}
             </DropdownMenuItem>
             <DropdownMenuItem
               className={itemClass}
               onSelect={later(() => edit.move(entry))}
             >
               <FolderInput className="size-3" />
-              Move…
+              {t('files.menu.move')}
             </DropdownMenuItem>
             <DropdownMenuItem
               variant="destructive"
@@ -306,7 +332,7 @@ export function useFileEntryMenu(
               onSelect={later(() => edit.remove(entry))}
             >
               <Trash2 className="size-3" />
-              Delete
+              {t('common:delete')}
             </DropdownMenuItem>
           </>
         )}
@@ -345,6 +371,7 @@ function RenameField({
   onSubmit: (name: string) => Promise<boolean>;
   onDone: () => void;
 }) {
+  const { t } = useTranslation('workspace');
   const input = useRef<HTMLInputElement>(null);
   const busy = useRef(false);
   useEffect(() => {
@@ -371,7 +398,7 @@ function RenameField({
         compact
         ref={input}
         defaultValue={entry.name}
-        aria-label={`Rename ${entry.name}`}
+        aria-label={t('files.menu.renameEntry', { name: entry.name })}
         onClick={(event) => event.stopPropagation()}
         onBlur={() => {
           if (!busy.current) onDone();

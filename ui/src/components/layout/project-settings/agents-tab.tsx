@@ -11,8 +11,10 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { RuntimePicker } from '@/components/chat/runtime-picker';
 import { useQuery } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import { Loader2 } from 'lucide-react';
 import { fetchProjectCommands } from '@/lib/api';
+import { pluginToolsetLabel } from '@/lib/plugin-ui';
 import type {
   fetchProjectAvailableAiUsers,
   fetchProjectAvailableAiUserTeams,
@@ -25,22 +27,7 @@ import {
   type FormProps,
 } from './shared';
 import { pruneUnavailablePersonas } from './available-personas';
-import { parseTaskCostLimit, TASK_COST_LIMIT_ERROR } from './task-cost-limit';
-
-const TOOLSET_LABELS: Record<string, string> = {
-  core: 'Core',
-  fs: 'Filesystem',
-  transcripts: 'Transcripts',
-  kanban: 'Kanban',
-  scheduling: 'Scheduling',
-  memory: 'Memory',
-  knowledge: 'Knowledge',
-  advanced: 'Advanced project tools',
-  push: 'Push messaging',
-  images: 'Image generation',
-  web: 'Web',
-  gitnexus: 'GitNexus',
-};
+import { parseTaskCostLimit, taskCostLimitError } from './task-cost-limit';
 
 interface AgentsTabProps extends FormProps {
   project_id: string | null;
@@ -74,6 +61,15 @@ export function AgentsTab({
   setTaskCostLimitText,
   skillsOwnerName,
 }: AgentsTabProps) {
+  const { t } = useTranslation('project-agents');
+  const pickerLabels = {
+    runtimeLabel: t('agents.runtime.runtime'),
+    defaultRuntimeLabel: t('agents.runtime.default'),
+    modelLabel: t('agents.runtime.model'),
+    reasoningLabel: t('agents.runtime.reasoning'),
+    reasoningEmptyLabel: t('agents.runtime.reasoningDefault'),
+    unavailableSuffix: t('agents.runtime.unavailableSuffix'),
+  };
   // The picker renders nothing without a catalog, so show the load state in
   // its place. A retry after a failure resets the query to pending (error
   // false, fetching true), so loading is keyed on fetching, not on the error.
@@ -84,7 +80,7 @@ export function AgentsTab({
         data-ui="project-settings-runtime-catalog-loading"
       >
         <Loader2 className="size-4 animate-spin" />
-        Loading runtimes…
+        {t('agents.runtime.loading')}
       </p>
     ) : runtimeCatalogError ? (
       <div
@@ -92,7 +88,7 @@ export function AgentsTab({
         data-ui="project-settings-runtime-catalog-error"
       >
         <p role="alert" className="text-sm text-destructive">
-          Couldn't load runtimes.
+          {t('agents.runtime.loadError')}
         </p>
         <Button
           type="button"
@@ -100,7 +96,7 @@ export function AgentsTab({
           size="sm"
           onClick={onRetryRuntimeCatalog}
         >
-          Retry
+          {t('common:retry')}
         </Button>
       </div>
     ) : null;
@@ -139,17 +135,19 @@ export function AgentsTab({
       <div className="space-y-4">
         <SettingsSection
           name="chat-agent-personas"
-          title="Chat agent & personas"
+          title={t('agents.chat.title')}
         >
           <div className="space-y-2">
-            <label className="text-sm font-medium">Chat Agent</label>
+            <label className="text-sm font-medium">
+              {t('agents.chat.agent')}
+            </label>
             {runtimeCatalogLoadState}
             <RuntimePicker
               projectId={project_id ?? undefined}
               catalog={runtimeCatalog}
               value={form.chatRuntimeSelection}
               allowClear
-              reasoningEmptyLabel="Default reasoning"
+              {...pickerLabels}
               onChange={(value) =>
                 setForm({
                   ...form,
@@ -160,9 +158,7 @@ export function AgentsTab({
               }
             />
             <p className="text-xs text-muted-foreground">
-              Harness, model, and reasoning used by default in this project's
-              chats. Choosing Default runtime resets this project to the board
-              chat default.
+              {t('agents.chat.agentHint')}
             </p>
           </div>
 
@@ -171,7 +167,7 @@ export function AgentsTab({
               className="text-sm font-medium"
               htmlFor="settings-default-persona"
             >
-              Default persona
+              {t('agents.chat.defaultPersona')}
             </label>
             <Select
               id="settings-default-persona"
@@ -185,7 +181,9 @@ export function AgentsTab({
                 })
               }
             >
-              <SelectItem value="">None</SelectItem>
+              <SelectItem value="">
+                {t('agents.chat.defaultPersonaNone')}
+              </SelectItem>
               {availableAiUsers.map((aiUser) => (
                 <SelectItem key={aiUser.id} value={aiUser.id}>
                   {aiUser.name} · {aiUser.identity}
@@ -193,14 +191,13 @@ export function AgentsTab({
               ))}
             </Select>
             <p className="text-xs text-muted-foreground">
-              Used by conversations set to Project default. Individual
-              conversations can override it or select No persona.
+              {t('agents.chat.defaultPersonaHint')}
             </p>
           </div>
 
           <div className="space-y-2">
             <label className="text-sm font-medium">
-              Default invited personas
+              {t('agents.chat.invitedPersonas')}
             </label>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -210,8 +207,10 @@ export function AgentsTab({
                 >
                   <span className="truncate">
                     {invitedPersonaCount > 0
-                      ? `${invitedPersonaCount} selected`
-                      : 'No invited personas'}
+                      ? t('agents.chat.invitedPersonasSelected', {
+                          count: invitedPersonaCount,
+                        })
+                      : t('agents.chat.invitedPersonasNone')}
                   </span>
                 </FieldTrigger>
               </DropdownMenuTrigger>
@@ -250,13 +249,14 @@ export function AgentsTab({
               </DropdownMenuContent>
             </DropdownMenu>
             <p className="text-xs text-muted-foreground">
-              Invited to new conversations by default. A conversation's explicit
-              invite list replaces these defaults.
+              {t('agents.chat.invitedPersonasHint')}
             </p>
           </div>
 
           <div className="space-y-2">
-            <label className="text-sm font-medium">Default invited teams</label>
+            <label className="text-sm font-medium">
+              {t('agents.chat.invitedTeams')}
+            </label>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <FieldTrigger
@@ -265,8 +265,10 @@ export function AgentsTab({
                 >
                   <span className="truncate">
                     {invitedTeamCount > 0
-                      ? `${invitedTeamCount} selected`
-                      : 'No invited teams'}
+                      ? t('agents.chat.invitedTeamsSelected', {
+                          count: invitedTeamCount,
+                        })
+                      : t('agents.chat.invitedTeamsNone')}
                   </span>
                 </FieldTrigger>
               </DropdownMenuTrigger>
@@ -303,23 +305,47 @@ export function AgentsTab({
               </DropdownMenuContent>
             </DropdownMenu>
             <p className="text-xs text-muted-foreground">
-              Each team's enabled members are expanded when the conversation is
-              created.
+              {t('agents.chat.invitedTeamsHint')}
             </p>
+          </div>
+
+          <div
+            className="flex items-start space-x-2"
+            data-ui="tool-activity-display-setting"
+          >
+            <Checkbox
+              id="settings-expand-tool-activity"
+              checked={form.toolCallDisplay === 'expanded'}
+              onCheckedChange={(checked) =>
+                setForm({
+                  ...form,
+                  toolCallDisplay: checked ? 'expanded' : 'compact',
+                })
+              }
+            />
+            <div>
+              <label
+                htmlFor="settings-expand-tool-activity"
+                className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70"
+              >
+                {t('agents.chat.toolActivity.label')}
+              </label>
+              <p className="mt-1 text-xs text-muted-foreground">
+                {t('agents.chat.toolActivity.hint')}
+              </p>
+            </div>
           </div>
         </SettingsSection>
 
-        <SettingsSection name="tasks-runtime" title="Tasks & runtime">
+        <SettingsSection name="tasks-runtime" title={t('agents.tasks.title')}>
           {config?.toolsets && (
             <div className="border border-border p-4 rounded-md space-y-3 bg-muted/20">
               <div>
                 <label className="text-sm font-semibold text-foreground">
-                  Agent Toolsets
+                  {t('agents.tasks.toolsets.title')}
                 </label>
                 <p className="text-xs text-muted-foreground mt-1">
-                  Uncheck toolsets agents in this project must not use. Default
-                  toolsets are active immediately; on-demand toolsets can be
-                  loaded by the agent when needed.
+                  {t('agents.tasks.toolsets.hint')}
                 </p>
               </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -350,13 +376,15 @@ export function AgentsTab({
                         htmlFor={`toolset-${toolset}`}
                         className="text-sm leading-none"
                       >
-                        {TOOLSET_LABELS[toolset] ?? toolset}
+                        {t(`agents.tasks.toolsets.names.${toolset}`, {
+                          defaultValue: pluginToolsetLabel(toolset),
+                        })}
                         <span className="ml-1.5 text-[10px] uppercase tracking-wide text-muted-foreground">
                           {isRequired
-                            ? 'Required'
+                            ? t('agents.tasks.toolsets.required')
                             : isDefault
-                              ? 'Default'
-                              : 'On demand'}
+                              ? t('agents.tasks.toolsets.default')
+                              : t('agents.tasks.toolsets.onDemand')}
                         </span>
                       </label>
                     </div>
@@ -371,8 +399,7 @@ export function AgentsTab({
               className="text-xs text-muted-foreground"
               data-ui="project-settings-skills-inherited"
             >
-              Agent skills are managed by {skillsOwnerName}, whose sandbox this
-              project shares.
+              {t('agents.tasks.skills.inherited', { owner: skillsOwnerName })}
             </p>
           )}
           {!skillsOwnerName && skillNames.length > 0 && (
@@ -382,11 +409,10 @@ export function AgentsTab({
             >
               <div>
                 <label className="text-sm font-semibold text-foreground">
-                  Agent Skills
+                  {t('agents.tasks.skills.title')}
                 </label>
                 <p className="text-xs text-muted-foreground mt-1">
-                  Uncheck skills agents in this project must not load. Running
-                  agent sessions keep their skills until they restart.
+                  {t('agents.tasks.skills.hint')}
                 </p>
               </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -418,7 +444,7 @@ export function AgentsTab({
                         {skill}
                         {!installedSkills.includes(skill) && (
                           <span className="ml-1.5 text-[10px] uppercase tracking-wide text-muted-foreground">
-                            Not installed
+                            {t('agents.tasks.skills.notInstalled')}
                           </span>
                         )}
                       </label>
@@ -442,30 +468,52 @@ export function AgentsTab({
                 htmlFor="settings-allow-agent-task-creation"
                 className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70"
               >
-                Allow agent task creation
+                {t('agents.tasks.allowTaskCreation')}
               </label>
               <p className="text-xs text-muted-foreground mt-1">
-                When disabled, only manually created tasks are allowed — agents
-                cannot create tasks here.
+                {t('agents.tasks.allowTaskCreationHint')}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-start space-x-2 pt-1">
+            <Checkbox
+              id="settings-allow-urgent-push"
+              data-ui="project-allow-urgent-push"
+              checked={form.allowUrgentPush ?? false}
+              onCheckedChange={(checked) =>
+                setForm({ ...form, allowUrgentPush: !!checked })
+              }
+            />
+            <div>
+              <label
+                htmlFor="settings-allow-urgent-push"
+                className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70"
+              >
+                {t('agents.tasks.allowUrgentPush')}
+              </label>
+              <p className="text-xs text-muted-foreground mt-1">
+                {t('agents.tasks.allowUrgentPushHint')}
               </p>
             </div>
           </div>
 
           <div className="space-y-2" data-ui="project-default-task-runtime">
-            <label className="text-sm font-medium">Default task runtime</label>
+            <label className="text-sm font-medium">
+              {t('agents.tasks.defaultTaskRuntime')}
+            </label>
             {runtimeCatalogLoadState}
             <RuntimePicker
               projectId={project_id ?? undefined}
               catalog={runtimeCatalog}
               value={form.kanbanRuntimeSelection}
-              reasoningEmptyLabel="Default reasoning"
+              {...pickerLabels}
               onChange={(value) =>
                 setForm({ ...form, kanbanRuntimeSelection: value })
               }
             />
             <p className="text-xs text-muted-foreground">
-              Harness, model, and reasoning used by default for tasks in this
-              project.
+              {t('agents.tasks.defaultTaskRuntimeHint')}
             </p>
           </div>
 
@@ -474,13 +522,13 @@ export function AgentsTab({
               className="text-sm font-medium"
               htmlFor="settings-task-cost-limit"
             >
-              Per-task cost limit (USD)
+              {t('agents.tasks.costLimit')}
             </label>
             <Input
               id="settings-task-cost-limit"
               type="text"
               inputMode="decimal"
-              placeholder="No limit"
+              placeholder={t('agents.tasks.costLimitPlaceholder')}
               value={taskCostLimitText}
               aria-invalid={taskCostLimitInvalid || undefined}
               aria-describedby={
@@ -505,13 +553,11 @@ export function AgentsTab({
                 data-ui="project-task-cost-limit-error"
                 className="text-xs text-destructive"
               >
-                {TASK_COST_LIMIT_ERROR}
+                {taskCostLimitError()}
               </p>
             )}
             <p className="text-xs text-muted-foreground">
-              Once a card's runs cost this much, automatic runs stop and the
-              card moves to Backlog. Runs you start yourself still work. A
-              cost_limit_usd value on a card overrides this.
+              {t('agents.tasks.costLimitHint')}
             </p>
           </div>
         </SettingsSection>

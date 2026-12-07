@@ -77,6 +77,7 @@ mock.module('./api-config', () => ({
   getServerConfig: () => state.serverConfig,
   getServerConfigEpoch: () => 0,
   isServerConfigured: () => true,
+  isPublishedAndroidApp: () => false,
   resolveServerUrls: (config: Record<string, string | undefined>) => ({
     homeUrl: config.homeUrl ?? 'default-home',
     remoteUrl: config.remoteUrl ?? 'default-remote',
@@ -308,6 +309,42 @@ describe('Android OTA lifecycle decisions', () => {
     await applyAndroidOta(result.update);
     expect(state.setCalls).toBe(1);
   });
+
+  for (const paired of [false, true]) {
+    test(`${paired ? 'paired' : 'unpaired'} publish is current after the downloaded bundle boots`, async () => {
+      state.manifest = signedManifest(6, 3, paired);
+      if (paired) {
+        storage.set(
+          'carapa-android-ota-paired',
+          JSON.stringify({
+            otaPublicKey: state.serverConfig.otaPublicKey,
+            lastGeneration: 5,
+            confirmed: true,
+          }),
+        );
+      }
+
+      await notifyAndroidOtaReady();
+      const result = await checkAndDownloadAndroidOta();
+      expect(result.kind).toBe('ready');
+      await applyAndroidOta(result.update);
+
+      // Simulate the WebView reload serving the bundle selected by set().
+      state.active = {
+        id: result.update.bundle.id,
+        version: result.update.bundle.version,
+      };
+      globalThis.fetch = mock(
+        async () =>
+          new Response(JSON.stringify({ bundleGeneration: 6 }), {
+            status: 200,
+          }),
+      );
+      await notifyAndroidOtaReady();
+      expect((await checkAndDownloadAndroidOta()).kind).toBe('current');
+      expect(state.downloadCalls).toBe(1);
+    });
+  }
 
   test('accepts a newer-generation OTA that requires an older native shell', async () => {
     state.active = { id: 'ota-5', version: 'ota-version-5' };

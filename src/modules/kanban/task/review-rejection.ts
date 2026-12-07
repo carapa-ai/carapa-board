@@ -8,7 +8,7 @@ import type {
   ContainerInput,
   runContainerAgent,
 } from '../../../mcp/mcp-runner.js';
-import { broadcast } from '../../objectives/ws-events.js';
+import { broadcast } from '../../../ws-events.js';
 import {
   appendRunStartMarker,
   appendTaskMessage,

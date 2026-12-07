@@ -1,12 +1,25 @@
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import { CronExpressionParser } from 'cron-parser';
+import i18next from 'i18next';
+import { uiLocale } from '@/lib/i18n';
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
-const rtf = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
+const relativeFormats = new Map<string, Intl.RelativeTimeFormat>();
+
+/** One formatter per UI locale, created on first use. */
+function relativeFormat(): Intl.RelativeTimeFormat {
+  const locale = uiLocale();
+  let format = relativeFormats.get(locale);
+  if (!format) {
+    format = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' });
+    relativeFormats.set(locale, format);
+  }
+  return format;
+}
 
 const DIVISIONS: { amount: number; name: Intl.RelativeTimeFormatUnit }[] = [
   { amount: 60, name: 'seconds' },
@@ -27,10 +40,11 @@ export function formatRelativeTime(
   { justNow = false }: { justNow?: boolean } = {},
 ): string {
   let duration = (new Date(iso).getTime() - Date.now()) / 1000;
-  if (justNow && Math.abs(duration) < DIVISIONS[0].amount) return 'just now';
+  if (justNow && Math.abs(duration) < DIVISIONS[0].amount)
+    return i18next.t('time:justNow');
   for (const division of DIVISIONS) {
     if (Math.abs(duration) < division.amount) {
-      return rtf.format(Math.round(duration), division.name);
+      return relativeFormat().format(Math.round(duration), division.name);
     }
     duration /= division.amount;
   }
@@ -41,7 +55,7 @@ export function formatRelativeTime(
 export function formatExactTime(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
-  return date.toLocaleString(undefined, {
+  return date.toLocaleString(uiLocale(), {
     dateStyle: 'medium',
     timeStyle: 'medium',
   });
@@ -103,14 +117,14 @@ export function validateCron(expr: string): string | null {
   // standard ones (the server also accepts a leading seconds field, i.e. six;
   // macros such as @daily are single tokens that expand on their own).
   if (!trimmed.startsWith('@') && trimmed.split(/\s+/).length < 5)
-    return 'Must have 5 fields: minute hour day month weekday';
+    return i18next.t('board-automations:cron.fiveFields');
   try {
     CronExpressionParser.parse(trimmed);
     return null;
   } catch (err) {
     const reason = err instanceof Error ? err.message : '';
     return reason
-      ? `Invalid cron expression: ${reason}`
-      : 'Invalid cron expression';
+      ? i18next.t('board-automations:cron.invalidReason', { reason })
+      : i18next.t('board-automations:cron.invalid');
   }
 }

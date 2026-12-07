@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Dialog,
   DialogContent,
@@ -21,6 +22,7 @@ import type { AvailableGroup } from '@/types';
 import { useAppConfig } from '@/hooks/use-app-config';
 
 export function AddWhatsAppGroupDialog() {
+  const { t } = useTranslation('misc');
   const open = useStore((s) => s.addWhatsAppGroupDialogOpen);
   const setOpen = useStore((s) => s.setAddWhatsAppGroupDialogOpen);
   const { data: groups, isLoading, isError } = useAvailableGroups();
@@ -78,9 +80,9 @@ export function AddWhatsAppGroupDialog() {
     <Dialog open={open} onOpenChange={close}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Connect WhatsApp Group</DialogTitle>
+          <DialogTitle>{t('whatsapp.connectTitle')}</DialogTitle>
           <DialogDescription>
-            Select a WhatsApp group to link as a project.
+            {t('whatsapp.connectDescription')}
           </DialogDescription>
         </DialogHeader>
 
@@ -88,18 +90,17 @@ export function AddWhatsAppGroupDialog() {
           <ScrollArea className="h-48 rounded-md border border-border">
             {isLoading && (
               <p className="p-3 text-sm text-muted-foreground">
-                Loading groups…
+                {t('whatsapp.loadingGroups')}
               </p>
             )}
             {!isLoading && isError && (
               <p className="p-3 text-sm text-destructive">
-                WhatsApp service unavailable. Check that the messaging service
-                is running.
+                {t('whatsapp.unavailable')}
               </p>
             )}
             {!isLoading && !isError && (!groups || groups.length === 0) && (
               <p className="p-3 text-sm text-muted-foreground">
-                No WhatsApp groups found. Make sure the bot has joined a group.
+                {t('whatsapp.noGroups')}
               </p>
             )}
             {groups?.map((group) => (
@@ -118,7 +119,9 @@ export function AddWhatsAppGroupDialog() {
               >
                 <span className="font-medium">{group.name ?? group.jid}</span>
                 {group.isRegistered && (
-                  <span className="ml-2 text-xs">(already connected)</span>
+                  <span className="ml-2 text-xs">
+                    {t('whatsapp.alreadyConnected')}
+                  </span>
                 )}
               </button>
             ))}
@@ -128,11 +131,11 @@ export function AddWhatsAppGroupDialog() {
             <>
               <div className="space-y-2">
                 <label className="text-sm font-medium" htmlFor="wa-name">
-                  Project name
+                  {t('whatsapp.projectName')}
                 </label>
                 <Input
                   id="wa-name"
-                  placeholder="My Group"
+                  placeholder={t('whatsapp.projectNamePlaceholder')}
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && handleConnect()}
@@ -142,7 +145,7 @@ export function AddWhatsAppGroupDialog() {
 
               <div className="space-y-2">
                 <label className="text-sm font-medium" htmlFor="wa-trigger">
-                  Trigger word
+                  {t('whatsapp.triggerWord')}
                 </label>
                 <Input
                   id="wa-trigger"
@@ -157,13 +160,13 @@ export function AddWhatsAppGroupDialog() {
 
         <DialogFooter className="gap-2">
           <Button variant="outline" onClick={() => close(false)}>
-            Cancel
+            {t('common:cancel')}
           </Button>
           <Button
             onClick={handleConnect}
             disabled={!selected || !name.trim() || registerMutation.isPending}
           >
-            Connect
+            {t('whatsapp.connect')}
           </Button>
         </DialogFooter>
       </DialogContent>

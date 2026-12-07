@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import '@/global.css';
 import { useStore } from '@/store';
 import { FilesTab } from './files-tab';
+import { initI18n } from '@/lib/i18n';
 
 type Consumer = 'files';
 type Context = 'conversation' | 'objective';
@@ -20,6 +21,9 @@ declare global {
 }
 
 const calls: string[] = [];
+// The harness bypasses main.tsx, so pin the English translations here.
+initI18n('en');
+
 const originalFetch = window.fetch.bind(window);
 window.fetch = async (input, init) => {
   const requestUrl = input instanceof Request ? input.url : String(input);

@@ -14,6 +14,10 @@
 import fs from 'fs';
 import { readFromByteOffset } from './transcript-read.js';
 import { stripMemoryCapsules } from './memory-capsule-markers.js';
+import {
+  TOOL_ACTIVITY_SEGMENT,
+  stripToolActivitySegments,
+} from '../../stream/agent-display.js';
 import type { TranscriptEvidenceMessage } from './execution-context.js';
 
 interface ParsedTranscript {
@@ -23,21 +27,6 @@ interface ParsedTranscript {
   length: number;
   /** Number of user/assistant turns */
   turnCount: number;
-}
-
-/**
- * CarapaBoard display normalization wraps tool calls and tool responses in a
- * `carapa-tool` HTML comment marker followed by a `>` blockquote body. A tool
- * body is always a contiguous run of `>` lines (blank quoted lines keep the
- * `>` prefix), so it ends at the first non-blockquote line.
- */
-const TOOL_ACTIVITY_SEGMENT =
-  /(?:^|\n)[ \t]*<!--\s*carapa-tool:(?:request|result|error)(?:\s+tool-id="[^"]*")?\s*-->[ \t]*\n(?:[ \t]*\n)*(?:[ \t]*>[ \t]?.*\n?)*/g;
-
-/** Drop tool call/response segments, keeping only authored text. */
-function stripToolActivitySegments(content: string): string {
-  if (!content.includes('carapa-tool')) return content;
-  return content.replace(TOOL_ACTIVITY_SEGMENT, '').replace(/\n{3,}/g, '\n\n');
 }
 
 /** Bound on the non-citable content retained per evidence message. */
@@ -74,12 +63,17 @@ export function normalizeTranscriptTimestamp(
   return Number.isFinite(parsed) ? new Date(parsed).toISOString() : value;
 }
 
-/** The entry's own timestamp, normalized when parseable; undefined if absent. */
+/**
+ * The entry's own timestamp as ISO, but only when it parses to a finite
+ * date. An unparseable value counts as absent, so the neighbour-derived
+ * stamp is used instead of leaking the raw string into `createdAt`.
+ */
 function ownTimestamp(entry: Record<string, unknown>): string | undefined {
-  if (typeof entry.created_at === 'string')
-    return normalizeTranscriptTimestamp(entry.created_at);
-  if (typeof entry.timestamp === 'string')
-    return normalizeTranscriptTimestamp(entry.timestamp);
+  for (const value of [entry.created_at, entry.timestamp]) {
+    if (typeof value !== 'string') continue;
+    const parsed = Date.parse(value);
+    if (Number.isFinite(parsed)) return new Date(parsed).toISOString();
+  }
   if (
     typeof entry.timestamp === 'number' &&
     Number.isFinite(new Date(entry.timestamp).getTime())
@@ -232,10 +226,7 @@ export function parseTranscriptEvidenceFromBuffer(
     }
   });
   const lineTimestamps = derivedTimestamps(
-    lines.map(({ entry }) => {
-      const stamp = ownTimestamp(entry);
-      return stamp && Number.isFinite(Date.parse(stamp)) ? stamp : undefined;
-    }),
+    lines.map(({ entry }) => ownTimestamp(entry)),
     fallback,
   );
   lines.forEach(({ linePosition, entry }, lineIndex) => {

@@ -1,5 +1,6 @@
 import { Copy, Terminal } from 'lucide-react';
 import { toast } from 'sonner';
+import { useTranslation } from 'react-i18next';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Button } from '@/components/ui/button';
 import { useSandboxSsh, useSetSandboxSsh } from '@/hooks/use-sandbox';
@@ -9,8 +10,10 @@ import {
 } from '@/lib/sandbox-settings';
 import type { SandboxSshStatus } from '@/lib/api';
 import type { Project } from '@/types';
+import { AppliesImmediately } from './project-settings/shared';
 
 export function SandboxSshLink({ ssh }: { ssh?: SandboxSshStatus }) {
+  const { t } = useTranslation('project-infra');
   if (!ssh?.running || !ssh.host || !ssh.port || !ssh.command) return null;
   return (
     <button
@@ -19,19 +22,21 @@ export function SandboxSshLink({ ssh }: { ssh?: SandboxSshStatus }) {
       data-ui="sandbox-ssh-link"
       title={
         ssh.ingress
-          ? `Copy SSH command: ${ssh.command}. Connect from an allowed device on your network.`
-          : `Copy command for the Docker host: ${ssh.command}. Remote access requires the Docker host as an SSH jump host.`
+          ? t('ssh.link.titleIngress', { command: ssh.command })
+          : t('ssh.link.titleDirect', { command: ssh.command })
       }
-      aria-label={`Copy SSH connection command for ${ssh.host}:${ssh.port}`}
+      aria-label={t('ssh.link.ariaLabel', {
+        address: `${ssh.host}:${ssh.port}`,
+      })}
       onClick={() =>
         navigator.clipboard.writeText(ssh.command!).then(
           () =>
             toast.success(
               ssh.ingress
-                ? 'SSH command copied. Run it from an allowed device on your network.'
-                : 'SSH command copied. Run it on the Docker host, or use that host as an SSH jump host.',
+                ? t('ssh.link.copiedIngress')
+                : t('ssh.link.copiedDirect'),
             ),
-          () => toast.error('Could not copy the SSH command'),
+          () => toast.error(t('ssh.link.copyFailed')),
         )
       }
     >
@@ -47,10 +52,15 @@ export function SandboxSshLink({ ssh }: { ssh?: SandboxSshStatus }) {
 export function SandboxSshSettings({
   project,
   disabled = false,
+  saveFirst = false,
 }: {
   project?: Project;
+  /** Editing disabled: inherited sandbox or unsaved sandbox edits. */
   disabled?: boolean;
+  /** Only for unsaved sandbox edits — not for an inherited sandbox, where the status line already says who owns it. */
+  saveFirst?: boolean;
 }) {
+  const { t } = useTranslation('project-infra');
   const { stack } = sandboxCoordinates(project);
   const status = useSandboxSsh(stack, project?.folder);
   const mutation = useSetSandboxSsh(stack, project?.folder ?? '');
@@ -76,31 +86,32 @@ export function SandboxSshSettings({
           htmlFor="settings-sandbox-ssh-enabled"
           className="text-sm font-medium"
         >
-          Enable sandbox SSH
+          {t('ssh.enable')}
         </label>
+        <AppliesImmediately />
       </div>
       <p className="text-xs text-muted-foreground" role="status">
         {mutation.isPending
-          ? 'Applying SSH preference...'
+          ? t('ssh.status.applying')
           : status.isPending
-            ? 'Checking SSH support...'
+            ? t('ssh.status.checking')
             : status.isError
               ? status.error.message
               : !managed
-                ? 'Manage SSH from the project that owns this sandbox.'
+                ? t('ssh.status.notOwner')
                 : !status.data?.supported
-                  ? 'This stack needs managed SSH support before it can be enabled.'
+                  ? t('ssh.status.unsupported')
                   : status.data.error
                     ? status.data.error
                     : status.data.running
-                      ? 'SSH is running. Disabling it disconnects existing SSH sessions.'
+                      ? t('ssh.status.running')
                       : enabled
-                        ? 'SSH is enabled, but the listener is stopped. A stopped sandbox applies this preference on its next start.'
-                        : 'SSH is disabled.'}
+                        ? t('ssh.status.enabledStopped')
+                        : t('ssh.status.disabled')}
       </p>
       {status.isError && (
         <Button variant="outline" size="sm" onClick={() => status.refetch()}>
-          Retry
+          {t('common:retry')}
         </Button>
       )}
       {enabled &&
@@ -114,23 +125,19 @@ export function SandboxSshSettings({
             disabled={mutation.isPending}
             onClick={() => mutation.mutate(true)}
           >
-            Retry SSH start
+            {t('ssh.retryStart')}
           </Button>
         )}
       <SandboxSshLink ssh={status.data} />
       <p className="text-xs text-muted-foreground">
-        Changes apply immediately, independently of Save. Key-only login as
-        ubuntu under runsc. Add your public key to
-        AGENT_HOME/.ssh/authorized_keys on the host.{' '}
-        {status.data?.ingress
-          ? 'Connect from an allowed device on your network using the host and port shown above.'
-          : 'Connect directly to the sandbox IP from the Docker host, or use the Docker host as an SSH jump host for remote access.'}{' '}
-        The sidebar shows the current SSH host and port.
+        {t('ssh.hint', {
+          connect: status.data?.ingress
+            ? t('ssh.hintIngress')
+            : t('ssh.hintDirect'),
+        })}
       </p>
-      {disabled && (
-        <p className="text-xs text-muted-foreground">
-          Save sandbox configuration changes before managing SSH.
-        </p>
+      {saveFirst && (
+        <p className="text-xs text-muted-foreground">{t('ssh.saveFirst')}</p>
       )}
     </div>
   );

@@ -56,7 +56,14 @@ function errorToastText() {
 }
 
 async function uploadViaInput(files: File[]) {
-  const { container } = render(<KnowledgeDocuments kbId="kb-1" />);
+  const { container } = render(
+    <KnowledgeDocuments
+      kbId="kb-1"
+      readingDocPath={null}
+      onOpenDocument={() => {}}
+      onCloseDocument={() => {}}
+    />,
+  );
   const input = container.querySelector('input[type="file"]')!;
   fireEvent.change(input, { target: { files } });
   await waitFor(() => expect(toastError).toHaveBeenCalled());
@@ -103,7 +110,14 @@ describe('KnowledgeDocuments upload failures', () => {
       name,
       file: (resolve: (file: File) => void) => resolve(makeFile(name)),
     });
-    const { container } = render(<KnowledgeDocuments kbId="kb-1" />);
+    const { container } = render(
+      <KnowledgeDocuments
+        kbId="kb-1"
+        readingDocPath={null}
+        onOpenDocument={() => {}}
+        onCloseDocument={() => {}}
+      />,
+    );
     const dropZone = container.querySelector('.border-dashed')!;
     fireEvent.drop(dropZone, {
       dataTransfer: {

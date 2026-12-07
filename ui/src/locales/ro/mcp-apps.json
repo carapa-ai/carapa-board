@@ -1,0 +1,15 @@
+{
+  "openLink": {
+    "title": "Deschide link extern",
+    "message": "Aplicația cere să deschidă acest link într-o filă nouă de browser:\n{{url}}",
+    "confirm": "Deschide linkul"
+  },
+  "view": {
+    "unavailable": "Vizualizarea aplicației nu este disponibilă",
+    "openInWorkspace": "Deschide în spațiul de lucru",
+    "openedInWorkspace": "Deschis în spațiul de lucru",
+    "showHere": "Arată aici",
+    "fold": "Restrânge vizualizarea aplicației",
+    "unfold": "Extinde vizualizarea aplicației"
+  }
+}

@@ -12,6 +12,10 @@ import { ChatMessageBubble } from './chat-message-bubble';
 import type { InnerScrollState } from './chat-message-bubble-scroll';
 import { GlobalActionMenus } from '@/components/knowledge/global-action-menus';
 import personaAvatar from '@/assets/carapa-bot.png';
+import { initI18n } from '@/lib/i18n';
+
+// The harness bypasses main.tsx, so pin the English translations here.
+initI18n('en');
 
 declare global {
   interface Window {

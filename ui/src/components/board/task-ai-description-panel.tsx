@@ -1,4 +1,5 @@
 import { useCallback, useState, memo } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Loader2,
   MessageCircle,
@@ -43,9 +44,6 @@ export interface TaskAiDescriptionPanelProps {
   onOpenInChat: () => void;
 }
 
-const IDLE_PLACEHOLDER = 'e.g. add acceptance criteria, tighten the scope';
-const REFINE_PLACEHOLDER = 'Refine the draft, e.g. make it shorter';
-
 /**
  * Slim inline panel that drafts a rewritten task description through the
  * one-shot `POST /description/draft` endpoint. State (turn history,
@@ -62,6 +60,7 @@ export const TaskAiDescriptionPanel = memo(function TaskAiDescriptionPanel({
   onClose,
   onOpenInChat,
 }: TaskAiDescriptionPanelProps) {
+  const { t } = useTranslation('task-detail');
   const [state, setState] = useState<TaskAiDescriptionPanelState>('idle');
   // Completed turns (instruction + returned draft), oldest first. The last
   // entry is always the newest draft; earlier entries are sent as `history`.
@@ -95,11 +94,13 @@ export const TaskAiDescriptionPanel = memo(function TaskAiDescriptionPanel({
     } catch (error) {
       // Keep `instruction` as-is so the user's text survives the failure.
       setErrorMessage(
-        error instanceof Error ? error.message : 'Could not generate a draft',
+        error instanceof Error
+          ? error.message
+          : t('aiDescription.generateFailed'),
       );
       setState('error');
     }
-  }, [instruction, state, projectId, taskId, turns, isApplying]);
+  }, [instruction, state, projectId, taskId, turns, isApplying, t]);
 
   const handleApply = useCallback(async () => {
     if (applyDisabled || !currentDraft) return;
@@ -113,15 +114,17 @@ export const TaskAiDescriptionPanel = memo(function TaskAiDescriptionPanel({
       onClose();
     } catch (error) {
       setApplyError(
-        error instanceof Error ? error.message : 'Could not save the draft',
+        error instanceof Error ? error.message : t('aiDescription.saveFailed'),
       );
     } finally {
       setIsApplying(false);
     }
-  }, [applyDisabled, currentDraft, onApply, onClose]);
+  }, [applyDisabled, currentDraft, onApply, onClose, t]);
 
   const placeholder =
-    state === 'preview' ? REFINE_PLACEHOLDER : IDLE_PLACEHOLDER;
+    state === 'preview'
+      ? t('aiDescription.placeholder.refine')
+      : t('aiDescription.placeholder.idle');
 
   return (
     <section
@@ -133,7 +136,7 @@ export const TaskAiDescriptionPanel = memo(function TaskAiDescriptionPanel({
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
           <Sparkles className="mr-1 inline size-3" />
-          AI edit description
+          {t('aiDescription.title')}
         </h3>
         <div className="flex items-center gap-1">
           <Button
@@ -142,10 +145,10 @@ export const TaskAiDescriptionPanel = memo(function TaskAiDescriptionPanel({
             size="sm"
             className="h-7 px-2 text-xs"
             onClick={onOpenInChat}
-            title="Open a new chat with this task as context"
+            title={t('aiDescription.openInChatTitle')}
           >
             <MessageCircle className="size-3 mr-1" />
-            Open in chat
+            {t('aiDescription.openInChat')}
           </Button>
           <Button
             type="button"
@@ -154,8 +157,12 @@ export const TaskAiDescriptionPanel = memo(function TaskAiDescriptionPanel({
             className="size-7 text-muted-foreground hover:text-foreground"
             onClick={onClose}
             disabled={isApplying}
-            title={isApplying ? 'Saving the draft' : 'Discard and close'}
-            aria-label="Close AI edit panel"
+            title={
+              isApplying
+                ? t('aiDescription.closeTitleSaving')
+                : t('aiDescription.closeTitleDiscard')
+            }
+            aria-label={t('aiDescription.closeLabel')}
           >
             <X className="size-3.5" />
           </Button>
@@ -168,7 +175,7 @@ export const TaskAiDescriptionPanel = memo(function TaskAiDescriptionPanel({
           className="flex items-center gap-2 text-sm text-muted-foreground"
         >
           <Loader2 className="size-4 animate-spin" />
-          Generating draft…
+          {t('aiDescription.generating')}
         </div>
       )}
 
@@ -178,7 +185,7 @@ export const TaskAiDescriptionPanel = memo(function TaskAiDescriptionPanel({
           className="flex items-start justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-2 text-xs text-destructive"
         >
           <span data-ui="task-ai-description-error-message">
-            {errorMessage ?? 'Could not generate a draft'}
+            {errorMessage ?? t('aiDescription.generateFailed')}
           </span>
           <Button
             type="button"
@@ -186,10 +193,10 @@ export const TaskAiDescriptionPanel = memo(function TaskAiDescriptionPanel({
             size="sm"
             className="h-6 shrink-0 px-2 text-xs text-destructive hover:text-destructive"
             onClick={() => void handleSend()}
-            title="Retry with the same instruction"
+            title={t('aiDescription.retryGenerateTitle')}
           >
             <RotateCcw className="size-3 mr-1" />
-            Retry
+            {t('aiDescription.retry')}
           </Button>
         </div>
       )}
@@ -198,7 +205,7 @@ export const TaskAiDescriptionPanel = memo(function TaskAiDescriptionPanel({
         <div className="space-y-2">
           <div data-ui="task-ai-description-draft" className="space-y-1">
             <div className="text-[11px] font-medium text-primary">
-              Proposed description (not saved yet)
+              {t('aiDescription.proposedHeading')}
             </div>
             <div className="text-sm markdown-output">
               <MarkdownContent>{currentDraft}</MarkdownContent>
@@ -206,7 +213,7 @@ export const TaskAiDescriptionPanel = memo(function TaskAiDescriptionPanel({
           </div>
           <div data-ui="task-ai-description-current" className="space-y-1">
             <div className="text-[11px] font-medium text-muted-foreground">
-              Current description
+              {t('aiDescription.currentHeading')}
             </div>
             {currentDescription.trim() ? (
               <div className="text-sm markdown-output">
@@ -214,7 +221,7 @@ export const TaskAiDescriptionPanel = memo(function TaskAiDescriptionPanel({
               </div>
             ) : (
               <p className="text-xs text-muted-foreground italic">
-                No description yet.
+                {t('aiDescription.noDescription')}
               </p>
             )}
           </div>
@@ -232,10 +239,10 @@ export const TaskAiDescriptionPanel = memo(function TaskAiDescriptionPanel({
                 size="sm"
                 className="h-6 shrink-0 px-2 text-xs text-destructive hover:text-destructive"
                 onClick={() => void handleApply()}
-                title="Retry saving this draft"
+                title={t('aiDescription.retrySaveTitle')}
               >
                 <RotateCcw className="size-3 mr-1" />
-                Retry
+                {t('aiDescription.retry')}
               </Button>
             </div>
           )}
@@ -248,7 +255,7 @@ export const TaskAiDescriptionPanel = memo(function TaskAiDescriptionPanel({
               onClick={onClose}
               disabled={isApplying}
             >
-              Discard
+              {t('aiDescription.discard')}
             </Button>
             {/* The hint lives on an enabled, focusable wrapper: the
                 disabled button has pointer-events-none and would swallow
@@ -258,10 +265,10 @@ export const TaskAiDescriptionPanel = memo(function TaskAiDescriptionPanel({
               className="inline-flex"
               title={
                 isRunning
-                  ? 'Description updates are locked while a run is active'
+                  ? t('aiDescription.applyTitle.running')
                   : isUpdatePending
-                    ? 'Wait for the other task update to finish'
-                    : 'Save this draft as the task description'
+                    ? t('aiDescription.applyTitle.updatePending')
+                    : t('aiDescription.applyTitle.ready')
               }
               tabIndex={0}
             >
@@ -273,7 +280,9 @@ export const TaskAiDescriptionPanel = memo(function TaskAiDescriptionPanel({
                 onClick={() => void handleApply()}
                 disabled={applyDisabled}
               >
-                {isApplying ? 'Saving…' : 'Apply'}
+                {isApplying
+                  ? t('aiDescription.applying')
+                  : t('aiDescription.apply')}
               </Button>
             </span>
           </div>
@@ -290,7 +299,9 @@ export const TaskAiDescriptionPanel = memo(function TaskAiDescriptionPanel({
             compact
             className="flex-1"
             aria-label={
-              state === 'preview' ? 'Refine instruction' : 'Instruction'
+              state === 'preview'
+                ? t('aiDescription.refineInstructionLabel')
+                : t('aiDescription.instructionLabel')
             }
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
@@ -307,14 +318,16 @@ export const TaskAiDescriptionPanel = memo(function TaskAiDescriptionPanel({
             disabled={!canSend}
             title={
               isApplying
-                ? 'Saving the current draft'
+                ? t('aiDescription.sendTitle.saving')
                 : state === 'preview'
-                  ? 'Refine the draft'
-                  : 'Generate draft'
+                  ? t('aiDescription.sendTitle.refine')
+                  : t('aiDescription.sendTitle.generate')
             }
           >
             <Send className="size-3.5" />
-            {state === 'preview' ? 'Refine' : 'Send'}
+            {state === 'preview'
+              ? t('aiDescription.refine')
+              : t('aiDescription.send')}
           </Button>
         </div>
       )}

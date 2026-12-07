@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Dialog,
   DialogContent,
@@ -15,6 +16,7 @@ import { useUpdateCronjob, useCronjobs } from '@/hooks/use-cronjobs';
 import { validateCron } from '@/lib/utils';
 import { toast } from 'sonner';
 import { RuntimePicker } from '@/components/chat/runtime-picker';
+import { useRuntimePickerLabels } from '@/components/board/runtime-picker-labels';
 import { RuntimeStageScope } from '@/components/board/runtime-stage-scope';
 import { RuntimeCatalogLoadState } from '@/components/chat/runtime-catalog-load-state';
 import { fetchRuntimeCatalog } from '@/lib/api';
@@ -27,6 +29,8 @@ interface EditCronjobDialogProps {
 }
 
 export function EditCronjobDialog({ project_id }: EditCronjobDialogProps) {
+  const { t } = useTranslation('board-automations');
+  const runtimePickerLabels = useRuntimePickerLabels();
   const editCronjobId = useStore((s) => s.editCronjobId);
   const setEditCronjobId = useStore((s) => s.setEditCronjobId);
   const updateMutation = useUpdateCronjob(project_id);
@@ -107,7 +111,7 @@ export function EditCronjobDialog({ project_id }: EditCronjobDialogProps) {
       // useUpdateCronjob already reports the error; keep the dialog open.
       return;
     }
-    toast.success('Cronjob updated');
+    toast.success(t('cronjob.edit.updated'));
     if (editCronjobIdRef.current === savingId) setEditCronjobId(null);
   };
 
@@ -118,20 +122,18 @@ export function EditCronjobDialog({ project_id }: EditCronjobDialogProps) {
     >
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Edit Cronjob</DialogTitle>
-          <DialogDescription>
-            Modify the recurring job settings.
-          </DialogDescription>
+          <DialogTitle>{t('cronjob.edit.title')}</DialogTitle>
+          <DialogDescription>{t('cronjob.edit.description')}</DialogDescription>
         </DialogHeader>
 
         <div className="space-y-4 py-2">
           <div className="space-y-2">
             <label className="text-sm font-medium" htmlFor="edit-cron-title">
-              Title
+              {t('cronjob.form.title')}
             </label>
             <Input
               id="edit-cron-title"
-              placeholder="Cronjob title"
+              placeholder={t('cronjob.form.titlePlaceholder')}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               disabled={saving}
@@ -141,11 +143,11 @@ export function EditCronjobDialog({ project_id }: EditCronjobDialogProps) {
 
           <div className="space-y-2">
             <label className="text-sm font-medium" htmlFor="edit-cron-desc">
-              Description
+              {t('cronjob.form.description')}
             </label>
             <Textarea
               id="edit-cron-desc"
-              placeholder="Describe what the agent should do each run..."
+              placeholder={t('cronjob.form.descriptionPlaceholder')}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               rows={3}
@@ -155,11 +157,11 @@ export function EditCronjobDialog({ project_id }: EditCronjobDialogProps) {
 
           <div className="space-y-2">
             <label className="text-sm font-medium" htmlFor="edit-cron-expr">
-              Cron Expression
+              {t('cronjob.form.expression')}
             </label>
             <Input
               id="edit-cron-expr"
-              placeholder="e.g. 0 9 * * *  (daily at 9am)"
+              placeholder={t('cronjob.form.expressionPlaceholder')}
               value={cron_expression}
               onChange={(e) => {
                 setCronExpression(e.target.value);
@@ -192,13 +194,10 @@ export function EditCronjobDialog({ project_id }: EditCronjobDialogProps) {
               isFetching={runtimeCatalogFetching}
               onRetry={() => void refetchRuntimeCatalog()}
               dataUi="cronjob-runtime-catalog"
-              errorHint={
-                runtimeSelection
-                  ? 'The current runtime override is kept and will be saved unchanged, but it can’t be shown until runtimes load.'
-                  : undefined
-              }
+              errorHint={runtimeSelection ? t('runtimeKeptHint') : undefined}
             />
             <RuntimePicker
+              {...runtimePickerLabels}
               projectId={project_id}
               catalog={runtimeCatalog}
               value={runtimeSelection}
@@ -218,7 +217,9 @@ export function EditCronjobDialog({ project_id }: EditCronjobDialogProps) {
           </fieldset>
 
           <div className="space-y-2">
-            <label className="text-sm font-medium">Queue Mode</label>
+            <label className="text-sm font-medium">
+              {t('cronjob.form.queueMode')}
+            </label>
             <div className="flex gap-2">
               <Button
                 type="button"
@@ -227,7 +228,7 @@ export function EditCronjobDialog({ project_id }: EditCronjobDialogProps) {
                 onClick={() => setQueueMode('always')}
                 disabled={saving}
               >
-                Always
+                {t('cronjob.form.queueAlways')}
               </Button>
               <Button
                 type="button"
@@ -236,13 +237,13 @@ export function EditCronjobDialog({ project_id }: EditCronjobDialogProps) {
                 onClick={() => setQueueMode('if_empty')}
                 disabled={saving}
               >
-                If queue empty
+                {t('cronjob.form.queueIfEmpty')}
               </Button>
             </div>
             <p className="text-xs text-muted-foreground">
               {queue_mode === 'always'
-                ? 'Queue a new task on every scheduled trigger.'
-                : 'Only queue if no tasks are pending in queue columns.'}
+                ? t('cronjob.form.queueAlwaysHint')
+                : t('cronjob.form.queueIfEmptyHint')}
             </p>
           </div>
         </div>
@@ -253,7 +254,7 @@ export function EditCronjobDialog({ project_id }: EditCronjobDialogProps) {
             onClick={() => setEditCronjobId(null)}
             disabled={saving}
           >
-            Cancel
+            {t('common:cancel')}
           </Button>
           <Button
             onClick={handleSave}
@@ -261,7 +262,7 @@ export function EditCronjobDialog({ project_id }: EditCronjobDialogProps) {
               !title.trim() || !cron_expression.trim() || !!cronError || saving
             }
           >
-            Save
+            {t('common:save')}
           </Button>
         </DialogFooter>
       </DialogContent>

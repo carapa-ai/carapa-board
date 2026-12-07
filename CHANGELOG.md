@@ -7,6 +7,105 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 07.12.2026
+
+Bundles mail plugin 0.1.0 and whiteboard plugin 0.1.0.
+
+### Added
+
+- Plugins: the Board now loads build-time plugins from `plugins/` (rebuild the image to add one; the container's root filesystem is read-only). `DISABLED_PLUGINS` in `.env` switches a plugin off without a rebuild, `PLUGINS_DIR` changes the scan folder, and each plugin has its own version and README. Plugins can add tabs to the chat workspace, fields to project settings → Integrations, settings and tools. See `docs/MODULES.md`
+- Whiteboard plugin (optional): a shared whiteboard per project that you draw on and agents draw on through `whiteboard_*` tools, with a searchable board browser that scales to thousands of boards. Turn it on per project with "Enable the whiteboard" in project settings → Integrations (off by default); agents can open a board in your Whiteboard tab
+- UI languages: English, German and Romanian, selected in Account → Appearance → Language. Extra language packs can be dropped into the Board's `data/locales/` folder and are picked up without a restart
+- App tab in the chat workspace: shows the project's published app (or the sandbox's own web route when nothing is published) in a live frame that stays alive while you navigate the Board and reopens on the page you left. It has an origin-locked path bar, and a `show_in_app` tool lets agents point it at a page
+- Pick an element in the App tab: click an element of the running app to send it to the chat as context. A drop-in `app-bridge.js` makes your own app cooperate; the chat agent also sees what the active workspace tab shows
+- HTML Visual mode in the Files tab: edit an HTML file in place on its rendered page (scripts switched off) with byte-preserving source changes. Edit text, links and images, add paragraphs, list items and table rows with Enter, indent list items with Tab, delete, copy, paste (including formatted paste), drag to move, undo and redo, use the arrow keys to move the selection, and dictate. The selected element travels to the chat as a chip and the Source toggle jumps to its source lines. An Editor help popup lists the keys, and the preview bar has Download and Print buttons
+- File editor: an open preview or editor shows changes made on disk within two seconds, merges non-overlapping edits into your unsaved draft instead of showing a conflict, and saves your draft before a chat message about the open file is sent
+- Files tab: select several files and folders in list or grid view to move or delete them together, see last-changed dates on rows and on the Repo, extra-mount and extra-root sections, and delete task recordings. Markdown frontmatter tables wrap long values to the pane width
+- Prompt navigator rail on the left of a conversation: a tick per prompt with a preview of the prompt and final answer, quick jumping, and personal prompt bookmarks with a bookmarked-only filter
+- Remote MCP connections (Admin → MCP connections): add, edit and remove remote OAuth MCP services from the UI, choose which projects may use each one in a project tree, sign in with an OAuth login that returns to the Board by itself or with an access token for bearer-only servers, and set a per-service switch to have the Board ask you to confirm actions the service requests. Confirmations arrive as a notification with Confirm and Decline buttons
+- MCP App views inline in chat: when an agent calls a tool of a connected MCP service that ships an interactive view (Claude Code, Codex, Pi and Antigravity), the view renders under the tool call in an isolated frame, can call its server's tools and fills the composer draft. `list_tasks` shows a native stage grid with drag and drop on hosts that support MCP Apps
+- Board MCP server speaks the MCP 2026-07-28 stateless protocol next to the 2025 sessionful one, sends `iss` on every OAuth authorization redirect, and accepts OAuth client metadata documents
+- Pull / merge request mode: set "Finished cards" to "Open a pull / merge request" in project settings and a finished card pushes its task branch and opens a request instead of merging locally. The Board checks the host every 10 minutes (`MERGE_REQUEST_POLL_INTERVAL_MS`), completes the card when the request is merged, and sends it back to coding when a reviewer asks for changes. Works for GitLab and GitHub, manual completion and A/B winners
+- Release branch and Promote: a project can set a Release Branch, and the Changes tab then shows its own sync row with a Promote action that fast-forwards it to the default branch and pushes
+- Changes tab: stage, discard and commit changes in nested repositories (with a sync row and a one-time remote confirmation for each), push and fetch every remote you confirmed, discard unstaged changes per file or all at once, and see linked repositories in a worktree chat
+- Parked cards: a one-click Merge for a card that is waiting for approval, and conflict rework when a card is completed manually
+- Issue write-back: an imported GitLab or GitHub issue gets a "done" comment, optionally closed, when its card is merged (project setting "Write back to issues")
+- Stage alternatives: a project can make one stage alternative the default for its stage with one checkbox (for example Review runs `review.b`), a child project can choose its own, and the base stage is listed as alternative A
+- Testing: the shared Testing prompt may pass with a "Baseline failure" list when the only failing tests already fail on the base commit; a Testing pass is kept when only the default branch moved before Review; the board owner sees a notice when a project has no Testing or Review stage
+- Web Push for browsers and iPhone Home Screen web apps without Firebase: set `WEB_PUSH_SUBJECT`, then turn on "Notifications on this device" in Account → Devices. `notify_user` reaches these subscriptions too. See `docs/web-push.md`
+- Android app from your own Board: the Board serves a release-signed APK for download, and Account → Devices shows an install code for it
+- Quiet hours in Account → Devices: pushes inside your window wait and arrive as one summary, with an option to let urgent alerts through. A project owner or board admin can allow agents to send urgent pushes during quiet hours
+- Account deletion: users can request deletion of their own account in Account → Security; admins approve it (handing over or deleting the user's projects) or reject it with a reason. Admins can also give an ownerless project a new registered owner from Users & Roles
+- Default models per user: each user can override the user-facing default models in Account → Preferences, and admins manage the board-wide Default models in the admin overlay. Defaults follow the provider accounts you have connected
+- Provider accounts shows how to install a sign-in CLI that is missing and disables Connect until it is installed. A conversation whose model's provider account was removed is marked, and Send is blocked until you choose another runtime
+- Direct LLM: lists the models of connected ChatGPT, Anthropic, OpenAI and Mistral accounts, retries once without a sampling parameter the endpoint rejects, retries a rejected `reasoning_effort` with the nearest supported level, and shows the provider's real error instead of a bare 503
+- Memory telemetry: content-free recall metrics are written locally to `telemetry/recall-metrics.jsonl` (turn off with `CARAPA_TELEMETRY_LOCAL=off`); OTLP export is opt-in with `CARAPA_TELEMETRY_EXPORT=otlp` and an endpoint. See `docs/TELEMETRY.md`. Automatic memory also pauses while its provider account is not connected
+- Personal main project sandboxes can read the group folders (transcripts, artifacts, rules) of every project their owner may reach, read-only, through `PROJECT_MOUNTS`
+- Agent tools: `create_task` can attach files from the caller's artifacts and accepts `project_id` as an alias of `target_project`; `ask_project_agent` can hand over files and, with `conversation_id`, steer a follow-up into the running ask or queue it as the next one; Antigravity agents can use `memorize`, `notify_user` and `propose_changes`
+- Mail plugin (optional): "Send to project" in the Mail tab hands an open mail with its attachments to a new chat of another project's agent, and mails can be starred
+- Optional document converter hook: a plugin can convert documents for knowledge uploads, WhatsApp and Direct-LLM attachments
+- Chat composer keeps your runtime pick, new-chat settings and attachments across navigation, suggests `/compact`, sends text typed after `/compact` as the next message once compaction finishes, and renders `file:///` links as working project-file links
+- Chat list and sidebar: last-activity times and an accent bar on the active conversation, a project-sharing filter popover, a wider and resizable desktop sidebar, Ctrl/Cmd+B to toggle the sidebar and Ctrl/Cmd+K to focus project search, activity of child projects rolled up on collapsed parents, and project menu actions for the sandbox
+- Task detail dialog: two panes with a properties sidebar, a stage switcher and live phase in the header, Stop/Queue, re-run, copy link and previous/next task shortcuts, properties saved as soon as they change, and a pinned error banner
+- Project settings: a grouped navigation rail, unsaved-state and error dots per tab, collapsed advanced sandbox overrides, and an Add project dialog that previews and validates the folder slug
+- Browser tab remembers interactive mode and maximize per session and lists open browsers of your other conversations
+- Live Mode shows a microphone level meter
+- Task failures say why a task's sandbox was killed (for example "out of memory, 10 GB limit") instead of only "Run directory disappeared"
+- Windows with WSL2: an install guide (`docs/INSTALL-WSL.md`), and the quick installer detects a broken gVisor runtime and suggests a NAT fix. `quick-install.sh --images prebuilt` pulls published images instead of building them
+
+### Changed
+
+- Automatic memory (`ENABLE_MEMORY_REFLECTOR`) is now on by default. It is skipped with one warning per start while `defaults.reflector` is unset; set `defaults.reflector` and `defaults.observer` to a `direct` binding to use it, or set `ENABLE_MEMORY_REFLECTOR=false` to keep it off
+- Chat pickers offer only runtimes whose provider account is connected, and show a welcome panel when none is. Set `PROVIDER_ACCOUNT_GATING=false` if your api-relay serves its routes from environment keys instead of provider accounts
+- Upgrade note: project mail is now a plugin. The Mail tab, its settings and its routes come from the mail plugin, so install it in `plugins/` to keep them (settings are documented in its README). Mail projects' sandboxes no longer receive the CarapaMail relay token: agents reach mail only through the Board's allowlisted tools, and no agent gets send, delete or mark-read
+- Upgrade note: the optional code-graph integration is no longer part of the Board. It ships as a separate plugin with its own Compose override and guide, and the quick installer no longer sets it up
+- The built-in Python document bridge is removed; document conversion now goes through the optional document converter hook
+- Knowledge Hub is back in the avatar menu as an unlabeled first group visible to every user, and the Knowledge Hub itself has URL-synced collection and document links, a resizable Properties pane, card counts and quick actions, better search and sorting, and clickable tags
+- The Account page uses the same grouped vertical navigation as project settings; its Profile, Appearance, Security, Danger and default-model cards are reorganised, and Android pairing is collapsed by default
+- The Sandboxes sidebar section is collapsed by default with inline status and a quick action, and New chat moves into the top navbar on mobile and when the chat list is collapsed
+- App start opens your last project across re-logins and falls back to your main project instead of a child project
+- Sidebar and chat list: project rows move status and offline indicators to a trailing slot, the chat list leads with the conversation title and shows quiet metadata and a revealed actions menu, and Kanban run controls and the + New menu appear only in Kanban mode, with a confirmation for Stop All
+- Chat user bubbles show a relative time ("just now", "5 minutes ago"), the prompt rail overlays the chat padding instead of narrowing the transcript, and the streaming activity indicator is blue
+- An idle Board page no longer makes Chrome redraw continuously: running status dots are steady instead of pulsing and blur layers over scrolling content are gone
+- The quick installer installs Claude Code by default, seeds its catalog entry, and ends with next steps that send you to Board → Provider accounts; it now exits non-zero and names the problem when a required or requested part fails
+- Project folders no longer get `GEMINI.md` linked to `AGENTS.md`
+- Board tool errors give agents a short database reason instead of the raw SQL query and its parameters
+- The Board refuses a task priority that is not an integer with "priority must be an integer" instead of a database error
+- A stage's "Persist agent session" setting again decides whether its runs resume the stage's previous session
+- A coding run that reported completion now ends even when the agent left a background task running
+
+### Fixed
+
+- A Board without the browser viewer files no longer leaves the Browser tab on "Connecting…" forever: the image build fails, startup logs an error, `/browser-viewer/*` misses answer 404 instead of the SPA, and the tab shows that the viewer is missing
+- A late Stop no longer aborts the next turn or relabels a conversation that already finished; Stop during runner preparation or admission cancels the turn there, and a retried Stop acknowledges only the run it targeted
+- A finished run no longer applies a stage move requested for an earlier run of the same card, so the card reaches Completed and merges instead of silently returning to Backlog
+- A card approved for merge is not merged into the default branch after you move it out of the initial stage, merge-protected cards report a per-card failure in bulk moves, and the merge commit reported by a branch merge is stored with the task
+- A task shows a notice when the after-merge hook fails after a merge, and a stopped project or paused card no longer loses its pending merge
+- A chat run that ends on an unanswered question counts as a successful turn waiting for input, stops persona handoffs, and is classified the same in live runs and after recovery
+- Answered question forms stay answered and restore their picks and typed answers, including multi-select questions with equal headers and labels with trailing spaces; question text renders as Markdown
+- Stopping or failing auto-compaction keeps the session and writes no summary, and the next turn after compaction starts a fresh provider session
+- A stopped or recovered run with a cut-off last line keeps its streamed text, and a failed follow-up to a Direct-LLM turn no longer blocks later follow-ups
+- Direct-LLM chats no longer send an empty assistant message to the provider, so a thinking-only turn does not break every later turn with "input message N must contain content"; a tool the model list cannot convert is skipped instead of failing the list
+- Deleting a conversation also erases its imported session-transcript files, including those inside weekly archive bundles and next to unrelated oversized members
+- A sandbox agent can no longer freeze the Board or redirect its file access by planting a FIFO or symlink in a run folder, browser-session folder, uploads folder or run file; run launch, run history copy and uploads now go through pinned directories with size caps
+- Direct-model chats only send attachments that live in the project's own upload directory, and routes refuse traversal-shaped project folder parameters
+- Push notifications stop reaching deactivated, unapproved or expired devices
+- The Android lock screen without an app PIN can be released with the phone's screen-lock PIN, Live Mode on Android hears the next phrase after a reply ends, Escape never acts as Back on Android, and the OTA update dialog does not reappear right after "Restart now"
+- Mail projects, Now and the notification bell: Dismiss all works for confirmation-only lists, the Now list ignores a click when its row moved a moment earlier, and a merge approval is checked off the decider's Now list when denied or merged
+- Task detail tabs follow the current task, unstarted tasks open on Details, and a header re-run keeps your composer draft
+- Failed submits restore the runtime pick, memory level and attachments to the composer on screen, and a fork's first send that is rejected restores the prompt
+- Tool cards render multi-line Antigravity and ACP shell commands, backtick commands and tool calls that only have a finished event correctly, and After answering an Antigravity question the chat shows "Thinking…" instead of an empty "Completed" card
+- Harnesses that report their own models (Antigravity) appear in the picker, discovered models offer the full effort range (Claude Code accepts `xhigh` and `max` for every Claude model), and Antigravity sign-in instructions match CLI 1.5
+- Memory reflector ranges survive model endpoint outages, and the retry window is measured from the first failure
+- A per-user main's mounts leave out symlinked or non-directory folders, a pending project-mounts restart survives a Board restart, running sandboxes get a fresh agent token at boot, and group mounts are verified after a project is moved to a new parent
+- Changing the mail relay token twice quickly leaves the latest token in CarapaBox, and merge request comment checks that overlap an account change are discarded and rerun; GitLab access-token bots no longer trigger rework, and only writers can ask for it
+- Quick installer: Claude, Codex and Antigravity work out of the box, the egress relay is told which port Box listens on (`CARAPA_BOX_URL`), the Box audit log folder is created as the deploy user, and the footer no longer aborts when no optional component is selected
+- Account menu and sidebar polish: the Danger tab is hidden for personal main projects, the account deletion request is shown at login, project titles wrap instead of clipping on mobile, and sidebar rows clear hover highlights after a pointer closes the menu
+- The Files tab and previews: text previews stop polling the sandbox, a disk read begun before your own save no longer overwrites the editor, and chat worktrees without a Workspace Path now list their files
+- Imported conversations, Run History and weekly archives no longer read oversized or linked files, and Docker image builds retry a transient mirror error
+- Native HTTP no longer builds a response body for 204, 205 or 304, which broke deletes in the Android app
+- Every counted string uses correct plural forms, dates and relative times follow the UI language, and the login screen returns to a built-in language after logout
+
 ## [0.1.0] - 22.11.2026
 
 First public release. CarapaBoard is a personal AI work assistant: you chat with

@@ -12,6 +12,7 @@ import {
   describe,
   expect,
   mock,
+  spyOn,
   test,
 } from 'bun:test';
 import { execFileSync } from 'node:child_process';
@@ -247,5 +248,59 @@ describe('task warm turn mirroring', () => {
     });
     expect(fs.readdirSync(outside)).toEqual(['file']);
     fs.rmSync(runDir);
+  });
+});
+
+describe('sweepOrphanedIpcDirs args.json', () => {
+  const sweepWith = async (setup: (runDir: string) => void) => {
+    const { sweepOrphanedIpcDirs } = await import('./recovery.js');
+    const runDir = path.join(stackDir, 'runs', 'run-x');
+    fs.mkdirSync(runDir, { recursive: true });
+    fs.writeFileSync(path.join(runDir, 'prompt.txt'), 'hello');
+    setup(runDir);
+    const swept = sweepOrphanedIpcDirs();
+    const outcome = await Promise.race([
+      swept.then(() => 'done'),
+      new Promise((resolve) => setTimeout(() => resolve('blocked'), 4_000)),
+    ]);
+    return { outcome, runDir };
+  };
+
+  test('a FIFO args.json does not block the sweep', async () => {
+    const { outcome, runDir } = await sweepWith((d) =>
+      mkfifo(path.join(d, 'args.json')),
+    );
+    expect(outcome).toBe('done');
+    // The group could not be resolved from args.json, so the dir is kept.
+    expect(fs.existsSync(path.join(runDir, 'prompt.txt'))).toBe(true);
+  });
+
+  test('a linked args.json identity is not used', async () => {
+    const { logger } = await import('./logger.js');
+    fs.writeFileSync(outsideFile, JSON.stringify({ groupFolder: 'test-proj' }));
+    const warn = spyOn(logger, 'warn');
+    try {
+      // Output without a readable args.json cannot be archived, so the dir is
+      // preserved; the warning reports the groupFolder the sweep read from
+      // args.json, which must not be the one in the linked outside file.
+      const { outcome, runDir } = await sweepWith((d) => {
+        link(path.join(d, 'args.json'));
+        fs.writeFileSync(path.join(d, 'output.v1.jsonl'), '');
+      });
+      expect(outcome).toBe('done');
+      expect(fs.existsSync(path.join(runDir, 'prompt.txt'))).toBe(true);
+      const preserved = warn.mock.calls.find(
+        (call) =>
+          call[1] ===
+          'Preserving orphaned IPC run directory because output was not archived',
+      );
+      expect(preserved).toBeDefined();
+      expect(
+        (preserved?.[0] as { rejectedGroupFolder?: string })
+          .rejectedGroupFolder,
+      ).toBeUndefined();
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import DOMPurify from 'dompurify';
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
@@ -15,6 +16,7 @@ import {
   Archive,
   ArchiveRestore,
   GitBranch,
+  GitMerge,
   Bot,
   Star,
   RefreshCw,
@@ -29,23 +31,20 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { SELECT_CHECKBOX_CLASS } from './select-checkbox';
 import { Button } from '@/components/ui/button';
 import { Tooltip } from '@/components/ui/tooltip';
-import {
-  cn,
-  formatRelativeTime,
-  formatDuration,
-  copyToClipboard,
-} from '@/lib/utils';
+import { cn, formatDuration, copyToClipboard } from '@/lib/utils';
 import { useStore } from '@/store';
 import { useProjects } from '@/hooks/use-projects';
 import { useElapsedTime } from '@/hooks/use-elapsed-time';
 import {
   useExecuteTask,
+  useMoveTask,
   useStopTask,
   useUpdateTask,
 } from '@/hooks/use-task-mutations';
 import {
   getActiveStage,
   getEffectiveProjectStages,
+  getInitialStage,
   isActiveStage,
   findStage,
 } from '@/lib/stages';
@@ -58,6 +57,7 @@ import type {
   BoardReplayRun,
   ObjectiveStatus,
   TaskPhase,
+  TaskStatus,
   TaskSummary,
 } from '@/types';
 import { resolveTaskPhase } from '@/lib/task-phase';
@@ -69,6 +69,7 @@ import { CoStageCardBadges } from './co-stage-select';
 import { COST_TEXT_CLASS } from '@/lib/cost-display';
 import { useAuth } from '@/lib/auth';
 import { taskAbForkCommit } from '@/lib/ab';
+import { uiLocale } from '@/lib/i18n';
 
 interface KanbanCardProps {
   task: TaskSummary;
@@ -82,7 +83,45 @@ interface KanbanCardProps {
   /** Dragging is paused (e.g. while a drop's saves are still pending). */
   dragDisabled?: boolean;
   replayRun?: BoardReplayRun;
+  /** Newest run at the replay time, without the outcome window. Label only. */
+  replayLatestRun?: BoardReplayRun;
   replayReviewVisible?: boolean;
+}
+
+const RELATIVE_TIME_DIVISIONS: {
+  amount: number;
+  name: Intl.RelativeTimeFormatUnit;
+}[] = [
+  { amount: 60, name: 'seconds' },
+  { amount: 60, name: 'minutes' },
+  { amount: 24, name: 'hours' },
+  { amount: 7, name: 'days' },
+  { amount: 4.34524, name: 'weeks' },
+  { amount: 12, name: 'months' },
+  { amount: Number.POSITIVE_INFINITY, name: 'years' },
+];
+
+const rtfCache = new Map<string, Intl.RelativeTimeFormat>();
+
+function formatLocalizedRelativeTime(iso: string, language: string): string {
+  const locale = language || 'en';
+  let rtf = rtfCache.get(locale);
+  if (!rtf) {
+    try {
+      rtf = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' });
+    } catch {
+      rtf = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
+    }
+    rtfCache.set(locale, rtf);
+  }
+  let duration = (new Date(iso).getTime() - Date.now()) / 1000;
+  for (const division of RELATIVE_TIME_DIVISIONS) {
+    if (Math.abs(duration) < division.amount) {
+      return rtf.format(Math.round(duration), division.name);
+    }
+    duration /= division.amount;
+  }
+  return iso;
 }
 
 /**
@@ -106,9 +145,12 @@ function TaskAttributionBadges({
 }: {
   task: Pick<TaskSummary, 'id' | 'owner' | 'latestTrigger'>;
 }) {
+  const { t } = useTranslation('board');
   const currentUserId = useAuth((state) => state.user?.id);
 
   if (!task.owner || task.owner.id === currentUserId) return null;
+
+  const ownerLabel = t('card.owner', { username: task.owner.username });
 
   return (
     <span
@@ -116,9 +158,9 @@ function TaskAttributionBadges({
       data-ui="task-owner-badge"
       data-entity-id={task.id}
       data-user-id={task.owner.id}
-      title={`Owner: ${task.owner.username}`}
+      title={ownerLabel}
     >
-      Owner: {task.owner.username}
+      {ownerLabel}
     </span>
   );
 }
@@ -134,8 +176,10 @@ export const KanbanCard = memo(function KanbanCard({
   readOnly = false,
   dragDisabled = false,
   replayRun,
+  replayLatestRun,
   replayReviewVisible = false,
 }: KanbanCardProps) {
+  const { t, i18n } = useTranslation('board');
   const setDetailTaskId = useStore((s) => s.setDetailTaskId);
   const openTaskWithReviewIntent = useStore((s) => s.openTaskWithReviewIntent);
   const isLiveFromStore = useStore((s) => !!s.liveTaskIds[task.id]);
@@ -149,6 +193,7 @@ export const KanbanCard = memo(function KanbanCard({
     useExecuteTask(project_id);
   const { mutate: stopTask, isPending: isStopping } = useStopTask(project_id);
   const { mutate: updateTask } = useUpdateTask(project_id);
+  const { moveTask } = useMoveTask(project_id);
 
   const [copied, setCopied] = useState(false);
 
@@ -208,8 +253,11 @@ export const KanbanCard = memo(function KanbanCard({
     task.runtimeSelection ||
     stage?.runtimeSelection ||
     project?.settings?.kanbanRuntimeSelection;
+  // In replay the label follows the newest run up to the replay time, even
+  // after the transient `replayRun` outcome window has passed.
+  const labelRun = replayRun ?? replayLatestRun;
   const awaitingStageRun =
-    !replayRun &&
+    !labelRun &&
     !isRunInProgress &&
     stage?.type !== 'queue' &&
     stage?.type !== 'done' &&
@@ -219,8 +267,8 @@ export const KanbanCard = memo(function KanbanCard({
   const runModelName = awaitingStageRun
     ? null
     : resolveModelLabel(
-        replayRun
-          ? replayRun.model_name || replayRun.model
+        labelRun
+          ? labelRun.model_name || labelRun.model
           : isRunInProgress
             ? task.runningRunModel
             : task.latestRunModelName,
@@ -231,12 +279,12 @@ export const KanbanCard = memo(function KanbanCard({
   // selection predicts it, whereas the last agent's label carries the
   // harness default model. The newest run's own agent pairs with its model;
   // `last_agent_name` skips review/testing runs.
-  const explicitAgentName = replayRun
-    ? replayRun.agent_name
+  const explicitAgentName = labelRun
+    ? labelRun.agent_name
     : isRunInProgress
       ? task.last_agent_name
       : task.latestRunAgentName || task.last_agent_name;
-  const awaitingRunModel = !replayRun && isRunInProgress && !runModelName;
+  const awaitingRunModel = !labelRun && isRunInProgress && !runModelName;
   const effectiveRuntimeSelection =
     explicitAgentName && !awaitingRunModel && !awaitingStageRun
       ? undefined
@@ -316,6 +364,22 @@ export const KanbanCard = memo(function KanbanCard({
     task.custom_values.testing_failure_count > 0 &&
     replayRunStage?.type === 'testing';
   const isMerging = !!task.merging && !readOnly;
+  // A card parked in the initial stage after a failed merge offers a one-click
+  // merge: exactly the move a drag to the first done stage performs.
+  const firstDoneStage = stages.find((s) => s.type === 'done' && !s.inactive);
+  const canMergeParked =
+    !readOnly &&
+    !isOverlay &&
+    !!task.merge_pending_at &&
+    !!task.branch_name &&
+    !task.archived &&
+    !isForkedAbParent &&
+    getInitialStage(stages)?.id === task.status &&
+    phase !== 'running' &&
+    phase !== 'preparing' &&
+    phase !== 'queued' &&
+    !isMerging &&
+    !!firstDoneStage;
   const hasStatusMetadata =
     isMerging ||
     showArchivedBadge ||
@@ -372,7 +436,7 @@ export const KanbanCard = memo(function KanbanCard({
     e.stopPropagation();
     if (isBlocked) {
       const titles = unmetDependencies.map((d) => d.title).join(', ');
-      alert(`Cannot execute. Blocked by: ${titles}`);
+      alert(t('card.cannotExecuteBlocked', { titles }));
       return;
     }
     executeTask(
@@ -380,6 +444,12 @@ export const KanbanCard = memo(function KanbanCard({
         ? { task_id: task.id, stage: passiveRunStage.id }
         : task.id,
     );
+  };
+
+  const handleMergeParked = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!firstDoneStage) return;
+    moveTask(task.id, firstDoneStage.id as TaskStatus);
   };
 
   const handleReviewScoreClick = (e: React.MouseEvent) => {
@@ -397,6 +467,7 @@ export const KanbanCard = memo(function KanbanCard({
       style={style}
       {...listeners}
       {...attributes}
+      aria-roledescription={t('card.sortableRole')}
       onClick={openDetail}
       onKeyDown={(e) => {
         // Keys pressed on inner controls (Select, Copy, Archive, ...) keep
@@ -458,11 +529,11 @@ export const KanbanCard = memo(function KanbanCard({
                 data-ui="task-running-marker"
                 // Fallback when the task has no stage colour: light uses the
                 // status token, dark keeps the exact pre-light-theme hex.
-                className="size-2 rounded-full animate-pulse flex-shrink-0 bg-[color:var(--status-in-progress)] dark:bg-[#3B82F6]"
+                className="size-2 rounded-full flex-shrink-0 bg-[color:var(--status-in-progress)] dark:bg-[#3B82F6]"
                 style={
                   stage?.color ? { backgroundColor: stage.color } : undefined
                 }
-                title="Running"
+                title={t('card.status.running')}
               />
             )}
             {isPreparing && (
@@ -470,7 +541,7 @@ export const KanbanCard = memo(function KanbanCard({
                 data-ui="task-preparing-marker"
                 className="size-3 animate-spin flex-shrink-0 text-[color:var(--status-in-progress)] dark:text-[#3B82F6]"
                 style={stage?.color ? { color: stage.color } : undefined}
-                aria-label="Preparing worktree"
+                aria-label={t('card.status.preparingWorktree')}
               />
             )}
             {!isPreparing && (isQueued || isWaiting) && (
@@ -478,7 +549,7 @@ export const KanbanCard = memo(function KanbanCard({
                 data-ui="task-waiting-marker"
                 className="size-2 rounded-full border-2 flex-shrink-0 opacity-70 border-[color:var(--status-in-progress)] dark:border-[#3B82F6]"
                 style={stage?.color ? { borderColor: stage.color } : undefined}
-                title="Waiting to start"
+                title={t('card.status.waitingToStart')}
               />
             )}
           </div>
@@ -545,15 +616,15 @@ export const KanbanCard = memo(function KanbanCard({
                 data-ui="task-merging-marker"
                 data-task-id={task.id}
                 className="inline-flex items-center gap-1 text-[10px] leading-4 text-muted-foreground"
-                title="Merging task branch"
+                title={t('card.status.mergingBranch')}
               >
                 <span
-                  className="size-2 rounded-full animate-pulse flex-shrink-0 bg-[color:var(--status-completed)] dark:bg-[#22C55E]"
+                  className="size-2 rounded-full flex-shrink-0 bg-[color:var(--status-completed)] dark:bg-[#22C55E]"
                   style={
                     stage?.color ? { backgroundColor: stage.color } : undefined
                   }
                 />
-                Merging…
+                {t('card.status.merging')}
               </span>
             )}
             {showArchivedBadge && (
@@ -563,49 +634,57 @@ export const KanbanCard = memo(function KanbanCard({
                 data-ui="task-archived-badge"
                 data-task-id={task.id}
               >
-                Archived
+                {t('card.badges.archived')}
               </Badge>
             )}
             {isBlocked && (
               <Badge
                 variant="secondary"
                 className="text-[10px] h-4 px-1 text-muted-foreground gap-1 max-w-full"
-                title={`Blocked by: ${unmetDependencies
-                  .map((dependency) => dependency.title)
-                  .join(', ')}`}
+                title={t('card.badges.blockedBy', {
+                  titles: unmetDependencies
+                    .map((dependency) => dependency.title)
+                    .join(', '),
+                })}
               >
                 <LinkIcon className="size-2.5" />
                 <span className="truncate">
-                  Blocked by:{' '}
-                  {unmetDependencies
-                    .map((dependency) => dependency.title)
-                    .join(', ')}
+                  {t('card.badges.blockedBy', {
+                    titles: unmetDependencies
+                      .map((dependency) => dependency.title)
+                      .join(', '),
+                  })}
                 </span>
               </Badge>
             )}
             {task.skip_stages && task.skip_stages.length > 0 && (
               <Badge
                 variant="outline"
-                className="text-[10px] h-4 px-1 gap-1 text-muted-foreground border-dashed"
-                title={`Auto-advance skips: ${task.skip_stages
-                  .map((id) => stages.find((s) => s.id === id)?.title ?? id)
-                  .join(', ')}`}
+                className="text-[10px] h-4 px-1 gap-1 text-muted-foreground border-dashed max-w-full"
+                title={t('card.badges.skipStagesTitle', {
+                  stages: task.skip_stages
+                    .map((id) => stages.find((s) => s.id === id)?.title ?? id)
+                    .join(', '),
+                })}
               >
-                <SkipForward className="size-2.5" />
-                skip:{' '}
-                {task.skip_stages
-                  .map((id) => stages.find((s) => s.id === id)?.title ?? id)
-                  .join(', ')}
+                <SkipForward className="size-2.5 shrink-0" />
+                <span className="truncate">
+                  {t('card.badges.skipStages', {
+                    stages: task.skip_stages
+                      .map((id) => stages.find((s) => s.id === id)?.title ?? id)
+                      .join(', '),
+                  })}
+                </span>
               </Badge>
             )}
             {isStalled && (
               <Badge
                 variant="outline"
                 className="text-[10px] h-4 px-1 gap-1 text-amber-700 border-amber-600 dark:text-amber-500 dark:border-amber-500/40"
-                title={task.error || 'Killed by idle timeout (no agent output)'}
+                title={task.error || t('card.badges.stalledTimeout')}
               >
                 <AlarmClockOff className="size-2.5" />
-                Stalled
+                {t('card.badges.stalled')}
               </Badge>
             )}
             {task.custom_values?.quality_score != null &&
@@ -634,8 +713,10 @@ export const KanbanCard = memo(function KanbanCard({
                     type="button"
                     data-ui="task-review-score"
                     data-task-id={task.id}
-                    aria-label={`Open latest review for ${task.title}`}
-                    title="Open latest review transcript"
+                    aria-label={t('card.review.openForTask', {
+                      title: task.title,
+                    })}
+                    title={t('card.review.openTranscript')}
                     onPointerDown={(e) => e.stopPropagation()}
                     onKeyDown={(e) => e.stopPropagation()}
                     onClick={handleReviewScoreClick}
@@ -720,14 +801,14 @@ export const KanbanCard = memo(function KanbanCard({
                 onPointerDown={(e) => e.stopPropagation()}
                 onCheckedChange={() => onToggleSelect(task.id)}
                 className={SELECT_CHECKBOX_CLASS}
-                aria-label={`Select ${task.title}`}
+                aria-label={t('card.actions.selectTask', { title: task.title })}
               />
             </div>
           )}
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
             <span
               className="max-w-full truncate text-[11px] font-mono"
-              title={`Task ID: ${task.id}`}
+              title={t('card.taskId', { id: task.id })}
             >
               {task.id.length > 18
                 ? `${task.id.slice(0, 7)}…${task.id.slice(-6)}`
@@ -743,7 +824,11 @@ export const KanbanCard = memo(function KanbanCard({
                     'bg-amber-500/15 text-amber-800 dark:text-amber-500',
                 )}
                 data-ui="task-origin-marker"
-                title={`Created by ${task.author}`}
+                title={
+                  task.author === 'agent'
+                    ? t('card.createdByAgent')
+                    : t('card.createdByCronjob')
+                }
               >
                 {task.author === 'agent' ? (
                   <Bot className="size-2.5" />
@@ -758,15 +843,29 @@ export const KanbanCard = memo(function KanbanCard({
             <div
               className={cn(
                 'flex flex-shrink-0 items-center gap-1 opacity-0 group-hover:opacity-100 pointer-coarse:opacity-100 transition-opacity',
-                canManuallyTrigger && 'opacity-100',
+                (canManuallyTrigger || canMergeParked) && 'opacity-100',
               )}
             >
+              {canMergeParked && (
+                <Button
+                  data-ui="task-merge-parked"
+                  data-task-id={task.id}
+                  variant="ghost"
+                  size="icon"
+                  className="size-5 text-muted-foreground hover:text-primary"
+                  onClick={handleMergeParked}
+                  title={t('card.actions.mergeParked')}
+                  aria-label={t('card.actions.mergeParked')}
+                >
+                  <GitMerge className="size-3" />
+                </Button>
+              )}
               <Button
                 variant="ghost"
                 size="icon"
                 className="size-5 text-muted-foreground hover:text-foreground"
                 onClick={handleCopy}
-                title="Copy task ID"
+                title={t('card.actions.copyId')}
               >
                 {copied ? (
                   <Check className="size-3 text-green-700 dark:text-green-500" />
@@ -775,7 +874,11 @@ export const KanbanCard = memo(function KanbanCard({
                 )}
               </Button>
               {isBlocked && (
-                <div title={`Blocked by ${unmetDependencies.length} tasks`}>
+                <div
+                  title={t('card.badges.blockedCount', {
+                    count: unmetDependencies.length,
+                  })}
+                >
                   <LinkIcon className="size-3 text-muted-foreground" />
                 </div>
               )}
@@ -786,7 +889,7 @@ export const KanbanCard = memo(function KanbanCard({
                   className="size-5 text-muted-foreground hover:text-destructive"
                   onClick={handleStop}
                   disabled={isStopping}
-                  aria-label="Stop task"
+                  aria-label={t('card.actions.stop')}
                 >
                   {isStopping ? (
                     <Loader2 className="size-3 animate-spin" />
@@ -806,10 +909,10 @@ export const KanbanCard = memo(function KanbanCard({
                   disabled={isExecuting}
                   title={
                     isBlocked
-                      ? 'Blocked by unmet dependencies'
-                      : 'Run task manually'
+                      ? t('card.actions.blockedTooltip')
+                      : t('card.actions.runManually')
                   }
-                  aria-label="Run task manually"
+                  aria-label={t('card.actions.runManually')}
                 >
                   {isExecuting ? (
                     <Loader2 className="size-3 animate-spin" />
@@ -833,7 +936,7 @@ export const KanbanCard = memo(function KanbanCard({
                     className="size-5 text-muted-foreground hover:text-primary"
                     onClick={handleRetry}
                     disabled={isExecuting}
-                    aria-label="Retry task"
+                    aria-label={t('card.actions.retry')}
                   >
                     {isExecuting ? (
                       <Loader2 className="size-3 animate-spin" />
@@ -848,7 +951,11 @@ export const KanbanCard = memo(function KanbanCard({
                   size="icon"
                   className="size-5 text-muted-foreground hover:text-primary"
                   onClick={handleArchive}
-                  title={task.archived ? 'Restore task' : 'Archive task'}
+                  title={
+                    task.archived
+                      ? t('card.actions.restore')
+                      : t('card.actions.archive')
+                  }
                 >
                   {task.archived ? (
                     <ArchiveRestore className="size-3" />
@@ -875,7 +982,7 @@ export const KanbanCard = memo(function KanbanCard({
               )}
               title={
                 stage?.type === 'done'
-                  ? `Unmerged branch: ${task.branch_name}`
+                  ? t('card.unmergedBranch', { branch: task.branch_name })
                   : task.branch_name
               }
             >
@@ -921,7 +1028,7 @@ export const KanbanCard = memo(function KanbanCard({
                   COST_TEXT_CLASS,
                 )}
                 data-ui="task-total-cost"
-                title="Total measured task cost"
+                title={t('card.totalCost')}
               >
                 ${task.costUsd.toFixed(4)}
               </span>
@@ -945,13 +1052,13 @@ export const KanbanCard = memo(function KanbanCard({
                 data-task-id={task.id}
                 className="text-[11px] text-primary font-medium"
               >
-                Preparing worktree…
+                {t('card.status.preparingWorktreeShort')}
               </span>
             )}
             {isActive && elapsed > 0 && (
               <span
                 className="inline-flex items-center gap-0.5 text-[11px] text-primary font-medium tabular-nums"
-                title="Total execution time across all runs"
+                title={t('card.totalExecutionTime')}
               >
                 <Timer className="size-2.5" />
                 {formatDuration(totalElapsed)}
@@ -962,7 +1069,7 @@ export const KanbanCard = memo(function KanbanCard({
               completedDuration > 0 && (
                 <span
                   className="inline-flex items-center gap-0.5 text-[11px] text-muted-foreground tabular-nums"
-                  title="Total execution time across all runs"
+                  title={t('card.totalExecutionTime')}
                 >
                   <Timer className="size-2.5" />
                   {formatDuration(completedDuration)}
@@ -973,10 +1080,9 @@ export const KanbanCard = memo(function KanbanCard({
                 data-ui="task-run-count"
                 data-task-id={task.id}
                 className="text-[11px] text-muted-foreground tabular-nums"
-                title={`${task.runCount ?? 0} execution ${(task.runCount ?? 0) === 1 ? 'run' : 'runs'}`}
+                title={t('card.executionRuns', { count: task.runCount ?? 0 })}
               >
-                {task.runCount ?? 0}{' '}
-                {(task.runCount ?? 0) === 1 ? 'run' : 'runs'}
+                {t('card.runs', { count: task.runCount ?? 0 })}
               </span>
             )}
           </div>
@@ -985,16 +1091,28 @@ export const KanbanCard = memo(function KanbanCard({
               data-ui="task-latest-run-completion"
               data-task-id={task.id}
               className="ml-auto shrink-0 text-[11px] text-muted-foreground"
-              title={`Latest run completed ${new Date(task.latestRunCompletedAt).toLocaleString()} · task created ${new Date(task.created_at).toLocaleString()}`}
+              title={t('card.latestRunTooltip', {
+                completedAt: new Date(task.latestRunCompletedAt).toLocaleString(
+                  uiLocale(),
+                ),
+                createdAt: new Date(task.created_at).toLocaleString(uiLocale()),
+              })}
             >
-              ran {formatRelativeTime(task.latestRunCompletedAt)}
+              {t('card.ranAt', {
+                time: formatLocalizedRelativeTime(
+                  task.latestRunCompletedAt,
+                  i18n.language,
+                ),
+              })}
             </span>
           ) : (
             <span
               className="ml-auto shrink-0 text-[11px] text-muted-foreground"
-              title={`Task created ${new Date(task.created_at).toLocaleString()}`}
+              title={t('card.createdAtTooltip', {
+                createdAt: new Date(task.created_at).toLocaleString(uiLocale()),
+              })}
             >
-              {formatRelativeTime(task.created_at)}
+              {formatLocalizedRelativeTime(task.created_at, i18n.language)}
             </span>
           )}
         </div>

@@ -11,7 +11,7 @@ import {
   stripLiveMarkers,
   upsertLiveActivity,
 } from './modules/chat/live-activity.js';
-import { filterLiveActivitiesForAccess } from './modules/objectives/ws-events.js';
+import { filterLiveActivitiesForAccess } from './ws-events.js';
 import { getChatMessages, initDatabase, saveChatMessage } from './db.js';
 import { readChatTranscript } from './group-dir.js';
 

@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, type ComponentType } from 'react';
 import { useRouterState } from '@tanstack/react-router';
+import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
 import {
   Dialog,
@@ -13,12 +14,15 @@ import { useStore, type AdminOverlayId } from '@/store';
 
 // Admin pages are loaded on demand and rendered inside an overlay so the
 // underlying conversation or project URL stays in place.
-const overlayPages: Record<
-  AdminOverlayId,
-  { title: string; Page: ComponentType }
-> = {
+const overlayPages: Record<AdminOverlayId, { Page: ComponentType }> = {
+  'runtime-defaults': {
+    Page: lazy(() =>
+      import('@/components/admin/runtime-defaults-page').then((m) => ({
+        default: m.RuntimeDefaultsPage,
+      })),
+    ),
+  },
   'provider-accounts': {
-    title: 'Provider accounts',
     Page: lazy(() =>
       import('@/routes/admin.provider-accounts').then((m) => ({
         default: m.ProviderAccountsPage,
@@ -26,7 +30,6 @@ const overlayPages: Record<
     ),
   },
   'mcp-connections': {
-    title: 'MCP connections',
     Page: lazy(() =>
       import('@/routes/admin.mcp-connections').then((m) => ({
         default: m.McpConnectionsPage,
@@ -34,7 +37,6 @@ const overlayPages: Record<
     ),
   },
   boxes: {
-    title: 'CarapaBox hosts',
     Page: lazy(() =>
       import('@/components/admin/boxes-page').then((m) => ({
         default: m.BoxesPage,
@@ -42,7 +44,6 @@ const overlayPages: Record<
     ),
   },
   'ai-users': {
-    title: 'AI Users',
     Page: lazy(() =>
       import('@/routes/admin.ai-users').then((m) => ({
         default: m.AdminAiUsersPage,
@@ -50,7 +51,6 @@ const overlayPages: Record<
     ),
   },
   'memory-review': {
-    title: 'Memory Review',
     // Empty search disables the URL-driven approve/delete action in the page.
     Page: lazy(() =>
       import('@/routes/memory-review').then((m) => ({
@@ -59,19 +59,16 @@ const overlayPages: Record<
     ),
   },
   costs: {
-    title: 'API Cost Report',
     Page: lazy(() =>
       import('@/routes/costs').then((m) => ({ default: m.CostReportPage })),
     ),
   },
   users: {
-    title: 'Users & Roles',
     Page: lazy(() =>
       import('@/routes/users').then((m) => ({ default: m.UsersPage })),
     ),
   },
   devices: {
-    title: 'Devices',
     Page: lazy(() =>
       import('@/routes/admin.devices').then((m) => ({
         default: m.AdminDevicesPage,
@@ -81,6 +78,7 @@ const overlayPages: Record<
 };
 
 export function AdminOverlayHost() {
+  const { t } = useTranslation('admin');
   const isAdmin = useAuth((s) => s.user?.role === 'admin');
   const adminOverlay = useStore((s) => s.adminOverlay);
   const closeAdminOverlay = useStore((s) => s.closeAdminOverlay);
@@ -94,7 +92,7 @@ export function AdminOverlayHost() {
 
   if (!isAdmin || !adminOverlay) return null;
 
-  const { title, Page } = overlayPages[adminOverlay];
+  const { Page } = overlayPages[adminOverlay];
 
   return (
     <Dialog
@@ -111,11 +109,11 @@ export function AdminOverlayHost() {
       >
         <div className="flex shrink-0 items-center justify-between gap-3 px-4 pt-3">
           <DialogTitle className="min-w-0 truncate text-base font-medium">
-            {title}
+            {t(`overlay.title.${adminOverlay}`)}
           </DialogTitle>
           <DialogClose className="shrink-0 rounded-xs text-muted-foreground opacity-70 transition-opacity hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-hidden">
             <X className="size-4" />
-            <span className="sr-only">Close</span>
+            <span className="sr-only">{t('overlay.close')}</span>
           </DialogClose>
         </div>
         <div className="flex flex-1 min-h-0 flex-col overflow-y-auto">

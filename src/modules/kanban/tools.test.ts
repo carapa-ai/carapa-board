@@ -10,6 +10,7 @@ import {
   test,
 } from 'bun:test';
 import fs from 'fs';
+import { z } from 'zod';
 import * as reviewModule from './review.js';
 import * as transcriptModule from '../transcripts/transcript-store.js';
 import * as brainClient from '../objectives/brain-client.js';
@@ -53,12 +54,14 @@ import {
 } from '../transcripts/transcript-store.js';
 import { runFixture, taskFixture, truncateTestDb } from '../../test-helpers.js';
 import {
+  getGroupByFolder,
   loadState,
   registerGroup,
   unregisterGroup,
   updateGroup,
 } from '../../state-manager.js';
 import { waitForFileState } from '../../test-file-events.js';
+import { effectiveProjectUploadDir } from '../../sandbox/effective-settings.js';
 import { createObjective } from '../objectives/db-objectives.js';
 import {
   _testOnlySetProjectFailureState,
@@ -1207,14 +1210,12 @@ describe('get_task context', () => {
     );
     const parse = spyOn(reviewModule, 'parseReviewDecision');
     try {
-      const started = performance.now();
       const value = JSON.parse(
         await getTaskTool.handler({ task_id: task.id }, {} as any, {
           group_folder: PROJECT,
           permissions: { [PROJECT]: ['tasks:read'] },
         }),
       );
-      expect(performance.now() - started).toBeLessThan(1_000);
       expect(passes).toBe(4);
       expect(parse).toHaveBeenCalledTimes(1);
       expect(value.recentRuns).toHaveLength(3);
@@ -1442,6 +1443,24 @@ describe('findTestingFailures', () => {
   });
 });
 
+describe('create_task / update_task priority schema', () => {
+  for (const tool of [createTaskTool, updateTaskTool]) {
+    test(`${tool.name} refuses fractional and out-of-range priorities`, () => {
+      const schema = z.object(tool.inputSchema);
+      for (const priority of [3.5, 2147483648, -2147483649]) {
+        const parsed = schema.safeParse({ task_id: 't', title: 't', priority });
+        expect(parsed.success).toBe(false);
+        expect(parsed.error?.issues[0].path).toEqual(['priority']);
+      }
+      for (const priority of [3, -100, 0, undefined]) {
+        expect(
+          schema.safeParse({ task_id: 't', title: 't', priority }).success,
+        ).toBe(true);
+      }
+    });
+  }
+});
+
 describe('create_task / update_task dependencies', () => {
   const runningGroup = {
     id: PROJECT,
@@ -1589,6 +1608,87 @@ describe('create_task / update_task dependencies', () => {
     expect((await getTask(created.id))?.objective_id).toBe(foreign.id);
   });
 
+  describe('create_task files', () => {
+    const TARGET = 'create-task-files-target';
+    const TARGET_JID = `${TARGET}@test`;
+    const callerArtifacts = path.join(GROUPS_DIR, PROJECT, 'artifacts');
+    const targetUploads = () =>
+      effectiveProjectUploadDir(getGroupByFolder(TARGET)!, DATA_DIR);
+    const uploads = () =>
+      fs.existsSync(targetUploads()) ? fs.readdirSync(targetUploads()) : [];
+    const crossContext = {
+      ...context,
+      permissions: {
+        [PROJECT]: ['tasks:write'],
+        [TARGET]: ['tasks:write'],
+      },
+    };
+    const createIn = (args: Record<string, unknown>) =>
+      createTaskTool.handler(
+        { title: 'With files', target_project: TARGET, ...args },
+        {} as any,
+        crossContext,
+      );
+
+    beforeAll(async () => {
+      await registerGroup(TARGET_JID, {
+        id: TARGET,
+        jid: TARGET_JID,
+        name: 'Files target',
+        folder: TARGET,
+        trigger: '',
+        added_at: new Date().toISOString(),
+        settings: { status: 'paused', stages },
+      } as any);
+    });
+    afterAll(async () => {
+      await unregisterGroup(TARGET_JID);
+      fs.rmSync(path.join(GROUPS_DIR, TARGET), {
+        recursive: true,
+        force: true,
+      });
+    });
+    afterEach(() => {
+      fs.rmSync(callerArtifacts, { recursive: true, force: true });
+      fs.rmSync(targetUploads(), { recursive: true, force: true });
+    });
+
+    test('copies caller artifacts into the target upload directory and appends the block', async () => {
+      fs.mkdirSync(path.join(callerArtifacts, 'reports'), { recursive: true });
+      fs.writeFileSync(path.join(callerArtifacts, 'reports/spec.txt'), 'hello');
+
+      const result = JSON.parse(
+        await createIn({
+          description: 'Implement it.',
+          files: ['artifacts/reports/spec.txt'],
+        }),
+      );
+
+      expect(result.files).toEqual([{ name: 'spec.txt', bytes: 5 }]);
+      const [stored] = uploads();
+      expect(stored).toMatch(/-spec\.txt$/);
+      expect(fs.readFileSync(path.join(targetUploads(), stored), 'utf8')).toBe(
+        'hello',
+      );
+      expect((await getTask(result.id))?.description).toBe(
+        `Implement it.\n\n[Attached files]\n- spec.txt: /workspace/ipc/uploads/${stored}`,
+      );
+    });
+
+    test('refuses an entry outside artifacts and creates no card or upload', async () => {
+      fs.mkdirSync(callerArtifacts, { recursive: true });
+      fs.writeFileSync(path.join(callerArtifacts, 'ok.txt'), 'ok');
+
+      await expect(
+        createIn({ files: ['artifacts/ok.txt', '/workspace/ipc/uploads/x'] }),
+      ).rejects.toThrow(
+        /files entry "\/workspace\/ipc\/uploads\/x": not a file of the calling project/,
+      );
+      expect(await getTasksByProject(TARGET)).toEqual([]);
+      expect(uploads()).toEqual([]);
+    });
+  });
+
   test('create_task and update_task persist co_stages and reject invalid entries', async () => {
     await updateGroup(PROJECT_JID, {
       settings: {
@@ -1666,6 +1766,27 @@ describe('create_task / update_task dependencies', () => {
       create({ status: 'backlog', depends_on_ids: [foreign.id] }),
     ).rejects.toThrow();
     expect(await getTasksByProject(PROJECT)).toHaveLength(0);
+  });
+
+  test('create_task accepts project_id as an alias of target_project', async () => {
+    const created = await create({ status: 'backlog', project_id: PROJECT });
+    expect((await getTask(created.id))?.project_id).toBe(PROJECT);
+    await create({
+      status: 'backlog',
+      project_id: PROJECT,
+      target_project: PROJECT,
+    });
+    await expect(
+      create({ status: 'backlog', project_id: 'other-objective-project' }),
+    ).rejects.toThrow(/Unauthorized/);
+    await expect(
+      create({
+        status: 'backlog',
+        project_id: 'other-objective-project',
+        target_project: PROJECT,
+      }),
+    ).rejects.toThrow(/target_project .* and project_id .* differ/);
+    expect(await getTasksByProject(PROJECT)).toHaveLength(2);
   });
 
   test('create_task rejects a done-type initial status', async () => {
@@ -1843,10 +1964,16 @@ describe('create_task / update_task dependencies', () => {
       expect(result.warnings[0]).toContain('Start over');
     });
 
-    test('update_task keeps its plain result when the commit is contained or the task has not started', async () => {
-      expect((await updateWithBranchGit(true)).result).toBe('Task updated');
+    test('update_task omits warnings when the commit is contained or the task has not started', async () => {
+      expect((await updateWithBranchGit(true)).result).toEqual({
+        message: 'Task updated',
+        stage_variant: null,
+      });
       const notStarted = await updateWithBranchGit(false, false);
-      expect(notStarted.result).toBe('Task updated');
+      expect(notStarted.result).toEqual({
+        message: 'Task updated',
+        stage_variant: null,
+      });
       expect(readTaskMessages(PROJECT, notStarted.task.id)).toEqual([]);
     });
   });

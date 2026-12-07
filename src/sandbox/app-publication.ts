@@ -1,6 +1,7 @@
 import { sha256Hex } from '../lib/hash.js';
 import { z } from 'zod';
 import { getSandboxClient, type SandboxClient } from '../lib/mcp-client.js';
+import { isRecord } from '../lib/type-guards.js';
 import { resolveEffectiveSandbox } from './effective-settings.js';
 import {
   getGroupEntryByFolder,
@@ -88,6 +89,52 @@ export async function getAppPublication(
   const saved = group.settings?.appPublication;
   if (!saved) return { enabled: false, ready: false };
   return command(client, saved.binding, 'status');
+}
+
+export interface AppTabUrl {
+  url?: string;
+  source?: 'publication' | 'sandbox';
+}
+
+/**
+ * The URL the App workspace tab frames for a project: the publication `url`
+ * when the publication is enabled and ready with a `url`; otherwise the `url`
+ * of the `sandbox_ps(effective.instance)` entry whose `stack` and `instance`
+ * equal the effective sandbox's (the stack's own host-nginx web route, present
+ * only while its `nginx` service publishes port 80); otherwise none. A failed
+ * or unparseable `sandbox_ps` call means "no site URL" and never fails the
+ * caller.
+ */
+export async function getAppTabUrl(
+  group: RegisteredGroup,
+  publication?: AppPublicationStatus,
+  client: Pick<
+    SandboxClient,
+    'sandboxPublishApp' | 'sandboxPs'
+  > = getSandboxClient(),
+): Promise<AppTabUrl> {
+  const status = publication ?? (await getAppPublication(group, client));
+  if (status.enabled && status.ready && status.url)
+    return { url: status.url, source: 'publication' };
+  const effective = resolveEffectiveSandbox(group);
+  try {
+    const result = await client.sandboxPs(effective.instance);
+    if (result.isError) return {};
+    const entries: unknown = JSON.parse(result.stdout);
+    if (!Array.isArray(entries)) return {};
+    const entry = entries.find(
+      (candidate: unknown) =>
+        isRecord(candidate) &&
+        candidate.stack === effective.stack &&
+        candidate.instance === effective.instance &&
+        typeof candidate.url === 'string' &&
+        candidate.url.length > 0,
+    );
+    if (!isRecord(entry)) return {};
+    return { url: entry.url as string, source: 'sandbox' };
+  } catch {
+    return {};
+  }
 }
 
 const pending = new Map<string, Promise<unknown>>();
