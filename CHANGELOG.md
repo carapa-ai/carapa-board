@@ -73,6 +73,7 @@ Bundles mail plugin 0.1.0 and whiteboard plugin 0.1.0.
 - The Board refuses a task priority that is not an integer with "priority must be an integer" instead of a database error
 - A stage's "Persist agent session" setting again decides whether its runs resume the stage's previous session
 - A coding run that reported completion now ends even when the agent left a background task running
+- The live browser viewer is paired with CarapaBot's Playwright CLI 0.1.25 (`playwright-core` 1.66.0-alpha-2026-11-18), the version CarapaBox 0.2.0 ships
 
 ### Fixed
 
@@ -105,6 +106,7 @@ Bundles mail plugin 0.1.0 and whiteboard plugin 0.1.0.
 - Imported conversations, Run History and weekly archives no longer read oversized or linked files, and Docker image builds retry a transient mirror error
 - Native HTTP no longer builds a response body for 204, 205 or 304, which broke deletes in the Android app
 - Every counted string uses correct plural forms, dates and relative times follow the UI language, and the login screen returns to a built-in language after logout
+- Plugin tools accept an attachment path exactly as a run's prompt shows it (the run's own copy) and read the project's upload of that name
 
 ## [0.1.0] - 22.11.2026
 
